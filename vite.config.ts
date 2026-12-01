@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { recommended } from '@effect/tsgo/oxlint-presets'
 import { defineConfig } from 'vite-plus'
 
@@ -22,19 +23,17 @@ export default defineConfig({
 		'*': 'vp check --fix',
 	},
 	pack: {
-		deps: {
-			// tsdown <0.23 compatibility: resolve external dependency subpaths.
-			// Remove to preserve subpath imports as written (the new default).
-			// https://tsdown.dev/options/dependencies#deps-resolvedepsubpath
-			resolveDepSubpath: true,
-		},
-		dts: {
-			generator: 'tsgo',
-		},
-		exports: true,
+		entry: { boxsmix: 'src/index.ts' },
+		format: 'iife',
+		platform: 'browser',
+		target: 'es2022',
+		dts: false,
+		outputOptions: { entryFileNames: 'boxsmix.js' },
+		banner: `/*! Boxsmix\n${readFileSync(new URL('./LICENSE', import.meta.url), 'utf8').trim()}\n*/`,
 	},
 	lint: {
 		extends: [recommended],
+		env: { browser: true, node: true },
 		options: {
 			typeAware: true,
 			typeCheck: true,

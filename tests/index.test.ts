@@ -1,6 +1,373 @@
-import { expect, test } from 'vite-plus/test'
-import { fn } from '../src/index.ts'
+import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test'
+import { createMixer } from '../src/mixer.ts'
+import { patchStartPosition } from '../src/preview-signal.ts'
+import type {
+	Overlap,
+	PlaybackState,
+	PlayerAPI,
+	ReadySpicetify,
+	Track,
+} from '../src/spicetify.ts'
 
-test('fn', () => {
-	expect(fn()).toBe('Hello, Vite+!')
+const tracks: Array<Track> = ['a', 'b', 'c'].map((id) => ({
+	uri: `spotify:track:${id}`,
+	uid: id,
+	name: id.toUpperCase(),
+	provider: 'context',
+}))
+const context = 'spotify:playlist:mix'
+const recipe = {
+	overlap: {
+		startAMs: 90000,
+		startBMs: 3000,
+		durationMs: 8000,
+		isBeatmatched: true,
+		speedB: 1.04,
+		bpmA: 125,
+		bpmB: 120,
+	},
+}
+const previewSignal = btoa(String.fromCharCode(0x08, 1, 0x28, 3, 0x30, 1))
+
+function setup({
+	account = 'premium',
+	overlap = recipe.overlap,
+	previewWorks = true,
+	legacy = new Map<string, string>(),
+}: {
+	account?: string
+	overlap?: Overlap
+	previewWorks?: boolean
+	legacy?: Map<string, string>
+} = {}) {
+	let volume = 0.8
+	let inPreview = false
+	let index = 0
+	let state: PlaybackState
+
+	function at(
+		track: number,
+		position: number,
+		options: Partial<PlaybackState> = {}
+	) {
+		index = track
+		state = {
+			item: tracks[track],
+			nextItems: tracks.slice(track + 1),
+			context: { uri: context },
+			duration: 120000,
+			positionAsOfTimestamp: position,
+			timestamp: Date.now(),
+			...options,
+		}
+	}
+	at(0, 1000)
+
+	const pause = vi.fn()
+	const sendSignal = vi.fn<PlayerAPI['sendSignal']>()
+	const seekTo = vi.fn((ms: number) => at(index, ms))
+	const skipToNext = vi.fn(() => at(index + 1, 0))
+	const getQueue = vi.fn(() =>
+		Promise.resolve({ nextUp: tracks.slice(index + 1) })
+	)
+	const play = vi.fn<PlayerAPI['play']>(
+		(_, __, { skipTo, seekTo: position }) => {
+			inPreview = false
+			at(
+				tracks.findIndex((track) => track.uri === skipTo.uri),
+				position
+			)
+		}
+	)
+	const player: PlayerAPI = {
+		getState: () => state,
+		getQueue,
+		play,
+		pause,
+		sendSignal,
+		seekTo,
+		skipToNext,
+		skipToPrevious: vi.fn(() => at(Math.max(0, index - 1), 0)),
+	}
+	const previewActive = vi.fn(() => inPreview)
+	const previewPlayer = { isTransitionPreviewActive: previewActive }
+	const playTransitionPreview = vi.fn(() => {
+		player.pause()
+		expect(previewPlayer.isTransitionPreviewActive()).toBe(false)
+		player.sendSignal('automix-preview', previewSignal)
+		inPreview = previewWorks
+	})
+	const getAutoTransitionForTrackPair = vi.fn(() =>
+		Promise.resolve({ overlap })
+	)
+	const storage = new Map(legacy)
+	const spicetify: ReadySpicetify = {
+		Platform: {
+			PlayerAPI: player,
+			PlaylistMixingAPI: {
+				getAutoTransitionForTrackPair,
+				playTransitionPreview,
+				isTransitionPreviewActive: () => inPreview,
+				_transitionAPI: { _previewPlayer: previewPlayer },
+			},
+			ProductStateAPI: { getValues: () => ({ type: account }) },
+		},
+		Player: {
+			getVolume: () => volume,
+			setVolume: (value) => {
+				volume = value
+			},
+		},
+		LocalStorage: {
+			get: (key) => storage.get(key),
+			set: (key, value) => {
+				storage.set(key, value)
+			},
+			remove: (key) => {
+				storage.delete(key)
+			},
+		},
+		Playbar: {
+			Button: class {
+				active = false
+			},
+		},
+		PopupModal: { display: vi.fn() },
+	}
+	const mixer = createMixer(spicetify)
+	mixer.start()
+	return {
+		at,
+		mixer,
+		player,
+		storage,
+		pause,
+		seekTo,
+		skipToNext,
+		getQueue,
+		play,
+		sendSignal,
+		playTransitionPreview,
+		previewPlayer,
+		previewActive,
+		getAutoTransitionForTrackPair,
+		get volume() {
+			return volume
+		},
+		set volume(value) {
+			volume = value
+		},
+	}
+}
+
+const advance = (ms = 100) => vi.advanceTimersByTimeAsync(ms)
+
+beforeEach(() => {
+	vi.useFakeTimers()
+	vi.setSystemTime(new Date('2026-12-01T00:00:00Z'))
+	vi.stubGlobal('window', new EventTarget())
+	vi.stubGlobal('Worker', undefined)
+	vi.spyOn(console, 'debug').mockImplementation(() => undefined)
+})
+
+afterEach(() => {
+	vi.useRealTimers()
+	vi.restoreAllMocks()
+	vi.unstubAllGlobals()
+})
+
+test('Free uses the Spotify recipe for a fade, then restores volume and records the mix', async () => {
+	const app = setup({ account: 'free' })
+	await advance()
+	expect(app.mixer.engine).toMatch(/Spotify Free/)
+	expect(app.mixer.plan).toMatchObject({
+		mode: 'fade',
+		fadeStart: 88000,
+		cutAt: 94000,
+		entryB: 3000,
+	})
+
+	app.at(0, 88000)
+	await advance()
+	expect(app.mixer.fade?.phase).toBe('out')
+	expect(app.storage.has('boxsmix:restoreVol')).toBe(true)
+	app.at(0, 91000)
+	await advance()
+	expect(app.volume).toBeGreaterThan(0)
+	expect(app.volume).toBeLessThan(0.8)
+
+	app.at(0, 94000)
+	await advance()
+	expect(app.skipToNext).toHaveBeenCalledOnce()
+	expect(app.seekTo).toHaveBeenCalledWith(3000)
+	expect(app.volume).toBe(0)
+	await advance(3000)
+
+	expect(app.mixer.fade).toBeNull()
+	expect(app.volume).toBe(0.8)
+	expect(app.mixer.history[0]).toMatchObject({
+		kind: 'fade',
+		from: 'A',
+		to: 'B',
+	})
+	expect(app.mixer.stats).toMatchObject({ mixes: 1, fades: 1 })
+	expect(app.storage.has('boxsmix:restoreVol')).toBe(false)
+	expect(app.playTransitionPreview).not.toHaveBeenCalled()
+})
+
+test('Premium chains previews and hands seek back to the original playback context', async () => {
+	const app = setup()
+	await advance()
+	expect(app.mixer.plan?.mode).toBe('native')
+	app.at(0, 88500)
+	await advance()
+	expect(app.playTransitionPreview).toHaveBeenCalledWith(
+		recipe,
+		context,
+		tracks[0].uri,
+		tracks[1].uri
+	)
+	expect(app.sendSignal).toHaveBeenCalledWith(
+		'automix-preview',
+		patchStartPosition(previewSignal, 88670)
+	)
+	expect(app.pause).not.toHaveBeenCalled()
+	expect(app.player.pause).toBe(app.pause)
+	expect(app.player.sendSignal).toBe(app.sendSignal)
+	expect(app.previewPlayer.isTransitionPreviewActive).toBe(app.previewActive)
+
+	app.at(1, 3000)
+	await advance(1600)
+	expect(app.mixer.stats.mixes).toBe(1)
+	expect(app.mixer.plan).toMatchObject({ mode: 'native', to: tracks[2] })
+	app.at(1, 88500)
+	await advance()
+	expect(app.playTransitionPreview).toHaveBeenCalledTimes(2)
+	expect(app.play).not.toHaveBeenCalled()
+	expect(app.getQueue).toHaveBeenCalledOnce()
+
+	await app.player.seekTo(4000)
+	expect(app.play).toHaveBeenCalledWith({ uri: context }, expect.anything(), {
+		skipTo: { uri: tracks[1].uri, uid: tracks[1].uid },
+		seekTo: 4000,
+	})
+	expect(app.seekTo).not.toHaveBeenCalled()
+	expect(app.mixer.session).toBeNull()
+})
+
+test('Auto falls back when Spotify ignores the preview and cancels a fade on seek', async () => {
+	const app = setup({ previewWorks: false })
+	await advance()
+	app.at(0, 88500)
+	await advance(2200)
+	expect(app.mixer.nativeState.broken).toBe(true)
+	expect(app.mixer.fade?.phase).toBe('out')
+	expect(app.volume).toBeLessThan(0.8)
+
+	app.player.seekTo(110000)
+	await advance()
+	expect(app.volume).toBe(0.8)
+	expect(app.mixer.fade).toBeNull()
+	expect(app.mixer.stats.mixes).toBe(0)
+})
+
+test('a failed native preview does not fade in Beat-match only mode', async () => {
+	const app = setup({ previewWorks: false })
+	app.mixer.setEngine('native')
+	await advance()
+	app.at(0, 88500)
+	await advance(1700)
+	expect(app.playTransitionPreview).toHaveBeenCalledOnce()
+	expect(app.mixer.fade).toBeNull()
+	expect(app.volume).toBe(0.8)
+})
+
+test('manual volume changes take over an active fade', async () => {
+	const app = setup({ account: 'free' })
+	await advance()
+	app.at(0, 90500)
+	await advance()
+	app.volume = 0.3
+	await advance(250)
+	expect(app.mixer.fade).toBeNull()
+	expect(app.volume).toBe(0.3)
+	expect(app.storage.has('boxsmix:restoreVol')).toBe(false)
+})
+
+test('repeat-one and tempo filters block a plan and skipping can be undone', async () => {
+	const app = setup()
+	await advance()
+	app.mixer.setNumber('maxTempo', 2)
+	await advance()
+	expect(app.mixer.plan).toBeNull()
+	expect(app.mixer.reason).toContain('exceeds your 2% limit')
+
+	app.mixer.setNumber('maxTempo', 0)
+	app.at(0, 1000, { repeat: 2 })
+	await advance()
+	expect(app.mixer.plan).toBeNull()
+	expect(app.mixer.reason).toBe('Repeat-one is on')
+
+	app.at(0, 1000)
+	await advance()
+	expect(app.mixer.skipMix()).toBe(true)
+	await advance()
+	expect(app.mixer.plan).toBeNull()
+	expect(app.mixer.canUndoSkip).toBe(true)
+	app.mixer.unskipMix()
+	await advance()
+	expect(app.mixer.plan?.mode).toBe('native')
+	expect(app.mixer.mixNow()).toBe(true)
+	expect(app.seekTo).toHaveBeenCalledWith(86000)
+})
+
+test('imports DJ Mix settings and pre-v0.5 history, and restores interrupted fade volume', async () => {
+	const oldHistory = [
+		{
+			at: Date.now(),
+			from: 'Old A',
+			to: 'Old B',
+			beat: true,
+			bpmA: 125,
+			bpmB: 120,
+			tempo: 2,
+			overlapMs: 8000,
+		},
+	]
+	const app = setup({
+		legacy: new Map([
+			['djmix:v2', '{"enabled":false,"maxTempo":4}'],
+			['djmix:history', JSON.stringify(oldHistory)],
+			[
+				'djmix:stats',
+				'{"mixes":1,"beatmatched":1,"tempoSum":2,"overlapMs":8000}',
+			],
+			['djmix:restoreVol', JSON.stringify({ v: 0.65, at: Date.now() })],
+		]),
+	})
+	expect(app.mixer.settings).toMatchObject({
+		enabled: false,
+		maxTempo: 4,
+		engine: 'auto',
+		fadeSec: 6,
+	})
+	expect(app.mixer.history).toEqual(oldHistory)
+	expect(app.mixer.stats).toMatchObject({ mixes: 1, fades: 0 })
+	expect(app.storage.has('boxsmix:v2')).toBe(true)
+	expect(app.storage.has('djmix:v2')).toBe(true)
+	await advance(1600)
+	expect(app.volume).toBe(0.65)
+	expect(app.storage.has('djmix:restoreVol')).toBe(false)
+	expect(app.storage.has('boxsmix:restoreVol')).toBe(false)
+})
+
+test('patches just the two preview position fields and rejects a truncated payload', () => {
+	const other = [0x12, 2, 7, 8, 0x3d, 0, 1, 2, 3]
+	const original = [0x28, 3, 0x30, 1, ...other]
+	const binary = (bytes: Array<number>) => btoa(String.fromCharCode(...bytes))
+	expect(patchStartPosition(binary(original), 300)).toBe(
+		binary([0x28, 0xac, 2, 0x30, 0, ...other])
+	)
+	expect(patchStartPosition(binary(original.slice(0, -1)), 300)).toBeNull()
+	expect(patchStartPosition('invalid payload', 300)).toBeNull()
 })

@@ -1,0 +1,1024 @@
+import { patchStartPosition } from './preview-signal.ts'
+import type {
+	Overlap,
+	PlaybackState,
+	ReadySpicetify,
+	Track,
+	Transition,
+} from './spicetify.ts'
+import { createStorage, DEFAULT_SETTINGS } from './storage.ts'
+import type { Engine, HistoryEntry, ToggleKey } from './storage.ts'
+
+type PlanBase = { key: string; from: Track; to: Track; toIdx: number }
+type NativePlan = PlanBase & {
+	mode: 'native'
+	recipe: Transition
+	overlap: Overlap
+	triggerAt: number
+}
+type FadePlan = PlanBase & {
+	mode: 'fade'
+	overlap: Overlap | null
+	fadeStart: number
+	cutAt: number
+	entryB: number
+	fadeInMs: number
+}
+type Plan = NativePlan | FadePlan
+
+interface Session {
+	context?: string
+	queue: Array<Track>
+	index: number
+	pendingIndex: number | null
+	firedAt: number
+	plan: NativePlan
+	confirmed: boolean
+}
+
+interface Fade {
+	plan: FadePlan
+	phase: 'out' | 'skip' | 'in'
+	volume: number
+	lastSet: number
+	drift: number
+	started: number
+	lastTick: number
+	deadline: number
+}
+
+const CLOCK_MS = 50
+const FREE_TYPES = ['free', 'open', 'shuffle', 'free-tier']
+
+const log = (...args: Array<unknown>) => console.debug('[Boxsmix]', ...args)
+const clamp = (value: number, min: number, max: number) =>
+	Math.min(max, Math.max(min, value))
+const isTrack = (track?: Track): track is Track =>
+	typeof track?.uri === 'string' && track.uri.startsWith('spotify:track:')
+const mixable = (track?: Track): track is Track =>
+	isTrack(track) && (!track.provider || track.provider === 'context')
+const sameTrack = (actual: Track | undefined, expected: Track) =>
+	actual?.uri === expected.uri && actual.uid === expected.uid
+const quiet = (result: unknown) => {
+	void Promise.resolve(result).catch((error: unknown) =>
+		log('player call failed', error)
+	)
+}
+
+export function formatTime(ms: number) {
+	const seconds = Math.max(0, Math.round(ms / 1000))
+	return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+
+export const tempoChange = (overlap: Overlap) =>
+	overlap.isBeatmatched && overlap.speedB ? (overlap.speedB - 1) * 100 : 0
+
+export const signedPercent = (percent: number) =>
+	`${percent > 0 ? '+' : ''}${percent.toFixed(1)}%`
+
+export function position(state: PlaybackState | null | undefined): number {
+	if (!state) return 0
+	return (
+		state.positionAsOfTimestamp +
+		(state.isPaused ? 0 : (Date.now() - state.timestamp) * (state.speed ?? 1))
+	)
+}
+
+export const mixAt = (plan: Plan) =>
+	plan.mode === 'fade' ? plan.fadeStart : plan.overlap.startAMs
+export const mixLength = (plan: Plan) =>
+	plan.mode === 'fade'
+		? plan.cutAt - plan.fadeStart
+		: (plan.overlap.durationMs ?? 0)
+
+function startClock(tick: () => void) {
+	let url: string | undefined
+	try {
+		// Spotify throttles main-thread timers when the window is minimized.
+		url = URL.createObjectURL(
+			new Blob([`setInterval(() => postMessage(0), ${CLOCK_MS})`], {
+				type: 'text/javascript',
+			})
+		)
+		new Worker(url).onmessage = tick
+		return
+	} catch (error) {
+		log('worker clock unavailable, using setInterval', error)
+	} finally {
+		if (url) URL.revokeObjectURL(url)
+	}
+	setInterval(tick, CLOCK_MS)
+}
+
+export function createMixer(spicetify: ReadySpicetify) {
+	const {
+		PlayerAPI: player,
+		PlaylistMixingAPI: mixingAPI,
+		ProductStateAPI: product,
+		PlaybackAPI: playback,
+	} = spicetify.Platform
+	const { LocalStorage, Player, showNotification } = spicetify
+	const storage = createStorage(LocalStorage)
+	const { settings, history, stats, nativeState } = storage
+	const previewPlayer = mixingAPI?._transitionAPI?._previewPlayer
+	const hasNative = !!(
+		mixingAPI?.getAutoTransitionForTrackPair &&
+		mixingAPI.playTransitionPreview &&
+		mixingAPI.isTransitionPreviewActive &&
+		previewPlayer &&
+		typeof player.sendSignal === 'function'
+	)
+
+	let account = 'unknown'
+	let warnedForced = false
+	let session: Session | null = null
+	let plan: Plan | null = null
+	let planKey = ''
+	let planning = false
+	let busy = false
+	let lastReason = ''
+	let skippedKey = ''
+	let fade: Fade | null = null
+	let restoringVolume = false
+
+	const original = {
+		seek: player.seekTo,
+		next: player.skipToNext,
+		previous: player.skipToPrevious,
+	}
+	const state = () => player.getState()
+	const isFree = () => FREE_TYPES.includes(account)
+	const mixing = () => session?.pendingIndex != null || fade !== null
+
+	function previewActive() {
+		try {
+			return mixingAPI?.isTransitionPreviewActive?.() === true
+		} catch {
+			return false
+		}
+	}
+
+	function useNative() {
+		if (!hasNative || settings.engine === 'fade') return false
+		return settings.engine === 'native' || (!isFree() && !nativeState.broken)
+	}
+
+	function engineLabel() {
+		if (settings.engine === 'fade') return 'Smooth fade'
+		if (settings.engine === 'native') {
+			return hasNative
+				? 'Beat-match only'
+				: 'Beat-match unavailable in this Spotify build'
+		}
+		if (!hasNative) {
+			return 'Smooth fade · Beat-match unavailable in this Spotify build'
+		}
+		if (isFree()) return 'Smooth fade · Spotify Free'
+		if (nativeState.broken) {
+			return 'Smooth fade · Spotify did not play the beat-match preview'
+		}
+		return settings.fallbackFade
+			? 'Beat-match, smooth fade as backup'
+			: 'Beat-match'
+	}
+
+	async function detectAccount() {
+		try {
+			const values =
+				(await product?.getValues?.()) ??
+				(await product?.productStateApi?.getValues?.())
+			const type = (values?.type ?? values?.get?.('type'))?.toLowerCase()
+			if (type) {
+				account = type
+				if (nativeState.account && nativeState.account !== account) {
+					nativeState.broken = false
+				}
+				nativeState.account = account
+				storage.save('native', nativeState)
+			}
+		} catch (error) {
+			log('could not read account type', error)
+		}
+		replan()
+	}
+
+	function makeFadePlan(
+		base: PlanBase,
+		overlap: Overlap | null,
+		duration: number
+	): FadePlan | null {
+		if (!(duration > 20000)) return null
+		const fadeMs = clamp(
+			(settings.fadeSec || DEFAULT_SETTINGS.fadeSec) * 1000,
+			1000,
+			20000
+		)
+		const recipe =
+			overlap && overlap.startAMs > 30000 && overlap.startAMs < duration - 1000
+				? overlap
+				: null
+		let cutAt = duration - 250
+		let entryB = 0
+		if (recipe) {
+			cutAt = Math.min(
+				cutAt,
+				recipe.startAMs +
+					Math.min((recipe.durationMs ?? 0) / 2 || fadeMs, fadeMs)
+			)
+			const startB = recipe.startBMs ?? 0
+			if (settings.smartEntry && startB > 1500) {
+				entryB = Math.min(45000, Math.round(startB))
+			}
+		}
+		return {
+			...base,
+			mode: 'fade',
+			overlap: recipe,
+			fadeStart: Math.max(0, cutAt - fadeMs),
+			cutAt,
+			entryB,
+			fadeInMs: Math.min(fadeMs, entryB > 0 ? 2500 : 900),
+		}
+	}
+
+	function pairKey(
+		from: Track | undefined,
+		to: Track | undefined,
+		toIdx: number,
+		repeat: number | undefined
+	) {
+		return JSON.stringify([
+			from?.uri,
+			from?.uid,
+			to?.uri,
+			to?.uid,
+			toIdx,
+			repeat === 2,
+		])
+	}
+
+	async function ensurePlan(
+		from: Track | undefined,
+		to: Track | undefined,
+		toIdx: number,
+		current: PlaybackState,
+		inSession: boolean
+	) {
+		const key = pairKey(from, to, toIdx, current.repeat)
+		if (key === planKey || planning) return
+		planKey = key
+		if (key !== skippedKey) skippedKey = ''
+		plan = null
+		lastReason = ''
+		if (!isTrack(from)) {
+			return void (lastReason = 'The current item is not a song')
+		}
+		if (!to) return void (lastReason = 'Nothing up next')
+		if (!isTrack(to)) return void (lastReason = 'The next item is not a song')
+		// During track changes Spotify can briefly report the playing song as its own next item.
+		if (to.uri === from.uri) {
+			return void (lastReason = 'Next song is the same song')
+		}
+		if (current.repeat === 2) return void (lastReason = 'Repeat-one is on')
+		if (key === skippedKey) {
+			return void (lastReason = `Skipping this mix. ${to.name ?? 'The next song'} plays normally.`)
+		}
+
+		const native = inSession || (useNative() && mixable(to))
+		const canFade =
+			!inSession &&
+			settings.engine !== 'native' &&
+			(!useNative() || settings.fallbackFade)
+		if (!native && !canFade) {
+			lastReason = hasNative
+				? 'The next song is from your queue'
+				: 'Beat-match unavailable in this Spotify build'
+			return
+		}
+
+		planning = true
+		try {
+			let recipe: Transition | null | undefined
+			try {
+				recipe = await mixingAPI?.getAutoTransitionForTrackPair?.(
+					from.uri,
+					to.uri
+				)
+			} catch (error) {
+				log('transition lookup failed', error)
+			}
+			if (key !== planKey) return
+			const overlap = recipe?.overlap
+			const base: PlanBase = { key, from, to, toIdx }
+
+			if (native && recipe && overlap && overlap.startAMs > 0) {
+				if (settings.beatOnly && !overlap.isBeatmatched) {
+					lastReason = 'Spotify could not beat-match this pair'
+					return
+				}
+				const change = tempoChange(overlap)
+				if (settings.maxTempo > 0 && Math.abs(change) > settings.maxTempo) {
+					lastReason = `Tempo change ${signedPercent(change)} exceeds your ${settings.maxTempo}% limit`
+					return
+				}
+				plan = {
+					...base,
+					mode: 'native',
+					recipe,
+					overlap,
+					triggerAt: overlap.startAMs - 1500,
+				}
+			} else if (canFade) {
+				plan = makeFadePlan(
+					base,
+					overlap && overlap.startAMs > 0 ? overlap : null,
+					current.duration
+				)
+				if (!plan) lastReason = 'Song is too short to fade'
+			} else {
+				lastReason = 'Spotify has no transition for this pair'
+			}
+			if (plan) log(`planned ${plan.mode} at ${formatTime(mixAt(plan))}`, plan)
+		} finally {
+			planning = false
+		}
+	}
+
+	async function playPreview(
+		next: NativePlan,
+		context: string | undefined,
+		startMs: number
+	) {
+		if (!previewPlayer || !mixingAPI.playTransitionPreview) return
+		const send = player.sendSignal
+		const pause = player.pause
+		const active = previewPlayer.isTransitionPreviewActive
+
+		try {
+			// The editor would pause playback and stop the running preview before starting a new one.
+			player.pause = () => Promise.resolve()
+			previewPlayer.isTransitionPreviewActive = () => false
+			player.sendSignal = function (signal, payload, ...args) {
+				if (signal === 'automix-preview') {
+					const patched = patchStartPosition(payload, startMs)
+					if (patched) payload = patched
+					else {
+						log('could not patch preview position, using the Spotify lead-in')
+					}
+				}
+				return send.call(this, signal, payload, ...args)
+			}
+			await mixingAPI.playTransitionPreview(
+				next.recipe,
+				context,
+				next.from.uri,
+				next.to.uri
+			)
+		} finally {
+			player.sendSignal = send
+			player.pause = pause
+			previewPlayer.isTransitionPreviewActive = active
+		}
+	}
+
+	async function fire(current: PlaybackState, next: NativePlan) {
+		busy = true
+		plan = null
+		planKey = ''
+		try {
+			if (!session) {
+				let queue = current.nextItems ?? []
+				try {
+					const result = await player.getQueue?.()
+					const snapshot = [
+						...(result?.queued ?? []),
+						...(result?.nextUp ?? []),
+					]
+					if (
+						sameTrack(snapshot[0], next.to) &&
+						snapshot.length >= queue.length
+					) {
+						queue = snapshot
+					}
+				} catch (error) {
+					log('could not snapshot the queue, using the player state', error)
+				}
+				const latest = state()
+				if (
+					!settings.enabled ||
+					!useNative() ||
+					!latest?.item ||
+					latest.isPaused ||
+					latest.repeat === 2 ||
+					!sameTrack(latest.item, next.from) ||
+					!sameTrack(latest.nextItems?.[0], next.to) ||
+					previewActive()
+				) {
+					return
+				}
+
+				if (!sameTrack(queue[0], next.to)) queue = [next.to, ...queue]
+				session = {
+					context: latest.context?.uri,
+					queue: [latest.item, ...queue.slice(0, 150)].map(
+						({ uri, uid, name, provider }) => ({ uri, uid, name, provider })
+					),
+					index: 0,
+					pendingIndex: null,
+					firedAt: 0,
+					plan: next,
+					confirmed: false,
+				}
+			}
+			session.pendingIndex = next.toIdx
+			session.firedAt = Date.now()
+			session.plan = next
+			session.confirmed = false
+
+			const name = next.to.name ?? 'the next song'
+			const change = tempoChange(next.overlap)
+			const beat = next.overlap.isBeatmatched
+				? ` · beat-matched${Math.abs(change) > 0.1 ? ` (${signedPercent(change)} tempo)` : ''}`
+				: ''
+			if (settings.notify) showNotification?.(`🎧 Mixing into ${name}${beat}`)
+			await playPreview(
+				next,
+				session.context,
+				Math.round(position(state()) + 120)
+			)
+		} catch (error) {
+			log('native transition failed', error)
+			if (!previewActive()) {
+				session = null
+				nativeFailed(next, state())
+			} else if (session) {
+				session.pendingIndex = null
+			}
+		} finally {
+			busy = false
+		}
+	}
+
+	function nativeFailed(
+		next: NativePlan,
+		current: PlaybackState | null | undefined
+	) {
+		if (settings.engine === 'native') {
+			if (!warnedForced) {
+				warnedForced = true
+				showNotification?.(
+					'Boxsmix could not play the beat-match preview. Try Auto in the mix engine menu.',
+					true
+				)
+			}
+			return
+		}
+		if (!nativeState.broken) {
+			nativeState.broken = true
+			storage.save('native', nativeState)
+			showNotification?.(
+				'Boxsmix switched to Smooth fade because Spotify did not play the beat-match preview.'
+			)
+		}
+		if (
+			!settings.enabled ||
+			!current ||
+			!sameTrack(current.item, next.from) ||
+			!sameTrack(current.nextItems?.[0], next.to)
+		) {
+			return
+		}
+
+		const fallback = makeFadePlan(
+			{ key: next.key, from: next.from, to: next.to, toIdx: next.toIdx },
+			next.overlap,
+			current.duration
+		)
+		if (!fallback) return
+		fallback.fadeStart = Math.max(fallback.fadeStart, position(current))
+		if (fallback.cutAt - fallback.fadeStart < 2500) {
+			fallback.cutAt = Math.min(
+				current.duration - 250,
+				fallback.fadeStart + 3000
+			)
+		}
+		if (fallback.cutAt - fallback.fadeStart > 500) startFade(fallback)
+	}
+
+	function recordMix(mix: Plan) {
+		const base = {
+			at: Date.now(),
+			from: mix.from.name ?? '',
+			to: mix.to.name ?? '',
+		}
+		let entry: HistoryEntry
+		if (mix.mode === 'fade') {
+			entry = {
+				...base,
+				kind: 'fade',
+				fadeSec: Math.round(mixLength(mix) / 1000),
+			}
+			stats.fades++
+		} else {
+			const overlap = mix.overlap
+			const change = tempoChange(overlap)
+			entry = {
+				...base,
+				kind: 'native',
+				beat: !!overlap.isBeatmatched,
+				bpmA: overlap.bpmA ? Math.round(overlap.bpmA) : null,
+				bpmB: overlap.bpmB ? Math.round(overlap.bpmB) : null,
+				tempo: Math.round(change * 10) / 10,
+				overlapMs: Math.round(overlap.durationMs ?? 0),
+			}
+			if (overlap.isBeatmatched) stats.beatmatched++
+			stats.overlapMs += overlap.durationMs ?? 0
+			stats.tempoSum += Math.abs(change)
+		}
+		stats.mixes++
+		storage.appendHistory(history, entry)
+		storage.save('stats', stats)
+	}
+
+	function getVolume() {
+		try {
+			const volume = Player?.getVolume?.() ?? playback?._volume
+			return typeof volume === 'number' && Number.isFinite(volume)
+				? volume
+				: null
+		} catch {
+			return null
+		}
+	}
+
+	async function setVolume(value: number) {
+		const volume = clamp(value, 0, 1)
+		try {
+			if (Player?.setVolume) await Player.setVolume(volume)
+			else if (playback?.setVolume) await playback.setVolume(volume)
+			else return false
+			return true
+		} catch (error) {
+			log('could not set volume', error)
+			return false
+		}
+	}
+
+	function startFade(next: FadePlan) {
+		const volume = getVolume()
+		plan = null
+		if (volume === null || (!Player?.setVolume && !playback?.setVolume)) {
+			lastReason = 'Spotify volume controls are unavailable'
+			return
+		}
+		fade = {
+			plan: next,
+			phase: 'out',
+			volume,
+			lastSet: volume,
+			drift: 0,
+			started: 0,
+			lastTick: Date.now(),
+			deadline: 0,
+		}
+		storage.save('restoreVol', { v: volume, at: Date.now() })
+		if (settings.notify) {
+			showNotification?.(`🎚️ Fading into ${next.to.name ?? 'the next song'}`)
+		}
+	}
+
+	function applyGain(active: Fade, gain: number) {
+		const volume = active.volume * gain
+		if (Math.abs(volume - active.lastSet) < 0.004 && gain > 0 && gain < 1) {
+			return
+		}
+		active.lastSet = volume
+		void setVolume(volume)
+	}
+
+	function endFade(result: 'done' | 'cancel' | 'user') {
+		if (!fade) return
+		const active = fade
+		fade = null
+		if (result === 'user') {
+			storage.clearVolumeRecovery()
+		} else {
+			void setVolume(active.volume).then((restored) => {
+				if (restored && !fade) storage.clearVolumeRecovery()
+			})
+		}
+		if (result === 'done') recordMix(active.plan)
+	}
+
+	function stepFade(active: Fade, current: PlaybackState | null | undefined) {
+		const now = Date.now()
+		const elapsed = now - active.lastTick
+		active.lastTick = now
+		const next = active.plan
+
+		// A sustained discrepancy means the listener took over the volume control.
+		const volume = getVolume()
+		if (volume !== null && Math.abs(volume - active.lastSet) > 0.08) {
+			if (++active.drift >= 4) endFade('user')
+			return
+		}
+		active.drift = 0
+
+		if (active.phase === 'out') {
+			if (current?.item?.uri === next.to.uri) {
+				active.phase = 'in'
+				active.started = now
+				return
+			}
+			if (current?.item?.uri !== next.from.uri) return endFade('cancel')
+			const progress = position(current)
+			if (progress < next.fadeStart - 1500) return endFade('cancel')
+			if (current.isPaused) return
+
+			const fraction = clamp(
+				(progress - next.fadeStart) / Math.max(1, mixLength(next)),
+				0,
+				1
+			)
+			applyGain(active, Math.cos((fraction * Math.PI) / 2))
+			if (fraction >= 1 || progress >= current.duration - 200) {
+				applyGain(active, 0)
+				active.phase = 'skip'
+				active.deadline = now + 5000
+				void Promise.resolve()
+					.then(() => {
+						if (fade === active) return original.next.call(player)
+					})
+					.catch((error: unknown) => {
+						log('skip failed', error)
+						if (fade === active) endFade('cancel')
+					})
+			}
+			return
+		}
+
+		if (active.phase === 'skip') {
+			if (current?.item && current.item.uri !== next.from.uri) {
+				if (current.item.uri !== next.to.uri) return endFade('cancel')
+				if (next.entryB > 0) {
+					quiet(
+						Promise.resolve().then(() => {
+							if (fade === active) {
+								return original.seek.call(player, next.entryB)
+							}
+						})
+					)
+				}
+				active.phase = 'in'
+				// Leave the volume down while the next track seeks to its entry point.
+				active.started = now + (next.entryB > 0 ? 200 : 0)
+			} else if (now > active.deadline) endFade('cancel')
+			return
+		}
+
+		if (current?.item?.uri !== next.to.uri) return endFade('cancel')
+		if (current.isPaused) {
+			active.started += elapsed
+			return
+		}
+		const fraction = clamp(
+			(now - active.started) / Math.max(1, next.fadeInMs),
+			0,
+			1
+		)
+		applyGain(active, Math.sin((fraction * Math.PI) / 2))
+		if (fraction >= 1) endFade('done')
+	}
+
+	function currentTrack(
+		active: Session,
+		current: PlaybackState | null | undefined
+	) {
+		const pending =
+			active.pendingIndex === null
+				? undefined
+				: active.queue[active.pendingIndex]
+		return pending && pending.uri === current?.item?.uri
+			? pending
+			: active.queue[active.index]
+	}
+
+	async function handBack(target: Track, seekMs: number) {
+		if (busy || !session) return
+		busy = true
+		const { context } = session
+		const wasPaused = state()?.isPaused
+		try {
+			await player.play(
+				{ uri: context },
+				{ featureIdentifier: 'playlist', referrerIdentifier: 'other' },
+				{
+					skipTo: { uri: target.uri, uid: target.uid },
+					seekTo: Math.max(0, Math.round(seekMs)),
+				}
+			)
+			if (wasPaused) quiet(player.pause())
+		} catch (error) {
+			log('could not return to the original context', error)
+			try {
+				await mixingAPI?.cleanupTransitionPreview?.()
+			} catch (cleanupError) {
+				log('could not stop the preview', cleanupError)
+			}
+		} finally {
+			session = null
+			plan = null
+			planKey = ''
+			busy = false
+		}
+	}
+
+	function installControls() {
+		player.seekTo = function (ms, ...args) {
+			if (session && previewActive()) {
+				return handBack(currentTrack(session, state()), ms)
+			}
+			endFade('cancel')
+			return original.seek.call(this, ms, ...args)
+		}
+		player.skipToNext = function (...args) {
+			if (session && previewActive()) {
+				const current = state()
+				const from = currentTrack(session, current)
+				const next = session.queue[session.queue.indexOf(from) + 1]
+				if (mixable(next)) return handBack(next, 0)
+				return handBack(from, position(current)).then(() =>
+					original.next.call(this, ...args)
+				)
+			}
+			endFade('cancel')
+			return original.next.call(this, ...args)
+		}
+		player.skipToPrevious = function (...args) {
+			if (session && previewActive()) {
+				const current = state()
+				const from = currentTrack(session, current)
+				const index = session.queue.indexOf(from)
+				const target =
+					position(current) < 3000 && index > 0
+						? session.queue[index - 1]
+						: from
+				return handBack(target, 0)
+			}
+			endFade('cancel')
+			return original.previous.call(this, ...args)
+		}
+
+		// A preview normally disables seek and back, which Boxsmix routes to the original context.
+		try {
+			const events = player.getEvents?.()
+			const emit = events?.emit
+			if (events && emit) {
+				events.emit = function (type, event, ...args) {
+					const restrictions = event?.data?.restrictions ?? event?.restrictions
+					if (session && restrictions) {
+						restrictions.canSeek = true
+						restrictions.canSkipPrevious = true
+						restrictions.disallowSeekingReasons = []
+						restrictions.disallowSkippingPreviousReasons = []
+					}
+					return emit.call(this, type, event, ...args)
+				}
+			}
+		} catch (error) {
+			log('could not patch player events', error)
+		}
+	}
+
+	function checkSession(active: Session, current: PlaybackState, item: Track) {
+		const sinceFire = Date.now() - active.firedAt
+		if (sinceFire < 1500) return
+		if (!previewActive()) {
+			session = null
+			plan = null
+			planKey = ''
+			if (
+				active.pendingIndex !== null &&
+				!active.confirmed &&
+				sinceFire < 8000
+			) {
+				nativeFailed(active.plan, current)
+			}
+			return
+		}
+		if (!active.confirmed) {
+			active.confirmed = true
+			recordMix(active.plan)
+		}
+		if (
+			active.pendingIndex !== null &&
+			item.uri === active.queue[active.pendingIndex]?.uri
+		) {
+			active.index = active.pendingIndex
+			active.pendingIndex = null
+		}
+
+		const from = active.queue[active.index]
+		if (item.uri !== from.uri) {
+			if (
+				active.pendingIndex !== null &&
+				sinceFire > (active.plan.overlap.durationMs ?? 0) + 20000
+			) {
+				active.pendingIndex = null
+			}
+			return
+		}
+		if (active.pendingIndex !== null) return
+
+		const next = active.queue[active.index + 1]
+		const native = useNative()
+		if (native) void ensurePlan(from, next, active.index + 1, current, true)
+		const progress = position(current)
+		if (
+			settings.enabled &&
+			native &&
+			plan?.mode === 'native' &&
+			plan.from.uri === from.uri &&
+			!current.isPaused &&
+			current.repeat !== 2 &&
+			progress >= plan.triggerAt &&
+			progress < plan.overlap.startAMs - 250
+		) {
+			void fire(current, plan)
+		} else if (progress >= current.duration - 350) {
+			void (mixable(next) ? handBack(next, 0) : handBack(from, progress))
+		}
+	}
+
+	function tick() {
+		if (busy || restoringVolume) return
+		const current = state()
+		if (fade) return stepFade(fade, current)
+		if (!current?.item) return
+		if (session) return checkSession(session, current, current.item)
+		if (previewActive()) return
+
+		const next = current.nextItems?.[0]
+		void ensurePlan(current.item, next, 1, current, false)
+		if (
+			!settings.enabled ||
+			!plan ||
+			current.isPaused ||
+			current.repeat === 2
+		) {
+			return
+		}
+		if (!sameTrack(current.item, plan.from) || !sameTrack(next, plan.to)) return
+
+		const progress = position(current)
+		if (plan.mode === 'fade') {
+			if (progress >= plan.fadeStart && progress < plan.cutAt - 300) {
+				startFade(plan)
+			}
+		} else if (
+			progress >= plan.triggerAt &&
+			progress < plan.overlap.startAMs - 250
+		) {
+			void fire(current, plan)
+		}
+	}
+
+	function start() {
+		installControls()
+		const recovery = storage.pendingRestore
+		if (recovery) {
+			restoringVolume = true
+			const initialVolume = getVolume()
+			setTimeout(() => {
+				// A change made while Spotify loads takes precedence over the saved volume.
+				const restore =
+					initialVolume === null || getVolume() === initialVolume
+						? setVolume(recovery.v)
+						: Promise.resolve(true)
+				void restore.then((restored) => {
+					if (restored) storage.clearVolumeRecovery()
+					restoringVolume = false
+				})
+			}, 1500)
+		}
+		window.addEventListener('beforeunload', () => {
+			if (fade) void setVolume(fade.volume)
+		})
+		void detectAccount()
+		startClock(tick)
+	}
+
+	function livePlan(current = state()) {
+		if (current?.repeat === 2) return null
+		if (session) return plan?.from.uri === current?.item?.uri ? plan : null
+		return plan &&
+			sameTrack(current?.item, plan.from) &&
+			sameTrack(current?.nextItems?.[0], plan.to)
+			? plan
+			: null
+	}
+
+	function replan() {
+		if (busy || mixing()) return
+		plan = null
+		planKey = ''
+	}
+
+	function setToggle(key: ToggleKey, value: boolean) {
+		settings[key] = value
+		storage.save('v2', settings)
+		if (key === 'enabled' && !value) endFade('cancel')
+		if (key === 'beatOnly' || key === 'smartEntry' || key === 'fallbackFade') {
+			replan()
+		}
+	}
+
+	function setEngine(engine: Engine) {
+		settings.engine = engine
+		if (engine === 'auto' && nativeState.broken && !isFree()) {
+			nativeState.broken = false
+			storage.save('native', nativeState)
+		}
+		storage.save('v2', settings)
+		replan()
+	}
+
+	function setNumber(key: 'fadeSec' | 'maxTempo', value: number) {
+		settings[key] = value
+		storage.save('v2', settings)
+		replan()
+	}
+
+	function canMixNow(current = state(), next = livePlan(current)) {
+		return (
+			settings.enabled &&
+			next !== null &&
+			!mixing() &&
+			!busy &&
+			position(current) < mixAt(next) - 4000
+		)
+	}
+
+	function mixNow() {
+		const current = state()
+		const next = livePlan(current)
+		if (!next || !canMixNow(current, next)) return false
+		quiet(player.seekTo(mixAt(next) - 4000))
+		return true
+	}
+
+	function skipMix() {
+		const next = livePlan()
+		if (!next || mixing()) return false
+		skippedKey = next.key
+		plan = null
+		lastReason = `Skipping this mix. ${next.to.name ?? 'The next song'} plays normally.`
+		return true
+	}
+
+	function unskipMix() {
+		skippedKey = ''
+		replan()
+	}
+
+	return {
+		get plan() {
+			return plan
+		},
+		get session() {
+			return session
+		},
+		get fade() {
+			return fade
+		},
+		get account() {
+			return account
+		},
+		get engine() {
+			return engineLabel()
+		},
+		get reason() {
+			return lastReason
+		},
+		get canUndoSkip() {
+			return skippedKey !== '' && skippedKey === planKey && !livePlan()
+		},
+		settings,
+		history,
+		stats,
+		nativeState,
+		state,
+		start,
+		livePlan,
+		mixing,
+		setToggle,
+		setEngine,
+		setNumber,
+		canMixNow,
+		mixNow,
+		skipMix,
+		unskipMix,
+	}
+}
+
+export type Mixer = ReturnType<typeof createMixer>
