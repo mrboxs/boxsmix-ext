@@ -33,6 +33,8 @@ On Windows, copy the same bundle into `%APPDATA%\spicetify\Extensions\` and run 
 
 To remove Boxsmix, run `spicetify config extensions boxsmix.js-` followed by `spicetify apply`.
 
-## Upstream
+## License and credits
 
-Boxsmix is based on [DJ Mix v0.5.0](https://github.com/ranveerthapar025-bit/spicetify-DJ-MOD-automix/tree/289fb19) by ranveerthapar025-bit. See the [MIT license](LICENSE).
+Boxsmix is licensed under the [MIT License](LICENSE).
+
+Boxsmix is based on [DJ Mix v0.5.0](https://github.com/ranveerthapar025-bit/spicetify-DJ-MOD-automix/tree/289fb19) by ranveerthapar025-bit. The original MIT license is in [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).

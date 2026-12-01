@@ -29,7 +29,17 @@ export default defineConfig({
 		target: 'es2022',
 		dts: false,
 		outputOptions: { entryFileNames: 'boxsmix.js' },
-		banner: `/*! Boxsmix\n${readFileSync(new URL('./LICENSE', import.meta.url), 'utf8').trim()}\n*/`,
+		banner: [
+			'/*! Boxsmix',
+			readFileSync(new URL('./LICENSE', import.meta.url), 'utf8').trim(),
+			'',
+			'DJ Mix (spicetify-DJ-MOD-automix)',
+			readFileSync(
+				new URL('./THIRD_PARTY_LICENSES', import.meta.url),
+				'utf8'
+			).trim(),
+			'*/',
+		].join('\n'),
 	},
 	lint: {
 		extends: [recommended],
