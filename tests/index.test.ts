@@ -460,3 +460,49 @@ test('Smooth fade restores volume if the incoming track is paused', async () => 
 	expect(app.volume).toBe(0.5)
 	expect(app.mixer.fade).toBeNull()
 })
+
+test('replans the current track after changing engine, fade length, and tempo limit', async () => {
+	const app = setup()
+	await advance()
+	expect(app.mixer.livePlan()).toMatchObject({ mode: 'native' })
+
+	app.mixer.setEngine('fade')
+	await advance()
+	expect(app.mixer.livePlan()).toMatchObject({ mode: 'fade', fadeStart: 88000 })
+
+	app.mixer.setNumber('fadeSec', 3)
+	await advance()
+	expect(app.mixer.livePlan()).toMatchObject({
+		mode: 'fade',
+		fadeStart: 90000,
+		cutAt: 93000,
+	})
+
+	app.mixer.setEngine('native')
+	app.mixer.setNumber('maxTempo', 2)
+	await advance()
+	expect(app.mixer.livePlan()).toBeNull()
+	expect(app.getAutoTransitionForTrackPair).toHaveBeenCalledOnce()
+})
+
+test('switching to Smooth fade during a native session replans the song already playing', async () => {
+	const app = setup()
+	await advance()
+	app.at(0, 88500)
+	await advance()
+	app.at(1, 3000)
+	await advance(1600)
+	expect(app.mixer.livePlan()).toMatchObject({ mode: 'native', to: tracks[2] })
+
+	app.mixer.setEngine('fade')
+	await advance(250)
+	expect(app.play).toHaveBeenCalledWith({ uri: context }, expect.anything(), {
+		skipTo: { uri: tracks[1].uri, uid: tracks[1].uid },
+		seekTo: 4650,
+	})
+	expect(app.mixer.livePlan()).toMatchObject({
+		mode: 'fade',
+		from: tracks[1],
+		to: tracks[2],
+	})
+})

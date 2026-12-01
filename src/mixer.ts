@@ -136,6 +136,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 	let plan: Plan | null = null
 	let planKey = ''
 	let planning = false
+	let cachedRecipe:
+		| { key: string; value: Transition | null | undefined }
+		| undefined
 	let busy = false
 	let lastReason = ''
 	let skippedKey = ''
@@ -302,14 +305,18 @@ export function createMixer(spicetify: ReadySpicetify) {
 
 		planning = true
 		try {
-			let recipe: Transition | null | undefined
-			try {
-				recipe = await mixingAPI?.getAutoTransitionForTrackPair?.(
-					from.uri,
-					to.uri
-				)
-			} catch (error) {
-				log('transition lookup failed', error)
+			let recipe = cachedRecipe?.value
+			if (cachedRecipe?.key !== key) {
+				recipe = undefined
+				try {
+					recipe = await mixingAPI?.getAutoTransitionForTrackPair?.(
+						from.uri,
+						to.uri
+					)
+					cachedRecipe = { key, value: recipe }
+				} catch (error) {
+					log('transition lookup failed', error)
+				}
 			}
 			if (key !== planKey) return
 			const overlap = recipe?.overlap
@@ -860,8 +867,13 @@ export function createMixer(spicetify: ReadySpicetify) {
 
 		const next = active.queue[active.index + 1]
 		const native = useNative()
-		if (native) void ensurePlan(from, next, active.index + 1, current, true)
 		const progress = position(current)
+		if (settings.enabled && !native) {
+			// Smooth fade needs normal playback so it can advance the real queue.
+			void handBack(from, progress)
+			return
+		}
+		if (native) void ensurePlan(from, next, active.index + 1, current, true)
 		if (
 			settings.enabled &&
 			native &&
@@ -947,7 +959,6 @@ export function createMixer(spicetify: ReadySpicetify) {
 	}
 
 	function replan() {
-		if (busy || mixing()) return
 		plan = null
 		planKey = ''
 	}
