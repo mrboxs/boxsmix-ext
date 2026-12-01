@@ -11,7 +11,9 @@ import type { Overlap, ReadySpicetify } from './spicetify.ts'
 import { isEngine } from './storage.ts'
 import type { ToggleKey } from './storage.ts'
 
-const ICON = `<svg aria-hidden="true" height="16" width="16" viewBox="0 0 16 16" fill="currentColor"><path d="M1 3.5a.75.75 0 0 1 .75-.75c3.2 0 5.03 2.27 6.25 4.6 1.22-2.33 3.05-4.6 6.25-4.6a.75.75 0 0 1 0 1.5c-2.53 0-3.97 1.9-5.4 4.75 1.43 2.85 2.87 4.75 5.4 4.75a.75.75 0 0 1 0 1.5c-3.2 0-5.03-2.27-6.25-4.6-1.22 2.33-3.05 4.6-6.25 4.6a.75.75 0 0 1 0-1.5c2.53 0 3.97-1.9 5.4-4.75C5.72 6.15 4.28 4.25 1.75 4.25A.75.75 0 0 1 1 3.5z"/></svg>`
+const ICON = `<svg aria-hidden="true" height="16" width="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+	<path d="M3 2v3m0 4v5M8 2v7m0 4v1m5-12v1m0 4v7M1 7h4m1 4h4m1-6h4"/>
+</svg>`
 
 const BAR_SELECTORS = [
 	'[data-testid="playback-progressbar"] [data-testid="progress-bar"]',
@@ -21,9 +23,8 @@ const BAR_SELECTORS = [
 ]
 
 const STYLES = `
-	.boxsmix-playbar-button { display:inline-flex; flex:none; align-items:center; gap:5px; padding:4px 8px;
-		border:0; border-radius:12px; background:transparent; color:var(--spice-subtext, #b3b3b3);
-		font-family:inherit; font-size:12px; font-weight:600; line-height:16px; cursor:pointer; }
+	.boxsmix-playbar-button { display:inline-grid; place-items:center; flex:0 0 32px; width:32px; height:32px;
+		padding:0; border:0; border-radius:50%; background:transparent; color:var(--spice-subtext, #b3b3b3); cursor:pointer; }
 	.boxsmix-playbar-button[data-enabled="true"] { color:var(--spice-button, #1ed760); }
 	.boxsmix-playbar-button:hover { background:var(--spice-highlight, #252525); }
 	.boxsmix-playbar-button:focus-visible { outline:2px solid currentColor; }
@@ -248,17 +249,25 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 	const button = document.createElement('button')
 	button.type = 'button'
 	button.className = 'boxsmix-playbar-button'
-	button.innerHTML = `${ICON}<span>Boxsmix</span>`
+	button.innerHTML = ICON
+	button.title = 'Boxsmix'
+	button.setAttribute('aria-label', 'Boxsmix')
 	button.dataset.enabled = String(settings.enabled)
 	button.setAttribute('aria-haspopup', 'dialog')
 	button.addEventListener('click', openPanel)
 
 	function mountButton() {
-		const controls =
-			document.querySelector(
-				'[data-testid="now-playing-bar"] [data-testid="general-controls"]'
-			) ?? document.querySelector('.main-nowPlayingBar-right > div')
-		if (controls && button.parentElement !== controls) controls.prepend(button)
+		const queue = document.querySelector(
+			'[data-testid="now-playing-bar"] [data-testid="control-button-queue"], .main-nowPlayingBar-right [data-testid="control-button-queue"]'
+		)
+		if (queue) {
+			// Spotify applies a facepile mask inside the Queue and Jam group.
+			const anchor = queue.closest('.WF0mwFQYuCxBgcVkvEWU') ?? queue
+			if (button.nextElementSibling !== anchor) anchor.before(button)
+			return
+		}
+		const legacy = document.querySelector('.main-nowPlayingBar-right > div')
+		if (legacy && button.parentElement !== legacy) legacy.prepend(button)
 	}
 
 	function toggle(key: ToggleKey, value: boolean) {
