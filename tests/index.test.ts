@@ -127,11 +127,6 @@ function setup({
 				storage.delete(key)
 			},
 		},
-		Playbar: {
-			Button: class {
-				active = false
-			},
-		},
 		PopupModal: { display: vi.fn() },
 	}
 	const mixer = createMixer(spicetify)

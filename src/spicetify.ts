@@ -116,15 +116,6 @@ export interface Spicetify {
 	Platform?: Platform
 	LocalStorage?: LocalStorageAPI
 	Player?: { getVolume?(): number; setVolume?(volume: number): unknown }
-	Playbar?: {
-		Button: new (
-			label: string,
-			icon: string,
-			onClick: () => void,
-			disabled?: boolean,
-			active?: boolean
-		) => { active: boolean; element?: HTMLButtonElement }
-	}
 	PopupModal?: {
 		display(options: {
 			title: string
@@ -147,6 +138,5 @@ export interface Spicetify {
 export interface ReadySpicetify extends Spicetify {
 	Platform: Platform & { PlayerAPI: PlayerAPI }
 	LocalStorage: LocalStorageAPI
-	Playbar: NonNullable<Spicetify['Playbar']>
 	PopupModal: NonNullable<Spicetify['PopupModal']>
 }

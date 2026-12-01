@@ -21,6 +21,12 @@ const BAR_SELECTORS = [
 ]
 
 const STYLES = `
+	.boxsmix-playbar-button { display:inline-flex; flex:none; align-items:center; gap:5px; padding:4px 8px;
+		border:0; border-radius:12px; background:transparent; color:var(--spice-subtext, #b3b3b3);
+		font-family:inherit; font-size:12px; font-weight:600; line-height:16px; cursor:pointer; }
+	.boxsmix-playbar-button[data-enabled="true"] { color:var(--spice-button, #1ed760); }
+	.boxsmix-playbar-button:hover { background:var(--spice-highlight, #252525); }
+	.boxsmix-playbar-button:focus-visible { outline:2px solid currentColor; }
 	.boxsmix-marker-host { position:relative; }
 	.boxsmix-marker { position:absolute; top:50%; height:12px; transform:translateY(-50%); pointer-events:none; z-index:2;
 		border-radius:3px; min-width:3px; border-left:2px solid #1ed760;
@@ -239,18 +245,25 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 		marker.title = `Boxsmix → ${plan.to.name ?? 'the next song'} at ${formatTime(start)}`
 	}
 
-	const button = new spicetify.Playbar.Button(
-		'Boxsmix',
-		ICON,
-		openPanel,
-		false,
-		settings.enabled
-	)
-	button.element?.setAttribute('aria-label', 'Boxsmix')
+	const button = document.createElement('button')
+	button.type = 'button'
+	button.className = 'boxsmix-playbar-button'
+	button.innerHTML = `${ICON}<span>Boxsmix</span>`
+	button.dataset.enabled = String(settings.enabled)
+	button.setAttribute('aria-haspopup', 'dialog')
+	button.addEventListener('click', openPanel)
+
+	function mountButton() {
+		const controls =
+			document.querySelector(
+				'[data-testid="now-playing-bar"] [data-testid="general-controls"]'
+			) ?? document.querySelector('.main-nowPlayingBar-right > div')
+		if (controls && button.parentElement !== controls) controls.prepend(button)
+	}
 
 	function toggle(key: ToggleKey, value: boolean) {
 		mixer.setToggle(key, value)
-		button.active = settings.enabled
+		button.dataset.enabled = String(settings.enabled)
 		paintMarker()
 	}
 
@@ -419,5 +432,9 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 		}, 250)
 	}
 
-	setInterval(paintMarker, 500)
+	mountButton()
+	setInterval(() => {
+		mountButton()
+		paintMarker()
+	}, 500)
 }

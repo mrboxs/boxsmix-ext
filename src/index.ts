@@ -16,8 +16,7 @@ let attempts = 0
 
 function ready(spicetify: Spicetify | undefined): spicetify is ReadySpicetify {
 	return !!(
-		spicetify?.Playbar?.Button &&
-		spicetify.PopupModal &&
+		spicetify?.PopupModal &&
 		spicetify.LocalStorage &&
 		typeof spicetify.Platform?.PlayerAPI?.getState === 'function'
 	)
