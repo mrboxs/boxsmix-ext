@@ -46,10 +46,11 @@ interface Fade {
 	volumeWrites: Array<{ value: number; at: number }>
 	drift: number
 	started: number
-	deadline: number
 }
 
 const CLOCK_MS = 50
+const MIN_HANDOFF_GAIN = 0.03
+const HANDOFF_TIMEOUT_MS = 1000
 const FREE_TYPES = ['free', 'open', 'shuffle', 'free-tier']
 
 const log = (...args: Array<unknown>) => console.debug('[Boxsmix]', ...args)
@@ -126,6 +127,8 @@ export function createMixer(spicetify: ReadySpicetify) {
 		PlaybackAPI: playback,
 	} = spicetify.Platform
 	const { LocalStorage, Player, showNotification } = spicetify
+	const volumeControl = playback?.setVolume ? playback : Player
+	const writeVolume = volumeControl?.setVolume?.bind(volumeControl)
 	const storage = createStorage(LocalStorage)
 	const { settings, history, stats, nativeState } = storage
 	const previewPlayer = mixingAPI?._transitionAPI?._previewPlayer
@@ -151,6 +154,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 	let skippedKey = ''
 	let fade: Fade | null = null
 	let restoringVolume = false
+	let volumeOverride = 0
 
 	const original = {
 		seek: player.seekTo,
@@ -254,7 +258,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			fadeStart: Math.max(0, cutAt - fadeMs),
 			cutAt,
 			entryB,
-			fadeInMs: Math.min(fadeMs, entryB > 0 ? 2500 : 900),
+			fadeInMs: Math.min(fadeMs, 900),
 		}
 	}
 
@@ -599,12 +603,8 @@ export function createMixer(spicetify: ReadySpicetify) {
 
 	function setVolume(value: number) {
 		const volume = clamp(value, 0, 1)
-		if (!playback?.setVolume && !Player?.setVolume) return Effect.succeed(false)
-		return spotifyCall(() =>
-			playback?.setVolume
-				? playback.setVolume(volume)
-				: Player?.setVolume?.(volume)
-		).pipe(
+		if (!writeVolume) return Effect.succeed(false)
+		return spotifyCall(() => writeVolume(volume)).pipe(
 			Effect.as(true),
 			Effect.catch((error) =>
 				Effect.sync(() => {
@@ -618,7 +618,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 	function startFade(next: FadePlan) {
 		const volume = getVolume()
 		plan = null
-		if (volume === null || (!Player?.setVolume && !playback?.setVolume)) {
+		if (volume === null || !writeVolume) {
 			lastReason = 'Spotify volume controls are unavailable'
 			return
 		}
@@ -631,7 +631,6 @@ export function createMixer(spicetify: ReadySpicetify) {
 			volumeWrites: [],
 			drift: 0,
 			started: 0,
-			deadline: 0,
 		}
 		storage.save('restoreVol', { v: volume, at: Date.now() })
 		if (settings.notify) {
@@ -641,21 +640,33 @@ export function createMixer(spicetify: ReadySpicetify) {
 
 	function applyGain(active: Fade, gain: number) {
 		const volume = active.volume * gain
-		if (Math.abs(volume - active.lastSet) < 0.004 && gain > 0 && gain < 1) {
+		if (
+			Math.abs(volume - active.lastSet) < 0.004 &&
+			gain > MIN_HANDOFF_GAIN &&
+			gain < 1
+		) {
 			return
 		}
 		active.lastSet = volume
-		active.volumeWrites.push({ value: volume, at: Date.now() })
+		if (active.phase === 'out') {
+			active.volumeWrites.push({ value: volume, at: Date.now() })
+		}
 		Effect.runFork(setVolume(volume))
 	}
 
 	function restoreFadeVolume(volume: number) {
+		const override = volumeOverride
 		restoringVolume = true
 		Effect.runFork(
 			Effect.gen(function* () {
-				for (let attempt = 0; attempt < 3; attempt++) {
-					if (!(yield* setVolume(volume))) continue
+				for (
+					let attempt = 0;
+					attempt < 3 && override === volumeOverride;
+					attempt++
+				) {
+					const written = yield* setVolume(volume)
 					yield* Effect.sleep(300)
+					if (!written || override !== volumeOverride) continue
 					const reported = getVolume()
 					if (reported !== null && Math.abs(reported - volume) <= 0.005) {
 						storage.clearVolumeRecovery()
@@ -684,36 +695,70 @@ export function createMixer(spicetify: ReadySpicetify) {
 		if (result === 'done') recordMix(active.plan)
 	}
 
+	function watchHandoff(active: Fade, phase: 'skip' | 'in', delay: number) {
+		Effect.runFork(
+			Effect.sleep(delay).pipe(
+				Effect.andThen(
+					Effect.sync(() => {
+						if (fade === active && active.phase === phase) {
+							endFade(phase === 'in' ? 'done' : 'cancel')
+						}
+					})
+				)
+			)
+		)
+	}
+
+	function beginFadeIn(active: Fade, now: number, seek: boolean) {
+		active.phase = 'in'
+		active.started = now
+		const entry = active.plan.entryB
+		if (seek && entry > 0) {
+			Effect.runFork(
+				quietly(() => {
+					if (fade === active) return original.seek.call(player, entry)
+				})
+			)
+		}
+		watchHandoff(active, 'in', active.plan.fadeInMs + CLOCK_MS * 2)
+	}
+
 	function stepFade(active: Fade, current: PlaybackState | null | undefined) {
 		const now = Date.now()
 		const next = active.plan
 
-		// Spotify reports volume asynchronously, so an earlier ramp value can arrive after a newer write.
-		active.volumeWrites = active.volumeWrites.filter(
-			(write) => now - write.at <= 1500
-		)
-		const volume = getVolume()
-		if (volume !== null) {
-			const expected =
-				Math.abs(volume - active.lastSet) <= 0.02 ||
-				Math.abs(volume - active.reportedVolume) <= 0.02 ||
-				active.volumeWrites.some(
-					(write) => Math.abs(volume - write.value) <= 0.02
-				)
-			if (!expected && Math.abs(volume - active.lastSet) > 0.08) {
-				if (++active.drift >= 4) endFade('user')
-				return
-			}
-			active.reportedVolume = volume
+		if (active.phase === 'skip') {
+			if (!current?.item || current.item.uri === next.from.uri) return
+			if (current.item.uri !== next.to.uri) return endFade('cancel')
+			beginFadeIn(active, now, true)
+			return
 		}
-		active.drift = 0
+		if (active.phase === 'out' && current?.item?.uri === next.to.uri) {
+			beginFadeIn(active, now, false)
+			return
+		}
 
 		if (active.phase === 'out') {
-			if (current?.item?.uri === next.to.uri) {
-				active.phase = 'in'
-				active.started = now
-				return
+			// Only infer volume overrides before the handoff, when Spotify reports are more reliable.
+			active.volumeWrites = active.volumeWrites.filter(
+				(write) => now - write.at <= 1500
+			)
+			const volume = getVolume()
+			if (volume !== null) {
+				const expected =
+					Math.abs(volume - active.lastSet) <= 0.02 ||
+					Math.abs(volume - active.reportedVolume) <= 0.02 ||
+					active.volumeWrites.some(
+						(write) => Math.abs(volume - write.value) <= 0.02
+					)
+				if (!expected && Math.abs(volume - active.lastSet) > 0.08) {
+					if (++active.drift >= 4) endFade('user')
+					return
+				}
+				active.reportedVolume = volume
 			}
+			active.drift = 0
+
 			if (current?.item?.uri !== next.from.uri) return endFade('cancel')
 			const progress = position(current)
 			if (progress < next.fadeStart - 1500) return endFade('cancel')
@@ -724,11 +769,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 				0,
 				1
 			)
-			applyGain(active, Math.cos((fraction * Math.PI) / 2))
 			if (fraction >= 1 || progress >= current.duration - 200) {
-				applyGain(active, 0)
+				applyGain(active, MIN_HANDOFF_GAIN)
 				active.phase = 'skip'
-				active.deadline = now + 5000
+				watchHandoff(active, 'skip', HANDOFF_TIMEOUT_MS)
 				Effect.runFork(
 					spotifyCall(() => {
 						if (fade === active) return original.next.call(player)
@@ -741,26 +785,13 @@ export function createMixer(spicetify: ReadySpicetify) {
 						)
 					)
 				)
+			} else {
+				// Keep a quiet signal across the handoff instead of muting Spotify.
+				applyGain(
+					active,
+					Math.max(MIN_HANDOFF_GAIN, Math.cos((fraction * Math.PI) / 2))
+				)
 			}
-			return
-		}
-
-		if (active.phase === 'skip') {
-			if (current?.item && current.item.uri !== next.from.uri) {
-				if (current.item.uri !== next.to.uri) return endFade('cancel')
-				if (next.entryB > 0) {
-					Effect.runFork(
-						quietly(() => {
-							if (fade === active) {
-								return original.seek.call(player, next.entryB)
-							}
-						})
-					)
-				}
-				active.phase = 'in'
-				// Leave the volume down while the next track seeks to its entry point.
-				active.started = now + (next.entryB > 0 ? 200 : 0)
-			} else if (now > active.deadline) endFade('cancel')
 			return
 		}
 
@@ -772,7 +803,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 			1
 		)
 		if (fraction >= 1) return endFade('done')
-		applyGain(active, Math.sin((fraction * Math.PI) / 2))
+		applyGain(
+			active,
+			Math.max(MIN_HANDOFF_GAIN, Math.sin((fraction * Math.PI) / 2))
+		)
 	}
 
 	function currentTrack(
@@ -834,6 +868,14 @@ export function createMixer(spicetify: ReadySpicetify) {
 	}
 
 	function installControls() {
+		if (volumeControl && writeVolume) {
+			volumeControl.setVolume = (volume) => {
+				volumeOverride++
+				if (fade) endFade('user')
+				else if (restoringVolume) storage.clearVolumeRecovery()
+				return writeVolume(volume)
+			}
+		}
 		player.seekTo = function (ms, ...args) {
 			if (session && previewActive()) {
 				return handBack(currentTrack(session, state()), ms)
@@ -994,9 +1036,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 		if (recovery) {
 			restoringVolume = true
 			const initialVolume = getVolume()
+			const override = volumeOverride
 			Effect.runFork(
 				Effect.gen(function* () {
 					yield* Effect.sleep(1500)
+					if (override !== volumeOverride) return
 					// A change made while Spotify loads takes precedence over the saved volume.
 					const restored =
 						initialVolume === null || getVolume() === initialVolume

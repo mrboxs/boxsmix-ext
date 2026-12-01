@@ -152,6 +152,7 @@ function setup({
 		previewPlayer,
 		previewActive,
 		getAutoTransitionForTrackPair,
+		changeVolume: (value: number) => spicetify.Player?.setVolume?.(value),
 		get volume() {
 			return volume
 		},
@@ -201,7 +202,7 @@ test('Free uses the Spotify recipe for a fade, then restores volume and records 
 	await advance()
 	expect(app.skipToNext).toHaveBeenCalledOnce()
 	expect(app.seekTo).toHaveBeenCalledWith(3000)
-	expect(app.volume).toBe(0)
+	expect(app.volume).toBeGreaterThan(0)
 	await advance(3000)
 
 	expect(app.mixer.fade).toBeNull()
@@ -436,7 +437,7 @@ test.each([0.5, 1])(
 		app.at(0, 93000)
 		await advance(1450)
 		expect(app.skipToNext).toHaveBeenCalledOnce()
-		expect(app.volume).toBe(0)
+		expect(app.volume).toBeGreaterThan(0)
 		await advance(4000)
 		expect(app.volume).toBe(initial)
 		expect(app.mixer.fade).toBeNull()
@@ -454,7 +455,7 @@ test('Smooth fade restores volume if the incoming track is paused', async () => 
 	await advance()
 	app.at(0, 94000)
 	await advance()
-	expect(app.volume).toBe(0)
+	expect(app.volume).toBeGreaterThan(0)
 	app.at(1, 0, { isPaused: true })
 	await advance(450)
 	expect(app.volume).toBe(0.5)
@@ -522,4 +523,66 @@ test('releases native preview hooks and falls back if the Spotify call rejects',
 	expect(app.mixer.nativeState.broken).toBe(true)
 	expect(app.mixer.session).toBeNull()
 	expect(app.mixer.fade?.phase).toBe('out')
+})
+
+test('Smooth fade starts raising volume promptly after the smart-entry seek', async () => {
+	const app = setup()
+	app.volume = 0.5
+	app.mixer.setEngine('fade')
+	await advance()
+	app.at(0, 88000)
+	await advance()
+	app.at(0, 94000)
+	await advance()
+	expect(app.volume).toBeCloseTo(0.015)
+	expect(app.seekTo).toHaveBeenCalledWith(3000)
+	await advance(150)
+	expect(app.volume).toBeGreaterThan(0.1)
+	await advance(800)
+	expect(app.volume).toBe(0.5)
+})
+
+test('Smooth fade restores volume if Spotify does not report a track switch', async () => {
+	const app = setup()
+	app.skipToNext.mockImplementationOnce(() => undefined)
+	app.volume = 0.5
+	app.mixer.setEngine('fade')
+	await advance()
+	app.at(0, 88000)
+	await advance()
+	app.at(0, 94000)
+	await advance()
+	expect(app.volume).toBeCloseTo(0.015)
+	await advance(1050)
+	expect(app.volume).toBe(0.5)
+	expect(app.mixer.fade).toBeNull()
+})
+
+test('Smooth fade recovers from stale incoming volume without mistaking it for a manual mute', async () => {
+	const app = setup({ volumeDelay: 450 })
+	app.mixer.setEngine('fade')
+	await advance()
+	app.at(0, 88000)
+	await advance()
+	app.at(0, 94000)
+	await advance()
+	app.volume = 0
+	await advance(1800)
+	expect(app.volume).toBe(0.8)
+	expect(app.mixer.stats.fades).toBe(1)
+})
+
+test('Smooth fade respects an explicit volume change during fade-in', async () => {
+	const app = setup()
+	app.mixer.setEngine('fade')
+	await advance()
+	app.at(0, 88000)
+	await advance()
+	app.at(0, 94000)
+	await advance()
+	expect(app.mixer.fade?.phase).toBe('in')
+	app.changeVolume(0)
+	await advance(1300)
+	expect(app.volume).toBe(0)
+	expect(app.mixer.fade).toBeNull()
 })
