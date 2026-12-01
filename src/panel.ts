@@ -370,7 +370,14 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 					['native', 'Beat-match (Premium)'],
 					['fade', 'Smooth fade'],
 				])}
-				<div data-fallback>${checkbox('fallbackFade', 'Fade when beat-matching is unavailable')}</div>
+				${checkbox('fallbackFade', 'Fade songs beat-match can’t mix')}
+				${selectRow('fadeSec', 'Fade length', [
+					[3, '3s'],
+					[6, '6s'],
+					[9, '9s'],
+					[12, '12s'],
+				])}
+				${checkbox('smartEntry', 'Start the next song past its quiet intro')}
 			</section>
 			<section class="boxsmix-group" data-native aria-labelledby="boxsmix-native-heading" hidden>
 				<h3 id="boxsmix-native-heading">Beat-match filters</h3>
@@ -382,16 +389,6 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 					[6, '±6%'],
 					[8, '±8%'],
 				])}
-			</section>
-			<section class="boxsmix-group" data-fade aria-labelledby="boxsmix-fade-heading" hidden>
-				<h3 id="boxsmix-fade-heading">Smooth fade</h3>
-				${selectRow('fadeSec', 'Fade length', [
-					[3, '3s'],
-					[6, '6s'],
-					[9, '9s'],
-					[12, '12s'],
-				])}
-				${checkbox('smartEntry', 'Use Spotify’s entry point for the next song')}
 			</section>
 			<button type="button" class="boxsmix-reset" data-reset hidden>Reset settings to defaults</button>
 			<details class="boxsmix-group boxsmix-history-section">
@@ -405,9 +402,7 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 		const countdown = root.querySelector<HTMLElement>('[data-countdown]')!
 		const track = root.querySelector<HTMLElement>('[data-track]')!
 		const progressBar = root.querySelector<HTMLElement>('[data-progress]')!
-		const fadeOptions = root.querySelector<HTMLElement>('[data-fade]')!
 		const nativeOptions = root.querySelector<HTMLElement>('[data-native]')!
-		const fallbackOption = root.querySelector<HTMLElement>('[data-fallback]')!
 		const details = root.querySelector<HTMLElement>('[data-details]')!
 		const engine = root.querySelector<HTMLElement>('[data-engine]')!
 		const meter = root.querySelector<HTMLElement>('[data-meter]')!
@@ -447,10 +442,7 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 				}
 			}
 
-			const { native, fade, fallback } = mixer.engineOptions
-			nativeOptions.hidden = !native
-			fadeOptions.hidden = !fade
-			fallbackOption.hidden = !fallback
+			nativeOptions.hidden = !mixer.usesNativeEngine
 
 			const isMixing = mixer.mixing()
 			progressBar.hidden = !settings.enabled || (!plan && !isMixing)

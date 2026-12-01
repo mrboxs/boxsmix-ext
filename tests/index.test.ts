@@ -367,35 +367,19 @@ test('patches just the two preview position fields and rejects a truncated paylo
 	expect(patchStartPosition('invalid payload', 300)).toBeNull()
 })
 
-test('shows the controls for the engines Boxsmix can use', async () => {
+test('reports when the beat-match controls apply', async () => {
 	const { mixer } = setup()
 	await advance()
-	expect(mixer.engineOptions).toEqual({
-		native: true,
-		fade: true,
-		fallback: true,
-	})
+	expect(mixer.usesNativeEngine).toBe(true)
 
 	mixer.setToggle('fallbackFade', false)
-	expect(mixer.engineOptions).toEqual({
-		native: true,
-		fade: false,
-		fallback: true,
-	})
+	expect(mixer.usesNativeEngine).toBe(true)
 
 	mixer.setEngine('native')
-	expect(mixer.engineOptions).toEqual({
-		native: true,
-		fade: false,
-		fallback: false,
-	})
+	expect(mixer.usesNativeEngine).toBe(true)
 
 	mixer.setEngine('fade')
-	expect(mixer.engineOptions).toEqual({
-		native: false,
-		fade: true,
-		fallback: false,
-	})
+	expect(mixer.usesNativeEngine).toBe(false)
 	expect(mixer.settings.fallbackFade).toBe(false)
 })
 

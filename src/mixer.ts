@@ -163,8 +163,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 		return settings.engine === 'native' || (!isFree() && !nativeState.broken)
 	}
 
-	function allowsFade(native = useNative()) {
-		return settings.engine !== 'native' && (!native || settings.fallbackFade)
+	function allowsFade() {
+		return (
+			settings.engine !== 'native' && (!useNative() || settings.fallbackFade)
+		)
 	}
 
 	function engineLabel() {
@@ -1004,13 +1006,8 @@ export function createMixer(spicetify: ReadySpicetify) {
 		get engine() {
 			return engineLabel()
 		},
-		get engineOptions() {
-			const native = useNative()
-			return {
-				native,
-				fade: allowsFade(native),
-				fallback: native && settings.engine === 'auto',
-			}
+		get usesNativeEngine() {
+			return useNative()
 		},
 		get reason() {
 			return lastReason
