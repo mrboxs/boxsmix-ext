@@ -2,6 +2,7 @@ export interface Track {
 	uri: string
 	uid?: string
 	name?: string
+	artists?: Array<{ name?: string }>
 	provider?: string
 }
 
@@ -101,6 +102,11 @@ interface ProductStateAPI {
 
 interface Platform {
 	PlayerAPI?: PlayerAPI
+	PlaylistAPI?: {
+		_metadataExtensionsAPI?: {
+			fetch?(...requests: Array<[string, ...Array<number>]>): Promise<unknown>
+		}
+	}
 	PlaylistMixingAPI?: MixingAPI
 	ProductStateAPI?: ProductStateAPI
 	PlaybackAPI?: { _volume?: number; setVolume?(volume: number): unknown }
@@ -116,6 +122,7 @@ export interface Spicetify {
 	Platform?: Platform
 	LocalStorage?: LocalStorageAPI
 	Player?: { getVolume?(): number; setVolume?(volume: number): unknown }
+	getAudioData?(uri: string): Promise<unknown>
 	PopupModal?: {
 		display(options: {
 			title: string

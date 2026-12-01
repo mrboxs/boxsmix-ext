@@ -1,3 +1,4 @@
+import { createDjView, DJ_STYLES } from './dj-view.ts'
 import {
 	formatTime,
 	mixAt,
@@ -10,6 +11,7 @@ import type { Mixer } from './mixer.ts'
 import type { Overlap, ReadySpicetify } from './spicetify.ts'
 import { isEngine } from './storage.ts'
 import type { ToggleKey } from './storage.ts'
+import { createTrackMetadata } from './track-metadata.ts'
 
 const ICON = `<svg aria-hidden="true" height="16" width="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
 	<path d="M3 2v3m0 4v5M8 2v7m0 4v1m5-12v1m0 4v7M1 7h4m1 4h4m1-6h4"/>
@@ -221,8 +223,9 @@ function statsLine(stats: Mixer['stats']) {
 
 export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 	const { settings } = mixer
+	const lookupMetadata = createTrackMetadata(spicetify)
 	const style = document.createElement('style')
-	style.textContent = STYLES
+	style.textContent = STYLES + DJ_STYLES
 	document.head.append(style)
 	let marker: HTMLDivElement | undefined
 	let positionedBar: HTMLElement | undefined
@@ -413,6 +416,8 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 		const selects = root.querySelectorAll<HTMLSelectElement>('[data-select]')
 		const now = root.querySelector<HTMLButtonElement>('[data-now]')!
 		const skip = root.querySelector<HTMLButtonElement>('[data-skip]')!
+		const dj = createDjView(lookupMetadata)
+		root.querySelector('.boxsmix-actions')!.after(dj.section)
 		let shownMixes = -1
 
 		function refresh() {
@@ -420,6 +425,7 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 			const plan = mixer.livePlan(current)
 			const progress = position(current)
 			const transition = transitionStatus(mixer, plan, progress)
+			dj.update(current?.item, mixer.upNext(current))
 			if (status.textContent !== transition.label) {
 				status.textContent = transition.label
 			}

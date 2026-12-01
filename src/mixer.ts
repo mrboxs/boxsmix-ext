@@ -492,7 +492,13 @@ export function createMixer(spicetify: ReadySpicetify) {
 					session = {
 						context: latest.context?.uri,
 						queue: [latest.item, ...queue.slice(0, 150)].map(
-							({ uri, uid, name, provider }) => ({ uri, uid, name, provider })
+							({ uri, uid, name, artists, provider }) => ({
+								uri,
+								uid,
+								name,
+								artists,
+								provider,
+							})
 						),
 						index: 0,
 						pendingIndex: null,
@@ -832,17 +838,35 @@ export function createMixer(spicetify: ReadySpicetify) {
 		)
 	}
 
+	function currentSessionIndex(
+		active: Session,
+		current: PlaybackState | null | undefined
+	) {
+		const pending = active.pendingIndex
+		return pending !== null &&
+			current?.item &&
+			active.queue[pending]?.uri === current.item.uri
+			? pending
+			: active.index
+	}
+
 	function currentTrack(
 		active: Session,
 		current: PlaybackState | null | undefined
 	) {
-		const pending =
-			active.pendingIndex === null
-				? undefined
-				: active.queue[active.pendingIndex]
-		return pending && pending.uri === current?.item?.uri
-			? pending
-			: active.queue[active.index]
+		return active.queue[currentSessionIndex(active, current)]
+	}
+
+	function upNext(current = state()) {
+		if (!current?.item) return
+		if (current.repeat === 2) return current.item
+		if (session) {
+			const index = currentSessionIndex(session, current)
+			if (session.queue[index]?.uri === current.item.uri) {
+				return session.queue[index + 1]
+			}
+		}
+		return current.nextItems?.[0]
 	}
 
 	function handBack(target: Track, seekMs: number) {
@@ -1205,6 +1229,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		stats,
 		nativeState,
 		state,
+		upNext,
 		start,
 		livePlan,
 		mixing,

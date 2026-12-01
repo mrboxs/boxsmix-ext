@@ -48,7 +48,7 @@ const HISTORY_MAX = 12
 type StorageKey = 'v2' | 'history' | 'stats' | 'native' | 'restoreVol'
 type VolumeRecovery = { v: number; at: number }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
@@ -122,23 +122,30 @@ function readVolume(value: unknown): VolumeRecovery | undefined {
 	}
 }
 
-export function createStorage(storage: LocalStorageAPI) {
-	function read(key: string): unknown {
-		try {
-			return JSON.parse(storage.get(key) ?? 'null')
-		} catch {
-			return null
-		}
+export function readJSON(storage: LocalStorageAPI, key: string): unknown {
+	try {
+		return JSON.parse(storage.get(key) ?? 'null')
+	} catch {
+		return null
 	}
+}
 
-	function save(key: StorageKey, value: unknown): boolean {
-		try {
-			storage.set(`boxsmix:${key}`, JSON.stringify(value))
-			return true
-		} catch {
-			return false
-		}
+export function saveJSON(
+	storage: LocalStorageAPI,
+	key: string,
+	value: unknown
+): boolean {
+	try {
+		storage.set(key, JSON.stringify(value))
+		return true
+	} catch {
+		return false
 	}
+}
+
+export function createStorage(storage: LocalStorageAPI) {
+	const save = (key: StorageKey, value: unknown) =>
+		saveJSON(storage, `boxsmix:${key}`, value)
 
 	function remove(key: string) {
 		try {
@@ -153,9 +160,9 @@ export function createStorage(storage: LocalStorageAPI) {
 		parse: (value: unknown) => T | undefined,
 		fallback: T
 	): T {
-		const current = parse(read(`boxsmix:${key}`))
+		const current = parse(readJSON(storage, `boxsmix:${key}`))
 		if (current !== undefined) return current
-		const previous = parse(read(`djmix:${key}`))
+		const previous = parse(readJSON(storage, `djmix:${key}`))
 		if (previous === undefined) return fallback
 		if (save(key, previous) && key === 'restoreVol') remove('djmix:restoreVol')
 		return previous

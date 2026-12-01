@@ -1,14 +1,4 @@
-function readVarint(bytes: Uint8Array, start: number): [number, number] | null {
-	let value = 0
-	let factor = 1
-	for (let i = start; i < Math.min(bytes.length, start + 10); i++) {
-		const byte = bytes[i]
-		value += (byte & 0x7f) * factor
-		if (!(byte & 0x80)) return [value, i + 1]
-		factor *= 128
-	}
-	return null
-}
+import { readField } from './protobuf.ts'
 
 function writeVarint(value: number): Array<number> {
 	const bytes: Array<number> = []
@@ -39,38 +29,17 @@ export function patchStartPosition(
 	let patchedPosition = false
 	let patchedRelative = false
 	while (index < bytes.length) {
-		const key = readVarint(bytes, index)
-		if (!key || !Number.isSafeInteger(key[0])) return null
-		const [tag, afterKey] = key
-		const field = Math.floor(tag / 8)
-		const wire = tag & 7
-		if (field === 0) return null
-
-		let end: number
-		if (wire === 0) {
-			const value = readVarint(bytes, afterKey)
-			if (!value) return null
-			end = value[1]
-			if (field === 5 || field === 6) {
-				const replacement = field === 5 ? writeVarint(position) : [0]
-				output.push(...bytes.subarray(index, afterKey), ...replacement)
-				patchedPosition ||= field === 5
-				patchedRelative ||= field === 6
-				index = end
-				continue
-			}
-		} else if (wire === 2) {
-			const length = readVarint(bytes, afterKey)
-			if (!length) return null
-			end = length[1] + length[0]
-		} else if (wire === 1 || wire === 5) {
-			end = afterKey + (wire === 1 ? 8 : 4)
-		} else {
-			return null
+		const field = readField(bytes, index)
+		if (!field) return null
+		if (field.wire === 0 && (field.number === 5 || field.number === 6)) {
+			const replacement = field.number === 5 ? writeVarint(position) : [0]
+			output.push(...bytes.subarray(index, field.start), ...replacement)
+			patchedPosition ||= field.number === 5
+			patchedRelative ||= field.number === 6
+			index = field.end
+			continue
 		}
-
-		if (end > bytes.length) return null
-		for (; index < end; index++) output.push(bytes[index])
+		for (; index < field.end; index++) output.push(bytes[index])
 	}
 	if (!patchedPosition || !patchedRelative) return null
 	return btoa(output.map((byte) => String.fromCharCode(byte)).join(''))

@@ -491,7 +491,9 @@ test('switching to Smooth fade during a native session replans the song already 
 	await advance()
 	app.at(0, 88500)
 	await advance()
-	app.at(1, 3000)
+	expect(app.mixer.upNext()).toEqual(tracks[1])
+	app.at(1, 3000, { nextItems: [] })
+	expect(app.mixer.upNext()).toEqual(tracks[2])
 	await advance(1600)
 	expect(app.mixer.livePlan()).toMatchObject({ mode: 'native', to: tracks[2] })
 
