@@ -41,9 +41,10 @@ interface Fade {
 	phase: 'out' | 'skip' | 'in'
 	volume: number
 	lastSet: number
+	reportedVolume: number
+	volumeWrites: Array<{ value: number; at: number }>
 	drift: number
 	started: number
-	lastTick: number
 	deadline: number
 }
 
@@ -546,7 +547,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 	function getVolume() {
 		try {
 			const volume = Player?.getVolume?.() ?? playback?._volume
-			return typeof volume === 'number' && Number.isFinite(volume)
+			return typeof volume === 'number' && volume >= 0 && volume <= 1
 				? volume
 				: null
 		} catch {
@@ -557,8 +558,8 @@ export function createMixer(spicetify: ReadySpicetify) {
 	async function setVolume(value: number) {
 		const volume = clamp(value, 0, 1)
 		try {
-			if (Player?.setVolume) await Player.setVolume(volume)
-			else if (playback?.setVolume) await playback.setVolume(volume)
+			if (playback?.setVolume) await playback.setVolume(volume)
+			else if (Player?.setVolume) await Player.setVolume(volume)
 			else return false
 			return true
 		} catch (error) {
@@ -579,9 +580,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 			phase: 'out',
 			volume,
 			lastSet: volume,
+			reportedVolume: volume,
+			volumeWrites: [],
 			drift: 0,
 			started: 0,
-			lastTick: Date.now(),
 			deadline: 0,
 		}
 		storage.save('restoreVol', { v: volume, at: Date.now() })
@@ -596,7 +598,25 @@ export function createMixer(spicetify: ReadySpicetify) {
 			return
 		}
 		active.lastSet = volume
+		active.volumeWrites.push({ value: volume, at: Date.now() })
 		void setVolume(volume)
+	}
+
+	async function restoreFadeVolume(volume: number) {
+		restoringVolume = true
+		try {
+			for (let attempt = 0; attempt < 3; attempt++) {
+				if (!(await setVolume(volume))) continue
+				await new Promise<void>((resolve) => setTimeout(resolve, 300))
+				const reported = getVolume()
+				if (reported !== null && Math.abs(reported - volume) <= 0.005) {
+					storage.clearVolumeRecovery()
+					return
+				}
+			}
+		} finally {
+			restoringVolume = false
+		}
 	}
 
 	function endFade(result: 'done' | 'cancel' | 'user') {
@@ -606,24 +626,32 @@ export function createMixer(spicetify: ReadySpicetify) {
 		if (result === 'user') {
 			storage.clearVolumeRecovery()
 		} else {
-			void setVolume(active.volume).then((restored) => {
-				if (restored && !fade) storage.clearVolumeRecovery()
-			})
+			void restoreFadeVolume(active.volume)
 		}
 		if (result === 'done') recordMix(active.plan)
 	}
 
 	function stepFade(active: Fade, current: PlaybackState | null | undefined) {
 		const now = Date.now()
-		const elapsed = now - active.lastTick
-		active.lastTick = now
 		const next = active.plan
 
-		// A sustained discrepancy means the listener took over the volume control.
+		// Spotify reports volume asynchronously, so an earlier ramp value can arrive after a newer write.
+		active.volumeWrites = active.volumeWrites.filter(
+			(write) => now - write.at <= 1500
+		)
 		const volume = getVolume()
-		if (volume !== null && Math.abs(volume - active.lastSet) > 0.08) {
-			if (++active.drift >= 4) endFade('user')
-			return
+		if (volume !== null) {
+			const expected =
+				Math.abs(volume - active.lastSet) <= 0.02 ||
+				Math.abs(volume - active.reportedVolume) <= 0.02 ||
+				active.volumeWrites.some(
+					(write) => Math.abs(volume - write.value) <= 0.02
+				)
+			if (!expected && Math.abs(volume - active.lastSet) > 0.08) {
+				if (++active.drift >= 4) endFade('user')
+				return
+			}
+			active.reportedVolume = volume
 		}
 		active.drift = 0
 
@@ -680,17 +708,14 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 
 		if (current?.item?.uri !== next.to.uri) return endFade('cancel')
-		if (current.isPaused) {
-			active.started += elapsed
-			return
-		}
+		if (current.isPaused) return endFade('done')
 		const fraction = clamp(
 			(now - active.started) / Math.max(1, next.fadeInMs),
 			0,
 			1
 		)
+		if (fraction >= 1) return endFade('done')
 		applyGain(active, Math.sin((fraction * Math.PI) / 2))
-		if (fraction >= 1) endFade('done')
 	}
 
 	function currentTrack(

@@ -33,11 +33,13 @@ function setup({
 	account = 'premium',
 	overlap = recipe.overlap,
 	previewWorks = true,
+	volumeDelay = 0,
 	legacy = new Map<string, string>(),
 }: {
 	account?: string
 	overlap?: Overlap
 	previewWorks?: boolean
+	volumeDelay?: number
 	legacy?: Map<string, string>
 } = {}) {
 	let volume = 0.8
@@ -115,7 +117,11 @@ function setup({
 		Player: {
 			getVolume: () => volume,
 			setVolume: (value) => {
-				volume = value
+				if (volumeDelay > 0) {
+					setTimeout(() => {
+						volume = value
+					}, volumeDelay)
+				} else volume = value
 			},
 		},
 		LocalStorage: {
@@ -416,4 +422,41 @@ test('restores upstream defaults and persists them without clearing history', as
 	expect(app.mixer.stats.mixes).toBe(5)
 	await advance()
 	expect(app.mixer.plan?.mode).toBe('native')
+})
+
+test.each([0.5, 1])(
+	'Smooth fade restores %s volume with delayed Spotify updates',
+	async (initial) => {
+		const app = setup({ volumeDelay: 450 })
+		app.volume = initial
+		app.mixer.setEngine('fade')
+		await advance()
+		app.at(0, 88000)
+		await advance()
+		app.at(0, 93000)
+		await advance(1450)
+		expect(app.skipToNext).toHaveBeenCalledOnce()
+		expect(app.volume).toBe(0)
+		await advance(4000)
+		expect(app.volume).toBe(initial)
+		expect(app.mixer.fade).toBeNull()
+		expect(app.mixer.stats.fades).toBe(1)
+		expect(app.storage.has('boxsmix:restoreVol')).toBe(false)
+	}
+)
+
+test('Smooth fade restores volume if the incoming track is paused', async () => {
+	const app = setup()
+	app.volume = 0.5
+	app.mixer.setEngine('fade')
+	await advance()
+	app.at(0, 88000)
+	await advance()
+	app.at(0, 94000)
+	await advance()
+	expect(app.volume).toBe(0)
+	app.at(1, 0, { isPaused: true })
+	await advance(450)
+	expect(app.volume).toBe(0.5)
+	expect(app.mixer.fade).toBeNull()
 })
