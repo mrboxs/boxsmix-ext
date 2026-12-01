@@ -586,3 +586,40 @@ test('Smooth fade respects an explicit volume change during fade-in', async () =
 	expect(app.volume).toBe(0)
 	expect(app.mixer.fade).toBeNull()
 })
+
+test('Beat-match fires on schedule even if the queue snapshot is still pending', async () => {
+	const app = setup()
+	app.getQueue.mockImplementationOnce(
+		() =>
+			new Promise((resolve) => {
+				setTimeout(() => resolve({ nextUp: [tracks[1], tracks[2]] }), 1000)
+			})
+	)
+	await advance()
+	expect(app.getQueue).toHaveBeenCalledOnce()
+	app.at(0, 88500)
+	await advance()
+	expect(app.playTransitionPreview).toHaveBeenCalledOnce()
+	expect(app.mixer.session?.queue[1]).toMatchObject(tracks[1])
+	await advance(1000)
+})
+
+test('Beat-match patches the outgoing position when the preview signal is sent', async () => {
+	const app = setup()
+	app.playTransitionPreview.mockImplementationOnce(
+		() =>
+			new Promise<void>((resolve) => {
+				setTimeout(() => {
+					app.player.sendSignal('automix-preview', previewSignal)
+					resolve()
+				}, 400)
+			})
+	)
+	await advance()
+	app.at(0, 88500)
+	await advance(450)
+	expect(app.sendSignal).toHaveBeenCalledWith(
+		'automix-preview',
+		patchStartPosition(previewSignal, 89070)
+	)
+})

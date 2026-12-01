@@ -149,6 +149,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 	let cachedRecipe:
 		| { key: string; value: Transition | null | undefined }
 		| undefined
+	let preparedQueue:
+		| { key: string; context: string | undefined; tracks: Array<Track> }
+		| undefined
 	let busy = false
 	let lastReason = ''
 	let skippedKey = ''
@@ -278,6 +281,27 @@ export function createMixer(spicetify: ReadySpicetify) {
 		])
 	}
 
+	function prepareQueue(next: NativePlan, context: string | undefined) {
+		preparedQueue = undefined
+		return quietly(
+			() => player.getQueue?.(),
+			'could not snapshot the queue'
+		).pipe(
+			Effect.tap((result) =>
+				Effect.sync(() => {
+					if (plan !== next || state()?.context?.uri !== context) return
+					const tracks = [
+						...(result?.queued ?? []),
+						...(result?.nextUp ?? []),
+					].slice(0, 150)
+					if (sameTrack(tracks[0], next.to)) {
+						preparedQueue = { key: next.key, context, tracks }
+					}
+				})
+			)
+		)
+	}
+
 	function ensurePlan(
 		from: Track | undefined,
 		to: Track | undefined,
@@ -356,6 +380,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 						overlap,
 						triggerAt: overlap.startAMs - 1500,
 					}
+					if (!inSession) {
+						yield* Effect.forkDetach(prepareQueue(plan, current.context?.uri), {
+							startImmediately: true,
+						})
+					}
 				} else if (canFade) {
 					plan = makeFadePlan(
 						base,
@@ -382,7 +411,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 	function playPreview(
 		next: NativePlan,
 		context: string | undefined,
-		startMs: number
+		fallbackStartMs: number
 	) {
 		if (!previewPlayer || !mixingAPI.playTransitionPreview) return Effect.void
 		const send = player.sendSignal
@@ -395,6 +424,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 			previewPlayer.isTransitionPreviewActive = () => false
 			player.sendSignal = function (signal, payload, ...args) {
 				if (signal === 'automix-preview') {
+					// Spotify can spend time preparing the preview before it sends the signal.
+					const current = state()
+					const startMs = sameTrack(current?.item, next.from)
+						? Math.round(position(current) + 120)
+						: fallbackStartMs
 					const patched = patchStartPosition(payload, startMs)
 					if (patched) payload = patched
 					else {
@@ -422,29 +456,13 @@ export function createMixer(spicetify: ReadySpicetify) {
 		)
 	}
 
-	function fire(current: PlaybackState, next: NativePlan) {
+	function fire(next: NativePlan) {
 		busy = true
 		plan = null
 		planKey = ''
 		Effect.runFork(
 			Effect.gen(function* () {
 				if (!session) {
-					let queue = current.nextItems ?? []
-					const result = yield* quietly(
-						() => player.getQueue?.(),
-						'could not snapshot the queue, using the player state'
-					)
-					const snapshot = [
-						...(result?.queued ?? []),
-						...(result?.nextUp ?? []),
-					]
-					if (
-						sameTrack(snapshot[0], next.to) &&
-						snapshot.length >= queue.length
-					) {
-						queue = snapshot
-					}
-
 					const latest = state()
 					if (
 						!settings.enabled ||
@@ -459,7 +477,18 @@ export function createMixer(spicetify: ReadySpicetify) {
 						return
 					}
 
-					if (!sameTrack(queue[0], next.to)) queue = [next.to, ...queue]
+					const visibleQueue = latest.nextItems ?? []
+					const snapshot = preparedQueue
+					const queue =
+						snapshot?.key === next.key &&
+						snapshot.context === latest.context?.uri &&
+						visibleQueue.length <= snapshot.tracks.length &&
+						visibleQueue.every((track, index) =>
+							sameTrack(snapshot.tracks[index], track)
+						)
+							? snapshot.tracks
+							: visibleQueue
+					preparedQueue = undefined
 					session = {
 						context: latest.context?.uri,
 						queue: [latest.item, ...queue.slice(0, 150)].map(
@@ -477,12 +506,6 @@ export function createMixer(spicetify: ReadySpicetify) {
 				session.plan = next
 				session.confirmed = false
 
-				const name = next.to.name ?? 'the next song'
-				const change = tempoChange(next.overlap)
-				const beat = next.overlap.isBeatmatched
-					? ` · beat-matched${Math.abs(change) > 0.1 ? ` (${signedPercent(change)} tempo)` : ''}`
-					: ''
-				if (settings.notify) showNotification?.(`🎧 Mixing into ${name}${beat}`)
 				yield* playPreview(
 					next,
 					session.context,
@@ -951,6 +974,12 @@ export function createMixer(spicetify: ReadySpicetify) {
 		if (!active.confirmed) {
 			active.confirmed = true
 			recordMix(active.plan)
+			const name = active.plan.to.name ?? 'the next song'
+			const change = tempoChange(active.plan.overlap)
+			const beat = active.plan.overlap.isBeatmatched
+				? ` · beat-matched${Math.abs(change) > 0.1 ? ` (${signedPercent(change)} tempo)` : ''}`
+				: ''
+			if (settings.notify) showNotification?.(`🎧 Mixing into ${name}${beat}`)
 		}
 		if (
 			active.pendingIndex !== null &&
@@ -991,7 +1020,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			progress >= plan.triggerAt &&
 			progress < plan.overlap.startAMs - 250
 		) {
-			fire(current, plan)
+			fire(plan)
 		} else if (progress >= current.duration - 350) {
 			void (mixable(next) ? handBack(next, 0) : handBack(from, progress))
 		}
@@ -1026,7 +1055,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			progress >= plan.triggerAt &&
 			progress < plan.overlap.startAMs - 250
 		) {
-			fire(current, plan)
+			fire(plan)
 		}
 	}
 
