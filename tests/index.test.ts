@@ -398,3 +398,38 @@ test('shows the controls for the engines Boxsmix can use', async () => {
 	})
 	expect(mixer.settings.fallbackFade).toBe(false)
 })
+
+test('restores upstream defaults and persists them without clearing history', async () => {
+	const app = setup()
+	await advance()
+	expect(app.mixer.hasCustomSettings).toBe(false)
+	app.mixer.setToggle('marker', false)
+	expect(app.mixer.hasCustomSettings).toBe(true)
+	app.mixer.setToggle('marker', true)
+	expect(app.mixer.hasCustomSettings).toBe(false)
+	app.mixer.setToggle('enabled', false)
+	app.mixer.setEngine('fade')
+	app.mixer.setNumber('fadeSec', 12)
+	app.mixer.setNumber('maxTempo', 4)
+	app.mixer.stats.mixes = 5
+
+	app.mixer.resetSettings()
+
+	const defaults = {
+		enabled: true,
+		notify: true,
+		marker: true,
+		beatOnly: false,
+		maxTempo: 0,
+		engine: 'auto',
+		fadeSec: 6,
+		smartEntry: true,
+		fallbackFade: true,
+	}
+	expect(app.mixer.hasCustomSettings).toBe(false)
+	expect(app.mixer.settings).toEqual(defaults)
+	expect(app.storage.get('boxsmix:v2')).toBe(JSON.stringify(defaults))
+	expect(app.mixer.stats.mixes).toBe(5)
+	await advance()
+	expect(app.mixer.plan?.mode).toBe('native')
+})

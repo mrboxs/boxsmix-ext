@@ -925,6 +925,12 @@ export function createMixer(spicetify: ReadySpicetify) {
 		planKey = ''
 	}
 
+	function resetSettings() {
+		Object.assign(settings, DEFAULT_SETTINGS)
+		storage.save('v2', settings)
+		replan()
+	}
+
 	function setToggle(key: ToggleKey, value: boolean) {
 		settings[key] = value
 		storage.save('v2', settings)
@@ -1012,6 +1018,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 		get canUndoSkip() {
 			return skippedKey !== '' && skippedKey === planKey && !livePlan()
 		},
+		get hasCustomSettings() {
+			return (
+				Object.keys(DEFAULT_SETTINGS) as Array<keyof typeof DEFAULT_SETTINGS>
+			).some((key) => settings[key] !== DEFAULT_SETTINGS[key])
+		},
 		settings,
 		history,
 		stats,
@@ -1020,6 +1031,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		start,
 		livePlan,
 		mixing,
+		resetSettings,
 		setToggle,
 		setEngine,
 		setNumber,

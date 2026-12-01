@@ -70,6 +70,9 @@ const STYLES = `
 	.boxsmix-row select { max-width:100%; min-height:32px; background:var(--spice-highlight, #252525); color:inherit;
 		border:1px solid var(--boxsmix-line); border-radius:6px; padding:4px 8px; font:inherit; cursor:pointer; }
 	.boxsmix :focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+	.boxsmix-reset { justify-self:start; min-height:36px; padding:4px 0; border:0; background:transparent;
+		color:var(--boxsmix-muted); font:inherit; text-decoration:underline; cursor:pointer; }
+	.boxsmix-reset:hover { color:inherit; }
 	.boxsmix-history-section summary { min-height:36px; padding:7px 0; font-weight:700; cursor:pointer; }
 	.boxsmix-history-section summary:hover { text-decoration:underline; }
 	.boxsmix-history { list-style:none; margin:4px 0 0; padding:0; }
@@ -390,6 +393,7 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 				])}
 				${checkbox('smartEntry', 'Use Spotify’s entry point for the next song')}
 			</section>
+			<button type="button" class="boxsmix-reset" data-reset hidden>Reset settings to defaults</button>
 			<details class="boxsmix-group boxsmix-history-section">
 				<summary>Recent mixes</summary>
 				<div class="boxsmix-meta boxsmix-stats" data-stats hidden></div>
@@ -409,7 +413,9 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 		const meter = root.querySelector<HTMLElement>('[data-meter]')!
 		const history = root.querySelector<HTMLElement>('[data-history]')!
 		const stats = root.querySelector<HTMLElement>('[data-stats]')!
-		const enabled = root.querySelector<HTMLInputElement>('#boxsmix-enabled')!
+		const reset = root.querySelector<HTMLButtonElement>('[data-reset]')!
+		const toggles = root.querySelectorAll<HTMLInputElement>('[data-toggle]')
+		const selects = root.querySelectorAll<HTMLSelectElement>('[data-select]')
 		const now = root.querySelector<HTMLButtonElement>('[data-now]')!
 		const skip = root.querySelector<HTMLButtonElement>('[data-skip]')!
 		let shownMixes = -1
@@ -430,7 +436,16 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 			details.hidden = !transition.detail
 			statusCard.dataset.mode = transition.mode ?? ''
 			engine.textContent = mixer.engine
-			enabled.checked = settings.enabled
+			reset.hidden = !mixer.hasCustomSettings
+			for (const input of toggles) {
+				input.checked = settings[input.dataset.toggle as ToggleKey]
+			}
+			for (const select of selects) {
+				const key = select.dataset.select
+				if (key === 'engine' || key === 'fadeSec' || key === 'maxTempo') {
+					select.value = String(settings[key])
+				}
+			}
 
 			const { native, fade, fallback } = mixer.engineOptions
 			nativeOptions.hidden = !native
@@ -456,17 +471,13 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 			}
 		}
 
-		for (const input of root.querySelectorAll<HTMLInputElement>(
-			'[data-toggle]'
-		)) {
+		for (const input of toggles) {
 			input.addEventListener('change', () => {
 				toggle(input.dataset.toggle as ToggleKey, input.checked)
 				refresh()
 			})
 		}
-		for (const select of root.querySelectorAll<HTMLSelectElement>(
-			'[data-select]'
-		)) {
+		for (const select of selects) {
 			select.addEventListener('change', () => {
 				const key = select.dataset.select
 				if (key === 'engine' && isEngine(select.value)) {
@@ -479,6 +490,15 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 				refresh()
 			})
 		}
+		reset.addEventListener('click', () => {
+			mixer.resetSettings()
+			button.dataset.enabled = String(settings.enabled)
+			paintMarker()
+			root
+				.querySelector<HTMLSelectElement>('#boxsmix-engine')
+				?.focus({ preventScroll: true })
+			refresh()
+		})
 		now.addEventListener('click', () => {
 			mixer.mixNow()
 			refresh()
