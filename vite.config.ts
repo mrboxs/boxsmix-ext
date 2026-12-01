@@ -25,6 +25,12 @@ export default defineConfig({
 	pack: {
 		entry: { boxsmix: 'src/index.ts' },
 		format: 'iife',
+		minify: true,
+		deps: {
+			alwaysBundle: [/^effect(?:\/|$)/],
+			onlyBundle: ['effect'],
+			onlyImport: [],
+		},
 		platform: 'browser',
 		target: 'es2022',
 		dts: false,

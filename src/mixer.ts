@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { patchStartPosition } from './preview-signal.ts'
 import type {
 	Overlap,
@@ -60,9 +61,15 @@ const mixable = (track?: Track): track is Track =>
 	isTrack(track) && (!track.provider || track.provider === 'context')
 const sameTrack = (actual: Track | undefined, expected: Track) =>
 	actual?.uri === expected.uri && actual.uid === expected.uid
-const quiet = (result: unknown) => {
-	void Promise.resolve(result).catch((error: unknown) =>
-		log('player call failed', error)
+const spotifyCall = <A>(call: () => A | PromiseLike<A>) =>
+	Effect.tryPromise(() => Promise.resolve(call()))
+
+function quietly<A>(
+	call: () => A | PromiseLike<A>,
+	message = 'player call failed'
+) {
+	return spotifyCall(call).pipe(
+		Effect.catch((error) => Effect.sync(() => log(message, error)))
 	)
 }
 
@@ -192,25 +199,25 @@ export function createMixer(spicetify: ReadySpicetify) {
 			: 'Beat-match'
 	}
 
-	async function detectAccount() {
-		try {
-			const values =
-				(await product?.getValues?.()) ??
-				(await product?.productStateApi?.getValues?.())
-			const type = (values?.type ?? values?.get?.('type'))?.toLowerCase()
-			if (type) {
-				account = type
-				if (nativeState.account && nativeState.account !== account) {
-					nativeState.broken = false
-				}
-				nativeState.account = account
-				storage.save('native', nativeState)
-			}
-		} catch (error) {
-			log('could not read account type', error)
+	const detectAccount = Effect.gen(function* () {
+		const direct = yield* spotifyCall(() => product?.getValues?.())
+		const values =
+			direct ??
+			(yield* spotifyCall(() => product?.productStateApi?.getValues?.()))
+		const type = (values?.type ?? values?.get?.('type'))?.toLowerCase()
+		if (!type) return
+		account = type
+		if (nativeState.account && nativeState.account !== account) {
+			nativeState.broken = false
 		}
-		replan()
-	}
+		nativeState.account = account
+		storage.save('native', nativeState)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => log('could not read account type', cause))
+		),
+		Effect.ensuring(Effect.sync(replan))
+	)
 
 	function makeFadePlan(
 		base: PlanBase,
@@ -267,7 +274,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		])
 	}
 
-	async function ensurePlan(
+	function ensurePlan(
 		from: Track | undefined,
 		to: Track | undefined,
 		toIdx: number,
@@ -304,68 +311,81 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 
 		planning = true
-		try {
-			let recipe = cachedRecipe?.value
-			if (cachedRecipe?.key !== key) {
-				recipe = undefined
-				try {
-					recipe = await mixingAPI?.getAutoTransitionForTrackPair?.(
-						from.uri,
-						to.uri
+		Effect.runFork(
+			Effect.gen(function* () {
+				let recipe = cachedRecipe?.value
+				if (cachedRecipe?.key !== key) {
+					recipe = yield* spotifyCall(() =>
+						mixingAPI?.getAutoTransitionForTrackPair?.(from.uri, to.uri)
+					).pipe(
+						Effect.tap((value) =>
+							Effect.sync(() => {
+								cachedRecipe = { key, value }
+							})
+						),
+						Effect.catch((error) =>
+							Effect.sync(() => {
+								log('transition lookup failed', error)
+								return undefined
+							})
+						)
 					)
-					cachedRecipe = { key, value: recipe }
-				} catch (error) {
-					log('transition lookup failed', error)
 				}
-			}
-			if (key !== planKey) return
-			const overlap = recipe?.overlap
-			const base: PlanBase = { key, from, to, toIdx }
+				if (key !== planKey) return
+				const overlap = recipe?.overlap
+				const base: PlanBase = { key, from, to, toIdx }
 
-			if (native && recipe && overlap && overlap.startAMs > 0) {
-				if (settings.beatOnly && !overlap.isBeatmatched) {
-					lastReason = 'Spotify could not beat-match this pair'
-					return
+				if (native && recipe && overlap && overlap.startAMs > 0) {
+					if (settings.beatOnly && !overlap.isBeatmatched) {
+						lastReason = 'Spotify could not beat-match this pair'
+						return
+					}
+					const change = tempoChange(overlap)
+					if (settings.maxTempo > 0 && Math.abs(change) > settings.maxTempo) {
+						lastReason = `Tempo change ${signedPercent(change)} exceeds your ${settings.maxTempo}% limit`
+						return
+					}
+					plan = {
+						...base,
+						mode: 'native',
+						recipe,
+						overlap,
+						triggerAt: overlap.startAMs - 1500,
+					}
+				} else if (canFade) {
+					plan = makeFadePlan(
+						base,
+						overlap && overlap.startAMs > 0 ? overlap : null,
+						current.duration
+					)
+					if (!plan) lastReason = 'Song is too short to fade'
+				} else {
+					lastReason = 'Spotify has no transition for this pair'
 				}
-				const change = tempoChange(overlap)
-				if (settings.maxTempo > 0 && Math.abs(change) > settings.maxTempo) {
-					lastReason = `Tempo change ${signedPercent(change)} exceeds your ${settings.maxTempo}% limit`
-					return
+				if (plan) {
+					log(`planned ${plan.mode} at ${formatTime(mixAt(plan))}`, plan)
 				}
-				plan = {
-					...base,
-					mode: 'native',
-					recipe,
-					overlap,
-					triggerAt: overlap.startAMs - 1500,
-				}
-			} else if (canFade) {
-				plan = makeFadePlan(
-					base,
-					overlap && overlap.startAMs > 0 ? overlap : null,
-					current.duration
+			}).pipe(
+				Effect.ensuring(
+					Effect.sync(() => {
+						planning = false
+					})
 				)
-				if (!plan) lastReason = 'Song is too short to fade'
-			} else {
-				lastReason = 'Spotify has no transition for this pair'
-			}
-			if (plan) log(`planned ${plan.mode} at ${formatTime(mixAt(plan))}`, plan)
-		} finally {
-			planning = false
-		}
+			)
+		)
 	}
 
-	async function playPreview(
+	function playPreview(
 		next: NativePlan,
 		context: string | undefined,
 		startMs: number
 	) {
-		if (!previewPlayer || !mixingAPI.playTransitionPreview) return
+		if (!previewPlayer || !mixingAPI.playTransitionPreview) return Effect.void
 		const send = player.sendSignal
 		const pause = player.pause
 		const active = previewPlayer.isTransitionPreviewActive
 
-		try {
+		return Effect.gen(function* () {
 			// The editor would pause playback and stop the running preview before starting a new one.
 			player.pause = () => Promise.resolve()
 			previewPlayer.isTransitionPreviewActive = () => false
@@ -379,28 +399,37 @@ export function createMixer(spicetify: ReadySpicetify) {
 				}
 				return send.call(this, signal, payload, ...args)
 			}
-			await mixingAPI.playTransitionPreview(
-				next.recipe,
-				context,
-				next.from.uri,
-				next.to.uri
+			yield* spotifyCall(() =>
+				mixingAPI.playTransitionPreview?.(
+					next.recipe,
+					context,
+					next.from.uri,
+					next.to.uri
+				)
 			)
-		} finally {
-			player.sendSignal = send
-			player.pause = pause
-			previewPlayer.isTransitionPreviewActive = active
-		}
+		}).pipe(
+			Effect.ensuring(
+				Effect.sync(() => {
+					player.sendSignal = send
+					player.pause = pause
+					previewPlayer.isTransitionPreviewActive = active
+				})
+			)
+		)
 	}
 
-	async function fire(current: PlaybackState, next: NativePlan) {
+	function fire(current: PlaybackState, next: NativePlan) {
 		busy = true
 		plan = null
 		planKey = ''
-		try {
-			if (!session) {
-				let queue = current.nextItems ?? []
-				try {
-					const result = await player.getQueue?.()
+		Effect.runFork(
+			Effect.gen(function* () {
+				if (!session) {
+					let queue = current.nextItems ?? []
+					const result = yield* quietly(
+						() => player.getQueue?.(),
+						'could not snapshot the queue, using the player state'
+					)
 					const snapshot = [
 						...(result?.queued ?? []),
 						...(result?.nextUp ?? []),
@@ -411,63 +440,69 @@ export function createMixer(spicetify: ReadySpicetify) {
 					) {
 						queue = snapshot
 					}
-				} catch (error) {
-					log('could not snapshot the queue, using the player state', error)
-				}
-				const latest = state()
-				if (
-					!settings.enabled ||
-					!useNative() ||
-					!latest?.item ||
-					latest.isPaused ||
-					latest.repeat === 2 ||
-					!sameTrack(latest.item, next.from) ||
-					!sameTrack(latest.nextItems?.[0], next.to) ||
-					previewActive()
-				) {
-					return
-				}
 
-				if (!sameTrack(queue[0], next.to)) queue = [next.to, ...queue]
-				session = {
-					context: latest.context?.uri,
-					queue: [latest.item, ...queue.slice(0, 150)].map(
-						({ uri, uid, name, provider }) => ({ uri, uid, name, provider })
-					),
-					index: 0,
-					pendingIndex: null,
-					firedAt: 0,
-					plan: next,
-					confirmed: false,
-				}
-			}
-			session.pendingIndex = next.toIdx
-			session.firedAt = Date.now()
-			session.plan = next
-			session.confirmed = false
+					const latest = state()
+					if (
+						!settings.enabled ||
+						!useNative() ||
+						!latest?.item ||
+						latest.isPaused ||
+						latest.repeat === 2 ||
+						!sameTrack(latest.item, next.from) ||
+						!sameTrack(latest.nextItems?.[0], next.to) ||
+						previewActive()
+					) {
+						return
+					}
 
-			const name = next.to.name ?? 'the next song'
-			const change = tempoChange(next.overlap)
-			const beat = next.overlap.isBeatmatched
-				? ` · beat-matched${Math.abs(change) > 0.1 ? ` (${signedPercent(change)} tempo)` : ''}`
-				: ''
-			if (settings.notify) showNotification?.(`🎧 Mixing into ${name}${beat}`)
-			await playPreview(
-				next,
-				session.context,
-				Math.round(position(state()) + 120)
+					if (!sameTrack(queue[0], next.to)) queue = [next.to, ...queue]
+					session = {
+						context: latest.context?.uri,
+						queue: [latest.item, ...queue.slice(0, 150)].map(
+							({ uri, uid, name, provider }) => ({ uri, uid, name, provider })
+						),
+						index: 0,
+						pendingIndex: null,
+						firedAt: 0,
+						plan: next,
+						confirmed: false,
+					}
+				}
+				session.pendingIndex = next.toIdx
+				session.firedAt = Date.now()
+				session.plan = next
+				session.confirmed = false
+
+				const name = next.to.name ?? 'the next song'
+				const change = tempoChange(next.overlap)
+				const beat = next.overlap.isBeatmatched
+					? ` · beat-matched${Math.abs(change) > 0.1 ? ` (${signedPercent(change)} tempo)` : ''}`
+					: ''
+				if (settings.notify) showNotification?.(`🎧 Mixing into ${name}${beat}`)
+				yield* playPreview(
+					next,
+					session.context,
+					Math.round(position(state()) + 120)
+				)
+			}).pipe(
+				Effect.catchCause((error) =>
+					Effect.sync(() => {
+						log('native transition failed', error)
+						if (!previewActive()) {
+							session = null
+							nativeFailed(next, state())
+						} else if (session) {
+							session.pendingIndex = null
+						}
+					})
+				),
+				Effect.ensuring(
+					Effect.sync(() => {
+						busy = false
+					})
+				)
 			)
-		} catch (error) {
-			log('native transition failed', error)
-			if (!previewActive()) {
-				session = null
-				nativeFailed(next, state())
-			} else if (session) {
-				session.pendingIndex = null
-			}
-		} finally {
-			busy = false
-		}
+		)
 	}
 
 	function nativeFailed(
@@ -562,17 +597,22 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 	}
 
-	async function setVolume(value: number) {
+	function setVolume(value: number) {
 		const volume = clamp(value, 0, 1)
-		try {
-			if (playback?.setVolume) await playback.setVolume(volume)
-			else if (Player?.setVolume) await Player.setVolume(volume)
-			else return false
-			return true
-		} catch (error) {
-			log('could not set volume', error)
-			return false
-		}
+		if (!playback?.setVolume && !Player?.setVolume) return Effect.succeed(false)
+		return spotifyCall(() =>
+			playback?.setVolume
+				? playback.setVolume(volume)
+				: Player?.setVolume?.(volume)
+		).pipe(
+			Effect.as(true),
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					log('could not set volume', error)
+					return false
+				})
+			)
+		)
 	}
 
 	function startFade(next: FadePlan) {
@@ -606,24 +646,30 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 		active.lastSet = volume
 		active.volumeWrites.push({ value: volume, at: Date.now() })
-		void setVolume(volume)
+		Effect.runFork(setVolume(volume))
 	}
 
-	async function restoreFadeVolume(volume: number) {
+	function restoreFadeVolume(volume: number) {
 		restoringVolume = true
-		try {
-			for (let attempt = 0; attempt < 3; attempt++) {
-				if (!(await setVolume(volume))) continue
-				await new Promise<void>((resolve) => setTimeout(resolve, 300))
-				const reported = getVolume()
-				if (reported !== null && Math.abs(reported - volume) <= 0.005) {
-					storage.clearVolumeRecovery()
-					return
+		Effect.runFork(
+			Effect.gen(function* () {
+				for (let attempt = 0; attempt < 3; attempt++) {
+					if (!(yield* setVolume(volume))) continue
+					yield* Effect.sleep(300)
+					const reported = getVolume()
+					if (reported !== null && Math.abs(reported - volume) <= 0.005) {
+						storage.clearVolumeRecovery()
+						return
+					}
 				}
-			}
-		} finally {
-			restoringVolume = false
-		}
+			}).pipe(
+				Effect.ensuring(
+					Effect.sync(() => {
+						restoringVolume = false
+					})
+				)
+			)
+		)
 	}
 
 	function endFade(result: 'done' | 'cancel' | 'user') {
@@ -633,7 +679,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		if (result === 'user') {
 			storage.clearVolumeRecovery()
 		} else {
-			void restoreFadeVolume(active.volume)
+			restoreFadeVolume(active.volume)
 		}
 		if (result === 'done') recordMix(active.plan)
 	}
@@ -683,14 +729,18 @@ export function createMixer(spicetify: ReadySpicetify) {
 				applyGain(active, 0)
 				active.phase = 'skip'
 				active.deadline = now + 5000
-				void Promise.resolve()
-					.then(() => {
+				Effect.runFork(
+					spotifyCall(() => {
 						if (fade === active) return original.next.call(player)
-					})
-					.catch((error: unknown) => {
-						log('skip failed', error)
-						if (fade === active) endFade('cancel')
-					})
+					}).pipe(
+						Effect.catch((error) =>
+							Effect.sync(() => {
+								log('skip failed', error)
+								if (fade === active) endFade('cancel')
+							})
+						)
+					)
+				)
 			}
 			return
 		}
@@ -699,8 +749,8 @@ export function createMixer(spicetify: ReadySpicetify) {
 			if (current?.item && current.item.uri !== next.from.uri) {
 				if (current.item.uri !== next.to.uri) return endFade('cancel')
 				if (next.entryB > 0) {
-					quiet(
-						Promise.resolve().then(() => {
+					Effect.runFork(
+						quietly(() => {
 							if (fade === active) {
 								return original.seek.call(player, next.entryB)
 							}
@@ -738,34 +788,49 @@ export function createMixer(spicetify: ReadySpicetify) {
 			: active.queue[active.index]
 	}
 
-	async function handBack(target: Track, seekMs: number) {
-		if (busy || !session) return
+	function handBack(target: Track, seekMs: number) {
+		if (busy || !session) return Promise.resolve()
 		busy = true
 		const { context } = session
 		const wasPaused = state()?.isPaused
-		try {
-			await player.play(
-				{ uri: context },
-				{ featureIdentifier: 'playlist', referrerIdentifier: 'other' },
-				{
-					skipTo: { uri: target.uri, uid: target.uid },
-					seekTo: Math.max(0, Math.round(seekMs)),
+		return Effect.runPromise(
+			Effect.gen(function* () {
+				yield* spotifyCall(() =>
+					player.play(
+						{ uri: context },
+						{ featureIdentifier: 'playlist', referrerIdentifier: 'other' },
+						{
+							skipTo: { uri: target.uri, uid: target.uid },
+							seekTo: Math.max(0, Math.round(seekMs)),
+						}
+					)
+				)
+				if (wasPaused) {
+					yield* Effect.forkDetach(
+						quietly(() => player.pause()),
+						{ startImmediately: true }
+					)
 				}
+			}).pipe(
+				Effect.catchCause((error) =>
+					Effect.gen(function* () {
+						log('could not return to the original context', error)
+						yield* quietly(
+							() => mixingAPI?.cleanupTransitionPreview?.(),
+							'could not stop the preview'
+						)
+					})
+				),
+				Effect.ensuring(
+					Effect.sync(() => {
+						session = null
+						plan = null
+						planKey = ''
+						busy = false
+					})
+				)
 			)
-			if (wasPaused) quiet(player.pause())
-		} catch (error) {
-			log('could not return to the original context', error)
-			try {
-				await mixingAPI?.cleanupTransitionPreview?.()
-			} catch (cleanupError) {
-				log('could not stop the preview', cleanupError)
-			}
-		} finally {
-			session = null
-			plan = null
-			planKey = ''
-			busy = false
-		}
+		)
 	}
 
 	function installControls() {
@@ -873,7 +938,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			void handBack(from, progress)
 			return
 		}
-		if (native) void ensurePlan(from, next, active.index + 1, current, true)
+		if (native) ensurePlan(from, next, active.index + 1, current, true)
 		if (
 			settings.enabled &&
 			native &&
@@ -884,7 +949,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			progress >= plan.triggerAt &&
 			progress < plan.overlap.startAMs - 250
 		) {
-			void fire(current, plan)
+			fire(current, plan)
 		} else if (progress >= current.duration - 350) {
 			void (mixable(next) ? handBack(next, 0) : handBack(from, progress))
 		}
@@ -899,7 +964,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		if (previewActive()) return
 
 		const next = current.nextItems?.[0]
-		void ensurePlan(current.item, next, 1, current, false)
+		ensurePlan(current.item, next, 1, current, false)
 		if (
 			!settings.enabled ||
 			!plan ||
@@ -919,7 +984,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			progress >= plan.triggerAt &&
 			progress < plan.overlap.startAMs - 250
 		) {
-			void fire(current, plan)
+			fire(current, plan)
 		}
 	}
 
@@ -929,22 +994,28 @@ export function createMixer(spicetify: ReadySpicetify) {
 		if (recovery) {
 			restoringVolume = true
 			const initialVolume = getVolume()
-			setTimeout(() => {
-				// A change made while Spotify loads takes precedence over the saved volume.
-				const restore =
-					initialVolume === null || getVolume() === initialVolume
-						? setVolume(recovery.v)
-						: Promise.resolve(true)
-				void restore.then((restored) => {
+			Effect.runFork(
+				Effect.gen(function* () {
+					yield* Effect.sleep(1500)
+					// A change made while Spotify loads takes precedence over the saved volume.
+					const restored =
+						initialVolume === null || getVolume() === initialVolume
+							? yield* setVolume(recovery.v)
+							: true
 					if (restored) storage.clearVolumeRecovery()
-					restoringVolume = false
-				})
-			}, 1500)
+				}).pipe(
+					Effect.ensuring(
+						Effect.sync(() => {
+							restoringVolume = false
+						})
+					)
+				)
+			)
 		}
 		window.addEventListener('beforeunload', () => {
-			if (fade) void setVolume(fade.volume)
+			if (fade) Effect.runFork(setVolume(fade.volume))
 		})
-		void detectAccount()
+		Effect.runFork(detectAccount)
 		startClock(tick)
 	}
 
@@ -1008,7 +1079,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		const current = state()
 		const next = livePlan(current)
 		if (!next || !canMixNow(current, next)) return false
-		quiet(player.seekTo(mixAt(next) - 4000))
+		Effect.runFork(quietly(() => player.seekTo(mixAt(next) - 4000)))
 		return true
 	}
 

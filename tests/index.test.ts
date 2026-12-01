@@ -93,7 +93,7 @@ function setup({
 	}
 	const previewActive = vi.fn(() => inPreview)
 	const previewPlayer = { isTransitionPreviewActive: previewActive }
-	const playTransitionPreview = vi.fn(() => {
+	const playTransitionPreview = vi.fn<() => unknown>(() => {
 		player.pause()
 		expect(previewPlayer.isTransitionPreviewActive()).toBe(false)
 		player.sendSignal('automix-preview', previewSignal)
@@ -505,4 +505,21 @@ test('switching to Smooth fade during a native session replans the song already 
 		from: tracks[1],
 		to: tracks[2],
 	})
+})
+
+test('releases native preview hooks and falls back if the Spotify call rejects', async () => {
+	const app = setup()
+	app.playTransitionPreview.mockRejectedValueOnce(
+		new Error('preview unavailable')
+	)
+	await advance()
+	app.at(0, 88500)
+	await advance()
+
+	expect(app.player.pause).toBe(app.pause)
+	expect(app.player.sendSignal).toBe(app.sendSignal)
+	expect(app.previewPlayer.isTransitionPreviewActive).toBe(app.previewActive)
+	expect(app.mixer.nativeState.broken).toBe(true)
+	expect(app.mixer.session).toBeNull()
+	expect(app.mixer.fade?.phase).toBe('out')
 })
