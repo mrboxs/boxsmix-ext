@@ -1,11 +1,14 @@
 import type { LocalStorageAPI } from './spicetify.ts'
 
+export const MIX_BAR_OPTIONS = [0, 2, 4, 8, 16] as const
+
 export const DEFAULT_SETTINGS = {
 	enabled: true,
 	notify: true,
 	marker: true,
 	beatOnly: false,
 	maxTempo: 0,
+	mixBars: 0,
 	engine: 'auto' as 'auto' | 'native' | 'fade',
 	fadeSec: 6,
 	smartEntry: true,
@@ -16,8 +19,12 @@ export type Settings = typeof DEFAULT_SETTINGS
 export type Engine = Settings['engine']
 export type ToggleKey = Exclude<
 	keyof Settings,
-	'engine' | 'fadeSec' | 'maxTempo'
+	'engine' | 'fadeSec' | 'maxTempo' | 'mixBars'
 >
+
+export function isMixBarOption(value: number) {
+	return MIX_BAR_OPTIONS.some((bars) => bars === value)
+}
 
 export type HistoryEntry = {
 	at: number
@@ -74,6 +81,9 @@ function readSettings(value: unknown) {
 	const settings = defaultsFrom(value, DEFAULT_SETTINGS)
 	if (settings && !isEngine(settings.engine)) {
 		settings.engine = DEFAULT_SETTINGS.engine
+	}
+	if (settings && !isMixBarOption(settings.mixBars)) {
+		settings.mixBars = DEFAULT_SETTINGS.mixBars
 	}
 	return settings
 }

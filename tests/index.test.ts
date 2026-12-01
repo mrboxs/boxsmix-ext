@@ -412,6 +412,7 @@ test('restores upstream defaults and persists them without clearing history', as
 		marker: true,
 		beatOnly: false,
 		maxTempo: 0,
+		mixBars: 0,
 		engine: 'auto',
 		fadeSec: 6,
 		smartEntry: true,
@@ -484,6 +485,60 @@ test('replans the current track after changing engine, fade length, and tempo li
 	await advance()
 	expect(app.mixer.livePlan()).toBeNull()
 	expect(app.getAutoTransitionForTrackPair).toHaveBeenCalledOnce()
+})
+
+test('uses the chosen beat-match length in the native preview and restores Auto', async () => {
+	const overlap = { ...recipe.overlap, durationBars: 4 }
+	const app = setup({ overlap })
+	await advance()
+	expect(app.mixer.settings.mixBars).toBe(0)
+	expect(app.mixer.livePlan()?.overlap).toBe(overlap)
+
+	app.mixer.setNumber('mixBars', 2)
+	await advance()
+	expect(app.mixer.livePlan()?.overlap).toMatchObject({
+		startAMs: 90000,
+		startBMs: 3000,
+		durationBars: 2,
+		durationMs: 4000,
+	})
+	app.mixer.setNumber('mixBars', 0)
+	await advance()
+	expect(app.mixer.livePlan()?.overlap).toBe(overlap)
+
+	app.mixer.setNumber('mixBars', 2)
+	await advance()
+	app.at(0, 88500)
+	await advance()
+	expect(app.playTransitionPreview).toHaveBeenCalledWith(
+		{ overlap: { ...overlap, durationBars: 2, durationMs: 4000 } },
+		context,
+		tracks[0].uri,
+		tracks[1].uri
+	)
+})
+
+test('extends a beat-matched overlap only when both tracks have room', async () => {
+	const overlap = { ...recipe.overlap, durationBars: 4 }
+	const app = setup({ overlap })
+	app.at(0, 1000, {
+		nextItems: [{ ...tracks[1], duration: { milliseconds: 120000 } }],
+	})
+	app.mixer.setNumber('mixBars', 8)
+	await advance()
+	expect(app.mixer.livePlan()?.overlap?.durationBars).toBe(8)
+
+	app.mixer.setNumber('mixBars', 16)
+	await advance()
+	expect(app.mixer.livePlan()?.overlap).toBe(overlap)
+})
+
+test('leaves a native crossfade at its original length', async () => {
+	const overlap = { ...recipe.overlap, durationBars: 4, isBeatmatched: false }
+	const app = setup({ overlap })
+	app.mixer.setNumber('mixBars', 2)
+	await advance()
+	expect(app.mixer.livePlan()?.overlap).toBe(overlap)
 })
 
 test('switching to Smooth fade during a native session replans the song already playing', async () => {

@@ -7,7 +7,7 @@ import type {
 	Track,
 	Transition,
 } from './spicetify.ts'
-import { createStorage, DEFAULT_SETTINGS } from './storage.ts'
+import { createStorage, DEFAULT_SETTINGS, isMixBarOption } from './storage.ts'
 import type { Engine, HistoryEntry, ToggleKey } from './storage.ts'
 
 type PlanBase = { key: string; from: Track; to: Track; toIdx: number }
@@ -99,6 +99,44 @@ export const mixLength = (plan: Plan) =>
 	plan.mode === 'fade'
 		? plan.cutAt - plan.fadeStart
 		: (plan.overlap.durationMs ?? 0)
+
+function resizeBeatmatchedOverlap(
+	overlap: Overlap,
+	bars: number,
+	outgoingMs: number,
+	incoming: Track
+): Overlap {
+	const { durationBars, durationMs } = overlap
+	if (
+		!overlap.isBeatmatched ||
+		bars === 0 ||
+		bars === durationBars ||
+		durationBars === undefined ||
+		!Number.isInteger(durationBars) ||
+		durationBars <= 0 ||
+		durationMs === undefined ||
+		!Number.isFinite(durationMs) ||
+		durationMs <= 0
+	) {
+		return overlap
+	}
+	const duration = Math.round((durationMs / durationBars) * bars)
+	if (duration > durationMs) {
+		const incomingMs =
+			typeof incoming.duration === 'number'
+				? incoming.duration
+				: incoming.duration?.milliseconds
+		const endA = overlap.startAMs + duration * (overlap.speedA ?? 1)
+		const endB = (overlap.startBMs ?? 0) + duration * (overlap.speedB ?? 1)
+		if (
+			!(endA <= outgoingMs && incomingMs !== undefined && endB <= incomingMs)
+		) {
+			return overlap
+		}
+	}
+	// Keep Spotify's beat-aligned entry points and scale its overlap in whole bars.
+	return { ...overlap, durationBars: bars, durationMs: duration }
+}
 
 function startClock(tick: () => void) {
 	let url: string | undefined
@@ -373,11 +411,18 @@ export function createMixer(spicetify: ReadySpicetify) {
 						lastReason = `Tempo change ${signedPercent(change)} exceeds your ${settings.maxTempo}% limit`
 						return
 					}
+					const adjusted = resizeBeatmatchedOverlap(
+						overlap,
+						settings.mixBars,
+						current.duration,
+						to
+					)
 					plan = {
 						...base,
 						mode: 'native',
-						recipe,
-						overlap,
+						recipe:
+							adjusted === overlap ? recipe : { ...recipe, overlap: adjusted },
+						overlap: adjusted,
 						triggerAt: overlap.startAMs - 1500,
 					}
 					if (!inSession) {
@@ -492,10 +537,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 					session = {
 						context: latest.context?.uri,
 						queue: [latest.item, ...queue.slice(0, 150)].map(
-							({ uri, uid, name, artists, provider }) => ({
+							({ uri, uid, name, duration, artists, provider }) => ({
 								uri,
 								uid,
 								name,
+								duration,
 								artists,
 								provider,
 							})
@@ -1156,7 +1202,8 @@ export function createMixer(spicetify: ReadySpicetify) {
 		replan()
 	}
 
-	function setNumber(key: 'fadeSec' | 'maxTempo', value: number) {
+	function setNumber(key: 'fadeSec' | 'maxTempo' | 'mixBars', value: number) {
+		if (key === 'mixBars' && !isMixBarOption(value)) return
 		settings[key] = value
 		storage.save('v2', settings)
 		replan()

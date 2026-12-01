@@ -9,7 +9,7 @@ import {
 } from './mixer.ts'
 import type { Mixer } from './mixer.ts'
 import type { Overlap, ReadySpicetify } from './spicetify.ts'
-import { isEngine } from './storage.ts'
+import { isEngine, MIX_BAR_OPTIONS } from './storage.ts'
 import type { ToggleKey } from './storage.ts'
 import { createTrackMetadata } from './track-metadata.ts'
 
@@ -148,7 +148,15 @@ function transitionStatus(mixer: Mixer, plan: Mixer['plan'], progress: number) {
 	if (plan) {
 		const at = mixAt(plan)
 		const remaining = Math.ceil((at - progress) / 1000) * 1000
-		const detail = [`At ${formatTime(at)}`, describePlan(plan)]
+		const bars = mixer.settings.mixBars
+		const autoLength =
+			plan.mode === 'native' &&
+			plan.overlap.isBeatmatched &&
+			bars !== 0 &&
+			plan.overlap.durationBars !== bars
+				? `Auto length (${bars} bars unavailable)`
+				: ''
+		const detail = [`At ${formatTime(at)}`, describePlan(plan), autoLength]
 			.filter(Boolean)
 			.join(' · ')
 		return {
@@ -333,7 +341,7 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 				<input type="checkbox" id="boxsmix-${key}" data-toggle="${key}" ${settings[key] ? 'checked' : ''}>
 			</div>`
 		const selectRow = (
-			key: 'engine' | 'fadeSec' | 'maxTempo',
+			key: 'engine' | 'fadeSec' | 'maxTempo' | 'mixBars',
 			label: string,
 			options: Array<[string | number, string]>
 		) => `
@@ -384,6 +392,14 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 			</section>
 			<section class="boxsmix-group" data-native aria-labelledby="boxsmix-native-heading" hidden>
 				<h3 id="boxsmix-native-heading">Beat-match filters</h3>
+				${selectRow(
+					'mixBars',
+					'Beat-match length',
+					MIX_BAR_OPTIONS.map((bars) => [
+						bars,
+						bars === 0 ? 'Auto' : `${bars} bars`,
+					])
+				)}
 				${checkbox('beatOnly', 'Require a beat-matched transition')}
 				${selectRow('maxTempo', 'Maximum tempo change', [
 					[0, 'Any'],
@@ -443,7 +459,12 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 			}
 			for (const select of selects) {
 				const key = select.dataset.select
-				if (key === 'engine' || key === 'fadeSec' || key === 'maxTempo') {
+				if (
+					key === 'engine' ||
+					key === 'fadeSec' ||
+					key === 'maxTempo' ||
+					key === 'mixBars'
+				) {
 					select.value = String(settings[key])
 				}
 			}
@@ -481,7 +502,7 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 				if (key === 'engine' && isEngine(select.value)) {
 					mixer.setEngine(select.value)
 				}
-				if (key === 'fadeSec' || key === 'maxTempo') {
+				if (key === 'fadeSec' || key === 'maxTempo' || key === 'mixBars') {
 					mixer.setNumber(key, Number(select.value))
 				}
 				paintMarker()

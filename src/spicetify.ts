@@ -2,6 +2,7 @@ export interface Track {
 	uri: string
 	uid?: string
 	name?: string
+	duration?: number | { milliseconds: number }
 	artists?: Array<{ name?: string }>
 	provider?: string
 }
@@ -64,6 +65,7 @@ export interface Overlap {
 	durationBars?: number
 	bpmA?: number
 	bpmB?: number
+	speedA?: number
 	speedB?: number
 	isBeatmatched?: boolean
 }
