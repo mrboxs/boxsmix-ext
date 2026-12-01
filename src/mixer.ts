@@ -163,6 +163,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 		return settings.engine === 'native' || (!isFree() && !nativeState.broken)
 	}
 
+	function allowsFade(native = useNative()) {
+		return settings.engine !== 'native' && (!native || settings.fallbackFade)
+	}
+
 	function engineLabel() {
 		if (settings.engine === 'fade') return 'Smooth fade'
 		if (settings.engine === 'native') {
@@ -285,10 +289,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 
 		const native = inSession || (useNative() && mixable(to))
-		const canFade =
-			!inSession &&
-			settings.engine !== 'native' &&
-			(!useNative() || settings.fallbackFade)
+		const canFade = !inSession && allowsFade()
 		if (!native && !canFade) {
 			lastReason = hasNative
 				? 'The next song is from your queue'
@@ -996,6 +997,14 @@ export function createMixer(spicetify: ReadySpicetify) {
 		},
 		get engine() {
 			return engineLabel()
+		},
+		get engineOptions() {
+			const native = useNative()
+			return {
+				native,
+				fade: allowsFade(native),
+				fallback: native && settings.engine === 'auto',
+			}
 		},
 		get reason() {
 			return lastReason
