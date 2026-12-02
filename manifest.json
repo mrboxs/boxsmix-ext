@@ -1,0 +1,7 @@
+{
+	"name": "Boxsmix",
+	"description": "DJ transitions for Spotify Desktop with beat-matching and smooth fades.",
+	"main": "dist/boxsmix.js",
+	"preview": "assets/preview.png",
+	"readme": "README.md"
+}

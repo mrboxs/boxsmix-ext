@@ -1,34 +1,23 @@
 {
 	"name": "boxsmix-ext",
-	"version": "0.0.0",
-	"description": "A starter for creating a TypeScript package.",
-	"homepage": "https://github.com/author/library#readme",
+	"version": "0.1.0",
+	"private": true,
+	"description": "DJ transitions for Spotify desktop via Spicetify.",
+	"homepage": "https://github.com/mrboxs/boxsmix-ext#readme",
 	"bugs": {
-		"url": "https://github.com/author/library/issues"
+		"url": "https://github.com/mrboxs/boxsmix-ext/issues"
 	},
 	"license": "MIT",
-	"author": "Author Name <author.name@mail.com>",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/author/library.git"
+		"url": "git+https://github.com/mrboxs/boxsmix-ext.git"
 	},
-	"files": [
-		"dist"
-	],
 	"type": "module",
-	"exports": {
-		".": "./dist/index.mjs",
-		"./package.json": "./package.json"
-	},
-	"publishConfig": {
-		"access": "public"
-	},
 	"scripts": {
 		"build": "vp pack",
 		"check": "vp check",
 		"dev": "vp pack --watch",
 		"prepare": "vp config && effect-tsgo patch --typescript --oxlint --tsrs",
-		"prepublishOnly": "vp run build",
 		"test": "vp test"
 	},
 	"dependencies": {

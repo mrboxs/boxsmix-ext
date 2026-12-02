@@ -1,23 +1,165 @@
-# vite-plus-starter
+# Boxsmix
 
-A starter for creating a Vite Plus project.
+![Boxsmix for Spotify Desktop, with two waveforms meeting at a beat-matched overlap](assets/banner.svg)
+
+Boxsmix is a Spicetify extension that mixes consecutive tracks in Spotify Desktop. It uses Spotify's native beat-matched transitions on supported Premium playback and offers a one-track-at-a-time fade for Spotify Free.
+
+[Install](#install) · [Using Boxsmix](#using-boxsmix) · [Settings](#settings) · [How it works](#how-it-works) · [Troubleshooting](#troubleshooting)
+
+[Banner preview in PNG](assets/preview.png)
+
+## Features
+
+- **Native transitions.** Play Spotify's overlap for a specific pair of tracks, including beat alignment and tempo adjustment when Spotify provides them.
+- **Beat-match length.** Keep Spotify's automatic overlap or choose 2, 4, 8, or 16 bars.
+- **Smooth fade.** Fade out, advance to the next track, and fade in. Use Spotify's mix and entry points when available.
+- **DJ metadata.** Compare BPM, musical key, Camelot notation, and track genres for the current and next songs.
+- **Live mix controls.** See the next mix point on the seek bar and in the panel, jump to it with **Mix now**, or skip the transition for the current pair.
+- **History and notifications.** See the last 12 mixes and all-time totals. Enable a Spotify toast when a mix starts.
+
+## Install
+
+You need the [Spotify desktop app](https://www.spotify.com/download/) and [Spicetify](https://spicetify.app/docs/getting-started) installed and applied. Use a desktop build supported by Spicetify. See its [manual extension installation guide](https://spicetify.app/docs/customization/extensions#manual-installation) for platform-specific details.
+
+### Build the bundle
+
+Install [Vite+](https://viteplus.dev/guide/) so the `vp` command is available. From a terminal:
+
+```sh
+git clone --branch dev https://github.com/mrboxs/boxsmix-ext.git
+cd boxsmix-ext
+vp install
+vp run build
+```
+
+The build produces a standalone `dist/boxsmix.js`.
+
+### Switch from DJ Mix
+
+Disable DJ Mix first so only one extension controls transitions. If you installed it manually, run `spicetify config extensions djmix.js-`. If you installed it through Marketplace, remove it from the Extensions tab. Boxsmix reads compatible DJ Mix settings, recent mixes, and totals on startup when its own saved values are missing.
+
+### Linux and macOS
+
+Run these commands from the repository root:
+
+```sh
+extensions_dir="$(dirname "$(spicetify -c)")/Extensions"
+mkdir -p "$extensions_dir"
+cp dist/boxsmix.js "$extensions_dir/boxsmix.js"
+spicetify config extensions boxsmix.js
+spicetify apply
+```
+
+### Windows
+
+Run these commands in PowerShell from the repository root:
+
+```powershell
+$extensionsDir = Join-Path (Split-Path (spicetify -c)) 'Extensions'
+New-Item -ItemType Directory -Force -Path $extensionsDir | Out-Null
+Copy-Item .\dist\boxsmix.js (Join-Path $extensionsDir 'boxsmix.js') -Force
+spicetify config extensions boxsmix.js
+spicetify apply
+```
+
+### Update or uninstall
+
+To update, pull the latest changes for your branch, run `vp install` and `vp run build`, and repeat the copy and apply steps.
+
+To uninstall:
+
+```sh
+spicetify config extensions boxsmix.js-
+spicetify apply
+```
+
+## Using Boxsmix
+
+![Illustrated Boxsmix panel with a countdown and DJ metadata, plus green Beat-match and blue Smooth fade seek-bar markers](assets/panel.svg)
+
+Start a playlist or album in Spotify Desktop and open **Boxsmix** using the sliders button beside **Queue** in the playbar. The panel shows the upcoming song, transition timing, and active engine. The seek bar marks an upcoming native overlap in green and a smooth fade in blue.
+
+- **Mix now** seeks to a few seconds before the planned transition.
+- **Skip this mix** lets the current track finish normally. **Undo skip** restores the transition while the same pair is still current.
+- **Ctrl+Alt+D** toggles mixing.
+- **Recent mixes** shows BPMs and tempo changes for beat-matched mixes, plus totals for mixing and fading.
+
+### DJ metadata
+
+**Now playing** and **Up next** show each track's BPM, key and Camelot code, and available genres. A dash marks an unavailable value. The panel can halve or double the next song's BPM for comparison when the result is within 15% of the current tempo. For example, against a 139 BPM track, it shows 72 BPM as 144 BPM in double time and reports a difference of +5 BPM. This calculation is for display.
+
+Boxsmix fetches metadata when the panel is open. It caches up to 200 track entries in Spicetify's local storage, with a seven-day lifetime for complete entries. Partial results refresh sooner.
+
+## Settings
+
+| Setting                                      | Default | Behavior                                                                                                           |
+| -------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------ |
+| **Mix songs**                                | On      | Enables automatic transitions.                                                                                     |
+| **Notify me when a mix starts**              | On      | Shows a toast at the native overlap or at the start of a smooth fade.                                              |
+| **Mark the next mix on the seek bar**        | On      | Draws the planned transition on Spotify's progress bar.                                                            |
+| **Mix engine**                               | Auto    | Select **Auto**, **Beat-match (Premium)**, or **Smooth fade**. See [engine behavior](#engine-behavior).            |
+| **Fade songs beat-match can’t mix**          | On      | Lets Auto use a smooth fade for queued songs or pairs without a native recipe when the native engine is available. |
+| **Fade length**                              | 6s      | Sets the smooth fade to 3, 6, 9, or 12 seconds.                                                                    |
+| **Start the next song past its quiet intro** | On      | Lets Smooth fade seek to Spotify's suggested entry point when available.                                           |
+| **Beat-match length**                        | Auto    | Uses Spotify's overlap length or requests 2, 4, 8, or 16 bars for a beat-matched recipe.                           |
+| **Require a beat-matched transition**        | Off     | Skips native recipes that Spotify classified as crossfades.                                                        |
+| **Maximum tempo change**                     | Any     | Caps native tempo adjustment at ±2%, ±4%, ±6%, or ±8%.                                                             |
+
+Boxsmix saves settings locally. **Reset settings to defaults** restores the options in the table and keeps mix history.
+
+### Engine behavior
+
+| Engine                   | What plays                                                                                                                                                                                                         |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Auto**                 | Uses native transitions when supported, with Smooth fade on Spotify Free, on builds without the native engine, or after an ignored preview. The fade option also covers eligible queued songs and missing recipes. |
+| **Beat-match (Premium)** | Uses native Spotify recipes only. Enable **Require a beat-matched transition** to restrict those recipes to beat-matched overlaps.                                                                                 |
+| **Smooth fade**          | Fades between tracks using Spotify's transition points when available and otherwise fades near the end of the current track.                                                                                       |
+
+Repeat-one, skipped transitions, and non-song pairs play normally. A native recipe blocked by a beat-match or tempo filter plays normally as well.
+
+## How it works
+
+![Boxsmix requests a recipe for the track pair, plans the mix point, then plays a native overlap or fades the tracks one at a time](assets/how-it-works.svg)
+
+**Native overlap.** Boxsmix asks Spotify for a recipe for the outgoing and incoming tracks. Spotify supplies the mix points, overlap duration, and any tempo adjustment. A fixed bar choice scales the overlap while keeping Spotify's entry points. If the requested length is unavailable, Boxsmix keeps the automatic duration and reports that in the panel.
+
+**Queue and handoff.** Native previews can chain using a snapshot of Spotify's play order. During a preview, **Next from** advances past tracks already played in the session. When control returns to Spotify after a seek or skip, Boxsmix tries to resume the original playback queue and falls back to reopening the playlist when needed.
+
+**Smooth fade.** Boxsmix lowers the outgoing volume, advances to the next track, optionally seeks to Spotify's entry point, and raises the volume to its original level. A manual volume change cancels the fade and takes precedence. Boxsmix saves the original level locally so it can recover from an interrupted fade when playback restarts.
+
+## Troubleshooting
+
+| Symptom                                         | What to check                                                                                                                                                                                                              |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Boxsmix button is missing**                   | Run `spicetify config extensions` and look for `boxsmix.js`. Check the Extensions directory and run `spicetify apply`. If the button disappeared after an update, see the [Spicetify FAQ](https://spicetify.app/docs/faq). |
+| **The next song played normally**               | Open the panel and read the transition status. Look for repeat-one, an undoable skip, a manual queue entry in native-only mode, a missing Spotify recipe, or a beat-match filter.                                          |
+| **Auto switched to Smooth fade on Premium**     | Open **Mix engine** and select **Auto** again, or switch to another engine and back to **Auto**, to retry the native preview.                                                                                              |
+| **The requested number of bars is unavailable** | Check the panel for the applied length. Spotify's automatic overlap is used when a fixed length cannot be applied to that pair.                                                                                            |
+| **The seek-bar marker is missing**              | Enable **Mark the next mix on the seek bar**. The marker appears once a transition is planned and hides while that transition runs.                                                                                        |
+| **Genre or key is blank**                       | Metadata coverage varies by track and Spotify build. Local files and podcast episodes have no DJ metadata in Boxsmix.                                                                                                      |
+| **Mix notifications are missing**               | Enable **Notify me when a mix starts**. Beat-match shows its toast at the overlap, after the preview has prepared the transition.                                                                                          |
+
+### Debugging
+
+Enable Spotify's developer tools with `spicetify enable-devtools` and open the console. Filter for `[Boxsmix]` to see planning and playback diagnostics.
+
+The console also exposes `window.__boxsmix.plan`, `window.__boxsmix.session`, `window.__boxsmix.fade`, and `window.__boxsmix.settings`. When opening a [bug report](https://github.com/mrboxs/boxsmix-ext/issues), include the Spotify and Spicetify versions, operating system, selected engine, panel status, and steps to reproduce.
+
+### Compatibility
+
+Boxsmix uses internal Spotify Desktop APIs through Spicetify. Spotify updates can change access to native previews, queue handling, metadata, and UI elements. Native transitions and Smooth fade have been exercised on Linux with Spicetify 2.46.7. The installation steps cover macOS and Windows as well.
 
 ## Development
 
-- Install dependencies:
-
-```bash
+```sh
 vp install
-```
-
-- Run the unit tests:
-
-```bash
+vp run dev
+vp check
 vp test
 ```
 
-- Build the library:
+`vp run dev` rebuilds the bundle on source changes. `vp check` runs formatting, lint, and type checks. `vp test` exercises the mixer, queue handoff, and track metadata with mocked player APIs.
 
-```bash
-vp pack
-```
+## License and credits
+
+Boxsmix is licensed under the [MIT License](LICENSE). It is based on [DJ Mix v0.5.0](https://github.com/ranveerthapar025-bit/spicetify-DJ-MOD-automix/tree/289fb19) by ranveerthapar025-bit. See [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES) for the upstream license notice.
