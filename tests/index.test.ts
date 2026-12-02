@@ -349,7 +349,9 @@ test('Next from shows the remaining playlist after the incoming preview track', 
 test('resumes the original queue and seeks in the incoming track without replaying the playlist', async () => {
 	const app = setup()
 	app.player.canSendSignal = () => true
-	const skipTo = vi.fn(() => app.at(1, 0))
+	const skipTo = vi.fn(() => {
+		setTimeout(() => app.at(1, 0), 200)
+	})
 	app.player.skipTo = skipTo
 	await advance()
 	app.at(0, 88500)
@@ -365,7 +367,14 @@ test('resumes the original queue and seeks in the incoming track without replayi
 		app.stopPreview()
 		app.at(0, 90000)
 	})
-	await app.player.seekTo(4000)
+	const handback = app.player.seekTo(4000)
+	await advance(100)
+	await app.player.seekTo(6000)
+	await app.player.skipToPrevious()
+	expect(app.seekTo).not.toHaveBeenCalled()
+	expect(app.player.getState()?.item).toMatchObject(tracks[0])
+	await advance(200)
+	await handback
 	expect(app.sendSignal).toHaveBeenCalledWith('stop-automix-preview', 'true')
 	expect(skipTo).toHaveBeenCalledWith(tracks[1])
 	expect(app.seekTo).toHaveBeenCalledWith(4000)
@@ -845,6 +854,33 @@ test('a timed-out preview releases controls and discards its late signal', async
 	expect(app.player.sendSignal).toBe(app.sendSignal)
 })
 
+test('Beat-match keeps playing a preview whose startup promise times out', async () => {
+	const app = setup()
+	const startPreview = app.playTransitionPreview.getMockImplementation()
+	app.playTransitionPreview.mockImplementationOnce(() => {
+		startPreview?.()
+		return new Promise<void>((resolve) => setTimeout(resolve, 3000))
+	})
+	app.mixer.setEngine('native')
+	await advance()
+	app.at(0, 88500)
+	await advance(100)
+	app.at(1, 3000)
+	await advance(1600)
+	expect(app.previewActive()).toBe(true)
+	expect(app.mixer.usesNativeEngine).toBe(true)
+	expect(app.mixer.session?.pendingIndex).toBeNull()
+	expect(app.play).not.toHaveBeenCalled()
+
+	app.at(1, 88500)
+	await advance(100)
+	expect(app.playTransitionPreview).toHaveBeenCalledOnce()
+	await advance(1100)
+	app.at(1, 88500)
+	await advance(300)
+	expect(app.playTransitionPreview).toHaveBeenCalledTimes(2)
+})
+
 test('Beat-match drops a prepared queue after a queue update removes a hidden track', async () => {
 	const app = setup()
 	app.at(0, 1000, { nextItems: [tracks[1]] })
@@ -895,6 +931,25 @@ test('Next does not advance while a handback is pending or after it fails', asyn
 	expect(app.skipToNext).not.toHaveBeenCalled()
 })
 
+test('handback cleans up the preview when playback never reaches the target', async () => {
+	const app = setup()
+	const cleanup = vi.fn(app.stopPreview)
+	const mixingAPI = app.spicetify.Platform.PlaylistMixingAPI
+	if (!mixingAPI) throw new Error('Missing test mixing API')
+	mixingAPI.cleanupTransitionPreview = cleanup
+	app.play.mockImplementationOnce(() => undefined)
+	await advance()
+	app.at(0, 88500)
+	await advance()
+	app.at(1, 3000)
+	const handback = app.player.seekTo(4000)
+	await advance(1100)
+	await handback
+	expect(cleanup).toHaveBeenCalledOnce()
+	expect(app.previewActive()).toBe(false)
+	expect(app.mixer.session).toBeNull()
+})
+
 test('startup keeps the volume recovery record until delayed gain is confirmed', async () => {
 	const app = setup({
 		volumeDelay: 450,
@@ -902,6 +957,15 @@ test('startup keeps the volume recovery record until delayed gain is confirmed',
 			['boxsmix:restoreVol', JSON.stringify({ v: 0.6, at: Date.now() })],
 		]),
 	})
+	const player = app.spicetify.Player
+	if (!player) throw new Error('Missing test player')
+	const availableAt = Date.now() + 1700
+	player.getVolume = () => {
+		if (Date.now() < availableAt) {
+			throw new Error('Volume temporarily unavailable')
+		}
+		return app.volume
+	}
 	await advance(1600)
 	expect(app.storage.has('boxsmix:restoreVol')).toBe(true)
 	await advance(600)

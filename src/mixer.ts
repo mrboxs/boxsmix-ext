@@ -243,7 +243,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 	}
 
 	function useNative() {
-		if (!hasNative || previewStartPending || settings.engine === 'fade') {
+		if (!hasNative || settings.engine === 'fade') {
 			return false
 		}
 		return settings.engine === 'native' || (!isFree() && !nativeState.broken)
@@ -576,6 +576,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 	}
 
 	function fire(next: NativePlan) {
+		if (previewStartPending) return
 		busy = true
 		plan = null
 		planKey = ''
@@ -821,7 +822,12 @@ export function createMixer(spicetify: ReadySpicetify) {
 					yield* Effect.sleep(1500)
 					if (override !== volumeOverride) return
 					// A change made while Spotify loads takes precedence over the saved volume.
-					if (initialVolume !== null && getVolume() !== initialVolume) {
+					const currentVolume = getVolume()
+					if (
+						initialVolume !== null &&
+						currentVolume !== null &&
+						currentVolume !== initialVolume
+					) {
 						clearVolumeRecovery()
 						return
 					}
@@ -1043,6 +1049,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 		const { context } = session
 		const wasPaused = state()?.isPaused
 		const seekTo = Math.max(0, Math.round(seekMs))
+		const cleanup = quietly(
+			() => mixingAPI?.cleanupTransitionPreview?.(),
+			'could not stop the preview'
+		)
 		return Effect.runPromise(
 			Effect.gen(function* () {
 				const restoreQueue = Effect.gen(function* () {
@@ -1089,7 +1099,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 							(!context || current.context?.uri === context) &&
 							sameTrack(current.item, target)
 					)
-					if (!arrived) return 'failed' as const
+					if (!arrived) {
+						yield* cleanup
+						return 'failed' as const
+					}
 				}
 				if (wasPaused) {
 					yield* Effect.forkDetach(
@@ -1102,10 +1115,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 				Effect.catchCause((error) =>
 					Effect.gen(function* () {
 						log('could not return to the original context', error)
-						yield* quietly(
-							() => mixingAPI?.cleanupTransitionPreview?.(),
-							'could not stop the preview'
-						)
+						yield* cleanup
 						return 'failed' as const
 					})
 				),
@@ -1141,6 +1151,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			}
 		}
 		player.seekTo = function (ms, ...args) {
+			if (handingBack) return Promise.resolve()
 			if (session && previewActive()) {
 				return handBack(currentTrack(session, state()), ms).then(
 					() => undefined
@@ -1164,6 +1175,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			return original.next.call(this, ...args)
 		}
 		player.skipToPrevious = function (...args) {
+			if (handingBack) return Promise.resolve()
 			if (session && previewActive()) {
 				const current = state()
 				const from = currentTrack(session, current)
