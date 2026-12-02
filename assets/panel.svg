@@ -1,0 +1,283 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="980" viewBox="0 0 1280 980" role="img" aria-labelledby="title description" font-family="'Segoe UI', system-ui, Arial, sans-serif">
+  <title id="title">Boxsmix in Spotify</title>
+  <desc id="description">Illustration of the Boxsmix panel with a next-mix countdown, BPM and key for two example tracks, and mix controls. The playbar examples use a green marker for the beat-matched overlap and a blue marker for the smooth fade. Ctrl+Alt+D toggles mixing.</desc>
+  <defs>
+    <linearGradient id="surface" x2="100%" y2="100%">
+      <stop stop-color="#0b100d"/>
+      <stop offset="1" stop-color="#101f17"/>
+    </linearGradient>
+    <radialGradient id="beat-light" cx="84%" cy="45%" r="48%">
+      <stop stop-color="#1ed760" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#1ed760" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="fade-light" cx="87%" cy="93%" r="42%">
+      <stop stop-color="#4cc3ff" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#4cc3ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="beat-zone">
+      <stop stop-color="#1ed760" stop-opacity=".75"/>
+      <stop offset="1" stop-color="#1ed760" stop-opacity=".2"/>
+    </linearGradient>
+    <linearGradient id="fade-zone">
+      <stop stop-color="#4cc3ff" stop-opacity=".75"/>
+      <stop offset="1" stop-color="#4cc3ff" stop-opacity=".2"/>
+    </linearGradient>
+    <path id="sliders" d="M3 2v3m0 4v5M8 2v7m0 4v1m5-12v1m0 4v7M1 7h4m1 4h4m1-6h4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    <g id="checked">
+      <rect width="18" height="18" rx="4" fill="#1ed760"/>
+      <path d="m4 9 3.5 3.5L14 5.5" fill="none" stroke="#0b180f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <path id="caret" d="m0 0 4 4 4-4" fill="none" stroke="#d0dbd4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect id="select" width="88" height="28" rx="6" fill="#333c36" stroke="#bacabd" stroke-opacity=".18"/>
+    <rect id="seek-track" y="-2.5" width="448" height="5" rx="2.5" fill="#536159"/>
+    <rect id="seek-fill" x="-448" y="-2.5" width="448" height="5" fill="#e5efe9"/>
+    <circle id="seek-knob" r="5.5" fill="#f5faf7"/>
+    <clipPath id="seek-clip">
+      <rect y="-2.5" width="448" height="5" rx="2.5"/>
+    </clipPath>
+  </defs>
+  <style>
+    .countdown-later, .pair-2 { opacity: 0; }
+    .countdown { font-variant-numeric: tabular-nums; }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .countdown { animation: tick 6s step-end var(--tick-delay, 0s) infinite; }
+      .pair { animation: switch-tracks 12s step-end infinite; }
+      .pair-2 { animation-delay: -6s; }
+      .status-progress { animation: count-to-mix 6s linear infinite; }
+      .seek-motion { animation: advance 6s linear infinite; }
+      .zone { animation: marker 2s ease-in-out infinite; }
+
+      @keyframes tick {
+        0%, 100% { opacity: 1; }
+        16.6667% { opacity: 0; }
+      }
+      @keyframes switch-tracks {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0; }
+      }
+      @keyframes count-to-mix {
+        0% { transform: scaleX(.55); opacity: 0; }
+        8%, 92% { opacity: 1; }
+        83.3333% { transform: scaleX(1); }
+        100% { transform: scaleX(1); opacity: 0; }
+      }
+      /* Both resting playheads sit 104 units before their markers. */
+      @keyframes advance {
+        0% { transform: translateX(-48px); opacity: 0; }
+        8%, 92% { opacity: 1; }
+        83.3333% { transform: translateX(104px); }
+        100% { transform: translateX(104px); opacity: 0; }
+      }
+      @keyframes marker {
+        0%, 100% { opacity: .65; }
+        50% { opacity: 1; }
+      }
+    }
+  </style>
+
+  <rect width="1280" height="980" rx="28" fill="url(#surface)"/>
+  <rect width="1280" height="980" rx="28" fill="url(#beat-light)"/>
+  <rect width="1280" height="980" rx="28" fill="url(#fade-light)"/>
+  <rect x=".5" y=".5" width="1279" height="979" rx="27.5" fill="none" stroke="#b4d4bf" stroke-opacity=".16"/>
+  <text x="48" y="73" fill="#51e486" font-size="18" font-weight="750" letter-spacing="3.5">IN SPOTIFY</text>
+  <text x="48" y="120" fill="#f5faf7" font-size="38" font-weight="750">See the next mix before it starts</text>
+
+  <g transform="translate(48 160)" fill="#f5faf7">
+    <rect width="640" height="780" rx="16" fill="#202522" stroke="#b4d4bf" stroke-opacity=".17"/>
+    <text x="32" y="49" font-size="28" font-weight="750">Boxsmix</text>
+    <path d="m592 33 14 14m0-14-14 14" fill="none" stroke="#b9c9c0" stroke-width="2" stroke-linecap="round"/>
+
+    <rect x="32" y="72" width="576" height="128" rx="12" fill="#2d3831"/>
+    <text x="48" y="98" fill="#c0cec5" font-size="15">Next mix</text>
+    <g text-anchor="end" font-size="16" font-weight="700">
+      <text class="countdown" x="592" y="98">In 0:05</text>
+      <text class="countdown countdown-later" x="592" y="98" style="--tick-delay: -5s">In 0:04</text>
+      <text class="countdown countdown-later" x="592" y="98" style="--tick-delay: -4s">In 0:03</text>
+      <text class="countdown countdown-later" x="592" y="98" style="--tick-delay: -3s">In 0:02</text>
+      <text class="countdown countdown-later" x="592" y="98" style="--tick-delay: -2s">In 0:01</text>
+      <text class="countdown countdown-later" x="592" y="98" style="--tick-delay: -1s">Now</text>
+    </g>
+    <g class="pair pair-1">
+      <text x="48" y="129" font-size="23" font-weight="750">Glass Current</text>
+      <text x="48" y="153" fill="#c0cec5" font-size="15">At 3:12 · 8 bars · 15.5s overlap · Beat-matched</text>
+    </g>
+    <g class="pair pair-2">
+      <text x="48" y="129" font-size="23" font-weight="750">Night Signal</text>
+      <text x="48" y="153" fill="#c0cec5" font-size="15">At 4:06 · 4 bars · 7.5s overlap · Beat-matched</text>
+    </g>
+    <g transform="translate(48 165)">
+      <rect width="544" height="5" rx="2.5" fill="#515e56"/>
+      <rect class="status-progress" width="544" height="5" rx="2.5" fill="#1ed760" transform="scale(.72 1)"/>
+    </g>
+    <text x="48" y="189" fill="#c0cec5" font-size="14">Beat-match, smooth fade as backup</text>
+
+    <g font-size="16" font-weight="750" text-anchor="middle">
+      <rect x="32" y="212" width="280" height="42" rx="8" fill="#1ed760"/>
+      <text x="172" y="239" fill="#0b180f">Mix now</text>
+      <rect x="328" y="212" width="280" height="42" rx="8" fill="none" stroke="#b4d4bf" stroke-opacity=".35"/>
+      <text x="468" y="239">Skip this mix</text>
+    </g>
+
+    <text x="32" y="288" font-size="18" font-weight="750">DJ metadata</text>
+    <g fill="#b9c9c0" font-size="15" text-anchor="end">
+      <text class="pair pair-1" x="608" y="288">+4 BPM</text>
+      <text class="pair pair-2" x="608" y="288">+2 BPM</text>
+    </g>
+    <g fill="#242e28" stroke="#b4d4bf" stroke-opacity=".22">
+      <rect x="32" y="302" width="280" height="132" rx="8"/>
+      <rect x="328" y="302" width="280" height="132" rx="8"/>
+    </g>
+    <g fill="#b9c9c0" font-size="15" font-weight="650">
+      <text x="48" y="326">Now playing</text>
+      <text x="344" y="326">Up next</text>
+    </g>
+    <g class="pair pair-1">
+      <text x="48" y="352" font-size="19" font-weight="750">Afterglow Lane</text>
+      <text x="344" y="352" font-size="19" font-weight="750">Glass Current</text>
+      <text x="48" y="387" fill="#51e486" font-size="25" font-weight="750">124<tspan dx="5" fill="#c0cec5" font-size="14">BPM</tspan></text>
+      <text x="344" y="387" fill="#51e486" font-size="25" font-weight="750">128<tspan dx="5" fill="#c0cec5" font-size="14">BPM</tspan></text>
+      <text x="147" y="387" font-size="16">8A · A minor</text>
+      <text x="443" y="387" font-size="16">8B · C major</text>
+      <text x="48" y="416" fill="#b9c9c0" font-size="15">Progressive House</text>
+      <text x="344" y="416" fill="#b9c9c0" font-size="15">Melodic House</text>
+    </g>
+    <g class="pair pair-2">
+      <text x="48" y="352" font-size="19" font-weight="750">Glass Current</text>
+      <text x="344" y="352" font-size="19" font-weight="750">Night Signal</text>
+      <text x="48" y="387" fill="#51e486" font-size="25" font-weight="750">128<tspan dx="5" fill="#c0cec5" font-size="14">BPM</tspan></text>
+      <text x="344" y="387" fill="#51e486" font-size="25" font-weight="750">130<tspan dx="5" fill="#c0cec5" font-size="14">BPM</tspan></text>
+      <text x="147" y="387" font-size="16">8B · C major</text>
+      <text x="443" y="387" font-size="16">9B · G major</text>
+      <text x="48" y="416" fill="#b9c9c0" font-size="15">Melodic House</text>
+      <text x="344" y="416" fill="#b9c9c0" font-size="15">Tech House</text>
+    </g>
+
+    <path d="M32 455h576m-576 129h576M32 696h576" fill="none" stroke="#b4d4bf" stroke-opacity=".19"/>
+    <g fill="#b9c9c0" font-size="13" font-weight="750" letter-spacing="1.25">
+      <text x="32" y="478">PLAYBACK</text>
+      <text x="32" y="607">ENGINE</text>
+    </g>
+    <g fill="#e5efe9" font-size="16">
+      <text x="32" y="508">Mix songs</text>
+      <text x="32" y="539">Notify me when a mix starts</text>
+      <text x="32" y="570">Mark the next mix on the seek bar</text>
+      <text x="32" y="639">Mix engine</text>
+      <text x="32" y="672">Fade length</text>
+    </g>
+    <use href="#checked" x="590" y="494"/>
+    <use href="#checked" x="590" y="525"/>
+    <use href="#checked" x="590" y="556"/>
+    <use href="#select" x="520" y="620"/>
+    <use href="#select" x="520" y="653"/>
+    <use href="#caret" x="587" y="632"/>
+    <use href="#caret" x="587" y="665"/>
+    <text x="532" y="639" font-size="15">Auto</text>
+    <text x="532" y="672" font-size="15">6s</text>
+    <text x="32" y="724" font-size="17" font-weight="750">Recent mixes</text>
+    <path d="m596 715 4 4 4-4" fill="none" stroke="#b9c9c0" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="32" y="752" fill="#b9c9c0" font-size="15">Slow Orbit → Afterglow Lane <tspan dx="8" fill="#a4b9ad">· Smooth fade 6s</tspan></text>
+  </g>
+
+  <g transform="translate(736 172)">
+    <rect width="496" height="56" rx="10" fill="#1ed760"/>
+    <rect y="68" width="496" height="56" rx="10" fill="#4cc3ff"/>
+    <use href="#sliders" transform="translate(20 16) scale(1.5)" color="#0b180f"/>
+    <path d="M20 88c7 0 8 16 15 16m3 0c7 0 8-16 15-16" fill="none" stroke="#0b2029" stroke-width="2.2" stroke-linecap="round"/>
+    <g class="pair pair-1" font-size="17" font-weight="750" fill="#0b180f">
+      <text x="62" y="34">Mixing into Glass Current · beat-matched</text>
+      <text x="62" y="102" fill="#0b2029">Fading into Glass Current</text>
+    </g>
+    <g class="pair pair-2" font-size="17" font-weight="750" fill="#0b180f">
+      <text x="62" y="34">Mixing into Night Signal · beat-matched</text>
+      <text x="62" y="102" fill="#0b2029">Fading into Night Signal</text>
+    </g>
+    <text x="472" y="101" fill="#174456" font-size="12" font-weight="750" letter-spacing="1.2" text-anchor="end">SMOOTH FADE</text>
+    <text x="0" y="153" fill="#b9c9c0" font-size="17">Optional notifications at the start of a transition.</text>
+  </g>
+
+  <g transform="translate(736 352)">
+    <rect width="496" height="144" rx="12" fill="#151c18" stroke="#b4d4bf" stroke-opacity=".19"/>
+    <text x="24" y="32" fill="#51e486" font-size="20" font-weight="750">Beat-match</text>
+    <text x="472" y="31" fill="#b9c9c0" font-size="12" font-weight="750" letter-spacing="1.4" text-anchor="end">PREMIUM</text>
+    <g transform="translate(248 67)">
+      <path d="m-31-7-12 7 12 7z M31-7l12 7-12 7z" fill="#c0cec5"/>
+      <path d="M-46-7V7M46-7V7" stroke="#c0cec5" stroke-width="2" stroke-linecap="round"/>
+      <circle r="17" fill="#f5faf7"/>
+      <path d="M-4.5-6V6M4.5-6V6" stroke="#151c18" stroke-width="3" stroke-linecap="round"/>
+    </g>
+    <circle cx="456" cy="67" r="16" fill="#1ed760" fill-opacity=".12"/>
+    <use href="#sliders" x="448" y="59" color="#51e486"/>
+    <g transform="translate(24 104)">
+      <use href="#seek-track"/>
+      <g clip-path="url(#seek-clip)"><use class="seek-motion" href="#seek-fill" x="280"/></g>
+      <g class="pair pair-1">
+        <rect class="zone" x="384" y="-8" width="31" height="16" rx="3" fill="url(#beat-zone)"/>
+      </g>
+      <g class="pair pair-2">
+        <rect class="zone" x="384" y="-8" width="12" height="16" rx="3" fill="url(#beat-zone)"/>
+      </g>
+      <path d="M384-7v14" stroke="#1ed760" stroke-width="2.5" stroke-linecap="round"/>
+      <use class="seek-motion" href="#seek-knob" x="280"/>
+    </g>
+    <g fill="#b9c9c0" font-size="13">
+      <text x="24" y="128">0:00</text>
+      <text class="pair pair-1" x="472" y="128" text-anchor="end">3:44</text>
+      <text class="pair pair-2" x="472" y="128" text-anchor="end">4:47</text>
+    </g>
+  </g>
+
+  <g transform="translate(736 510)">
+    <rect width="496" height="100" rx="12" fill="#151c18" stroke="#4cc3ff" stroke-opacity=".3"/>
+    <text x="24" y="32" fill="#61caff" font-size="20" font-weight="750">Smooth fade</text>
+    <text x="472" y="31" fill="#b9c9c0" font-size="12" font-weight="750" letter-spacing="1.4" text-anchor="end">SPOTIFY FREE</text>
+    <g transform="translate(24 58)">
+      <use href="#seek-track"/>
+      <g clip-path="url(#seek-clip)"><use class="seek-motion" href="#seek-fill" x="312"/></g>
+      <g class="pair pair-1">
+        <rect class="zone" x="416" y="-8" width="12" height="16" rx="3" fill="url(#fade-zone)"/>
+      </g>
+      <g class="pair pair-2">
+        <rect class="zone" x="416" y="-8" width="9" height="16" rx="3" fill="url(#fade-zone)"/>
+      </g>
+      <path d="M416-7v14" stroke="#4cc3ff" stroke-width="2.5" stroke-linecap="round"/>
+      <use class="seek-motion" href="#seek-knob" x="312"/>
+    </g>
+    <g fill="#b9c9c0" font-size="13">
+      <text x="24" y="83">0:00</text>
+      <text class="pair pair-1" x="472" y="83" text-anchor="end">3:44</text>
+      <text class="pair pair-2" x="472" y="83" text-anchor="end">4:47</text>
+    </g>
+  </g>
+  <text x="736" y="643" fill="#b9c9c0" font-size="17"><tspan fill="#51e486" font-weight="750">Green</tspan> marks the overlap. <tspan fill="#61caff" font-weight="750">Blue</tspan> marks the fade.</text>
+
+  <g transform="translate(736 678)">
+    <text fill="#f5faf7" font-size="19" font-weight="750">Engine status</text>
+    <g fill="#d2e8d9" fill-opacity=".055" stroke="#b4d4bf" stroke-opacity=".16">
+      <rect y="13" width="496" height="42" rx="8"/>
+      <rect y="64" width="496" height="42" rx="8"/>
+    </g>
+    <circle cx="22" cy="34" r="5" fill="#1ed760"/>
+    <circle cx="22" cy="85" r="5" fill="#4cc3ff"/>
+    <g fill="#e5efe9" font-size="16">
+      <text x="40" y="39">Beat-match, smooth fade as backup</text>
+      <text x="40" y="90">Smooth fade · Free account</text>
+    </g>
+  </g>
+
+  <g transform="translate(736 834)">
+    <g stroke="#b4d4bf" stroke-opacity=".28" fill="#d2e8d9" fill-opacity=".06">
+      <rect width="64" height="42" rx="8"/>
+      <rect x="90" width="58" height="42" rx="8"/>
+      <rect x="174" width="44" height="42" rx="8" fill="#1ed760" fill-opacity=".14" stroke="#1ed760" stroke-opacity=".57"/>
+    </g>
+    <g fill="#f5faf7" text-anchor="middle" font-size="16" font-weight="750">
+      <text x="32" y="27">Ctrl</text>
+      <text x="77" y="27" fill="#b9c9c0" font-weight="400">+</text>
+      <text x="119" y="27">Alt</text>
+      <text x="161" y="27" fill="#b9c9c0" font-weight="400">+</text>
+      <text x="196" y="27" fill="#51e486">D</text>
+    </g>
+    <text y="72" fill="#b9c9c0" font-size="17">Toggle mixing. Open the panel with the sliders button.</text>
+  </g>
+</svg>

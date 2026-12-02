@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800" role="img" aria-labelledby="title description" font-family="'Segoe UI', system-ui, Arial, sans-serif">
+  <title id="title">How Boxsmix plans a transition</title>
+  <desc id="description">Boxsmix asks Spotify for a track-pair recipe, chooses an engine, and starts at the marked mix point. Native overlaps continue in queue order. Smooth fade brings the outgoing track to silence before starting the next track.</desc>
+  <defs>
+    <linearGradient id="surface" x2="100%" y2="100%">
+      <stop stop-color="#0b100d"/>
+      <stop offset="1" stop-color="#101f17"/>
+    </linearGradient>
+    <radialGradient id="header-light" cx="11%" cy="7%" r="48%">
+      <stop stop-color="#1ed760" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#1ed760" stop-opacity="0"/>
+    </radialGradient>
+    <rect id="step-card" width="576" height="188" rx="18" fill="#d2e8d9" fill-opacity=".042" stroke="#d2e8d9" stroke-opacity=".13"/>
+    <rect id="active-step" width="576" height="188" rx="18" fill="#1ed760" fill-opacity=".04" stroke="#51e486" stroke-opacity=".65" stroke-width="1.5"/>
+    <circle id="step-number" cx="43" cy="49" r="20" fill="#27da68"/>
+  </defs>
+  <style>
+    .emphasis, .fade-cursor { opacity: 0; }
+    @media (prefers-reduced-motion: no-preference) {
+      .emphasis { animation: step 12s ease-in-out var(--step-delay, 0s) infinite; }
+      .fade-emphasis { animation: fade-step 12s ease-in-out infinite; }
+      .fade-cursor { animation: fade-sweep 12s linear infinite; }
+
+      @keyframes step {
+        0%, 19%, 100% { opacity: 0; }
+        4%, 13% { opacity: 1; }
+      }
+      @keyframes fade-step {
+        0%, 65%, 100% { opacity: 0; }
+        71%, 94% { opacity: 1; }
+      }
+      @keyframes fade-sweep {
+        0%, 67% { transform: translateX(0); opacity: 0; }
+        72%, 94% { opacity: 1; }
+        100% { transform: translateX(488px); opacity: 0; }
+      }
+    }
+  </style>
+
+  <rect width="1280" height="800" rx="28" fill="url(#surface)"/>
+  <rect width="1280" height="800" rx="28" fill="url(#header-light)"/>
+  <rect x=".5" y=".5" width="1279" height="799" rx="27.5" fill="none" stroke="#b4d4bf" stroke-opacity=".16"/>
+  <text x="48" y="73" fill="#51e486" font-size="18" font-weight="750" letter-spacing="3.5">HOW IT WORKS</text>
+  <text x="48" y="120" fill="#f5faf7" font-size="38" font-weight="750">From track pair to transition</text>
+
+  <g fill="none" stroke="#51e486" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M628 254h24m-6-5 6 5-6 5M628 466h24m-6-5 6 5-6 5"/>
+    <path d="M944 350c0 19-608 3-608 17" stroke-opacity=".64" stroke-dasharray="4 6"/>
+    <path d="m331 363 5 5 5-5"/>
+  </g>
+  <g fill="none" stroke="#61caff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M336 562c0 14 304 3 304 21" stroke-opacity=".66" stroke-dasharray="4 6"/>
+    <path d="m635 578 5 5 5-5"/>
+  </g>
+
+  <g fill="#f5faf7">
+    <g transform="translate(48 160)">
+      <use href="#step-card"/>
+      <use class="emphasis" href="#active-step"/>
+      <use href="#step-number"/>
+      <text x="43" y="56" font-size="19" font-weight="750" fill="#0b180f" text-anchor="middle">1</text>
+      <text x="80" y="58" font-size="27" font-weight="750">Ask Spotify for a mix</text>
+      <text x="80" y="98" font-size="20" fill="#b9c9c0">Boxsmix sends the current and next tracks.</text>
+      <text x="80" y="126" font-size="20" fill="#b9c9c0">Spotify can return mix points, overlap and tempo.</text>
+      <rect x="80" y="144" width="364" height="29" rx="6" fill="#27da68" fill-opacity=".11"/>
+      <text x="92" y="164" font-family="ui-monospace, Consolas, monospace" font-size="16" fill="#a1efb7">getAutoTransitionForTrackPair(a, b)</text>
+    </g>
+    <g transform="translate(656 160)" style="--step-delay: 2s">
+      <use href="#step-card"/>
+      <use class="emphasis" href="#active-step"/>
+      <use href="#step-number"/>
+      <text x="43" y="56" font-size="19" font-weight="750" fill="#0b180f" text-anchor="middle">2</text>
+      <text x="80" y="58" font-size="27" font-weight="750">Choose a transition</text>
+      <text x="80" y="98" font-size="20" fill="#b9c9c0">Boxsmix checks the recipe, account and settings</text>
+      <text x="80" y="126" font-size="20" fill="#b9c9c0">to choose Beat-match or Smooth fade.</text>
+      <rect x="80" y="144" width="315" height="29" rx="6" fill="#27da68" fill-opacity=".11"/>
+      <text x="92" y="164" font-family="ui-monospace, Consolas, monospace" font-size="16" fill="#a1efb7">Auto · Beat-match · Smooth fade</text>
+    </g>
+    <g transform="translate(48 372)" style="--step-delay: 4s">
+      <use href="#step-card"/>
+      <use class="emphasis" href="#active-step"/>
+      <use href="#step-number"/>
+      <text x="43" y="56" font-size="19" font-weight="750" fill="#0b180f" text-anchor="middle">3</text>
+      <text x="80" y="58" font-size="27" font-weight="750">Start at the mix point</text>
+      <text x="80" y="98" font-size="20" fill="#b9c9c0">Boxsmix marks the start on the seek bar.</text>
+      <text x="80" y="126" font-size="20" fill="#b9c9c0">Beat-match prepares a Spotify preview.</text>
+      <rect x="80" y="144" width="326" height="29" rx="6" fill="#27da68" fill-opacity=".11"/>
+      <text x="92" y="164" font-family="ui-monospace, Consolas, monospace" font-size="16" fill="#a1efb7">Preview scheduled 1.5s early</text>
+    </g>
+    <g transform="translate(656 372)" style="--step-delay: 6s">
+      <use href="#step-card"/>
+      <use class="emphasis" href="#active-step"/>
+      <use href="#step-number"/>
+      <text x="43" y="56" font-size="19" font-weight="750" fill="#0b180f" text-anchor="middle">4</text>
+      <text x="80" y="58" font-size="27" font-weight="750">Continue in queue order</text>
+      <text x="80" y="98" font-size="20" fill="#b9c9c0">Spotify overlaps the songs. Boxsmix carries</text>
+      <text x="80" y="126" font-size="20" fill="#b9c9c0">the original play order into the next mix.</text>
+      <rect x="80" y="144" width="310" height="29" rx="6" fill="#27da68" fill-opacity=".11"/>
+      <text x="92" y="164" font-family="ui-monospace, Consolas, monospace" font-size="16" fill="#a1efb7">Queue handoff on seek or skip</text>
+    </g>
+  </g>
+
+  <g transform="translate(48 588)">
+    <rect width="1184" height="176" rx="18" fill="#4cc3ff" fill-opacity=".06" stroke="#4cc3ff" stroke-opacity=".32"/>
+    <rect class="emphasis fade-emphasis" width="1184" height="176" rx="18" fill="#4cc3ff" fill-opacity=".035" stroke="#61caff" stroke-opacity=".62" stroke-width="1.5"/>
+    <text x="32" y="42" fill="#61caff" font-size="15" font-weight="750" letter-spacing="2.5">SMOOTH FADE ON SPOTIFY FREE</text>
+    <text x="32" y="80" fill="#f5faf7" font-size="27" font-weight="750">Fade out, switch tracks, fade in</text>
+    <text x="32" y="116" fill="#b9c9c0" font-size="20">Boxsmix plays one song at a time. With a Spotify</text>
+    <text x="32" y="144" fill="#b9c9c0" font-size="20">entry point, it can bring the next song in past its intro.</text>
+
+    <g transform="translate(664 40)">
+      <path d="M0 105h488" stroke="#b4d4bf" stroke-opacity=".26"/>
+      <path d="M0 20h72c73 0 91 85 156 85H0z" fill="#deebe4" fill-opacity=".09"/>
+      <path d="M246 105c53 0 54-85 107-85h135v85z" fill="#61caff" fill-opacity=".13"/>
+      <path d="M0 20h72c73 0 91 85 156 85" fill="none" stroke="#deebe4" stroke-width="3" stroke-linecap="round"/>
+      <path d="M246 105c53 0 54-85 107-85h135" fill="none" stroke="#61caff" stroke-width="3" stroke-linecap="round"/>
+      <path d="M72 9v96" stroke="#61caff" stroke-width="1.5"/>
+      <path d="m72 3 5 6-5 6-5-6z" fill="#61caff"/>
+      <path d="M237 49v56" stroke="#deebe4" stroke-opacity=".51" stroke-dasharray="3 4"/>
+      <path class="fade-cursor" d="M0 16v89" stroke="#edfaff" stroke-opacity=".72" stroke-width="1.5"/>
+      <g fill="#aebfb5" font-size="13" font-weight="700" letter-spacing="1.6">
+        <text x="0" y="-7">NOW PLAYING</text>
+        <text x="488" y="-7" text-anchor="end">UP NEXT</text>
+      </g>
+      <g font-size="14" text-anchor="middle">
+        <text x="72" y="126" fill="#61caff">Fade starts</text>
+        <text x="237" y="126" fill="#b9c9c0">Next track</text>
+      </g>
+    </g>
+  </g>
+</svg>
