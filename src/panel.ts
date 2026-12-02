@@ -9,7 +9,7 @@ import {
 } from './mixer.ts'
 import type { Mixer } from './mixer.ts'
 import type { Overlap, ReadySpicetify } from './spicetify.ts'
-import { isEngine, MIX_BAR_OPTIONS } from './storage.ts'
+import { FADE_LENGTH_OPTIONS, isEngine, MIX_BAR_OPTIONS } from './storage.ts'
 import type { ToggleKey } from './storage.ts'
 import { createTrackMetadata } from './track-metadata.ts'
 
@@ -382,12 +382,11 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 					['fade', 'Smooth fade'],
 				])}
 				${checkbox('fallbackFade', 'Fade songs beat-match can’t mix')}
-				${selectRow('fadeSec', 'Fade length', [
-					[3, '3s'],
-					[6, '6s'],
-					[9, '9s'],
-					[12, '12s'],
-				])}
+				${selectRow(
+					'fadeSec',
+					'Fade length',
+					FADE_LENGTH_OPTIONS.map((seconds) => [seconds, `${seconds}s`])
+				)}
 				${checkbox('smartEntry', 'Start the next song past its quiet intro')}
 			</section>
 			<section class="boxsmix-group" data-native aria-labelledby="boxsmix-native-heading" hidden>
@@ -540,7 +539,7 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 		dialog?.addEventListener('keydown', (event) => {
 			if (event.key === 'Escape') {
 				const close = dialog.querySelector<HTMLButtonElement>(
-					'.spicetify-popup-closeBtn'
+					'.spicetify-popup-closeBtn, .main-trackCreditsModal-closeBtn'
 				)
 				if (close) {
 					event.preventDefault()

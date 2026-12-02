@@ -15,7 +15,7 @@ export function readVarint(
 
 export function readField(bytes: Uint8Array, offset: number) {
 	const key = readVarint(bytes, offset)
-	if (!key || !Number.isSafeInteger(key[0]) || key[0] < 8) return null
+	if (!key || key[0] < 8 || key[0] > 0xffffffff) return null
 	const [tag, afterKey] = key
 	const number = Math.floor(tag / 8)
 	const wire = tag & 7

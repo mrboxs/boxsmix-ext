@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test'
 import { createMixer } from '../src/mixer.ts'
 import { patchStartPosition } from '../src/preview-signal.ts'
+import { createStorage } from '../src/storage.ts'
 import type {
 	Overlap,
 	PlaybackState,
@@ -794,4 +795,146 @@ test('Beat-match patches the outgoing position when the preview signal is sent',
 		'automix-preview',
 		patchStartPosition(previewSignal, 89070)
 	)
+})
+
+test('Smooth fade can plan when Spotify never resolves the optional recipe', async () => {
+	const app = setup({ account: 'free' })
+	app.getAutoTransitionForTrackPair.mockImplementationOnce(
+		() => new Promise((resolve) => setTimeout(() => resolve(recipe), 3000))
+	)
+	await advance(2500)
+	expect(app.mixer.livePlan()).toMatchObject({ mode: 'fade', overlap: null })
+	await advance(1000)
+	expect(app.mixer.livePlan()).toMatchObject({ mode: 'fade', overlap: null })
+})
+
+test.each([0.96, 1.04])(
+	'Beat-match accepts speed %f at a 4%% limit',
+	async (speedB) => {
+		const app = setup({ overlap: { ...recipe.overlap, speedB } })
+		app.mixer.setNumber('maxTempo', 4)
+		await advance()
+		expect(app.mixer.livePlan()?.mode).toBe('native')
+		app.mixer.setNumber('maxTempo', 2)
+		await advance()
+		expect(app.mixer.livePlan()).toBeNull()
+	}
+)
+
+test('a timed-out preview releases controls and discards its late signal', async () => {
+	const app = setup()
+	app.playTransitionPreview.mockImplementationOnce(
+		() =>
+			new Promise<void>((resolve) => {
+				setTimeout(() => {
+					app.player.sendSignal('automix-preview', previewSignal)
+					resolve()
+				}, 2200)
+			})
+	)
+	await advance()
+	app.at(0, 88500)
+	await advance(1700)
+	expect(app.player.pause).toBe(app.pause)
+	expect(app.previewPlayer.isTransitionPreviewActive).toBe(app.previewActive)
+	expect(app.mixer.session).toBeNull()
+	expect(app.mixer.fade?.phase).toBe('out')
+	app.player.sendSignal('unrelated', 'payload')
+	await advance(700)
+	expect(app.sendSignal.mock.calls).toEqual([['unrelated', 'payload']])
+	expect(app.player.sendSignal).toBe(app.sendSignal)
+})
+
+test('Beat-match drops a prepared queue after a queue update removes a hidden track', async () => {
+	const app = setup()
+	app.at(0, 1000, { nextItems: [tracks[1]] })
+	await advance()
+	app.events.emit('queue_update', { nextUp: [tracks[1]] })
+	app.at(0, 88500, { nextItems: [tracks[1]] })
+	await advance()
+	expect(app.mixer.session?.queue.map((track) => track.uri)).toEqual([
+		tracks[0].uri,
+		tracks[1].uri,
+	])
+})
+
+test.each<Partial<PlaybackState>>([{ repeat: 2 }, { nextItems: [tracks[2]] }])(
+	'Smooth fade cancels before advancing if playback changes: %j',
+	async (change) => {
+		const app = setup()
+		app.mixer.setEngine('fade')
+		await advance()
+		app.at(0, 90000)
+		await advance()
+		expect(app.volume).toBeLessThan(0.8)
+		app.at(0, 94000, change)
+		await advance(500)
+		expect(app.skipToNext).not.toHaveBeenCalled()
+		expect(app.volume).toBe(0.8)
+		expect(app.mixer.fade).toBeNull()
+	}
+)
+
+test('Next does not advance while a handback is pending or after it fails', async () => {
+	const app = setup()
+	await advance()
+	app.at(0, 88500, { nextItems: [tracks[1]] })
+	await advance()
+	app.at(1, 3000)
+	app.play.mockImplementationOnce(
+		() =>
+			new Promise<void>((_, reject) => {
+				setTimeout(() => reject(new Error('context unavailable')), 200)
+			})
+	)
+	const next = app.player.skipToNext()
+	await app.player.skipToNext()
+	expect(app.skipToNext).not.toHaveBeenCalled()
+	await advance(250)
+	await next
+	expect(app.skipToNext).not.toHaveBeenCalled()
+})
+
+test('startup keeps the volume recovery record until delayed gain is confirmed', async () => {
+	const app = setup({
+		volumeDelay: 450,
+		legacy: new Map([
+			['boxsmix:restoreVol', JSON.stringify({ v: 0.6, at: Date.now() })],
+		]),
+	})
+	await advance(1600)
+	expect(app.storage.has('boxsmix:restoreVol')).toBe(true)
+	await advance(600)
+	expect(app.volume).toBe(0.6)
+	expect(app.storage.has('boxsmix:restoreVol')).toBe(false)
+})
+
+test('rejects an oversized protobuf tag after valid preview fields', () => {
+	const oversized = String.fromCharCode(0x80, 0x80, 0x80, 0x80, 0x10, 0)
+	expect(
+		patchStartPosition(btoa(atob(previewSignal) + oversized), 300)
+	).toBeNull()
+})
+
+test('storage validates fade lengths and removes legacy recovery after failed migration', () => {
+	const records = new Map([
+		['boxsmix:v2', JSON.stringify({ fadeSec: -1 })],
+		['boxsmix:restoreVol', JSON.stringify({ v: 0.3, at: Date.now() + 1 })],
+		['djmix:restoreVol', JSON.stringify({ v: 0.6, at: Date.now() })],
+	])
+	const storage = createStorage({
+		get: (key) => records.get(key),
+		set: () => {
+			throw new Error('storage write failed')
+		},
+		remove: (key) => {
+			records.delete(key)
+		},
+	})
+	expect(storage.settings.fadeSec).toBe(6)
+	expect(storage.pendingRestore?.v).toBe(0.6)
+	expect(records.has('djmix:restoreVol')).toBe(true)
+	storage.clearVolumeRecovery()
+	expect(records.has('djmix:restoreVol')).toBe(false)
+	expect(records.has('boxsmix:restoreVol')).toBe(false)
 })

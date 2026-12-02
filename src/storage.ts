@@ -1,6 +1,7 @@
 import type { LocalStorageAPI } from './spicetify.ts'
 
 export const MIX_BAR_OPTIONS = [0, 2, 4, 8, 16] as const
+export const FADE_LENGTH_OPTIONS = [3, 6, 9, 12] as const
 
 export const DEFAULT_SETTINGS = {
 	enabled: true,
@@ -85,7 +86,14 @@ function readSettings(value: unknown) {
 	if (settings && !isMixBarOption(settings.mixBars)) {
 		settings.mixBars = DEFAULT_SETTINGS.mixBars
 	}
+	if (settings && !isFadeLengthOption(settings.fadeSec)) {
+		settings.fadeSec = DEFAULT_SETTINGS.fadeSec
+	}
 	return settings
+}
+
+export function isFadeLengthOption(value: number) {
+	return FADE_LENGTH_OPTIONS.some((seconds) => seconds === value)
 }
 
 export function isEngine(value: string): value is Engine {
@@ -125,10 +133,10 @@ function readVolume(value: unknown): VolumeRecovery | undefined {
 		typeof value.v === 'number' &&
 		value.v >= 0 &&
 		value.v <= 1 &&
-		typeof value.at === 'number' &&
-		Date.now() - value.at < 12 * 3600e3
+		typeof value.at === 'number'
 	) {
-		return { v: value.v, at: value.at }
+		const age = Date.now() - value.at
+		if (age >= 0 && age < 12 * 3600e3) return { v: value.v, at: value.at }
 	}
 }
 
@@ -198,6 +206,7 @@ export function createStorage(storage: LocalStorageAPI) {
 		},
 		clearVolumeRecovery() {
 			remove('boxsmix:restoreVol')
+			remove('djmix:restoreVol')
 		},
 	}
 }

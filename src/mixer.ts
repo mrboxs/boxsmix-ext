@@ -9,7 +9,12 @@ import type {
 	Track,
 	Transition,
 } from './spicetify.ts'
-import { createStorage, DEFAULT_SETTINGS, isMixBarOption } from './storage.ts'
+import {
+	createStorage,
+	DEFAULT_SETTINGS,
+	isFadeLengthOption,
+	isMixBarOption,
+} from './storage.ts'
 import type { Engine, HistoryEntry, ToggleKey } from './storage.ts'
 
 type PlanBase = { key: string; from: Track; to: Track; toIdx: number }
@@ -54,6 +59,8 @@ interface Fade {
 const CLOCK_MS = 50
 const MIN_HANDOFF_GAIN = 0.03
 const HANDOFF_TIMEOUT_MS = 1000
+const RECIPE_TIMEOUT_MS = 2000
+const PREVIEW_START_TIMEOUT_MS = 1500
 const FREE_TYPES = ['free', 'open', 'shuffle', 'free-tier']
 
 const log = (...args: Array<unknown>) => console.debug('[Boxsmix]', ...args)
@@ -204,13 +211,17 @@ export function createMixer(spicetify: ReadySpicetify) {
 		| { key: string; value: Transition | null | undefined }
 		| undefined
 	let preparedQueue:
-		| { key: string; context: string | undefined; tracks: Array<Track> }
+		| { context?: string; tracks: Array<Track>; visible: Array<Track> }
 		| undefined
+	let queueRevision = 0
+	let previewStartPending = false
 	let busy = false
+	let handingBack = false
 	let lastReason = ''
 	let skippedKey = ''
 	let fade: Fade | null = null
 	let restoringVolume = false
+	let volumeRecoveryPending = !!storage.pendingRestore
 	let volumeOverride = 0
 
 	const original = {
@@ -232,7 +243,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 	}
 
 	function useNative() {
-		if (!hasNative || settings.engine === 'fade') return false
+		if (!hasNative || previewStartPending || settings.engine === 'fade') {
+			return false
+		}
 		return settings.engine === 'native' || (!isFree() && !nativeState.broken)
 	}
 
@@ -336,21 +349,31 @@ export function createMixer(spicetify: ReadySpicetify) {
 		])
 	}
 
-	function prepareQueue(next: NativePlan, context: string | undefined) {
+	function prepareQueue(next: NativePlan, current: PlaybackState) {
 		preparedQueue = undefined
+		const revision = queueRevision
+		const visible = [...(current.nextItems ?? [])]
 		return quietly(
 			() => original.queue?.(),
 			'could not snapshot the queue'
 		).pipe(
 			Effect.tap((result) =>
 				Effect.sync(() => {
-					if (plan !== next || state()?.context?.uri !== context) return
+					if (
+						plan !== next ||
+						queueRevision !== revision ||
+						state()?.context?.uri !== current.context?.uri
+					) {
+						return
+					}
 					const tracks = [
 						...(result?.queued ?? []),
 						...(result?.nextUp ?? []),
 					].slice(0, 150)
-					if (sameTrack(tracks[0], next.to)) {
-						preparedQueue = { key: next.key, context, tracks }
+					if (
+						visible.every((track, index) => sameTrack(tracks[index], track))
+					) {
+						preparedQueue = { context: current.context?.uri, tracks, visible }
 					}
 				})
 			)
@@ -367,6 +390,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		const key = pairKey(from, to, toIdx, current.repeat)
 		if (key === planKey || planning) return
 		planKey = key
+		preparedQueue = undefined
 		if (key !== skippedKey) skippedKey = ''
 		plan = null
 		lastReason = ''
@@ -401,6 +425,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 					recipe = yield* spotifyCall(() =>
 						mixingAPI?.getAutoTransitionForTrackPair?.(from.uri, to.uri)
 					).pipe(
+						Effect.timeout(RECIPE_TIMEOUT_MS),
 						Effect.tap((value) =>
 							Effect.sync(() => {
 								cachedRecipe = { key, value }
@@ -423,9 +448,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 						lastReason = 'Spotify could not beat-match this pair'
 						return
 					}
-					const change = tempoChange(overlap)
-					if (settings.maxTempo > 0 && Math.abs(change) > settings.maxTempo) {
-						lastReason = `Tempo change ${signedPercent(change)} exceeds your ${settings.maxTempo}% limit`
+					const speed =
+						overlap.isBeatmatched && overlap.speedB ? overlap.speedB : 1
+					const limit = settings.maxTempo / 100
+					if (limit > 0 && (speed < 1 - limit || speed > 1 + limit)) {
+						lastReason = `Tempo change ${signedPercent(tempoChange(overlap))} exceeds your ${settings.maxTempo}% limit`
 						return
 					}
 					const adjusted = resizeBeatmatchedOverlap(
@@ -443,7 +470,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 						triggerAt: overlap.startAMs - 1500,
 					}
 					if (!inSession) {
-						yield* Effect.forkDetach(prepareQueue(plan, current.context?.uri), {
+						yield* Effect.forkDetach(prepareQueue(plan, current), {
 							startImmediately: true,
 						})
 					}
@@ -479,6 +506,17 @@ export function createMixer(spicetify: ReadySpicetify) {
 		const send = player.sendSignal
 		const pause = player.pause
 		const active = previewPlayer.isTransitionPreviewActive
+		let sent = false
+		let settled = false
+		function discardLatePreview(
+			this: typeof player,
+			signal: string,
+			payload: unknown,
+			...args: Array<unknown>
+		) {
+			if (signal === 'automix-preview') return Promise.resolve()
+			return send.call(this, signal, payload, ...args)
+		}
 
 		return Effect.gen(function* () {
 			// The editor would pause playback and stop the running preview before starting a new one.
@@ -486,6 +524,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			previewPlayer.isTransitionPreviewActive = () => false
 			player.sendSignal = function (signal, payload, ...args) {
 				if (signal === 'automix-preview') {
+					sent = true
 					// Spotify can spend time preparing the preview before it sends the signal.
 					const current = state()
 					const startMs = sameTrack(current?.item, next.from)
@@ -499,18 +538,36 @@ export function createMixer(spicetify: ReadySpicetify) {
 				}
 				return send.call(this, signal, payload, ...args)
 			}
-			yield* spotifyCall(() =>
-				mixingAPI.playTransitionPreview?.(
-					next.recipe,
-					context,
-					next.from.uri,
-					next.to.uri
+			yield* spotifyCall(async () => {
+				try {
+					await mixingAPI.playTransitionPreview?.(
+						next.recipe,
+						context,
+						next.from.uri,
+						next.to.uri
+					)
+				} finally {
+					settled = true
+					if (previewStartPending) {
+						previewStartPending = false
+						if (player.sendSignal === discardLatePreview) {
+							player.sendSignal = send
+						}
+						planKey = ''
+					}
+				}
+			}).pipe(
+				Effect.timeout(PREVIEW_START_TIMEOUT_MS),
+				Effect.catchTag('TimeoutError', (error) =>
+					sent ? Effect.void : Effect.fail(error)
 				)
 			)
 		}).pipe(
 			Effect.ensuring(
 				Effect.sync(() => {
-					player.sendSignal = send
+					// Spotify does not expose cancellation for the underlying preview call.
+					previewStartPending = !settled
+					player.sendSignal = settled ? send : discardLatePreview
 					player.pause = pause
 					previewPlayer.isTransitionPreviewActive = active
 				})
@@ -542,11 +599,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 					const visibleQueue = latest.nextItems ?? []
 					const snapshot = preparedQueue
 					const queue =
-						snapshot?.key === next.key &&
+						snapshot &&
 						snapshot.context === latest.context?.uri &&
-						visibleQueue.length <= snapshot.tracks.length &&
+						visibleQueue.length === snapshot.visible.length &&
 						visibleQueue.every((track, index) =>
-							sameTrack(snapshot.tracks[index], track)
+							sameTrack(snapshot.visible[index], track)
 						)
 							? snapshot.tracks
 							: visibleQueue
@@ -727,6 +784,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			started: 0,
 		}
 		storage.save('restoreVol', { v: volume, at: Date.now() })
+		volumeRecoveryPending = true
 		if (settings.notify) {
 			showNotification(`🎚️ Fading into ${next.to.name ?? 'the next song'}`)
 		}
@@ -748,22 +806,42 @@ export function createMixer(spicetify: ReadySpicetify) {
 		Effect.runFork(setVolume(volume))
 	}
 
-	function restoreFadeVolume(volume: number) {
+	function clearVolumeRecovery() {
+		volumeRecoveryPending = false
+		storage.clearVolumeRecovery()
+	}
+
+	function restoreVolume(volume: number, startup = false) {
 		const override = volumeOverride
+		const initialVolume = getVolume()
 		restoringVolume = true
 		Effect.runFork(
 			Effect.gen(function* () {
+				if (startup) {
+					yield* Effect.sleep(1500)
+					if (override !== volumeOverride) return
+					// A change made while Spotify loads takes precedence over the saved volume.
+					if (initialVolume !== null && getVolume() !== initialVolume) {
+						clearVolumeRecovery()
+						return
+					}
+				}
 				for (
 					let attempt = 0;
 					attempt < 3 && override === volumeOverride;
 					attempt++
 				) {
-					const written = yield* setVolume(volume)
-					yield* Effect.sleep(300)
-					if (!written || override !== volumeOverride) continue
+					yield* setVolume(volume).pipe(Effect.timeout(300), Effect.ignore)
+					if (
+						!startup ||
+						Math.abs((getVolume() ?? Infinity) - volume) > 0.005
+					) {
+						yield* Effect.sleep(300)
+					}
+					if (override !== volumeOverride) return
 					const reported = getVolume()
 					if (reported !== null && Math.abs(reported - volume) <= 0.005) {
-						storage.clearVolumeRecovery()
+						clearVolumeRecovery()
 						return
 					}
 				}
@@ -782,9 +860,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 		const active = fade
 		fade = null
 		if (result === 'user') {
-			storage.clearVolumeRecovery()
+			clearVolumeRecovery()
 		} else {
-			restoreFadeVolume(active.volume)
+			restoreVolume(active.volume)
 		}
 		if (result === 'done') recordMix(active.plan)
 	}
@@ -827,12 +905,12 @@ export function createMixer(spicetify: ReadySpicetify) {
 			beginFadeIn(active, now, true)
 			return
 		}
-		if (active.phase === 'out' && current?.item?.uri === next.to.uri) {
-			beginFadeIn(active, now, false)
-			return
-		}
-
 		if (active.phase === 'out') {
+			if (current?.repeat === 2) return endFade('cancel')
+			if (current?.item?.uri === next.to.uri) {
+				beginFadeIn(active, now, false)
+				return
+			}
 			// Only infer volume overrides before the handoff, when Spotify reports are more reliable.
 			active.volumeWrites = active.volumeWrites.filter(
 				(write) => now - write.at <= 1500
@@ -864,6 +942,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 				1
 			)
 			if (fraction >= 1 || progress >= current.duration - 200) {
+				if (!sameTrack(current.nextItems?.[0], next.to)) {
+					return endFade('cancel')
+				}
 				applyGain(active, MIN_HANDOFF_GAIN)
 				active.phase = 'skip'
 				watchHandoff(active, 'skip', HANDOFF_TIMEOUT_MS)
@@ -956,8 +1037,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 	}
 
 	function handBack(target: Track, seekMs: number) {
-		if (busy || !session) return Promise.resolve()
+		if (busy || !session) return Promise.resolve('busy' as const)
 		busy = true
+		handingBack = true
 		const { context } = session
 		const wasPaused = state()?.isPaused
 		const seekTo = Math.max(0, Math.round(seekMs))
@@ -1002,6 +1084,12 @@ export function createMixer(spicetify: ReadySpicetify) {
 							{ skipTo: { uri: target.uri, uid: target.uid }, seekTo }
 						)
 					)
+					const arrived = yield* waitForPlayback(
+						(current) =>
+							(!context || current.context?.uri === context) &&
+							sameTrack(current.item, target)
+					)
+					if (!arrived) return 'failed' as const
 				}
 				if (wasPaused) {
 					yield* Effect.forkDetach(
@@ -1009,6 +1097,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 						{ startImmediately: true }
 					)
 				}
+				return 'completed' as const
 			}).pipe(
 				Effect.catchCause((error) =>
 					Effect.gen(function* () {
@@ -1017,6 +1106,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 							() => mixingAPI?.cleanupTransitionPreview?.(),
 							'could not stop the preview'
 						)
+						return 'failed' as const
 					})
 				),
 				Effect.ensuring(
@@ -1024,6 +1114,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 						session = null
 						plan = null
 						planKey = ''
+						handingBack = false
 						busy = false
 					})
 				)
@@ -1045,25 +1136,28 @@ export function createMixer(spicetify: ReadySpicetify) {
 			volumeControl.setVolume = (volume) => {
 				volumeOverride++
 				if (fade) endFade('user')
-				else if (restoringVolume) storage.clearVolumeRecovery()
+				else if (volumeRecoveryPending) clearVolumeRecovery()
 				return writeVolume(volume)
 			}
 		}
 		player.seekTo = function (ms, ...args) {
 			if (session && previewActive()) {
-				return handBack(currentTrack(session, state()), ms)
+				return handBack(currentTrack(session, state()), ms).then(
+					() => undefined
+				)
 			}
 			endFade('cancel')
 			return original.seek.call(this, ms, ...args)
 		}
 		player.skipToNext = function (...args) {
+			if (handingBack) return Promise.resolve()
 			if (session && previewActive()) {
 				const current = state()
 				const from = currentTrack(session, current)
 				const next = session.queue[session.queue.indexOf(from) + 1]
-				if (mixable(next)) return handBack(next, 0)
-				return handBack(from, position(current)).then(() =>
-					original.next.call(this, ...args)
+				if (mixable(next)) return handBack(next, 0).then(() => undefined)
+				return handBack(from, position(current)).then((result) =>
+					result === 'completed' ? original.next.call(this, ...args) : undefined
 				)
 			}
 			endFade('cancel')
@@ -1078,7 +1172,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 					position(current) < 3000 && index > 0
 						? session.queue[index - 1]
 						: from
-				return handBack(target, 0)
+				return handBack(target, 0).then(() => undefined)
 			}
 			endFade('cancel')
 			return original.previous.call(this, ...args)
@@ -1091,6 +1185,8 @@ export function createMixer(spicetify: ReadySpicetify) {
 			if (events && emit) {
 				events.emit = function (type, event, ...args) {
 					if (type === 'queue_update' && event && typeof event === 'object') {
+						queueRevision++
+						preparedQueue = undefined
 						return emit.call(
 							this,
 							type,
@@ -1232,29 +1328,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 	function start() {
 		installControls()
 		const recovery = storage.pendingRestore
-		if (recovery) {
-			restoringVolume = true
-			const initialVolume = getVolume()
-			const override = volumeOverride
-			Effect.runFork(
-				Effect.gen(function* () {
-					yield* Effect.sleep(1500)
-					if (override !== volumeOverride) return
-					// A change made while Spotify loads takes precedence over the saved volume.
-					const restored =
-						initialVolume === null || getVolume() === initialVolume
-							? yield* setVolume(recovery.v)
-							: true
-					if (restored) storage.clearVolumeRecovery()
-				}).pipe(
-					Effect.ensuring(
-						Effect.sync(() => {
-							restoringVolume = false
-						})
-					)
-				)
-			)
-		}
+		if (recovery) restoreVolume(recovery.v, true)
 		window.addEventListener('beforeunload', () => {
 			if (fade) Effect.runFork(setVolume(fade.volume))
 		})
@@ -1304,6 +1378,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 
 	function setNumber(key: 'fadeSec' | 'maxTempo' | 'mixBars', value: number) {
 		if (key === 'mixBars' && !isMixBarOption(value)) return
+		if (key === 'fadeSec' && !isFadeLengthOption(value)) return
 		settings[key] = value
 		storage.save('v2', settings)
 		replan()
