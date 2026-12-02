@@ -146,6 +146,12 @@ export interface Spicetify {
 		): void
 	}
 	showNotification?(this: void, text: string, isError?: boolean): void
+	Snackbar?: {
+		enqueueSnackbar?(
+			text: string,
+			options: { variant: 'default' | 'error' }
+		): unknown
+	}
 }
 
 export interface ReadySpicetify extends Spicetify {

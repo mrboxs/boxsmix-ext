@@ -37,6 +37,7 @@ interface Session {
 	firedAt: number
 	plan: NativePlan
 	confirmed: boolean
+	started: boolean
 }
 
 interface Fade {
@@ -166,7 +167,20 @@ export function createMixer(spicetify: ReadySpicetify) {
 		ProductStateAPI: product,
 		PlaybackAPI: playback,
 	} = spicetify.Platform
-	const { LocalStorage, Player, showNotification } = spicetify
+	const { LocalStorage, Player } = spicetify
+	function showNotification(message: string, isError = false) {
+		try {
+			if (spicetify.showNotification) {
+				spicetify.showNotification(message, isError)
+			} else {
+				spicetify.Snackbar?.enqueueSnackbar?.(message, {
+					variant: isError ? 'error' : 'default',
+				})
+			}
+		} catch (error) {
+			log('could not show notification', error)
+		}
+	}
 	const volumeControl = playback?.setVolume ? playback : Player
 	const writeVolume = volumeControl?.setVolume?.bind(volumeControl)
 	const storage = createStorage(LocalStorage)
@@ -554,12 +568,14 @@ export function createMixer(spicetify: ReadySpicetify) {
 						firedAt: 0,
 						plan: next,
 						confirmed: false,
+						started: false,
 					}
 				}
 				session.pendingIndex = next.toIdx
 				session.firedAt = Date.now()
 				session.plan = next
 				session.confirmed = false
+				session.started = false
 
 				yield* playPreview(
 					next,
@@ -594,7 +610,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		if (settings.engine === 'native') {
 			if (!warnedForced) {
 				warnedForced = true
-				showNotification?.(
+				showNotification(
 					'Boxsmix could not play the beat-match preview. Try Auto in the mix engine menu.',
 					true
 				)
@@ -604,7 +620,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		if (!nativeState.broken) {
 			nativeState.broken = true
 			storage.save('native', nativeState)
-			showNotification?.(
+			showNotification(
 				'Boxsmix switched to Smooth fade because Spotify did not play the beat-match preview.'
 			)
 		}
@@ -712,7 +728,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 		storage.save('restoreVol', { v: volume, at: Date.now() })
 		if (settings.notify) {
-			showNotification?.(`🎚️ Fading into ${next.to.name ?? 'the next song'}`)
+			showNotification(`🎚️ Fading into ${next.to.name ?? 'the next song'}`)
 		}
 	}
 
@@ -1101,8 +1117,8 @@ export function createMixer(spicetify: ReadySpicetify) {
 
 	function checkSession(active: Session, current: PlaybackState, item: Track) {
 		const sinceFire = Date.now() - active.firedAt
-		if (sinceFire < 1500) return
 		if (!previewActive()) {
+			if (sinceFire < 1500) return
 			session = null
 			plan = null
 			planKey = ''
@@ -1115,15 +1131,25 @@ export function createMixer(spicetify: ReadySpicetify) {
 			}
 			return
 		}
-		if (!active.confirmed) {
-			active.confirmed = true
-			recordMix(active.plan)
+		if (
+			!active.started &&
+			!current.isPaused &&
+			(item.uri === active.plan.to.uri ||
+				(item.uri === active.plan.from.uri &&
+					position(current) >= mixAt(active.plan)))
+		) {
+			active.started = true
 			const name = active.plan.to.name ?? 'the next song'
 			const change = tempoChange(active.plan.overlap)
 			const beat = active.plan.overlap.isBeatmatched
 				? ` · beat-matched${Math.abs(change) > 0.1 ? ` (${signedPercent(change)} tempo)` : ''}`
 				: ''
-			if (settings.notify) showNotification?.(`🎧 Mixing into ${name}${beat}`)
+			if (settings.notify) showNotification(`🎧 Mixing into ${name}${beat}`)
+		}
+		if (sinceFire < 1500) return
+		if (!active.confirmed) {
+			active.confirmed = true
+			recordMix(active.plan)
 		}
 		if (
 			active.pendingIndex !== null &&

@@ -143,6 +143,7 @@ function setup({
 	return {
 		at,
 		mixer,
+		spicetify,
 		player,
 		storage,
 		pause,
@@ -263,6 +264,59 @@ test('Premium chains previews and hands seek back to the original playback conte
 	})
 	expect(app.seekTo).not.toHaveBeenCalled()
 	expect(app.mixer.session).toBeNull()
+})
+
+test('notifies once at the beat-match overlap using a late-registered notifier', async () => {
+	const app = setup()
+	await advance()
+	const notify = vi.fn()
+	app.spicetify.showNotification = notify
+	app.at(0, 88500)
+	await advance()
+	expect(notify).not.toHaveBeenCalled()
+	app.at(0, 90000)
+	await advance()
+	expect(notify).toHaveBeenCalledExactlyOnceWith(
+		expect.stringContaining('Mixing into B'),
+		false
+	)
+	app.at(1, 3000)
+	await advance(1800)
+	expect(notify).toHaveBeenCalledTimes(1)
+})
+
+test.each([true, false])(
+	'respects notify=%s at Smooth fade start',
+	async (enabled) => {
+		const app = setup({ account: 'free' })
+		const notify = vi.fn()
+		app.spicetify.showNotification = notify
+		app.mixer.setToggle('notify', enabled)
+		await advance()
+		app.at(0, 88000)
+		await advance()
+		expect(app.mixer.fade?.phase).toBe('out')
+		expect(notify).toHaveBeenCalledTimes(enabled ? 1 : 0)
+		if (enabled) {
+			expect(notify).toHaveBeenCalledWith(
+				expect.stringContaining('Fading into B'),
+				false
+			)
+		}
+	}
+)
+
+test('uses the Spotify snackbar when the Spicetify notification helper is unavailable', async () => {
+	const app = setup({ account: 'free' })
+	const enqueueSnackbar = vi.fn()
+	app.spicetify.Snackbar = { enqueueSnackbar }
+	await advance()
+	app.at(0, 88000)
+	await advance()
+	expect(enqueueSnackbar).toHaveBeenCalledExactlyOnceWith(
+		expect.stringContaining('Fading into B'),
+		{ variant: 'default' }
+	)
 })
 
 test('Next from shows the remaining playlist after the incoming preview track', async () => {
