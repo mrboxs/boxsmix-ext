@@ -19,54 +19,55 @@ Boxsmix is a Spicetify extension that mixes consecutive tracks in Spotify Deskto
 
 ## Install
 
-You need the [Spotify desktop app](https://www.spotify.com/download/) and [Spicetify](https://spicetify.app/docs/getting-started) installed and applied. Use a desktop build supported by Spicetify. See its [manual extension installation guide](https://spicetify.app/docs/customization/extensions#manual-installation) for platform-specific details.
+**You need**
 
-### Build the bundle
+1. The [Spotify desktop app](https://www.spotify.com/download/). On Windows, use the installer from Spotify's website.
+2. [Spicetify](https://spicetify.app/docs/getting-started) installed and applied at least once.
 
-Install [Vite+](https://viteplus.dev/guide/) so the `vp` command is available. From a terminal:
+If you already use DJ Mix, [disable it first](#switch-from-dj-mix).
 
-```sh
-git clone --branch dev https://github.com/mrboxs/boxsmix-ext.git
-cd boxsmix-ext
-vp install
-vp run build
-```
+### Spicetify Marketplace
 
-The build produces a standalone `dist/boxsmix.js`.
+1. Open **Marketplace** in Spotify's sidebar and select **Extensions**.
+2. Search for **Boxsmix** and click **Install**. If it doesn't appear, change **Sort by** to **Last Updated**.
 
-### Switch from DJ Mix
+Need Marketplace? Follow the [Spicetify Marketplace installation guide](https://spicetify.app/docs/customization/marketplace#installation).
 
-Disable DJ Mix first so only one extension controls transitions. If you installed it manually, run `spicetify config extensions djmix.js-`. If you installed it through Marketplace, remove it from the Extensions tab. Boxsmix reads compatible DJ Mix settings, recent mixes, and totals on startup when its own saved values are missing.
+If you previously installed Boxsmix manually, run `spicetify config extensions boxsmix.js-` and `spicetify apply` before installing through Marketplace.
 
-### Linux and macOS
+### Manual installation
 
-Run these commands from the repository root:
+Download [boxsmix.js from the latest release](https://github.com/mrboxs/boxsmix-ext/releases/latest/download/boxsmix.js). Run the commands for your platform from the folder containing the downloaded file.
+
+#### Linux and macOS
 
 ```sh
 extensions_dir="$(dirname "$(spicetify -c)")/Extensions"
 mkdir -p "$extensions_dir"
-cp dist/boxsmix.js "$extensions_dir/boxsmix.js"
+cp boxsmix.js "$extensions_dir/boxsmix.js"
 spicetify config extensions boxsmix.js
 spicetify apply
 ```
 
-### Windows
-
-Run these commands in PowerShell from the repository root:
+#### Windows (PowerShell)
 
 ```powershell
 $extensionsDir = Join-Path (Split-Path (spicetify -c)) 'Extensions'
 New-Item -ItemType Directory -Force -Path $extensionsDir | Out-Null
-Copy-Item .\dist\boxsmix.js (Join-Path $extensionsDir 'boxsmix.js') -Force
+Copy-Item .\boxsmix.js (Join-Path $extensionsDir 'boxsmix.js') -Force
 spicetify config extensions boxsmix.js
 spicetify apply
 ```
 
+### Switch from DJ Mix
+
+Remove DJ Mix from **Marketplace → Installed**, or run `spicetify config extensions djmix.js-` and `spicetify apply` if you installed it manually. Boxsmix reads compatible DJ Mix settings, recent mixes, and totals on startup when its own saved values are missing.
+
 ### Update or uninstall
 
-To update, pull the latest changes for your branch, run `vp install` and `vp run build`, and repeat the copy and apply steps.
+For Marketplace installs, manage Boxsmix under **Marketplace → Installed**.
 
-To uninstall:
+For manual installs, update by downloading the latest bundle and repeating the copy and apply steps. To uninstall, run:
 
 ```sh
 spicetify config extensions boxsmix.js-
@@ -158,7 +159,7 @@ vp check
 vp test
 ```
 
-`vp run dev` rebuilds the bundle on source changes. `vp check` runs formatting, lint, and type checks. `vp test` exercises the mixer, queue handoff, and track metadata with mocked player APIs.
+`vp run build` produces a standalone `dist/boxsmix.js`. `vp run dev` rebuilds it on source changes. `vp check` runs formatting, lint, and type checks. `vp test` exercises the mixer, queue handoff, and track metadata with mocked player APIs.
 
 ## License and credits
 
