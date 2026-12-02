@@ -69,9 +69,11 @@ function setup({
 	const sendSignal = vi.fn<PlayerAPI['sendSignal']>()
 	const seekTo = vi.fn((ms: number) => at(index, ms))
 	const skipToNext = vi.fn(() => at(index + 1, 0))
-	const getQueue = vi.fn(() =>
+	const getQueue = vi.fn<NonNullable<PlayerAPI['getQueue']>>(() =>
 		Promise.resolve({ nextUp: tracks.slice(index + 1) })
 	)
+	const emit = vi.fn<(type: string, event?: unknown) => void>()
+	const events = { emit }
 	const play = vi.fn<PlayerAPI['play']>(
 		(_, __, { skipTo, seekTo: position }) => {
 			inPreview = false
@@ -84,6 +86,7 @@ function setup({
 	const player: PlayerAPI = {
 		getState: () => state,
 		getQueue,
+		getEvents: () => events,
 		play,
 		pause,
 		sendSignal,
@@ -146,11 +149,16 @@ function setup({
 		seekTo,
 		skipToNext,
 		getQueue,
+		events,
+		emit,
 		play,
 		sendSignal,
 		playTransitionPreview,
 		previewPlayer,
 		previewActive,
+		stopPreview: () => {
+			inPreview = false
+		},
 		getAutoTransitionForTrackPair,
 		changeVolume: (value: number) => spicetify.Player?.setVolume?.(value),
 		get volume() {
@@ -255,6 +263,59 @@ test('Premium chains previews and hands seek back to the original playback conte
 	})
 	expect(app.seekTo).not.toHaveBeenCalled()
 	expect(app.mixer.session).toBeNull()
+})
+
+test('Next from shows the remaining playlist after the incoming preview track', async () => {
+	const app = setup()
+	await advance()
+	app.at(0, 88500)
+	await advance()
+	const item = {
+		...tracks[1],
+		uid: 'automix_preview_b_0',
+		provider: 'automix/preview',
+	}
+	const queue = { current: item, queued: [], nextUp: tracks }
+	app.at(1, 3000, { item, nextItems: tracks })
+	app.getQueue.mockReturnValue(queue)
+	expect(await app.player.getQueue?.()).toEqual({
+		...queue,
+		nextUp: [tracks[2]],
+	})
+	app.events.emit('queue_update', queue)
+	expect(app.emit).toHaveBeenCalledWith('queue_update', {
+		...queue,
+		nextUp: [tracks[2]],
+	})
+	expect(app.mixer.upNext()).toEqual(tracks[2])
+	expect(queue.nextUp).toEqual(tracks)
+})
+
+test('resumes the original queue and seeks in the incoming track without replaying the playlist', async () => {
+	const app = setup()
+	app.player.canSendSignal = () => true
+	const skipTo = vi.fn(() => app.at(1, 0))
+	app.player.skipTo = skipTo
+	await advance()
+	app.at(0, 88500)
+	await advance()
+	app.at(1, 3000, {
+		item: {
+			...tracks[1],
+			uid: 'automix_preview_b_0',
+			provider: 'automix/preview',
+		},
+	})
+	app.sendSignal.mockImplementationOnce(() => {
+		app.stopPreview()
+		app.at(0, 90000)
+	})
+	await app.player.seekTo(4000)
+	expect(app.sendSignal).toHaveBeenCalledWith('stop-automix-preview', 'true')
+	expect(skipTo).toHaveBeenCalledWith(tracks[1])
+	expect(app.seekTo).toHaveBeenCalledWith(4000)
+	expect(app.play).not.toHaveBeenCalled()
+	expect(app.mixer.upNext()).toEqual(tracks[2])
 })
 
 test('Auto falls back when Spotify ignores the preview and cancels a fade on seek', async () => {

@@ -26,14 +26,22 @@ interface PlaybackRestrictions {
 	disallowSeekingReasons?: Array<string>
 }
 
-interface PlayerEvent {
+export interface PlayerEvent {
 	data?: { restrictions?: PlaybackRestrictions }
 	restrictions?: PlaybackRestrictions
 }
 
+export interface PlayerQueue {
+	current?: Track | null
+	queued?: Array<Track>
+	nextUp?: Array<Track>
+}
+
 export interface PlayerAPI {
 	getState(): PlaybackState | null | undefined
-	getQueue?(): Promise<{ queued?: Array<Track>; nextUp?: Array<Track> } | null>
+	getQueue?(): PlayerQueue | null | Promise<PlayerQueue | null>
+	canSendSignal?(signal: string): boolean
+	skipTo?(track: Track): unknown
 	play(
 		context: { uri?: string },
 		origin: { featureIdentifier: string; referrerIdentifier: string },
@@ -50,11 +58,7 @@ export interface PlayerAPI {
 		...args: Array<unknown>
 	) => unknown
 	getEvents?(): {
-		emit?: (
-			type: string,
-			event?: PlayerEvent,
-			...args: Array<unknown>
-		) => unknown
+		emit?: (type: string, event?: unknown, ...args: Array<unknown>) => unknown
 	}
 }
 

@@ -3,6 +3,8 @@ import { patchStartPosition } from './preview-signal.ts'
 import type {
 	Overlap,
 	PlaybackState,
+	PlayerEvent,
+	PlayerQueue,
 	ReadySpicetify,
 	Track,
 	Transition,
@@ -201,6 +203,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		seek: player.seekTo,
 		next: player.skipToNext,
 		previous: player.skipToPrevious,
+		queue: player.getQueue?.bind(player),
 	}
 	const state = () => player.getState()
 	const isFree = () => FREE_TYPES.includes(account)
@@ -322,7 +325,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 	function prepareQueue(next: NativePlan, context: string | undefined) {
 		preparedQueue = undefined
 		return quietly(
-			() => player.getQueue?.(),
+			() => original.queue?.(),
 			'could not snapshot the queue'
 		).pipe(
 			Effect.tap((result) =>
@@ -884,14 +887,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 		)
 	}
 
-	function currentSessionIndex(
-		active: Session,
-		current: PlaybackState | null | undefined
-	) {
+	function currentSessionIndex(active: Session, item: Track | undefined) {
 		const pending = active.pendingIndex
-		return pending !== null &&
-			current?.item &&
-			active.queue[pending]?.uri === current.item.uri
+		return pending !== null && item && active.queue[pending]?.uri === item.uri
 			? pending
 			: active.index
 	}
@@ -900,14 +898,28 @@ export function createMixer(spicetify: ReadySpicetify) {
 		active: Session,
 		current: PlaybackState | null | undefined
 	) {
-		return active.queue[currentSessionIndex(active, current)]
+		return active.queue[currentSessionIndex(active, current?.item)]
+	}
+
+	function queueFromPreview(queue: PlayerQueue | null) {
+		const item = queue?.current
+		if (!session || item?.provider !== 'automix/preview' || !queue?.nextUp) {
+			return queue
+		}
+		const playing = session.queue[currentSessionIndex(session, item)]
+		if (playing.uri !== item.uri) return queue
+		// Spotify puts the original current track back in Next from during preview.
+		const index = queue.nextUp.findIndex((track) => sameTrack(track, playing))
+		return index === -1
+			? queue
+			: { ...queue, nextUp: queue.nextUp.slice(index + 1) }
 	}
 
 	function upNext(current = state()) {
 		if (!current?.item) return
 		if (current.repeat === 2) return current.item
 		if (session) {
-			const index = currentSessionIndex(session, current)
+			const index = currentSessionIndex(session, current.item)
 			if (session.queue[index]?.uri === current.item.uri) {
 				return session.queue[index + 1]
 			}
@@ -915,23 +927,66 @@ export function createMixer(spicetify: ReadySpicetify) {
 		return current.nextItems?.[0]
 	}
 
+	const STOP_PREVIEW = 'stop-automix-preview'
+
+	function waitForPlayback(matches: (current: PlaybackState) => boolean) {
+		return Effect.gen(function* () {
+			for (let i = 0; i < 21; i++) {
+				const current = state()
+				if (current && !previewActive() && matches(current)) return current
+				if (i < 20) yield* Effect.sleep(50)
+			}
+		})
+	}
+
 	function handBack(target: Track, seekMs: number) {
 		if (busy || !session) return Promise.resolve()
 		busy = true
 		const { context } = session
 		const wasPaused = state()?.isPaused
+		const seekTo = Math.max(0, Math.round(seekMs))
 		return Effect.runPromise(
 			Effect.gen(function* () {
-				yield* spotifyCall(() =>
-					player.play(
-						{ uri: context },
-						{ featureIdentifier: 'playlist', referrerIdentifier: 'other' },
-						{
-							skipTo: { uri: target.uri, uid: target.uid },
-							seekTo: Math.max(0, Math.round(seekMs)),
-						}
+				const restoreQueue = Effect.gen(function* () {
+					if (!player.skipTo || !player.canSendSignal?.(STOP_PREVIEW)) {
+						return false
+					}
+					yield* spotifyCall(() => player.sendSignal(STOP_PREVIEW, 'true'))
+					const restored = yield* waitForPlayback(
+						(current) => current.context?.uri === context
 					)
-				)
+					if (!restored) return false
+					if (!sameTrack(restored.item, target)) {
+						if (
+							!restored.nextItems?.some((track) => sameTrack(track, target))
+						) {
+							const queue = yield* spotifyCall(() => original.queue?.())
+							if (
+								!restored.item ||
+								!sameTrack(queue?.current ?? undefined, restored.item) ||
+								!queue?.nextUp?.some((track) => sameTrack(track, target))
+							) {
+								return false
+							}
+						}
+						yield* spotifyCall(() => player.skipTo?.(target))
+						const arrived = yield* waitForPlayback((current) =>
+							sameTrack(current.item, target)
+						)
+						if (!arrived) return false
+					}
+					yield* spotifyCall(() => original.seek.call(player, seekTo))
+					return true
+				})
+				if (!(yield* restoreQueue.pipe(Effect.orElseSucceed(() => false)))) {
+					yield* spotifyCall(() =>
+						player.play(
+							{ uri: context },
+							{ featureIdentifier: 'playlist', referrerIdentifier: 'other' },
+							{ skipTo: { uri: target.uri, uid: target.uid }, seekTo }
+						)
+					)
+				}
 				if (wasPaused) {
 					yield* Effect.forkDetach(
 						quietly(() => player.pause()),
@@ -961,6 +1016,15 @@ export function createMixer(spicetify: ReadySpicetify) {
 	}
 
 	function installControls() {
+		if (original.queue) {
+			const getQueue = original.queue
+			player.getQueue = () => {
+				const queue = getQueue()
+				return queue instanceof Promise
+					? queue.then(queueFromPreview)
+					: queueFromPreview(queue)
+			}
+		}
 		if (volumeControl && writeVolume) {
 			volumeControl.setVolume = (volume) => {
 				volumeOverride++
@@ -1010,7 +1074,17 @@ export function createMixer(spicetify: ReadySpicetify) {
 			const emit = events?.emit
 			if (events && emit) {
 				events.emit = function (type, event, ...args) {
-					const restrictions = event?.data?.restrictions ?? event?.restrictions
+					if (type === 'queue_update' && event && typeof event === 'object') {
+						return emit.call(
+							this,
+							type,
+							queueFromPreview(event as PlayerQueue),
+							...args
+						)
+					}
+					const update = event as PlayerEvent | undefined
+					const restrictions =
+						update?.data?.restrictions ?? update?.restrictions
 					if (session && restrictions) {
 						restrictions.canSeek = true
 						restrictions.canSkipPrevious = true
