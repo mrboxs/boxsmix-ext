@@ -1091,3 +1091,37 @@ test('storage validates fade lengths and removes legacy recovery after failed mi
 	expect(records.has('djmix:restoreVol')).toBe(false)
 	expect(records.has('boxsmix:restoreVol')).toBe(false)
 })
+
+test('a Boxsmix session uses its own next row and transition length', async () => {
+	const app = setup()
+	app.mixer.setNumber('mixBars', 16)
+	const overlap = { ...recipe.overlap, durationBars: 4 }
+	await app.mixer.playLocalMix({
+		context,
+		queue: [tracks[0], tracks[2], tracks[1]],
+		recipes: [{ overlap }, null],
+	})
+	await advance()
+	expect(app.mixer.upNext()).toEqual(tracks[2])
+	expect(app.mixer.plan?.to).toEqual(tracks[2])
+	expect(app.mixer.plan?.overlap?.durationBars).toBe(4)
+	expect(app.getAutoTransitionForTrackPair).not.toHaveBeenCalled()
+	app.at(0, 88000)
+	await advance(1000)
+	expect(app.playTransitionPreview).toHaveBeenCalledOnce()
+	expect(app.mixer.session?.queue).toEqual([tracks[0], tracks[2], tracks[1]])
+})
+
+test('a Boxsmix session can advance normally when a pair has no transition', async () => {
+	const app = setup()
+	await app.mixer.playLocalMix({
+		context,
+		queue: [tracks[0], tracks[2], tracks[1]],
+		recipes: [null, null],
+	})
+	app.at(0, 119800)
+	await advance(400)
+	expect(app.player.getState()?.item).toEqual(tracks[2])
+	expect(app.mixer.upNext()).toEqual(tracks[1])
+	expect(app.playTransitionPreview).not.toHaveBeenCalled()
+})

@@ -1,3 +1,5 @@
+import { calculateMixStats } from './playlist-mix.ts'
+import type { Mixer } from './mixer.ts'
 import type { BarPreference, MixStats, SortMode } from './playlist-mix.ts'
 import { canReorder, createPlaylistTools, isMixed } from './playlist.ts'
 import type { PlaylistMetadata, ReadySpicetify } from './spicetify.ts'
@@ -88,7 +90,11 @@ function formatDuration(spicetify: ReadySpicetify, ms: number) {
 		.join(' ')
 }
 
-function buildBreakdown(spicetify: ReadySpicetify, stats: MixStats) {
+function buildBreakdown(
+	spicetify: ReadySpicetify,
+	stats: MixStats,
+	local = false
+) {
 	const content = document.createElement('div')
 	content.className = 'boxsmix-playlist-details'
 	const list = document.createElement('dl')
@@ -122,12 +128,14 @@ function buildBreakdown(spicetify: ReadySpicetify, stats: MixStats) {
 		list.append(label, amount)
 	}
 	const count = document.createElement('p')
-	count.textContent = `${stats.custom} of ${stats.total} transitions are custom`
+	count.textContent = local
+		? 'Boxsmix session estimate based on the planned transitions. Playback fallbacks can change the duration.'
+		: `${stats.custom} of ${stats.total} transitions are custom`
 	content.append(list, count)
 	return content
 }
 
-export function mountPlaylistTools(spicetify: ReadySpicetify) {
+export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 	const tools = createPlaylistTools(spicetify)
 	if (!tools.available || !('showPopover' in HTMLElement.prototype)) return
 
@@ -159,6 +167,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify) {
 	let lastHeader: string | undefined
 	let time: HTMLElement | undefined
 	let playtime: MixStats | undefined
+	let localPlaytime: { playlist: string; stats: MixStats } | undefined
 	const bpm = makeButton('BPM', () => {
 		if (menu.matches(':popover-open')) menu.hidePopover()
 		else void openMenu()
@@ -230,7 +239,8 @@ export function mountPlaylistTools(spicetify: ReadySpicetify) {
 			!allowed
 		)
 		if (!allowed) same.title = 'Available for playlists you own'
-		page('Sort playlist', [
+		page('Playlist tools', [
+			makeButton('Play with Boxsmix', () => localBars(playlist, metadata)),
 			same,
 			makeButton(
 				'Sort into new playlist',
@@ -281,6 +291,37 @@ export function mountPlaylistTools(spicetify: ReadySpicetify) {
 				: 'Sort into new playlist',
 			controls
 		)
+	}
+
+	function localBars(playlist: string, meta: PlaylistMetadata) {
+		const lengths: Array<BarPreference> = ['auto', 16, 8, 4]
+		const controls = lengths.map((length) =>
+			makeButton(length === 'auto' ? 'Auto' : `${length} bars`, () => {
+				void run(playlist, async () => {
+					const mix = await tools.planLocalMix(playlist, length, setBusy)
+					if (playlist !== uri) {
+						throw new Error('Reopen the playlist to play this mix')
+					}
+					await mixer.playLocalMix(mix)
+					localPlaytime = {
+						playlist,
+						stats: calculateMixStats(
+							mix.queue,
+							mix.recipes.map((recipe) => ({
+								overlap: recipe?.overlap,
+								custom: false,
+							}))
+						),
+					}
+					const omitted = mix.omitted
+						? ` · ${mix.omitted} unavailable or unsupported items skipped`
+						: ''
+					return `Boxsmix is playing ${mix.queue.length} songs${omitted}`
+				})
+			})
+		)
+		controls.push(makeButton('Back', () => destinations(playlist, meta)))
+		page('Boxsmix transition length', controls)
 	}
 
 	function bars(playlist: string, meta: PlaylistMetadata) {
@@ -340,7 +381,9 @@ export function mountPlaylistTools(spicetify: ReadySpicetify) {
 		const info = makeButton('ⓘ', () => {
 			if (breakdown.matches(':popover-open')) breakdown.hidePopover()
 			else {
-				breakdown.replaceChildren(buildBreakdown(spicetify, stats))
+				breakdown.replaceChildren(
+					buildBreakdown(spicetify, stats, localPlaytime?.playlist === uri)
+				)
 				showPopover(breakdown, info)
 			}
 		})
@@ -356,6 +399,13 @@ export function mountPlaylistTools(spicetify: ReadySpicetify) {
 		const request = ++revision
 		window.clearTimeout(timer)
 		measurement?.abort()
+		if (localPlaytime && localPlaytime.playlist === playlist) {
+			playtime = localPlaytime.stats
+			time?.remove()
+			breakdown.hidePopover()
+			schedule()
+			return
+		}
 		if (!playlist || !tools.canMeasure) return
 		const controller = new AbortController()
 		measurement = controller

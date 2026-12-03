@@ -43,7 +43,7 @@ function initialize() {
 	mountPanel(spicetify, mixer)
 	mixer.start()
 	window.__boxsmix = mixer
-	mountPlaylistTools(spicetify)
+	mountPlaylistTools(spicetify, mixer)
 }
 
 initialize()

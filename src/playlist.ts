@@ -1,5 +1,6 @@
 import {
 	calculateMixStats,
+	canAnalyze,
 	chooseTransition,
 	itemSpeed,
 	orderForAutomix,
@@ -15,6 +16,7 @@ import {
 } from './playlist-transitions.ts'
 import type {
 	PlaylistMetadata,
+	Transition,
 	PlaylistRow,
 	ReadySpicetify,
 } from './spicetify.ts'
@@ -247,6 +249,64 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 		return missing.length
 	}
 
+	async function planLocalMix(
+		uri: string,
+		preference: BarPreference,
+		status: (message: string) => void
+	) {
+		if (!mixing?._automixClient) {
+			throw new Error('Spotify’s ranked transitions are unavailable')
+		}
+		const source = await contents(uri, true)
+		const { sortable, missing } = sortPlaylist(source, 'key')
+		if (sortable.length < 2) {
+			throw new Error(
+				'Boxsmix automix needs at least two songs with BPM and key'
+			)
+		}
+		status('Rating transitions…')
+		const { ordered, transitions } = await orderForAutomix(
+			sortable,
+			preference,
+			(pairs) => loadCandidates(mixing, pairs)
+		)
+		const queue = [...ordered, ...missing.filter(canAnalyze)]
+		const pairs = pairsOf(queue)
+		const extra = await loadCandidates(
+			mixing,
+			pairs.filter((pair) => !transitions.has(pairKey(pair)))
+		)
+		for (const [key, ranked] of extra) transitions.set(key, ranked)
+		const recipes = pairs.map((pair): Transition | null => {
+			const [a, b] = pair
+			const selected = chooseTransition(
+				transitions.get(pairKey(pair)) ?? [],
+				preference
+			)
+			if (!selected) return null
+			return {
+				overlap: {
+					...selected.overlap,
+					trackAUri: a.uri,
+					trackBUri: b.uri,
+					trackARowId: a.uid,
+					trackBRowId: b.uid,
+					itemSpeedA: itemSpeed(a),
+					itemSpeedB: itemSpeed(b),
+				},
+				preset: selected.rankedPresets?.[0]?.preset,
+				isOverlapOverride: true,
+				isPresetIdOverride: !!selected.rankedPresets?.[0]?.preset,
+			}
+		})
+		return {
+			context: uri,
+			queue,
+			recipes,
+			omitted: source.length - queue.length,
+		}
+	}
+
 	async function improve(
 		uri: string,
 		preference: BarPreference,
@@ -356,5 +416,6 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 		sort,
 		improve,
 		measure,
+		planLocalMix,
 	}
 }

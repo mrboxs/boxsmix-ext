@@ -97,6 +97,8 @@ Open a playlist and select **BPM** beside **Search in playlist**. **Reorder this
 
 **Improved automix** orders a playlist you own for harmonic mixing. It requires Spotify Mix editing access and turns on Mix before reordering if needed. **Auto** restores Spotify's automatic transitions. The 16-, 8-, and 4-bar options save Spotify-ranked transitions, falling back to a shorter or top-ranked suggestion when needed. Edit them afterward in Spotify's mix editor.
 
+**Play with Boxsmix** in the BPM menu plays a session in an order chosen for harmonic mixing. Select Auto, 16, 8, or 4 bars. Boxsmix picks ranked Spotify recipes and runs them through its playback engine. The playlist header shows the estimated duration of the planned session. This session keeps the playlist order and Spotify's saved transitions intact.
+
 Mixed playlists show their mixed playtime beside the full duration. Select **ⓘ** to see the time skipped in intros and outros, overlap, and the number of custom transitions. Boxsmix lets Spotify handle playback when the current playlist has native Mix active.
 
 ## Settings
