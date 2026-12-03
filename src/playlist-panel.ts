@@ -15,36 +15,56 @@ const FULL_TIME =
 const STYLES = `
 	.boxsmix-playlist-button {
 		box-sizing:border-box; flex:none; border:0; background:transparent;
-		color:var(--spice-subtext,#b3b3b3); font:inherit; font-weight:700;
-		cursor:pointer; border-radius:4px; min-height:32px; padding:0 8px;
+		color:var(--text-subdued,#b3b3b3); font:inherit; font-weight:700;
+		cursor:pointer; border-radius:6px; min-height:32px; padding:0 10px;
 	}
-	.boxsmix-playlist-button:is(:hover,:focus-visible,[aria-expanded="true"]) {
-		background:var(--background-elevated-base,#282828); color:var(--spice-text,#fff);
+	.boxsmix-playlist-button:is(:hover,[aria-expanded="true"]) {
+		background:var(--background-tinted-base,#ffffff12); color:var(--text-base,#fff);
 	}
 	.boxsmix-playlist-button:disabled { cursor:wait; opacity:.65; }
 	.boxsmix-playlist-popover {
-		position:fixed; inset:auto; margin:0; box-sizing:border-box;
+		position:fixed; inset:auto; margin:0; box-sizing:border-box; width:280px;
 		max-width:calc(100vw - 16px); max-height:calc(100vh - 16px); overflow:auto;
-		width:max-content; padding:5px; border:1px solid var(--essential-subdued,#727272);
-		border-radius:8px; background:var(--background-elevated-base,#282828);
-		color:var(--spice-text,#fff); font:inherit; box-shadow:0 8px 24px #0007;
+		padding:6px; border:1px solid var(--background-elevated-highlight,#383838);
+		border-radius:12px; background:var(--background-elevated-base,#242424);
+		color:var(--text-base,#fff); font:inherit; font-size:14px; line-height:1.4;
+		box-shadow:0 12px 36px #0009;
 	}
+	.boxsmix-playlist-popover--details { width:320px; padding:8px; }
+	.boxsmix-playlist-popover:not(:popover-open) { display:none !important; }
 	.boxsmix-playlist-popover button {
-		display:block; width:100%; text-align:left; min-height:34px; padding:5px 9px;
-		border:0; border-radius:4px; background:transparent; color:inherit; font:inherit; cursor:pointer;
+		border:0; border-radius:6px; background:transparent; color:inherit; font:inherit; cursor:pointer;
+	}
+	.boxsmix-playlist-options > button {
+		display:block; width:100%; text-align:left; min-height:38px; padding:7px 10px;
 	}
 	.boxsmix-playlist-popover button:disabled { opacity:.55; cursor:default; }
-	.boxsmix-playlist-popover button:enabled:hover { background:var(--background-elevated-highlight,#3e3e3e); }
+	.boxsmix-playlist-popover button:enabled:hover { background:var(--background-elevated-highlight,#383838); }
 	.boxsmix-playlist-popover :focus-visible,.boxsmix-playlist-button:focus-visible {
 		outline:2px solid currentColor; outline-offset:-2px;
 	}
-	.boxsmix-playlist-heading { margin:7px 9px; font-size:inherit; }
+	.boxsmix-playlist-heading {
+		display:flex; align-items:center; justify-content:space-between; gap:8px;
+		padding:2px 3px 6px 10px; border-bottom:1px solid var(--background-elevated-highlight,#383838);
+		margin-bottom:4px;
+	}
+	.boxsmix-playlist-heading h3 { margin:0; font:inherit; font-weight:700; }
+	.boxsmix-playlist-close { flex:none; width:32px; height:32px; }
+	button.boxsmix-playlist-close { font-size:20px; line-height:1; }
+	.boxsmix-playlist-options > .boxsmix-playlist-back {
+		margin-top:4px; color:var(--text-subdued,#b3b3b3);
+	}
 	.boxsmix-playlist-time { display:inline-flex; align-items:center; gap:4px; margin-inline-start:5px; }
-	.boxsmix-playlist-info { min-width:24px; min-height:26px; padding:0 3px; }
-	.boxsmix-playlist-details { min-width:min(270px, calc(100vw - 20px)); padding:9px; }
-	.boxsmix-playlist-details dl { display:grid; grid-template-columns:1fr auto; gap:5px 14px; margin:4px 0; }
+	.boxsmix-playlist-info { min-width:26px; min-height:26px; padding:0 4px; }
+	.boxsmix-playlist-details { padding:8px 10px 5px; }
+	.boxsmix-playlist-details dl { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:7px 12px; margin:0; }
 	.boxsmix-playlist-details dd { margin:0; text-align:end; font-variant-numeric:tabular-nums; }
-	.boxsmix-playlist-details p { margin:8px 0 0; }
+	.boxsmix-playlist-details dt { color:var(--text-subdued,#b3b3b3); }
+	.boxsmix-playlist-details dt:last-of-type,.boxsmix-playlist-details dd:last-child {
+		margin-top:3px; padding-top:9px; border-top:1px solid var(--background-elevated-highlight,#383838);
+		color:var(--text-base,#fff); font-weight:700;
+	}
+	.boxsmix-playlist-details p { margin:10px 0 0; color:var(--text-subdued,#b3b3b3); font-size:12px; }
 `
 
 function makeButton(text: string, click: () => void, disabled = false) {
@@ -57,13 +77,13 @@ function makeButton(text: string, click: () => void, disabled = false) {
 }
 
 function showPopover(popover: HTMLElement, anchor: HTMLElement) {
-	if (!popover.matches(':popover-open')) popover.showPopover({ source: anchor })
+	if (!popover.matches(':popover-open')) popover.showPopover()
 	const edge = 8
 	const bounds = anchor.getBoundingClientRect()
 	const top =
-		bounds.bottom + 4 + popover.offsetHeight <= window.innerHeight - edge
-			? bounds.bottom + 4
-			: bounds.top - popover.offsetHeight - 4
+		bounds.bottom + 6 + popover.offsetHeight <= window.innerHeight - edge
+			? bounds.bottom + 6
+			: bounds.top - popover.offsetHeight - 6
 	popover.style.top = `${Math.max(edge, top)}px`
 	popover.style.left = `${Math.max(edge, Math.min(bounds.left, window.innerWidth - popover.offsetWidth - edge))}px`
 }
@@ -121,15 +141,11 @@ function buildBreakdown(
 		const amount = document.createElement('dd')
 		label.textContent = name
 		amount.textContent = value
-		if (name === 'Mixed') {
-			label.style.fontWeight = '700'
-			amount.style.fontWeight = '700'
-		}
 		list.append(label, amount)
 	}
 	const count = document.createElement('p')
 	count.textContent = local
-		? 'Boxsmix session estimate based on the planned transitions. Playback fallbacks can change the duration.'
+		? 'Estimated from the planned Boxsmix transitions.'
 		: `${stats.custom} of ${stats.total} transitions are custom`
 	content.append(list, count)
 	return content
@@ -147,12 +163,15 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 	const menu = document.createElement('section')
 	menu.id = 'boxsmix-playlist-sort'
 	menu.className = 'boxsmix-playlist-popover'
-	menu.setAttribute('popover', 'auto')
+	menu.setAttribute('popover', 'manual')
+	menu.setAttribute('role', 'dialog')
 	menu.setAttribute('aria-label', 'Sort playlist for mixing')
 	const breakdown = document.createElement('section')
 	breakdown.id = 'boxsmix-mixed-playtime'
-	breakdown.className = 'boxsmix-playlist-popover'
-	breakdown.setAttribute('popover', 'auto')
+	breakdown.className =
+		'boxsmix-playlist-popover boxsmix-playlist-popover--details'
+	breakdown.setAttribute('popover', 'manual')
+	breakdown.setAttribute('role', 'dialog')
 	breakdown.setAttribute('aria-label', 'Mixed playtime breakdown')
 	document.body.append(menu, breakdown)
 
@@ -168,17 +187,72 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 	let time: HTMLElement | undefined
 	let playtime: MixStats | undefined
 	let localPlaytime: { playlist: string; stats: MixStats } | undefined
+	let popup: { panel: HTMLElement; trigger: HTMLButtonElement } | undefined
 	const bpm = makeButton('BPM', () => {
-		if (menu.matches(':popover-open')) menu.hidePopover()
+		if (popup?.panel === menu) closePopup(true)
 		else void openMenu()
 	})
 	bpm.className = 'boxsmix-playlist-button'
 	bpm.setAttribute('aria-label', 'BPM and key playlist tools')
 	bpm.setAttribute('aria-controls', menu.id)
 	bpm.setAttribute('aria-expanded', 'false')
-	menu.addEventListener('toggle', () =>
-		bpm.setAttribute('aria-expanded', String(menu.matches(':popover-open')))
+	bpm.setAttribute('aria-haspopup', 'dialog')
+
+	function closePopup(restoreFocus = false) {
+		if (!popup) return
+		const { panel, trigger } = popup
+		popup = undefined
+		panel.hidePopover()
+		trigger.setAttribute('aria-expanded', 'false')
+		if (restoreFocus && trigger.isConnected) {
+			trigger.focus({ preventScroll: true })
+		}
+	}
+
+	function openPopup(panel: HTMLElement, trigger: HTMLButtonElement) {
+		if (popup?.panel !== panel) closePopup()
+		popup = { panel, trigger }
+		showPopover(panel, trigger)
+		trigger.setAttribute('aria-expanded', 'true')
+	}
+
+	function popupHeading(title: string) {
+		const header = document.createElement('header')
+		header.className = 'boxsmix-playlist-heading'
+		const heading = document.createElement('h3')
+		heading.textContent = title
+		const close = makeButton('×', () => closePopup(true))
+		close.className = 'boxsmix-playlist-close'
+		close.setAttribute('aria-label', 'Close')
+		header.append(heading, close)
+		return header
+	}
+
+	document.addEventListener(
+		'pointerdown',
+		(event) => {
+			if (
+				popup &&
+				event.target instanceof Node &&
+				!popup.panel.contains(event.target) &&
+				!popup.trigger.contains(event.target)
+			) {
+				closePopup()
+			}
+		},
+		true
 	)
+	document.addEventListener(
+		'keydown',
+		(event) => {
+			if (event.key !== 'Escape' || !popup) return
+			event.preventDefault()
+			event.stopPropagation()
+			closePopup(true)
+		},
+		true
+	)
+	window.addEventListener('resize', () => closePopup())
 
 	function notify(message: string, error = false) {
 		if (spicetify.showNotification) spicetify.showNotification(message, error)
@@ -196,7 +270,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 
 	async function run(playlist: string, action: () => Promise<string>) {
 		if (busy || playlist !== uri) return
-		menu.hidePopover()
+		closePopup()
 		busy = true
 		bpm.disabled = true
 		setBusy('Reading playlist…')
@@ -219,12 +293,21 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 	}
 
 	function page(title: string, controls: Array<HTMLButtonElement>) {
-		const heading = document.createElement('h3')
-		heading.className = 'boxsmix-playlist-heading'
-		heading.textContent = title
-		menu.replaceChildren(heading, ...controls)
-		showPopover(menu, bpm)
-		menu.querySelector<HTMLButtonElement>('button:enabled')?.focus()
+		const header = popupHeading(title)
+		const options = document.createElement('div')
+		options.className = 'boxsmix-playlist-options'
+		for (const button of controls) {
+			if (button.textContent === 'Back') {
+				button.classList.add('boxsmix-playlist-back')
+			}
+			options.append(button)
+		}
+		menu.replaceChildren(header, options)
+		openPopup(menu, bpm)
+		const first =
+			options.querySelector<HTMLButtonElement>('button:enabled') ??
+			header.querySelector('button')
+		first?.focus({ preventScroll: true })
 	}
 
 	function skipped(count: number) {
@@ -272,7 +355,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 						void tools
 							.automixIssue(meta)
 							.then((issue) => {
-								if (playlist !== uri || !menu.matches(':popover-open')) return
+								if (playlist !== uri || popup?.panel !== menu) return
 								if (issue) notify(issue, true)
 								else bars(playlist, meta)
 							})
@@ -379,17 +462,21 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 		time.className = 'boxsmix-playlist-time'
 		const stats = playtime
 		const info = makeButton('ⓘ', () => {
-			if (breakdown.matches(':popover-open')) breakdown.hidePopover()
+			if (popup?.panel === breakdown) closePopup(true)
 			else {
 				breakdown.replaceChildren(
+					popupHeading('Mixed playtime'),
 					buildBreakdown(spicetify, stats, localPlaytime?.playlist === uri)
 				)
-				showPopover(breakdown, info)
+				openPopup(breakdown, info)
+				breakdown.querySelector('button')?.focus({ preventScroll: true })
 			}
 		})
 		info.className = 'boxsmix-playlist-button boxsmix-playlist-info'
 		info.setAttribute('aria-label', 'Show mixed playtime breakdown')
 		info.setAttribute('aria-controls', breakdown.id)
+		info.setAttribute('aria-expanded', 'false')
+		info.setAttribute('aria-haspopup', 'dialog')
 		time.append(`• ${formatDuration(spicetify, stats.mixedMs)} mixed`, info)
 		anchor.after(time)
 	}
@@ -402,7 +489,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 		if (localPlaytime && localPlaytime.playlist === playlist) {
 			playtime = localPlaytime.stats
 			time?.remove()
-			breakdown.hidePopover()
+			if (popup?.panel === breakdown) closePopup()
 			schedule()
 			return
 		}
@@ -422,7 +509,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 					if (request !== revision) return
 					playtime = stats
 					time?.remove()
-					breakdown.hidePopover()
+					if (popup?.panel === breakdown) closePopup()
 					schedule()
 				})
 				.catch((error: unknown) => {
@@ -452,8 +539,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 			playtime = undefined
 			time?.remove()
 			bpm.remove()
-			menu.hidePopover()
-			breakdown.hidePopover()
+			closePopup()
 			if (playlist) {
 				unsubscribe = spicetify.Platform.PlaylistAPI?.getEvents?.().addListener(
 					'update',
