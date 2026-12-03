@@ -188,6 +188,20 @@ afterEach(() => {
 	vi.unstubAllGlobals()
 })
 
+test('gives Spotify control of playback when playlist Mix is active', async () => {
+	const app = setup()
+	app.at(0, 88000, { context: { uri: context, metadata: { mix: 'true' } } })
+	await advance(500)
+	expect(app.mixer.plan).toBeNull()
+	expect(app.mixer.reason).toBe('Spotify Mix is handling this playlist')
+	expect(app.playTransitionPreview).not.toHaveBeenCalled()
+	expect(app.getAutoTransitionForTrackPair).not.toHaveBeenCalled()
+
+	app.at(0, 88000)
+	await advance(1000)
+	expect(app.playTransitionPreview).toHaveBeenCalledOnce()
+})
+
 test('Free uses the Spotify recipe for a fade, then restores volume and records the mix', async () => {
 	const app = setup({ account: 'free' })
 	await advance()

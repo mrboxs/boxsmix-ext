@@ -72,6 +72,10 @@ const isTrack = (track?: Track): track is Track =>
 	typeof track?.uri === 'string' && track.uri.startsWith('spotify:track:')
 const mixable = (track?: Track): track is Track =>
 	isTrack(track) && (!track.provider || track.provider === 'context')
+const spotifyPlaylistMix = (current: PlaybackState | null | undefined) => {
+	const metadata = current?.context?.metadata
+	return metadata?.mix === 'true' || metadata?.['mix-type'] === 'only-auto'
+}
 const sameTrack = (actual: Track | undefined, expected: Track) =>
 	actual?.uri === expected.uri && actual.uid === expected.uid
 const spotifyCall = <A>(call: () => A | PromiseLike<A>) =>
@@ -592,6 +596,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 						!settings.enabled ||
 						!useNative() ||
 						!latest?.item ||
+						spotifyPlaylistMix(latest) ||
 						latest.isPaused ||
 						latest.repeat === 2 ||
 						!sameTrack(latest.item, next.from) ||
@@ -1322,6 +1327,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 		if (!current?.item) return
 		if (session) return checkSession(session, current, current.item)
 		if (previewActive()) return
+		if (spotifyPlaylistMix(current)) {
+			replan()
+			lastReason = 'Spotify Mix is handling this playlist'
+			return
+		}
 
 		const next = current.nextItems?.[0]
 		ensurePlan(current.item, next, 1, current, false)
@@ -1360,7 +1370,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 	}
 
 	function livePlan(current = state()) {
-		if (current?.repeat === 2) return null
+		if (current?.repeat === 2 || spotifyPlaylistMix(current)) return null
 		if (session) return plan?.from.uri === current?.item?.uri ? plan : null
 		return plan &&
 			sameTrack(current?.item, plan.from) &&

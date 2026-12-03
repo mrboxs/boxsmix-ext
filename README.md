@@ -91,6 +91,14 @@ Start a playlist or album in Spotify Desktop and open **Boxsmix** using the slid
 
 Boxsmix fetches metadata when the panel is open. It caches up to 200 track entries in Spicetify's local storage, with a seven-day lifetime for complete entries. Partial results refresh sooner.
 
+### Playlist sorting and mixed playtime
+
+Open a playlist and select **BPM** beside **Search in playlist**. **Reorder this playlist** moves existing rows in a playlist you own, preserving their dates added. **Sort into new playlist** creates a separate copy. Sort by BPM or by Camelot key with BPM ascending within each key. Tracks without the required analysis go to the end. Sorting uses Spotify's playlist column values, including per-track tempo changes.
+
+**Improved automix** orders a playlist you own for harmonic mixing. It requires Spotify Mix editing access and turns on Mix before reordering if needed. **Auto** restores Spotify's automatic transitions. The 16-, 8-, and 4-bar options save Spotify-ranked transitions, falling back to a shorter or top-ranked suggestion when needed. Edit them afterward in Spotify's mix editor.
+
+Mixed playlists show their mixed playtime beside the full duration. Select **ⓘ** to see the time skipped in intros and outros, overlap, and the number of custom transitions. Boxsmix lets Spotify handle playback when the current playlist has native Mix active.
+
 ## Settings
 
 | Setting                                      | Default | Behavior                                                                                                           |

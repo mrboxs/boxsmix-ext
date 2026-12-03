@@ -1,0 +1,360 @@
+import {
+	calculateMixStats,
+	chooseTransition,
+	itemSpeed,
+	orderForAutomix,
+	pairKey,
+	pairsOf,
+	sortPlaylist,
+} from './playlist-mix.ts'
+import type { BarPreference, SortMode } from './playlist-mix.ts'
+import {
+	loadCandidates,
+	loadMixTiming,
+	writeTransition,
+} from './playlist-transitions.ts'
+import type {
+	PlaylistMetadata,
+	PlaylistRow,
+	ReadySpicetify,
+} from './spicetify.ts'
+import { AUDIO_ATTRIBUTES_V2 } from './track-metadata.ts'
+
+const MOVE_BATCH = 50
+const ADD_BATCH = 100
+
+export function isMixed(metadata: PlaylistMetadata) {
+	const attributes = metadata.formatListData?.attributes
+	return attributes?.mix === 'true' || attributes?.['mix-type'] === 'only-auto'
+}
+
+export const canReorder = (metadata: PlaylistMetadata) =>
+	metadata.isOwnedBySelf === true && metadata.canEditItems !== false
+
+function sameOrder(a: Array<PlaylistRow>, b: Array<PlaylistRow>) {
+	return (
+		a.length === b.length &&
+		a.every((row, i) => row.uid === b[i].uid && row.uri === b[i].uri)
+	)
+}
+
+export function playlistMoves(
+	current: Array<PlaylistRow>,
+	target: Array<PlaylistRow>
+) {
+	const byUid = new Map(current.map((row, index) => [row.uid, { row, index }]))
+	if (
+		byUid.size !== current.length ||
+		target.length !== current.length ||
+		new Set(target.map((row) => row.uid)).size !== target.length ||
+		target.some((row) => !row.uid || byUid.get(row.uid)?.row.uri !== row.uri)
+	) {
+		throw new Error('Playlist rows changed. Open the BPM menu to try again')
+	}
+
+	const moves = []
+	const picked = new Set<string>()
+	let anchorIndex = 0
+	for (let i = 0; i < target.length;) {
+		const anchor = current[anchorIndex]
+		if (anchor.uid === target[i].uid) {
+			picked.add(anchor.uid)
+			i++
+		} else {
+			const batch = []
+			let last = anchorIndex
+			while (i < target.length && batch.length < MOVE_BATCH) {
+				const next = target[i]
+				const index = byUid.get(next.uid)?.index ?? -1
+				if (index <= last) break
+				batch.push(next)
+				picked.add(next.uid)
+				last = index
+				i++
+			}
+			moves.push({ rows: batch, before: anchor })
+		}
+		while (
+			anchorIndex < current.length &&
+			picked.has(current[anchorIndex].uid)
+		) {
+			anchorIndex++
+		}
+	}
+	return moves
+}
+
+export function createPlaylistTools(spicetify: ReadySpicetify) {
+	const {
+		PlaylistAPI: api,
+		RootlistAPI: root,
+		PlaylistMixingAPI: mixing,
+	} = spicetify.Platform
+
+	const available = !!(api?.getMetadata && api.getContents)
+	const canCopy = !!(root?.createPlaylist && api?.add)
+	const canMove = !!api?.move
+	const canImprove = !!(
+		canMove &&
+		mixing?._automixClient?.getComputedTransitions &&
+		mixing.setTransitionForTrack &&
+		mixing.getCustomTransitionForTrackPair &&
+		mixing.getAutoTransitionForTrackPair
+	)
+	const canMeasure = !!(
+		mixing?.getCustomTransitionForTrackPair &&
+		mixing.getAutoTransitionForTrackPair
+	)
+
+	async function metadata(uri: string) {
+		const result = await api?.getMetadata?.(uri)
+		if (!result) throw new Error('Spotify could not load the playlist')
+		return result
+	}
+
+	async function mixAccess() {
+		const product = spicetify.Platform.ProductStateAPI
+		const values =
+			(await product?.getValues?.()) ??
+			(await product?.productStateApi?.getValues?.())
+		return values?.['mixing-tools'] ?? values?.get?.('mixing-tools')
+	}
+
+	async function automixIssue(meta: PlaylistMetadata) {
+		if (!canImprove) {
+			return 'Improved automix is unavailable in this Spotify build'
+		}
+		if (!canReorder(meta)) return 'You can only mix playlists you own'
+		const access = await mixAccess()
+		if (access === 'LISTEN') {
+			return 'Spotify allows Mix playback on this account. Improved automix requires Mix editing access.'
+		}
+		if (
+			(access !== undefined && access !== 'EDIT') ||
+			meta.canMixPlaylist === false
+		) {
+			return 'Spotify has not enabled Mix editing for this playlist or account.'
+		}
+		if (meta.formatListData?.attributes?.['mix-type'] === 'only-auto') {
+			return 'Spotify only allows automatic transitions for this playlist.'
+		}
+		if (!isMixed(meta) && (access !== 'EDIT' || !mixing.setMixState)) {
+			return 'Turn on Mix in Spotify before using Improved automix.'
+		}
+		return undefined
+	}
+
+	async function contents(uri: string, withAudio = false) {
+		const result = await api?.getContents?.(
+			uri,
+			withAudio ? { trackExtensions: [AUDIO_ATTRIBUTES_V2] } : undefined
+		)
+		if (
+			!result ||
+			(result.totalLength !== undefined &&
+				result.items.length !== result.totalLength)
+		) {
+			throw new Error('Spotify could not load all playlist rows')
+		}
+		return result.items.map((row) => {
+			if (!row?.uri) {
+				throw new Error('Spotify returned a playlist row without a track URI')
+			}
+			return row
+		})
+	}
+
+	async function reorder(
+		uri: string,
+		source: Array<PlaylistRow>,
+		target: Array<PlaylistRow>
+	) {
+		const move = api?.move?.bind(api)
+		if (!move) throw new Error('Spotify’s playlist reorder is unavailable')
+		let current = await contents(uri)
+		if (
+			!sameOrder(current, source) ||
+			current.some((row, i) => itemSpeed(row) !== itemSpeed(source[i]))
+		) {
+			throw new Error(
+				'The playlist changed while Boxsmix was sorting it. Try again'
+			)
+		}
+		if (!canReorder(await metadata(uri))) {
+			throw new Error('You can only reorder playlists you own')
+		}
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const moves = playlistMoves(current, target)
+			if (moves.length === 0) return
+			for (const { rows, before } of moves) {
+				await move(uri, rows, { before })
+			}
+			await new Promise((resolve) => setTimeout(resolve, 350))
+			current = await contents(uri)
+			if (sameOrder(current, target)) return
+		}
+		throw new Error(
+			'Spotify did not apply the full order. Run the sort again to finish'
+		)
+	}
+
+	async function copy(name: string, rows: Array<PlaylistRow>) {
+		if (!root?.createPlaylist || !api?.add) {
+			throw new Error('Spotify’s playlist creation is unavailable')
+		}
+		const created = await root.createPlaylist(name, { before: 'start' })
+		const uri = typeof created === 'string' ? created : created?.uri
+		if (!uri) throw new Error('Spotify could not create the sorted playlist')
+		try {
+			for (let i = 0; i < rows.length; i += ADD_BATCH) {
+				await api.add(
+					uri,
+					rows.slice(i, i + ADD_BATCH).map((row) => row.uri),
+					{ after: 'end' }
+				)
+			}
+			const added = await contents(uri)
+			if (
+				added.length !== rows.length ||
+				added.some((row, i) => row.uri !== rows[i].uri)
+			) {
+				throw new Error('The new playlist did not match the requested tracks')
+			}
+		} catch (cause) {
+			throw new Error(
+				`“${name}” was created, but Spotify could not finish adding the tracks`,
+				{ cause }
+			)
+		}
+	}
+
+	async function sort(
+		uri: string,
+		mode: SortMode,
+		destination: 'same' | 'new'
+	) {
+		const [meta, source] = await Promise.all([
+			metadata(uri),
+			contents(uri, true),
+		])
+		if (destination === 'same' && !canReorder(meta)) {
+			throw new Error('You can only reorder playlists you own')
+		}
+		const { sortable, missing } = sortPlaylist(source, mode)
+		const target = [...sortable.map(({ row }) => row), ...missing]
+		if (destination === 'same') await reorder(uri, source, target)
+		else await copy(`${meta.name} (${mode === 'bpm' ? 'BPM' : 'Key'})`, target)
+		return missing.length
+	}
+
+	async function improve(
+		uri: string,
+		preference: BarPreference,
+		status: (message: string) => void
+	) {
+		if (!canImprove) {
+			throw new Error('Improved automix is unavailable in this Spotify build')
+		}
+		const [meta, source] = await Promise.all([
+			metadata(uri),
+			contents(uri, true),
+		])
+		const issue = await automixIssue(meta)
+		if (issue) throw new Error(issue)
+		const { sortable, missing } = sortPlaylist(source, 'key')
+		if (sortable.length < 2) {
+			throw new Error(
+				'Improved automix needs at least two tracks with BPM and key'
+			)
+		}
+		status('Rating transitions…')
+		const { ordered, transitions } = await orderForAutomix(
+			sortable,
+			preference,
+			(pairs) => loadCandidates(mixing, pairs)
+		)
+		const target = [...ordered, ...missing]
+		const pairs = pairsOf(target)
+		if (preference !== 'auto') {
+			const extra = await loadCandidates(
+				mixing,
+				pairs.filter((pair) => !transitions.has(pairKey(pair)))
+			)
+			for (const [key, ranked] of extra) transitions.set(key, ranked)
+		}
+		if (!isMixed(meta)) {
+			status('Turning on Spotify Mix…')
+			await mixing.setMixState?.(uri, true)
+			let enabled = false
+			for (let attempt = 0; attempt < 7; attempt++) {
+				const current = await metadata(uri)
+				enabled =
+					current.formatListData?.attributes?.mix === 'true' &&
+					current.formatListData.attributes['mix-type'] !== 'only-auto'
+				if (enabled) break
+				await new Promise((resolve) => setTimeout(resolve, 400))
+			}
+			if (!enabled) {
+				throw new Error(
+					'Spotify did not turn on Mix. The playlist order was not changed.'
+				)
+			}
+		}
+		status('Reordering playlist…')
+		await reorder(uri, source, target)
+
+		const fresh = await metadata(uri)
+		if (
+			!isMixed(fresh) ||
+			fresh.formatListData?.attributes?.['mix-type'] === 'only-auto' ||
+			!canReorder(fresh)
+		) {
+			throw new Error('Playlist reordered. Mix editing is no longer available')
+		}
+		status(
+			preference === 'auto'
+				? 'Restoring automatic transitions…'
+				: 'Saving transitions…'
+		)
+		let changed = 0
+		let failed = 0
+		for (const pair of pairs) {
+			const ranked = transitions.get(pairKey(pair)) ?? []
+			const selected =
+				preference === 'auto' ? undefined : chooseTransition(ranked, preference)
+			if (preference !== 'auto' && !selected) continue
+			try {
+				if (await writeTransition(mixing, uri, pair, selected)) changed++
+			} catch (error) {
+				failed++
+				console.debug('[Boxsmix] Could not save playlist transition', error)
+			}
+		}
+		return { missing: missing.length, changed, failed, total: pairs.length }
+	}
+
+	async function measure(uri: string, signal?: AbortSignal) {
+		if (!mixing) {
+			throw new Error('Spotify’s playlist transitions are unavailable')
+		}
+		const rows = await contents(uri)
+		signal?.throwIfAborted()
+		return calculateMixStats(
+			rows,
+			await loadMixTiming(mixing, uri, rows, signal)
+		)
+	}
+
+	return {
+		available,
+		canCopy,
+		canMove,
+		canImprove,
+		canMeasure,
+		metadata,
+		automixIssue,
+		sort,
+		improve,
+		measure,
+	}
+}

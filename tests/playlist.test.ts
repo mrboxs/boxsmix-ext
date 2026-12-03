@@ -1,0 +1,335 @@
+import { expect, test, vi } from 'vite-plus/test'
+import {
+	calculateMixStats,
+	chooseTransition,
+	sortPlaylist,
+} from '../src/playlist-mix.ts'
+import { loadMixTiming } from '../src/playlist-transitions.ts'
+import { createPlaylistTools, playlistMoves } from '../src/playlist.ts'
+import type {
+	MixingAPI,
+	PlaylistAPI,
+	PlaylistRow,
+	ReadySpicetify,
+} from '../src/spicetify.ts'
+
+const source = 'spotify:playlist:source'
+const copyUri = 'spotify:playlist:copy'
+
+function makeRow(
+	uid: string,
+	bpm?: number,
+	key?: string,
+	speed = 1,
+	uri = `spotify:track:${uid}`
+): PlaylistRow {
+	return {
+		uid,
+		uri,
+		bpm,
+		key: { camelotKey: key },
+		duration: 180000,
+		formatListAttributes: { 'item.speed': String(speed) },
+	}
+}
+
+const original = [
+	makeRow('1', 125, '8B'),
+	makeRow('2', 118, '8A', 1.1, 'spotify:track:1'),
+	makeRow('3', 120, '8A'),
+	makeRow('4', 110),
+	makeRow('5', 90, '1A', 1, 'spotify:local:Artist:Album:Name:123'),
+	makeRow('6', 100, '1A', 1, 'spotify:episode:6'),
+	{ ...makeRow('7', 99, '1A'), isPlayable: false },
+]
+
+const uids = (rows: Array<PlaylistRow>) => rows.map(({ uid }) => uid)
+
+test('sorts by displayed BPM and keeps rows with missing data at the end', () => {
+	const bpm = sortPlaylist(original, 'bpm')
+	const key = sortPlaylist(original, 'key')
+	expect(uids(bpm.sortable.map(({ row }) => row))).toEqual(['4', '3', '1', '2'])
+	expect(uids(bpm.missing)).toEqual(['5', '6', '7'])
+	expect(uids(key.sortable.map(({ row }) => row))).toEqual(['3', '2', '1'])
+	expect(uids(key.missing)).toEqual(['4', '5', '6', '7'])
+})
+
+function moved(
+	current: Array<PlaylistRow>,
+	rows: Array<{ uid?: string }>,
+	before?: string
+) {
+	const moving = new Set(rows.map(({ uid }) => uid))
+	const ordered = current.filter(({ uid }) => !moving.has(uid))
+	const index = ordered.findIndex(({ uid }) => uid === before)
+	ordered.splice(index, 0, ...current.filter(({ uid }) => moving.has(uid)))
+	return ordered
+}
+
+test('batched moves preserve row identities, including duplicate track URIs', () => {
+	const target = [
+		original[4],
+		original[1],
+		original[6],
+		original[2],
+		original[0],
+		original[5],
+		original[3],
+	]
+	let current = original
+	for (const move of playlistMoves(original, target)) {
+		current = moved(current, move.rows, move.before.uid)
+	}
+	expect(current).toEqual(target)
+	expect(() =>
+		playlistMoves(original, [...target.slice(1), target[1]])
+	).toThrow('Playlist rows changed')
+})
+
+const candidate = (bars: number, computedScore: number) => ({
+	overlap: {
+		startAMs: 140000,
+		startBMs: 3000,
+		durationMs: bars * 2000,
+		durationBars: bars,
+		isBeatmatched: true,
+	},
+	computedScore,
+	rankedPresets: [{ preset: { id: bars } }],
+})
+
+test('selects Spotify’s top candidate for Auto and falls back to half the requested bars', () => {
+	const ranked = [candidate(8, 3.7), candidate(16, 2.9), candidate(4, 3.5)]
+	expect(chooseTransition(ranked, 'auto')).toBe(ranked[0])
+	expect(chooseTransition(ranked, 16)).toBe(ranked[0])
+	expect(
+		chooseTransition([ranked[0], candidate(16, 3.1)], 16)?.overlap.durationBars
+	).toBe(16)
+	expect(chooseTransition([], 8)).toBeUndefined()
+})
+
+test('accounts for edited and auto timing, delayed entry, and rows without transitions', () => {
+	const rows = [makeRow('1'), makeRow('2'), makeRow('3'), makeRow('4')]
+	const stats = calculateMixStats(rows, [
+		{
+			overlap: { startAMs: 140000, startBMs: 5000, durationMs: 16000 },
+			custom: true,
+		},
+		{
+			overlap: { startAMs: 150000, startBMs: -2000, durationMs: 8000 },
+			custom: false,
+		},
+		{ custom: false },
+	])
+	expect(stats).toEqual({
+		rawMs: 720000,
+		speedDifferenceMs: 0,
+		introsMs: 5000,
+		outrosMs: 46000,
+		overlapMs: 22000,
+		mixedMs: 647000,
+		custom: 1,
+		total: 3,
+	})
+	expect(calculateMixStats([makeRow('1', 120, '8A', 1.2)], []).mixedMs).toBe(
+		150000
+	)
+})
+
+test('requests the effective native transition with row IDs and speeds', async () => {
+	const getCustomTransitionForTrackPair = vi.fn(() =>
+		Promise.resolve({ preset: { id: 1 } })
+	)
+	const getComposedTransitionForTrackPair = vi.fn(() =>
+		Promise.resolve({ overlap: candidate(8, 3).overlap })
+	)
+	const getAutoTransitionForTrackPair = vi.fn(() => Promise.resolve(undefined))
+	const result = await loadMixTiming(
+		{
+			getCustomTransitionForTrackPair,
+			getComposedTransitionForTrackPair,
+			getAutoTransitionForTrackPair,
+		},
+		source,
+		[original[0], original[1]]
+	)
+	expect(getComposedTransitionForTrackPair).toHaveBeenCalledWith(
+		source,
+		'spotify:track:1',
+		'spotify:track:1',
+		{
+			trackAUid: '1',
+			trackBUid: '2',
+			itemSpeedA: 1,
+			itemSpeedB: 1.1,
+		}
+	)
+	expect(result).toEqual([{ overlap: candidate(8, 3).overlap, custom: true }])
+	expect(getAutoTransitionForTrackPair).not.toHaveBeenCalled()
+})
+
+function setup(
+	rows: Array<PlaylistRow>,
+	owned: boolean,
+	access?: string,
+	mixed = true
+) {
+	let current = rows
+	const copied: Array<PlaylistRow> = []
+	const move = vi.fn<NonNullable<PlaylistAPI['move']>>((_, batch, location) => {
+		current = moved(current, batch, location.before.uid)
+		return Promise.resolve()
+	})
+	const add = vi.fn<NonNullable<PlaylistAPI['add']>>((_, uris) => {
+		copied.push(
+			...uris.map((uri, index) =>
+				makeRow(`copy${index}`, undefined, undefined, 1, uri)
+			)
+		)
+		return Promise.resolve()
+	})
+	const createPlaylist = vi.fn(() => Promise.resolve(copyUri))
+	const getContents = vi.fn<NonNullable<PlaylistAPI['getContents']>>((uri) =>
+		Promise.resolve({
+			items: uri === copyUri ? copied : current,
+		})
+	)
+	const getMetadata = vi.fn(() =>
+		Promise.resolve({
+			name: 'Set',
+			isOwnedBySelf: owned,
+			formatListData: { attributes: { mix: String(mixed) } },
+		})
+	)
+	const setMixState = vi.fn(() => {
+		mixed = true
+		return Promise.resolve()
+	})
+	const setTransitionForTrack = vi.fn<
+		NonNullable<MixingAPI['setTransitionForTrack']>
+	>(() => Promise.resolve())
+	const client: ReadySpicetify = {
+		Platform: {
+			PlaylistAPI: { move, add, getContents, getMetadata },
+			RootlistAPI: { createPlaylist },
+			PlayerAPI: {
+				getState: vi.fn(),
+				pause: vi.fn(),
+				play: vi.fn(),
+				seekTo: vi.fn(),
+				skipToNext: vi.fn(),
+				skipToPrevious: vi.fn(),
+				sendSignal: vi.fn(),
+			},
+			ProductStateAPI: { getValues: () => ({ 'mixing-tools': access }) },
+			PlaylistMixingAPI: {
+				setMixState,
+				_automixClient: {
+					getComputedTransitions: ({ trackPairs }) =>
+						Promise.resolve({
+							computedTransitions: trackPairs.map(() => ({
+								rankedTransitions: [candidate(8, 3.8), candidate(16, 2)],
+							})),
+						}),
+				},
+				getAutoTransitionForTrackPair: () =>
+					Promise.resolve({ overlap: candidate(8, 3.8).overlap }),
+				getCustomTransitionForTrackPair: () =>
+					Promise.resolve({ overlap: candidate(4, 3).overlap }),
+				setTransitionForTrack,
+			},
+		},
+		LocalStorage: { get: vi.fn(), set: vi.fn(), remove: vi.fn() },
+		PopupModal: { display: vi.fn() },
+	}
+	return {
+		tools: createPlaylistTools(client),
+		move,
+		add,
+		createPlaylist,
+		getContents,
+		setMixState,
+		setTransitionForTrack,
+	}
+}
+
+test('a read-only source can be copied in sorted order and cannot be reordered', async () => {
+	const app = setup(original, false)
+	await expect(app.tools.sort(source, 'key', 'same')).rejects.toThrow(
+		'playlists you own'
+	)
+	await expect(app.tools.sort(source, 'key', 'new')).resolves.toBe(4)
+	expect(app.move).not.toHaveBeenCalled()
+	expect(app.createPlaylist).toHaveBeenCalledWith('Set (Key)', {
+		before: 'start',
+	})
+	expect(app.getContents).toHaveBeenCalledWith(source, {
+		trackExtensions: [222],
+	})
+	expect(app.add).toHaveBeenCalledWith(
+		copyUri,
+		[
+			'spotify:track:3',
+			'spotify:track:1',
+			'spotify:track:1',
+			...original.slice(3).map(({ uri }) => uri),
+		],
+		{ after: 'end' }
+	)
+})
+
+test('Improved automix saves the half-length fallback and clears custom edits in Auto', async () => {
+	const app = setup([makeRow('1', 125, '8B'), makeRow('2', 120, '8A')], true)
+	await expect(app.tools.improve(source, 16, vi.fn())).resolves.toEqual({
+		missing: 0,
+		changed: 1,
+		failed: 0,
+		total: 1,
+	})
+	expect(app.move).toHaveBeenCalled()
+	const [playlist, uid, transition, options] =
+		app.setTransitionForTrack.mock.calls[0]
+	expect([playlist, uid]).toEqual([source, '2'])
+	expect(transition).toMatchObject({
+		overlap: {
+			trackARowId: '2',
+			trackBRowId: '1',
+			trackAUri: 'spotify:track:2',
+			trackBUri: 'spotify:track:1',
+			durationBars: 8,
+		},
+		isOverlapOverride: true,
+	})
+	expect(options?.previousTransition?.type).toBe('userDefined')
+	await expect(
+		app.tools.improve(source, 'auto', vi.fn())
+	).resolves.toMatchObject({ changed: 1 })
+	expect(app.setTransitionForTrack).toHaveBeenLastCalledWith(
+		source,
+		'2',
+		undefined
+	)
+})
+
+test('checks playlist Mix editing capability before changing any rows', async () => {
+	const tracks = [makeRow('1', 125, '8B'), makeRow('2', 120, '8A')]
+	const app = setup(tracks, true, 'LISTEN', false)
+	await expect(app.tools.improve(source, 4, vi.fn())).rejects.toThrow(
+		'requires Mix editing access'
+	)
+	expect(app.setMixState).not.toHaveBeenCalled()
+	expect(app.move).not.toHaveBeenCalled()
+	expect(app.setTransitionForTrack).not.toHaveBeenCalled()
+})
+
+test('enables native Mix before reordering for an account with editing access', async () => {
+	const tracks = [makeRow('1', 125, '8B'), makeRow('2', 120, '8A')]
+	const app = setup(tracks, true, 'EDIT', false)
+	await expect(app.tools.improve(source, 16, vi.fn())).resolves.toMatchObject({
+		changed: 1,
+	})
+	expect(app.setMixState).toHaveBeenCalledWith(source, true)
+	expect(app.setMixState.mock.invocationCallOrder[0]).toBeLessThan(
+		app.move.mock.invocationCallOrder[0]
+	)
+})
