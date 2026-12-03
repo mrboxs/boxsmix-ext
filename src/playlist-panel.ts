@@ -18,6 +18,11 @@ const STYLES = `
 		color:var(--text-subdued,#b3b3b3); font:inherit; font-weight:700;
 		cursor:pointer; border-radius:6px; min-height:32px; padding:0 10px;
 	}
+	.boxsmix-playlist-button--sort { display:inline-flex; align-items:center; gap:6px; }
+	.boxsmix-playlist-button--sort::before { content:""; width:12px; height:10px; flex:none;
+		background:linear-gradient(currentColor,currentColor) left top/12px 2px,
+			linear-gradient(currentColor,currentColor) left center/9px 2px,
+			linear-gradient(currentColor,currentColor) left bottom/6px 2px; background-repeat:no-repeat; }
 	.boxsmix-playlist-button:is(:hover,[aria-expanded="true"]) {
 		background:var(--background-tinted-base,#ffffff12); color:var(--text-base,#fff);
 	}
@@ -30,6 +35,7 @@ const STYLES = `
 		color:var(--text-base,#fff); font:inherit; font-size:14px; line-height:1.4;
 		box-shadow:0 12px 36px #0009;
 	}
+	#boxsmix-playlist-sort { width:320px; padding:7px; }
 	.boxsmix-playlist-popover--details { width:320px; padding:8px; }
 	.boxsmix-playlist-popover:not(:popover-open) { display:none !important; }
 	.boxsmix-playlist-popover button {
@@ -38,6 +44,16 @@ const STYLES = `
 	.boxsmix-playlist-options > button {
 		display:block; width:100%; text-align:left; min-height:38px; padding:7px 10px;
 	}
+	.boxsmix-playlist-options > .boxsmix-sort-choice {
+		display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 12px;
+		padding:9px 10px; min-height:44px; align-items:center; overflow-wrap:anywhere;
+	}
+	.boxsmix-sort-choice span { font-weight:650; }
+	.boxsmix-sort-choice small { grid-column:1; color:var(--text-subdued,#b3b3b3); font-size:12px; }
+	.boxsmix-sort-choice[data-next]::after { content:""; grid-area:1/2/span 2; width:6px; height:6px; margin-right:3px;
+		border-right:1.5px solid currentColor; border-top:1.5px solid currentColor; transform:rotate(45deg); }
+	.boxsmix-sort-separate { margin-top:5px; border-top:1px solid var(--background-elevated-highlight,#383838); padding-top:5px; }
+	.boxsmix-sort-status { padding:10px; color:var(--text-subdued,#b3b3b3); margin:0; }
 	.boxsmix-playlist-popover button:disabled { opacity:.55; cursor:default; }
 	.boxsmix-playlist-popover button:enabled:hover { background:var(--background-elevated-highlight,#383838); }
 	.boxsmix-playlist-popover :focus-visible,.boxsmix-playlist-button:focus-visible {
@@ -73,6 +89,24 @@ function makeButton(text: string, click: () => void, disabled = false) {
 	button.textContent = text
 	button.disabled = disabled
 	button.addEventListener('click', click)
+	return button
+}
+
+function sortChoice(
+	label: string,
+	detail: string,
+	click: () => void,
+	next = false,
+	disabled = false
+) {
+	const button = makeButton('', click, disabled)
+	button.className = 'boxsmix-sort-choice'
+	button.toggleAttribute('data-next', next)
+	const title = document.createElement('span')
+	title.textContent = label
+	const description = document.createElement('small')
+	description.textContent = detail
+	button.append(title, description)
 	return button
 }
 
@@ -183,6 +217,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 	let revision = 0
 	let timer: number | undefined
 	let measurement: AbortController | undefined
+	let menuRequest = 0
 	let lastHeader: string | undefined
 	let time: HTMLElement | undefined
 	let playtime: MixStats | undefined
@@ -192,14 +227,16 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 		if (popup?.panel === menu) closePopup(true)
 		else void openMenu()
 	})
-	bpm.className = 'boxsmix-playlist-button'
+	bpm.className = 'boxsmix-playlist-button boxsmix-playlist-button--sort'
 	bpm.setAttribute('aria-label', 'BPM and key playlist tools')
+	bpm.title = 'Sort playlist by BPM or key'
 	bpm.setAttribute('aria-controls', menu.id)
 	bpm.setAttribute('aria-expanded', 'false')
 	bpm.setAttribute('aria-haspopup', 'dialog')
 
 	function closePopup(restoreFocus = false) {
 		if (!popup) return
+		menuRequest++
 		const { panel, trigger } = popup
 		popup = undefined
 		panel.hidePopover()
@@ -266,6 +303,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 	function setBusy(value: string) {
 		bpm.textContent = value
 		bpm.setAttribute('aria-busy', String(busy))
+		bpm.setAttribute('aria-label', busy ? value : 'BPM and key playlist tools')
 	}
 
 	async function run(playlist: string, action: () => Promise<string>) {
@@ -273,7 +311,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 		closePopup()
 		busy = true
 		bpm.disabled = true
-		setBusy('Reading playlist…')
+		setBusy('Working…')
 		try {
 			notify(await action())
 		} catch (error) {
@@ -288,14 +326,30 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 			busy = false
 			bpm.disabled = false
 			setBusy('BPM')
-			if (playlist === uri) refresh()
+			if (playlist === uri) {
+				refresh()
+				if (document.activeElement === document.body && bpm.isConnected) {
+					bpm.focus({ preventScroll: true })
+				}
+			}
 		}
 	}
 
-	function page(title: string, controls: Array<HTMLButtonElement>) {
+	function page(
+		title: string,
+		controls: Array<HTMLButtonElement>,
+		status?: string
+	) {
 		const header = popupHeading(title)
 		const options = document.createElement('div')
 		options.className = 'boxsmix-playlist-options'
+		if (status) {
+			const message = document.createElement('p')
+			message.className = 'boxsmix-sort-status'
+			message.setAttribute('role', 'status')
+			message.textContent = status
+			options.append(message)
+		}
 		for (const button of controls) {
 			if (button.textContent === 'Back') {
 				button.classList.add('boxsmix-playlist-back')
@@ -316,20 +370,30 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 
 	function destinations(playlist: string, metadata: PlaylistMetadata) {
 		const allowed = tools.canMove && canReorder(metadata)
-		const same = makeButton(
-			'Reorder this playlist',
-			() => modes(playlist, metadata, 'same'),
-			!allowed
+		const play = makeButton('Play with Boxsmix', () =>
+			localBars(playlist, metadata)
 		)
-		if (!allowed) same.title = 'Available for playlists you own'
-		page('Playlist tools', [
-			makeButton('Play with Boxsmix', () => localBars(playlist, metadata)),
-			same,
-			makeButton(
+		play.classList.add('boxsmix-sort-separate')
+		page('Sort playlist', [
+			sortChoice(
+				'Reorder this playlist',
+				allowed
+					? 'Keep each track’s original date added'
+					: 'Available for playlists you own',
+				() => modes(playlist, metadata, 'same'),
+				true,
+				!allowed
+			),
+			sortChoice(
 				'Sort into new playlist',
+				tools.canCopy
+					? 'Keep the original playlist’s order'
+					: 'Playlist creation is unavailable',
 				() => modes(playlist, metadata, 'new'),
+				true,
 				!tools.canCopy
 			),
+			play,
 		])
 	}
 
@@ -344,18 +408,24 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 				return `${destination === 'same' ? 'Playlist reordered' : 'Sorted playlist created'}${skipped(count)}`
 			})
 		const controls = [
-			makeButton('By BPM', () => sort('bpm')),
-			makeButton('By key + BPM', () => sort('key')),
+			sortChoice('By BPM', 'Slowest to fastest', () => sort('bpm')),
+			sortChoice('By key + BPM', 'Camelot order, then slowest to fastest', () =>
+				sort('key')
+			),
 		]
 		if (destination === 'same') {
 			if (tools.hasOriginalOrder(playlist)) {
 				controls.push(
-					makeButton('Restore original order', () => {
-						void run(playlist, async () => {
-							await tools.restoreOrder(playlist)
-							return 'Original playlist order restored'
-						})
-					})
+					sortChoice(
+						'Restore original order',
+						'Return to the order before your first sort',
+						() => {
+							void run(playlist, async () => {
+								await tools.restoreOrder(playlist)
+								return 'Original playlist order restored'
+							})
+						}
+					)
 				)
 			}
 			controls.push(
@@ -442,12 +512,14 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 		const playlist = uri
 		const key = routeKey
 		if (!playlist || busy) return
-		page('Loading playlist…', [])
+		page('Sort playlist', [], 'Reading playlist…')
+		const request = ++menuRequest
 		try {
 			const meta = await tools.metadata(playlist)
 			if (
 				playlist === uri &&
 				key === routeKey &&
+				request === menuRequest &&
 				menu.matches(':popover-open')
 			) {
 				destinations(playlist, meta)
@@ -456,6 +528,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 			if (
 				playlist === uri &&
 				key === routeKey &&
+				request === menuRequest &&
 				menu.matches(':popover-open')
 			) {
 				page('Could not load playlist', [
