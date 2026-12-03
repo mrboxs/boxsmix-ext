@@ -348,6 +348,16 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 			makeButton('By key + BPM', () => sort('key')),
 		]
 		if (destination === 'same') {
+			if (tools.hasOriginalOrder(playlist)) {
+				controls.push(
+					makeButton('Restore original order', () => {
+						void run(playlist, async () => {
+							await tools.restoreOrder(playlist)
+							return 'Original playlist order restored'
+						})
+					})
+				)
+			}
 			controls.push(
 				makeButton(
 					'Improved automix',

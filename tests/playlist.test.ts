@@ -175,6 +175,7 @@ function setup(
 	mixed = true
 ) {
 	let current = rows
+	const saved = new Map<string, string>()
 	const copied: Array<PlaylistRow> = []
 	const move = vi.fn<NonNullable<PlaylistAPI['move']>>((_, batch, location) => {
 		current = moved(current, batch, location.before.uid)
@@ -239,11 +240,23 @@ function setup(
 				setTransitionForTrack,
 			},
 		},
-		LocalStorage: { get: vi.fn(), set: vi.fn(), remove: vi.fn() },
+		LocalStorage: {
+			get: (key) => saved.get(key),
+			set: (key, value) => {
+				saved.set(key, value)
+			},
+			remove: (key) => {
+				saved.delete(key)
+			},
+		},
 		PopupModal: { display: vi.fn() },
 	}
 	return {
 		tools: createPlaylistTools(client),
+		reopen: () => createPlaylistTools(client),
+		editRows: (edit: (rows: Array<PlaylistRow>) => Array<PlaylistRow>) => {
+			current = edit(current)
+		},
 		move,
 		add,
 		createPlaylist,
@@ -332,4 +345,21 @@ test('enables native Mix before reordering for an account with editing access', 
 	expect(app.setMixState.mock.invocationCallOrder[0]).toBeLessThan(
 		app.move.mock.invocationCallOrder[0]
 	)
+})
+
+test('restores the original UID order across sorts and sessions without undoing membership edits', async () => {
+	const app = setup(original, true)
+	await app.tools.sort(source, 'bpm', 'same')
+	await app.tools.sort(source, 'key', 'same')
+	app.editRows((rows) => [
+		makeRow('new', 130, '8A'),
+		...rows.filter((track) => track.uid !== '3'),
+	])
+	const reopened = app.reopen()
+	expect(reopened.hasOriginalOrder(source)).toBe(true)
+	await reopened.restoreOrder(source)
+	expect(
+		uids((await app.getContents(source)).items.filter((item) => item !== null))
+	).toEqual([...uids(original).filter((uid) => uid !== '3'), 'new'])
+	expect(reopened.hasOriginalOrder(source)).toBe(false)
 })

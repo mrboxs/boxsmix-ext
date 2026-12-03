@@ -21,6 +21,7 @@ import type {
 	ReadySpicetify,
 } from './spicetify.ts'
 import { AUDIO_ATTRIBUTES_V2 } from './track-metadata.ts'
+import { readJSON, saveJSON } from './storage.ts'
 
 const MOVE_BATCH = 50
 const ADD_BATCH = 100
@@ -169,7 +170,8 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 	async function reorder(
 		uri: string,
 		source: Array<PlaylistRow>,
-		target: Array<PlaylistRow>
+		target: Array<PlaylistRow>,
+		beforeMove?: () => void
 	) {
 		const move = api?.move?.bind(api)
 		if (!move) throw new Error('Spotify’s playlist reorder is unavailable')
@@ -188,6 +190,7 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 		for (let attempt = 0; attempt < 3; attempt++) {
 			const moves = playlistMoves(current, target)
 			if (moves.length === 0) return
+			if (attempt === 0) beforeMove?.()
 			for (const { rows, before } of moves) {
 				await move(uri, rows, { before })
 			}
@@ -198,6 +201,37 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 		throw new Error(
 			'Spotify did not apply the full order. Run the sort again to finish'
 		)
+	}
+
+	const orderKey = (uri: string) => `boxsmix:playlist-order:${uri}`
+
+	function originalOrder(uri: string) {
+		const saved = readJSON(spicetify.LocalStorage, orderKey(uri))
+		if (
+			Array.isArray(saved) &&
+			saved.length > 0 &&
+			saved.every(
+				(uid: unknown): uid is string =>
+					typeof uid === 'string' && uid.length > 0
+			) &&
+			new Set(saved).size === saved.length
+		) {
+			return saved
+		}
+		return undefined
+	}
+
+	async function restoreOrder(uri: string) {
+		const order = originalOrder(uri)
+		if (!order) throw new Error('Boxsmix has no saved order for this playlist')
+		const source = await contents(uri)
+		const rank = new Map(order.map((uid, index) => [uid, index]))
+		const target = source.toSorted(
+			(a, b) =>
+				(rank.get(a.uid) ?? order.length) - (rank.get(b.uid) ?? order.length)
+		)
+		await reorder(uri, source, target)
+		spicetify.LocalStorage.remove(orderKey(uri))
 	}
 
 	async function copy(name: string, rows: Array<PlaylistRow>) {
@@ -244,8 +278,22 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 		}
 		const { sortable, missing } = sortPlaylist(source, mode)
 		const target = [...sortable.map(({ row }) => row), ...missing]
-		if (destination === 'same') await reorder(uri, source, target)
-		else await copy(`${meta.name} (${mode === 'bpm' ? 'BPM' : 'Key'})`, target)
+		if (destination === 'same') {
+			await reorder(uri, source, target, () => {
+				if (
+					!originalOrder(uri) &&
+					!saveJSON(
+						spicetify.LocalStorage,
+						orderKey(uri),
+						source.map((row) => row.uid)
+					)
+				) {
+					throw new Error('Boxsmix could not save the original playlist order')
+				}
+			})
+		} else {
+			await copy(`${meta.name} (${mode === 'bpm' ? 'BPM' : 'Key'})`, target)
+		}
 		return missing.length
 	}
 
@@ -414,6 +462,8 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 		metadata,
 		automixIssue,
 		sort,
+		hasOriginalOrder: (uri: string) => !!originalOrder(uri),
+		restoreOrder,
 		improve,
 		measure,
 		planLocalMix,
