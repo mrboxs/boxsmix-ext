@@ -346,12 +346,46 @@ test('Next from shows the remaining playlist after the incoming preview track', 
 	expect(queue.nextUp).toEqual(tracks)
 })
 
-test('resumes the original queue and seeks in the incoming track without replaying the playlist', async () => {
+test('Next resumes the original queue without replaying the playlist', async () => {
 	const app = setup()
 	app.player.canSendSignal = () => true
 	const skipTo = vi.fn(() => {
 		setTimeout(() => app.at(1, 0), 200)
 	})
+	app.player.skipTo = skipTo
+	await advance()
+	app.at(0, 88500)
+	await advance()
+	app.at(0, 90000, {
+		item: {
+			...tracks[0],
+			uid: 'automix_preview_a_0',
+			provider: 'automix/preview',
+		},
+	})
+	app.sendSignal.mockImplementationOnce(() => {
+		app.stopPreview()
+		app.at(0, 90000)
+	})
+	const handback = app.player.skipToNext()
+	await advance(100)
+	await app.player.seekTo(6000)
+	await app.player.skipToPrevious()
+	expect(app.seekTo).not.toHaveBeenCalled()
+	expect(app.player.getState()?.item).toMatchObject(tracks[0])
+	await advance(200)
+	await handback
+	expect(app.sendSignal).toHaveBeenCalledWith('stop-automix-preview', 'true')
+	expect(skipTo).toHaveBeenCalledWith(tracks[1])
+	expect(app.seekTo).toHaveBeenCalledWith(0)
+	expect(app.play).not.toHaveBeenCalled()
+	expect(app.mixer.upNext()).toEqual(tracks[2])
+})
+
+test('seeking the incoming track restores it directly without exposing the outgoing queue', async () => {
+	const app = setup()
+	app.player.canSendSignal = () => true
+	const skipTo = vi.fn(() => app.at(1, 0))
 	app.player.skipTo = skipTo
 	await advance()
 	app.at(0, 88500)
@@ -367,19 +401,23 @@ test('resumes the original queue and seeks in the incoming track without replayi
 		app.stopPreview()
 		app.at(0, 90000)
 	})
-	const handback = app.player.seekTo(4000)
-	await advance(100)
-	await app.player.seekTo(6000)
-	await app.player.skipToPrevious()
+
+	await app.player.seekTo(40000)
+	expect(app.sendSignal).not.toHaveBeenCalledWith(
+		'stop-automix-preview',
+		'true'
+	)
+	expect(skipTo).not.toHaveBeenCalled()
 	expect(app.seekTo).not.toHaveBeenCalled()
-	expect(app.player.getState()?.item).toMatchObject(tracks[0])
-	await advance(200)
-	await handback
-	expect(app.sendSignal).toHaveBeenCalledWith('stop-automix-preview', 'true')
-	expect(skipTo).toHaveBeenCalledWith(tracks[1])
-	expect(app.seekTo).toHaveBeenCalledWith(4000)
-	expect(app.play).not.toHaveBeenCalled()
-	expect(app.mixer.upNext()).toEqual(tracks[2])
+	expect(app.play).toHaveBeenCalledWith({ uri: context }, expect.anything(), {
+		skipTo: { uri: tracks[1].uri, uid: tracks[1].uid },
+		seekTo: 40000,
+	})
+	expect(app.player.getState()).toMatchObject({
+		item: tracks[1],
+		nextItems: [tracks[2]],
+		positionAsOfTimestamp: 40000,
+	})
 })
 
 test('Auto falls back when Spotify ignores the preview and cancels a fade on seek', async () => {

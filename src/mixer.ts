@@ -1045,7 +1045,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		})
 	}
 
-	function handBack(target: Track, seekMs: number) {
+	function handBack(target: Track, seekMs: number, direct = false) {
 		if (busy || !session) return Promise.resolve('busy' as const)
 		busy = true
 		handingBack = true
@@ -1089,7 +1089,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 					yield* spotifyCall(() => original.seek.call(player, seekTo))
 					return true
 				})
-				if (!(yield* restoreQueue.pipe(Effect.orElseSucceed(() => false)))) {
+				if (
+					direct ||
+					!(yield* restoreQueue.pipe(Effect.orElseSucceed(() => false)))
+				) {
 					yield* spotifyCall(() =>
 						player.play(
 							{ uri: context },
@@ -1156,9 +1159,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 		player.seekTo = function (ms, ...args) {
 			if (handingBack) return Promise.resolve()
 			if (session && previewActive()) {
-				return handBack(currentTrack(session, state()), ms).then(
-					() => undefined
-				)
+				const target = currentTrack(session, state())
+				// Stopping the preview first would briefly restore the outgoing song and queue.
+				const direct = !sameTrack(session.queue[0], target)
+				return handBack(target, ms, direct).then(() => undefined)
 			}
 			endFade('cancel')
 			return original.seek.call(this, ms, ...args)
