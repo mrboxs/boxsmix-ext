@@ -40,6 +40,7 @@ interface Session {
 	index: number
 	pendingIndex: number | null
 	firedAt: number
+	signalSentAt: number | null
 	plan: NativePlan
 	confirmed: boolean
 	started: boolean
@@ -61,6 +62,7 @@ const MIN_HANDOFF_GAIN = 0.03
 const HANDOFF_TIMEOUT_MS = 1000
 const RECIPE_TIMEOUT_MS = 2000
 const PREVIEW_START_TIMEOUT_MS = 1500
+const PREVIEW_CONFIRM_TIMEOUT_MS = 2000
 const FREE_TYPES = ['free', 'open', 'shuffle', 'free-tier']
 
 const log = (...args: Array<unknown>) => console.debug('[Boxsmix]', ...args)
@@ -499,14 +501,13 @@ export function createMixer(spicetify: ReadySpicetify) {
 
 	function playPreview(
 		next: NativePlan,
-		context: string | undefined,
+		activeSession: Session,
 		fallbackStartMs: number
 	) {
 		if (!previewPlayer || !mixingAPI.playTransitionPreview) return Effect.void
 		const send = player.sendSignal
 		const pause = player.pause
 		const active = previewPlayer.isTransitionPreviewActive
-		let sent = false
 		let settled = false
 		function discardLatePreview(
 			this: typeof player,
@@ -524,7 +525,6 @@ export function createMixer(spicetify: ReadySpicetify) {
 			previewPlayer.isTransitionPreviewActive = () => false
 			player.sendSignal = function (signal, payload, ...args) {
 				if (signal === 'automix-preview') {
-					sent = true
 					// Spotify can spend time preparing the preview before it sends the signal.
 					const current = state()
 					const startMs = sameTrack(current?.item, next.from)
@@ -536,13 +536,17 @@ export function createMixer(spicetify: ReadySpicetify) {
 						log('could not patch preview position, using the Spotify lead-in')
 					}
 				}
-				return send.call(this, signal, payload, ...args)
+				const result = send.call(this, signal, payload, ...args)
+				if (signal === 'automix-preview') {
+					activeSession.signalSentAt ??= Date.now()
+				}
+				return result
 			}
 			yield* spotifyCall(async () => {
 				try {
 					await mixingAPI.playTransitionPreview?.(
 						next.recipe,
-						context,
+						activeSession.context,
 						next.from.uri,
 						next.to.uri
 					)
@@ -559,7 +563,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			}).pipe(
 				Effect.timeout(PREVIEW_START_TIMEOUT_MS),
 				Effect.catchTag('TimeoutError', (error) =>
-					sent ? Effect.void : Effect.fail(error)
+					activeSession.signalSentAt !== null ? Effect.void : Effect.fail(error)
 				)
 			)
 		}).pipe(
@@ -624,6 +628,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 						index: 0,
 						pendingIndex: null,
 						firedAt: 0,
+						signalSentAt: null,
 						plan: next,
 						confirmed: false,
 						started: false,
@@ -631,19 +636,17 @@ export function createMixer(spicetify: ReadySpicetify) {
 				}
 				session.pendingIndex = next.toIdx
 				session.firedAt = Date.now()
+				session.signalSentAt = null
 				session.plan = next
 				session.confirmed = false
 				session.started = false
 
-				yield* playPreview(
-					next,
-					session.context,
-					Math.round(position(state()) + 120)
-				)
+				yield* playPreview(next, session, Math.round(position(state()) + 120))
 			}).pipe(
 				Effect.catchCause((error) =>
 					Effect.sync(() => {
 						log('native transition failed', error)
+						if (session?.signalSentAt != null) return
 						if (!previewActive()) {
 							session = null
 							nativeFailed(next, state())
@@ -1226,7 +1229,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 	function checkSession(active: Session, current: PlaybackState, item: Track) {
 		const sinceFire = Date.now() - active.firedAt
 		if (!previewActive()) {
-			if (sinceFire < 1500) return
+			const confirmationDeadline =
+				active.signalSentAt === null
+					? active.firedAt + PREVIEW_START_TIMEOUT_MS
+					: active.signalSentAt + PREVIEW_CONFIRM_TIMEOUT_MS
+			if (!active.confirmed && Date.now() < confirmationDeadline) return
 			session = null
 			plan = null
 			planKey = ''

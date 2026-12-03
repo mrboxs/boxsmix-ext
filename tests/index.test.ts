@@ -386,7 +386,10 @@ test('Auto falls back when Spotify ignores the preview and cancels a fade on see
 	const app = setup({ previewWorks: false })
 	await advance()
 	app.at(0, 88500)
-	await advance(2200)
+	await advance(1900)
+	expect(app.mixer.nativeState.broken).toBe(false)
+	expect(app.mixer.fade).toBeNull()
+	await advance(500)
 	expect(app.mixer.nativeState.broken).toBe(true)
 	expect(app.mixer.fade?.phase).toBe('out')
 	expect(app.volume).toBeLessThan(0.8)
@@ -879,6 +882,40 @@ test('Beat-match keeps playing a preview whose startup promise times out', async
 	app.at(1, 88500)
 	await advance(300)
 	expect(app.playTransitionPreview).toHaveBeenCalledTimes(2)
+})
+
+test('Beat-match waits for playback confirmation after a late preview signal', async () => {
+	const app = setup()
+	const mixingAPI = app.spicetify.Platform.PlaylistMixingAPI
+	if (!mixingAPI) throw new Error('Missing test mixing API')
+	let active = false
+	mixingAPI.isTransitionPreviewActive = () => active
+	app.playTransitionPreview.mockImplementationOnce(
+		() =>
+			new Promise<void>((resolve) => {
+				setTimeout(
+					() => app.player.sendSignal('automix-preview', previewSignal),
+					1100
+				)
+				setTimeout(() => {
+					active = true
+					app.at(1, 3000)
+					resolve()
+				}, 2400)
+			})
+	)
+
+	await advance()
+	app.at(0, 88500)
+	await advance(2100)
+	expect(app.sendSignal).toHaveBeenCalledOnce()
+	expect(app.mixer.session?.confirmed).toBe(false)
+	expect(app.mixer.nativeState.broken).toBe(false)
+	expect(app.mixer.fade).toBeNull()
+	await advance(400)
+	expect(app.mixer.session?.confirmed).toBe(true)
+	expect(app.mixer.stats.beatmatched).toBe(1)
+	expect(app.mixer.fade).toBeNull()
 })
 
 test('Beat-match drops a prepared queue after a queue update removes a hidden track', async () => {
