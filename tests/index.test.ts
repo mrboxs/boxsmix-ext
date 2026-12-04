@@ -97,7 +97,18 @@ function setup({
 		skipToPrevious: vi.fn(() => at(Math.max(0, index - 1), 0)),
 	}
 	const previewActive = vi.fn(() => inPreview)
-	const previewPlayer = { isTransitionPreviewActive: previewActive }
+	const nativeUpdate = vi.fn<(current: PlaybackState) => void>()
+	const previewPlayer = {
+		isTransitionPreviewActive: previewActive,
+		_playerAPI: player,
+		_handlePlayerStateUpdate: nativeUpdate,
+	}
+	emit.mockImplementation((type, event) => {
+		if (type === 'update' && event) {
+			state = event as PlaybackState
+			previewPlayer._handlePlayerStateUpdate(state)
+		}
+	})
 	const playTransitionPreview = vi.fn<() => unknown>(() => {
 		player.pause()
 		expect(previewPlayer.isTransitionPreviewActive()).toBe(false)
@@ -159,6 +170,7 @@ function setup({
 		playTransitionPreview,
 		previewPlayer,
 		previewActive,
+		nativeUpdate,
 		stopPreview: () => {
 			inPreview = false
 		},
@@ -359,6 +371,46 @@ test('Next from shows the remaining playlist after the incoming preview track', 
 	})
 	expect(app.mixer.upNext()).toEqual(tracks[2])
 	expect(queue.nextUp).toEqual(tracks)
+})
+
+test('playlist controls retain the active row during a Boxsmix preview', async () => {
+	const app = setup()
+	const previewState: PlaybackState = {
+		duration: 120000,
+		timestamp: Date.now(),
+		item: {
+			...tracks[1],
+			uid: 'automix_preview_b_0',
+			provider: 'automix/preview',
+			metadata: { is_transition_preview: 'true' },
+		},
+		context: { uri: 'spotify:mixing:preview' },
+		positionAsOfTimestamp: 3000,
+	}
+	app.events.emit('update', previewState)
+	expect(app.player.getState()).toBe(previewState)
+
+	app.at(0, 1000)
+	await advance()
+	app.at(0, 88500)
+	await advance()
+	app.events.emit('update', previewState)
+
+	expect(app.player.getState()).toMatchObject({
+		context: { uri: context },
+		hasContext: true,
+		item: { ...tracks[1], metadata: { is_transition_preview: 'false' } },
+	})
+	expect(app.previewPlayer._playerAPI.getState()).toBe(previewState)
+	expect(app.nativeUpdate).toHaveBeenLastCalledWith(previewState)
+	expect(app.mixer.upNext()).toEqual(tracks[2])
+	expect(previewState.item?.metadata?.is_transition_preview).toBe('true')
+
+	await app.player.seekTo(4000)
+	const normal = app.player.getState()
+	app.events.emit('update', normal)
+	expect(app.player.getState()).toBe(normal)
+	expect(app.mixer.session).toBeNull()
 })
 
 test('Next resumes the original queue without replaying the playlist', async () => {

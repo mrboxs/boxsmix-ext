@@ -5,12 +5,14 @@ export interface Track {
 	duration?: number | { milliseconds: number }
 	artists?: Array<{ name?: string }>
 	provider?: string
+	metadata?: Record<string, string>
 }
 
 export interface PlaybackState {
 	item?: Track
 	nextItems?: Array<Track>
 	context?: { uri: string; metadata?: Record<string, string> }
+	hasContext?: boolean
 	duration: number
 	positionAsOfTimestamp: number
 	timestamp: number
@@ -143,7 +145,11 @@ export interface MixingAPI {
 	isTransitionPreviewActive?(): boolean
 	cleanupTransitionPreview?(): unknown
 	_transitionAPI?: {
-		_previewPlayer?: { isTransitionPreviewActive: () => boolean }
+		_previewPlayer?: {
+			isTransitionPreviewActive: () => boolean
+			_playerAPI?: PlayerAPI
+			_handlePlayerStateUpdate?: (state: PlaybackState) => void
+		}
 	}
 }
 

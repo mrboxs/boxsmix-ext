@@ -246,7 +246,13 @@ export function createMixer(spicetify: ReadySpicetify) {
 		previous: player.skipToPrevious,
 		queue: player.getQueue?.bind(player),
 	}
-	const state = () => player.getState()
+	const previewStates = new WeakMap<PlaybackState, PlaybackState>()
+	const nativeStateOf = (current: PlaybackState) =>
+		previewStates.get(current) ?? current
+	const state = () => {
+		const current = player.getState()
+		return current ? nativeStateOf(current) : current
+	}
 	const isFree = () => FREE_TYPES.includes(account)
 	const mixing = () => session?.pendingIndex != null || fade !== null
 
@@ -1045,6 +1051,57 @@ export function createMixer(spicetify: ReadySpicetify) {
 			: { ...queue, nextUp: queue.nextUp.slice(index + 1) }
 	}
 
+	function playlistStateFromPreview(current: PlaybackState) {
+		const item = current.item
+		const context = session?.context
+		if (
+			!session ||
+			handingBack ||
+			!context?.startsWith('spotify:playlist:') ||
+			item?.metadata?.is_transition_preview !== 'true'
+		) {
+			return current
+		}
+		const row = currentTrack(session, current)
+		if (!mixable(row) || row.uri !== item.uri) return current
+
+		const playlistState: PlaybackState = {
+			...current,
+			context: { ...current.context, uri: context },
+			hasContext: true,
+			item: {
+				...item,
+				uid: row.uid,
+				provider: row.provider ?? 'context',
+				metadata: { ...item.metadata, is_transition_preview: 'false' },
+			},
+		}
+		previewStates.set(playlistState, current)
+		return playlistState
+	}
+
+	function keepNativePreviewState() {
+		const handleUpdate = previewPlayer?._handlePlayerStateUpdate
+		if (
+			!previewPlayer ||
+			previewPlayer._playerAPI !== player ||
+			!handleUpdate
+		) {
+			return false
+		}
+		previewPlayer._playerAPI = new Proxy(player, {
+			get(target, key: keyof typeof player) {
+				if (key === 'getState') return state
+				const value = target[key]
+				return typeof value === 'function' ? value.bind(target) : value
+			},
+		})
+		previewPlayer._handlePlayerStateUpdate = function (current) {
+			handleUpdate.call(this, nativeStateOf(current))
+		}
+		return true
+	}
+
 	function upNext(current = state()) {
 		if (!current?.item) return
 		if (current.repeat === 2) return current.item
@@ -1331,6 +1388,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			const events = player.getEvents?.()
 			const emit = events?.emit
 			if (events && emit) {
+				const showPlaylistState = keepNativePreviewState()
 				events.emit = function (type, event, ...args) {
 					if (type === 'queue_update' && event && typeof event === 'object') {
 						queueRevision++
@@ -1350,6 +1408,19 @@ export function createMixer(spicetify: ReadySpicetify) {
 						restrictions.canSkipPrevious = true
 						restrictions.disallowSeekingReasons = []
 						restrictions.disallowSkippingPreviousReasons = []
+					}
+					if (
+						type === 'update' &&
+						showPlaylistState &&
+						event &&
+						typeof event === 'object'
+					) {
+						return emit.call(
+							this,
+							type,
+							playlistStateFromPreview(event as PlaybackState),
+							...args
+						)
 					}
 					return emit.call(this, type, event, ...args)
 				}
