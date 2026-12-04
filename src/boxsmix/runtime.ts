@@ -1,3 +1,5 @@
+import { BOXSMIX_ICON } from '../icon.ts';
+import { playlistToolsMenu } from '../playlist-tools-menu.ts';
 // Library tools adapted from hoeci v6.16.0 (752d9b8), MIT. See THIRD_PARTY_LICENSES.
 import boxsmixPackage from '../../package.json' with { type: 'json' };
 import genrePlaylistIds from '../../assets/genre_playlist_ids.json' with { type: 'json' };
@@ -45935,6 +45937,14 @@ shadowRoot.innerHTML = `
     },
     menuItems: [
       {
+        text: "BPM & Key",
+        sortType: "playlistMixTools",
+        onClick: () => {
+          closeAllMenus();
+          playlistToolsMenu?.open(mainButton);
+        }
+      },
+      {
         type: "parent",
         text: "Sort By",
         sortType: "sortByParent",
@@ -46290,7 +46300,7 @@ shadowRoot.innerHTML = `
   buttonContainer.style.display = "inline-block";
   buttonContainer.style.width = "100px";
   const mainButton = document.createElement("button");
-  mainButton.title = "boxsmix extension";
+  mainButton.title = "BoxsMix";
   mainButton.className = "Button-sc-qlcn5g-0 Button-small-buttonTertiary-useBrowserDefaultFocusStyle";
   mainButton.innerText = "BoxsMix";
   mainButton.style.backgroundColor = buttonStyles.main.backgroundColor;
@@ -46312,11 +46322,10 @@ shadowRoot.innerHTML = `
   mainButton.style.transition = "min-width 0.2s ease, background-color 0.1s ease, color 0.1s ease";
 
   const tempDiv = document.createElement("div");
-  tempDiv.innerHTML = threeDotsSvg.trim();
+  tempDiv.innerHTML = BOXSMIX_ICON.trim();
   const svgElement = (tempDiv.firstElementChild as HTMLElement);
   svgElement.style.position = "relative";
-  svgElement.style.marginLeft = "-2px";
-  svgElement.style.bottom = "1px";
+  svgElement.style.marginLeft = "6px";
   mainButton.appendChild(svgElement);
 
   const originalFontSize = "14px";
@@ -46715,6 +46724,10 @@ shadowRoot.innerHTML = `
               shouldShow = true;
           } else {
               shouldShow = style.sortType !== 'convertToSpotify';
+          }
+
+          if (style.sortType === 'playlistMixTools') {
+              shouldShow = !!(playlistToolsMenu && currentUriForAnalysis && URI.isPlaylistV1OrV2(currentUriForAnalysis));
           }
 
           button.style.display = shouldShow ? (style.type === 'divider' ? 'block' : 'flex') : 'none';
@@ -47170,6 +47183,7 @@ shadowRoot.innerHTML = `
 
   mainButton.addEventListener("click", async (event) => {
     event.stopPropagation();
+    playlistToolsMenu?.close();
     if (isProcessing) {
       const confirmed = await showConfirmationModal({
         title: "Stop and Reload Spotify?",

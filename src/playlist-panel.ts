@@ -1,15 +1,10 @@
+import { registerPlaylistToolsMenu } from './playlist-tools-menu.ts'
 import { calculateMixStats } from './playlist-mix.ts'
 import type { Mixer } from './mixer.ts'
 import type { BarPreference, MixStats, SortMode } from './playlist-mix.ts'
 import { canReorder, createPlaylistTools, isMixed } from './playlist.ts'
 import type { PlaylistMetadata, ReadySpicetify } from './spicetify.ts'
 
-const SORT =
-	'[aria-controls^="sortboxlist-"], [data-testid="sort-button"], .x-sortBox-sortDropdown'
-const SEARCH =
-	'[role="search"], [data-testid="search-fields-button"], .x-filterBox-expandButton'
-const TOOLBAR =
-	'[data-action-bar-row-slot="trailing"], [data-testid="action-bar-row"], [data-testid="playlist-toolbar"], .main-actionBar-ActionBarRow'
 const FULL_TIME =
 	'.main-entityHeader-metadataFullTime, [data-testid="entity-header"] [data-separator] + span:last-child'
 const STYLES = `
@@ -18,11 +13,6 @@ const STYLES = `
 		color:var(--text-subdued,#b3b3b3); font:inherit; font-weight:700;
 		cursor:pointer; border-radius:6px; min-height:32px; padding:0 10px;
 	}
-	.boxsmix-playlist-button--sort { display:inline-flex; align-items:center; gap:6px; }
-	.boxsmix-playlist-button--sort::before { content:""; width:12px; height:10px; flex:none;
-		background:linear-gradient(currentColor,currentColor) left top/12px 2px,
-			linear-gradient(currentColor,currentColor) left center/9px 2px,
-			linear-gradient(currentColor,currentColor) left bottom/6px 2px; background-repeat:no-repeat; }
 	.boxsmix-playlist-button:is(:hover,[aria-expanded="true"]) {
 		background:var(--background-tinted-base,#ffffff12); color:var(--text-base,#fff);
 	}
@@ -223,16 +213,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 	let playtime: MixStats | undefined
 	let localPlaytime: { playlist: string; stats: MixStats } | undefined
 	let popup: { panel: HTMLElement; trigger: HTMLButtonElement } | undefined
-	const bpm = makeButton('BPM', () => {
-		if (popup?.panel === menu) closePopup(true)
-		else void openMenu()
-	})
-	bpm.className = 'boxsmix-playlist-button boxsmix-playlist-button--sort'
-	bpm.setAttribute('aria-label', 'BPM and key playlist tools')
-	bpm.title = 'Order playlist by BPM or key'
-	bpm.setAttribute('aria-controls', menu.id)
-	bpm.setAttribute('aria-expanded', 'false')
-	bpm.setAttribute('aria-haspopup', 'dialog')
+	let menuTrigger: HTMLButtonElement | undefined
 
 	function closePopup(restoreFocus = false) {
 		if (!popup) return
@@ -300,20 +281,26 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 		}
 	}
 
-	function setBusy(value: string) {
-		bpm.textContent = value
-		bpm.setAttribute('aria-busy', String(busy))
-		bpm.setAttribute('aria-label', busy ? value : 'BPM and key playlist tools')
-	}
-
-	async function run(playlist: string, action: () => Promise<string>) {
+	async function run(
+		playlist: string,
+		action: (onProgress: (message: string) => void) => Promise<string>
+	) {
 		if (busy || playlist !== uri) return
+		const trigger = menuTrigger
+		const label = trigger?.firstChild
+		const originalLabel = label instanceof Text ? label.data : undefined
 		closePopup()
 		busy = true
-		bpm.disabled = true
-		setBusy('Working…')
+		const onProgress = (message: string) => {
+			if (label instanceof Text) label.data = message
+		}
+		if (trigger) {
+			trigger.disabled = true
+			trigger.setAttribute('aria-busy', 'true')
+		}
+		onProgress('Working…')
 		try {
-			notify(await action())
+			notify(await action(onProgress))
 		} catch (error) {
 			console.debug('[Boxsmix] Playlist operation failed', error)
 			notify(
@@ -324,12 +311,17 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 			)
 		} finally {
 			busy = false
-			bpm.disabled = false
-			setBusy('BPM')
+			if (label instanceof Text && originalLabel !== undefined) {
+				label.data = originalLabel
+			}
+			if (trigger) {
+				trigger.disabled = false
+				trigger.removeAttribute('aria-busy')
+			}
 			if (playlist === uri) {
 				refresh()
-				if (document.activeElement === document.body && bpm.isConnected) {
-					bpm.focus({ preventScroll: true })
+				if (document.activeElement === document.body && trigger?.isConnected) {
+					trigger.focus({ preventScroll: true })
 				}
 			}
 		}
@@ -357,7 +349,8 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 			options.append(button)
 		}
 		menu.replaceChildren(header, options)
-		openPopup(menu, bpm)
+		if (!menuTrigger?.isConnected) return
+		openPopup(menu, menuTrigger)
 		const first =
 			options.querySelector<HTMLButtonElement>('button:enabled') ??
 			header.querySelector('button')
@@ -460,8 +453,8 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 		const lengths: Array<BarPreference> = ['auto', 16, 8, 4]
 		const controls = lengths.map((length) =>
 			makeButton(length === 'auto' ? 'Auto' : `${length} bars`, () => {
-				void run(playlist, async () => {
-					const mix = await tools.planLocalMix(playlist, length, setBusy)
+				void run(playlist, async (onProgress) => {
+					const mix = await tools.planLocalMix(playlist, length, onProgress)
 					if (playlist !== uri) {
 						throw new Error('Reopen the playlist to play this mix')
 					}
@@ -491,8 +484,8 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 		const lengths: Array<BarPreference> = ['auto', 16, 8, 4]
 		const controls = lengths.map((length) =>
 			makeButton(length === 'auto' ? 'Auto' : `${length} bars`, () => {
-				void run(playlist, async () => {
-					const result = await tools.improve(playlist, length, setBusy)
+				void run(playlist, async (onProgress) => {
+					const result = await tools.improve(playlist, length, onProgress)
 					const changes =
 						length === 'auto'
 							? 'Spotify automatic transitions'
@@ -508,10 +501,13 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 		page('Transition length', controls)
 	}
 
-	async function openMenu() {
+	async function openMenu(trigger: HTMLButtonElement) {
+		if (frame) window.cancelAnimationFrame(frame)
+		scan()
 		const playlist = uri
 		const key = routeKey
 		if (!playlist || busy) return
+		menuTrigger = trigger
 		page('Order playlist', [], 'Reading playlist…')
 		const request = ++menuRequest
 		try {
@@ -532,7 +528,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 				menu.matches(':popover-open')
 			) {
 				page('Could not load playlist', [
-					makeButton('Retry', () => void openMenu()),
+					makeButton('Retry', () => void openMenu(trigger)),
 				])
 			}
 		}
@@ -621,7 +617,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 			lastHeader = undefined
 			playtime = undefined
 			time?.remove()
-			bpm.remove()
+			menuTrigger = undefined
 			closePopup()
 			if (playlist) {
 				unsubscribe = spicetify.Platform.PlaylistAPI?.getEvents?.().addListener(
@@ -637,21 +633,6 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 		if (!playlist) return
 
 		const main = document.querySelector('main, .Root__main-view') ?? document
-		const toolbars = [...main.querySelectorAll<HTMLElement>(TOOLBAR)]
-		const toolbar =
-			toolbars.find((node) => node.querySelector(SORT)) ??
-			toolbars.find((node) => node.querySelector(SEARCH))
-		const sort = toolbar?.querySelector(SORT)
-		if (toolbar && sort) {
-			let anchor: Element = sort
-			while (anchor.parentElement && anchor.parentElement !== toolbar) {
-				if (anchor.parentElement.querySelector(SEARCH)) break
-				anchor = anchor.parentElement
-			}
-			if (bpm.nextElementSibling !== anchor) anchor.before(bpm)
-		} else if (toolbar && bpm.parentElement !== toolbar) {
-			toolbar.append(bpm)
-		}
 		let header = time?.previousElementSibling
 		if (!header?.isConnected || !(header instanceof HTMLElement)) {
 			header = main.querySelector<HTMLElement>(FULL_TIME)
@@ -670,6 +651,12 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 		if (!frame) frame = window.requestAnimationFrame(scan)
 	}
 
+	registerPlaylistToolsMenu({
+		open: (trigger) => void openMenu(trigger),
+		close: () => {
+			if (popup?.panel === menu) closePopup()
+		},
+	})
 	history?.listen?.(schedule)
 	new MutationObserver(schedule).observe(document.body, {
 		subtree: true,

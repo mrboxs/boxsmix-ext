@@ -1,3 +1,4 @@
+import { BOXSMIX_ICON } from './icon.ts'
 import { createDjView, DJ_STYLES } from './dj-view.ts'
 import {
 	formatTime,
@@ -12,10 +13,6 @@ import type { Overlap, ReadySpicetify } from './spicetify.ts'
 import { FADE_LENGTH_OPTIONS, isEngine, MIX_BAR_OPTIONS } from './storage.ts'
 import type { ToggleKey } from './storage.ts'
 import { createTrackMetadata } from './track-metadata.ts'
-
-const ICON = `<svg aria-hidden="true" height="16" width="16" viewBox="0 0 16 16" fill="currentColor">
-	<path d="M2 2h8v3h4v2H8V4H2z M14 14H6v-3H2V9h6v3h6z"/>
-</svg>`
 
 const BAR_SELECTORS = [
 	'[data-testid="playback-progressbar"] [data-testid="progress-bar"]',
@@ -285,7 +282,7 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 	const button = document.createElement('button')
 	button.type = 'button'
 	button.className = 'boxsmix-playbar-button'
-	button.innerHTML = ICON
+	button.innerHTML = BOXSMIX_ICON
 	button.title = 'Boxsmix'
 	button.setAttribute('aria-label', 'Boxsmix')
 	button.dataset.enabled = String(settings.enabled)
