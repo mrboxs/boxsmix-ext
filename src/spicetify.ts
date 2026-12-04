@@ -10,7 +10,7 @@ export interface Track {
 export interface PlaybackState {
 	item?: Track
 	nextItems?: Array<Track>
-	context?: { uri: string }
+	context?: { uri: string; metadata?: Record<string, string> }
 	duration: number
 	positionAsOfTimestamp: number
 	timestamp: number
@@ -72,17 +72,68 @@ export interface Overlap {
 	speedA?: number
 	speedB?: number
 	isBeatmatched?: boolean
+	trackAUri?: string
+	trackBUri?: string
+	trackARowId?: string
+	trackBRowId?: string
+	itemSpeedA?: number
+	itemSpeedB?: number
 }
 
 export interface Transition {
 	overlap?: Overlap
+	preset?: object
+	isOverlapOverride?: boolean
+	isPresetIdOverride?: boolean
 }
 
-interface MixingAPI {
+export interface TransitionCandidate {
+	overlap?: Overlap
+	computedScore?: number
+	rankedPresets?: Array<{ preset?: object }>
+}
+
+export interface PairSpeeds {
+	itemSpeedA: number
+	itemSpeedB: number
+}
+
+type PairRows = PairSpeeds & { trackAUid: string; trackBUid: string }
+type PreviousTransition = {
+	type: 'userDefined' | 'auto'
+	transition: Transition
+}
+
+export interface MixingAPI {
+	setMixState?(playlist: string, enabled: boolean): Promise<void>
 	getAutoTransitionForTrackPair?(
 		from: string,
-		to: string
+		to: string,
+		speeds?: PairSpeeds
 	): Promise<Transition | null | undefined>
+	getCustomTransitionForTrackPair?(
+		playlist: string,
+		from: string,
+		to: string,
+		rows: PairRows
+	): Promise<Transition | null | undefined>
+	getComposedTransitionForTrackPair?: MixingAPI['getCustomTransitionForTrackPair']
+	invalidateTransitionCache?(playlist: string): void
+	setTransitionForTrack?(
+		playlist: string,
+		uid: string,
+		transition: Transition | undefined,
+		options?: { previousTransition?: PreviousTransition }
+	): Promise<void>
+	_automixClient?: {
+		getComputedTransitions(request: {
+			trackPairs: Array<PairSpeeds & { trackAUri: string; trackBUri: string }>
+		}): Promise<{
+			computedTransitions: Array<{
+				rankedTransitions?: Array<TransitionCandidate>
+			}>
+		}>
+	}
 	playTransitionPreview?(
 		recipe: Transition,
 		context: string | undefined,
@@ -96,8 +147,57 @@ interface MixingAPI {
 	}
 }
 
+export interface PlaylistRow extends Track {
+	uid: string
+	isLocal?: boolean
+	isPlayable?: boolean
+	bpm?: number
+	key?: { camelotKey?: string }
+	formatListAttributes?: Record<string, string>
+}
+
+export interface PlaylistMetadata {
+	name: string
+	isOwnedBySelf?: boolean
+	canEditItems?: boolean
+	canMixPlaylist?: boolean
+	formatListData?: { attributes?: Record<string, string> } | null
+}
+
+export interface PlaylistAPI {
+	_metadataExtensionsAPI?: {
+		fetch?(...requests: Array<[string, ...Array<number>]>): Promise<unknown>
+	}
+	getMetadata?(playlist: string): Promise<PlaylistMetadata>
+	getContents?(
+		playlist: string,
+		options?: { trackExtensions: Array<number> }
+	): Promise<{
+		items: Array<PlaylistRow | null>
+		totalLength?: number
+	}>
+	move?(
+		playlist: string,
+		rows: Array<Track>,
+		position: { before: Track }
+	): Promise<void>
+	add?(
+		playlist: string,
+		uris: Array<string>,
+		position: { after: 'end' }
+	): Promise<void>
+	getEvents?(): {
+		addListener(
+			event: 'update',
+			listener: (event: { data: { uri: string } }) => void,
+			options: { uri: string }
+		): () => void
+	}
+}
+
 interface ProductState {
 	type?: string
+	'mixing-tools'?: string
 	get?(key: string): string | undefined
 }
 
@@ -108,12 +208,18 @@ interface ProductStateAPI {
 
 interface Platform {
 	PlayerAPI?: PlayerAPI
-	PlaylistAPI?: {
-		_metadataExtensionsAPI?: {
-			fetch?(...requests: Array<[string, ...Array<number>]>): Promise<unknown>
-		}
-	}
+	PlaylistAPI?: PlaylistAPI
 	PlaylistMixingAPI?: MixingAPI
+	RootlistAPI?: {
+		createPlaylist(
+			name: string,
+			position: { before: 'start' }
+		): Promise<string | { uri: string } | null>
+	}
+	History?: {
+		location?: { pathname?: string; key?: string }
+		listen?(listener: () => void): () => void
+	}
 	ProductStateAPI?: ProductStateAPI
 	PlaybackAPI?: { _volume?: number; setVolume?(volume: number): unknown }
 }
@@ -127,6 +233,7 @@ export interface LocalStorageAPI {
 export interface Spicetify {
 	Platform?: Platform
 	LocalStorage?: LocalStorageAPI
+	Locale?: { get(key: string, count: number): string | undefined }
 	Player?: { getVolume?(): number; setVolume?(volume: number): unknown }
 	getAudioData?(uri: string): Promise<unknown>
 	PopupModal?: {
@@ -158,4 +265,10 @@ export interface ReadySpicetify extends Spicetify {
 	Platform: Platform & { PlayerAPI: PlayerAPI }
 	LocalStorage: LocalStorageAPI
 	PopupModal: NonNullable<Spicetify['PopupModal']>
+}
+
+declare global {
+	interface Window {
+		Spicetify?: Spicetify
+	}
 }

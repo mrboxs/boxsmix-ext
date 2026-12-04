@@ -34,12 +34,20 @@ type FadePlan = PlanBase & {
 }
 type Plan = NativePlan | FadePlan
 
+interface LocalMix {
+	context: string
+	queue: Array<Track>
+	recipes: Array<Transition | null>
+	index: number
+}
+
 interface Session {
 	context?: string
 	queue: Array<Track>
 	index: number
 	pendingIndex: number | null
 	firedAt: number
+	signalSentAt: number | null
 	plan: NativePlan
 	confirmed: boolean
 	started: boolean
@@ -59,8 +67,10 @@ interface Fade {
 const CLOCK_MS = 50
 const MIN_HANDOFF_GAIN = 0.03
 const HANDOFF_TIMEOUT_MS = 1000
+const LOCAL_HANDOFF_TIMEOUT_MS = 4500
 const RECIPE_TIMEOUT_MS = 2000
 const PREVIEW_START_TIMEOUT_MS = 1500
+const PREVIEW_CONFIRM_TIMEOUT_MS = 2000
 const FREE_TYPES = ['free', 'open', 'shuffle', 'free-tier']
 
 const log = (...args: Array<unknown>) => console.debug('[Boxsmix]', ...args)
@@ -70,6 +80,10 @@ const isTrack = (track?: Track): track is Track =>
 	typeof track?.uri === 'string' && track.uri.startsWith('spotify:track:')
 const mixable = (track?: Track): track is Track =>
 	isTrack(track) && (!track.provider || track.provider === 'context')
+const spotifyPlaylistMix = (current: PlaybackState | null | undefined) => {
+	const metadata = current?.context?.metadata
+	return metadata?.mix === 'true' || metadata?.['mix-type'] === 'only-auto'
+}
 const sameTrack = (actual: Track | undefined, expected: Track) =>
 	actual?.uri === expected.uri && actual.uid === expected.uid
 const spotifyCall = <A>(call: () => A | PromiseLike<A>) =>
@@ -207,6 +221,8 @@ export function createMixer(spicetify: ReadySpicetify) {
 	let plan: Plan | null = null
 	let planKey = ''
 	let planning = false
+	let localMix: LocalMix | undefined
+	const localMixListeners = new Set<() => void>()
 	let cachedRecipe:
 		| { key: string; value: Transition | null | undefined }
 		| undefined
@@ -420,8 +436,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 		planning = true
 		Effect.runFork(
 			Effect.gen(function* () {
-				let recipe = cachedRecipe?.value
-				if (cachedRecipe?.key !== key) {
+				let recipe = localMix
+					? localMix.recipes[toIdx - 1]
+					: cachedRecipe?.value
+				if (!localMix && cachedRecipe?.key !== key) {
 					recipe = yield* spotifyCall(() =>
 						mixingAPI?.getAutoTransitionForTrackPair?.(from.uri, to.uri)
 					).pipe(
@@ -457,7 +475,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 					}
 					const adjusted = resizeBeatmatchedOverlap(
 						overlap,
-						settings.mixBars,
+						localMix ? 0 : settings.mixBars,
 						current.duration,
 						to
 					)
@@ -499,14 +517,13 @@ export function createMixer(spicetify: ReadySpicetify) {
 
 	function playPreview(
 		next: NativePlan,
-		context: string | undefined,
+		activeSession: Session,
 		fallbackStartMs: number
 	) {
 		if (!previewPlayer || !mixingAPI.playTransitionPreview) return Effect.void
 		const send = player.sendSignal
 		const pause = player.pause
 		const active = previewPlayer.isTransitionPreviewActive
-		let sent = false
 		let settled = false
 		function discardLatePreview(
 			this: typeof player,
@@ -524,7 +541,6 @@ export function createMixer(spicetify: ReadySpicetify) {
 			previewPlayer.isTransitionPreviewActive = () => false
 			player.sendSignal = function (signal, payload, ...args) {
 				if (signal === 'automix-preview') {
-					sent = true
 					// Spotify can spend time preparing the preview before it sends the signal.
 					const current = state()
 					const startMs = sameTrack(current?.item, next.from)
@@ -536,13 +552,17 @@ export function createMixer(spicetify: ReadySpicetify) {
 						log('could not patch preview position, using the Spotify lead-in')
 					}
 				}
-				return send.call(this, signal, payload, ...args)
+				const result = send.call(this, signal, payload, ...args)
+				if (signal === 'automix-preview') {
+					activeSession.signalSentAt ??= Date.now()
+				}
+				return result
 			}
 			yield* spotifyCall(async () => {
 				try {
 					await mixingAPI.playTransitionPreview?.(
 						next.recipe,
-						context,
+						activeSession.context,
 						next.from.uri,
 						next.to.uri
 					)
@@ -559,7 +579,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			}).pipe(
 				Effect.timeout(PREVIEW_START_TIMEOUT_MS),
 				Effect.catchTag('TimeoutError', (error) =>
-					sent ? Effect.void : Effect.fail(error)
+					activeSession.signalSentAt !== null ? Effect.void : Effect.fail(error)
 				)
 			)
 		}).pipe(
@@ -588,10 +608,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 						!settings.enabled ||
 						!useNative() ||
 						!latest?.item ||
+						spotifyPlaylistMix(latest) ||
 						latest.isPaused ||
 						latest.repeat === 2 ||
 						!sameTrack(latest.item, next.from) ||
-						!sameTrack(latest.nextItems?.[0], next.to) ||
+						!sameTrack(upNext(latest), next.to) ||
 						previewActive()
 					) {
 						return
@@ -611,19 +632,22 @@ export function createMixer(spicetify: ReadySpicetify) {
 					preparedQueue = undefined
 					session = {
 						context: latest.context?.uri,
-						queue: [latest.item, ...queue.slice(0, 150)].map(
-							({ uri, uid, name, duration, artists, provider }) => ({
-								uri,
-								uid,
-								name,
-								duration,
-								artists,
-								provider,
-							})
-						),
-						index: 0,
+						queue:
+							localMix?.queue ??
+							[latest.item, ...queue.slice(0, 150)].map(
+								({ uri, uid, name, duration, artists, provider }) => ({
+									uri,
+									uid,
+									name,
+									duration,
+									artists,
+									provider,
+								})
+							),
+						index: localMix?.index ?? 0,
 						pendingIndex: null,
 						firedAt: 0,
+						signalSentAt: null,
 						plan: next,
 						confirmed: false,
 						started: false,
@@ -631,19 +655,17 @@ export function createMixer(spicetify: ReadySpicetify) {
 				}
 				session.pendingIndex = next.toIdx
 				session.firedAt = Date.now()
+				session.signalSentAt = null
 				session.plan = next
 				session.confirmed = false
 				session.started = false
 
-				yield* playPreview(
-					next,
-					session.context,
-					Math.round(position(state()) + 120)
-				)
+				yield* playPreview(next, session, Math.round(position(state()) + 120))
 			}).pipe(
 				Effect.catchCause((error) =>
 					Effect.sync(() => {
 						log('native transition failed', error)
+						if (session?.signalSentAt != null) return
 						if (!previewActive()) {
 							session = null
 							nativeFailed(next, state())
@@ -686,7 +708,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			!settings.enabled ||
 			!current ||
 			!sameTrack(current.item, next.from) ||
-			!sameTrack(current.nextItems?.[0], next.to)
+			!sameTrack(upNext(current), next.to)
 		) {
 			return
 		}
@@ -948,15 +970,20 @@ export function createMixer(spicetify: ReadySpicetify) {
 				1
 			)
 			if (fraction >= 1 || progress >= current.duration - 200) {
-				if (!sameTrack(current.nextItems?.[0], next.to)) {
+				if (!sameTrack(upNext(current), next.to)) {
 					return endFade('cancel')
 				}
+				const mix = matchingLocalMix(current)
+				if (localMix && !mix) return endFade('cancel')
 				applyGain(active, MIN_HANDOFF_GAIN)
 				active.phase = 'skip'
-				watchHandoff(active, 'skip', HANDOFF_TIMEOUT_MS)
+				if (!mix) watchHandoff(active, 'skip', HANDOFF_TIMEOUT_MS)
 				Effect.runFork(
-					spotifyCall(() => {
-						if (fade === active) return original.next.call(player)
+					spotifyCall(async () => {
+						if (fade !== active) return
+						if (!mix) return original.next.call(player)
+						await playLocalRow(mix, next.toIdx)
+						if (fade === active) beginFadeIn(active, Date.now(), true)
 					}).pipe(
 						Effect.catch((error) =>
 							Effect.sync(() => {
@@ -1027,22 +1054,110 @@ export function createMixer(spicetify: ReadySpicetify) {
 				return session.queue[index + 1]
 			}
 		}
+		const mix = matchingLocalMix(current)
+		if (mix) return mix.queue[mix.index + 1]
 		return current.nextItems?.[0]
 	}
 
 	const STOP_PREVIEW = 'stop-automix-preview'
 
-	function waitForPlayback(matches: (current: PlaybackState) => boolean) {
+	function waitForPlayback(
+		matches: (current: PlaybackState) => boolean,
+		waitMs = HANDOFF_TIMEOUT_MS
+	) {
 		return Effect.gen(function* () {
-			for (let i = 0; i < 21; i++) {
+			for (let waited = 0; waited <= waitMs; waited += CLOCK_MS) {
 				const current = state()
 				if (current && !previewActive() && matches(current)) return current
-				if (i < 20) yield* Effect.sleep(50)
+				if (waited < waitMs) yield* Effect.sleep(CLOCK_MS)
 			}
 		})
 	}
 
-	function handBack(target: Track, seekMs: number) {
+	function setLocalMix(mix: LocalMix | undefined) {
+		if (localMix === mix) return
+		localMix = mix
+		for (const listener of localMixListeners) listener()
+	}
+
+	function matchingLocalMix(current: PlaybackState | null | undefined) {
+		const mix = localMix
+		return mix &&
+			current?.context?.uri === mix.context &&
+			sameTrack(current.item, mix.queue[mix.index])
+			? mix
+			: undefined
+	}
+
+	function checkLocalMix(current = state()) {
+		const mix = matchingLocalMix(current)
+		if (localMix && !mix) {
+			setLocalMix(undefined)
+			replan()
+		}
+		return mix
+	}
+
+	async function playLocalRow(mix: LocalMix, index: number) {
+		const track = mix.queue.at(index)
+		if (busy || !track) {
+			throw new Error('The Boxsmix mix cannot advance right now')
+		}
+		busy = true
+		try {
+			const arrived = await Effect.runPromise(
+				Effect.gen(function* () {
+					yield* spotifyCall(() =>
+						player.play(
+							{ uri: mix.context },
+							{ featureIdentifier: 'playlist', referrerIdentifier: 'other' },
+							{ skipTo: { uri: track.uri, uid: track.uid }, seekTo: 0 }
+						)
+					)
+					return yield* waitForPlayback(
+						(current) =>
+							current.context?.uri === mix.context &&
+							sameTrack(current.item, track),
+						LOCAL_HANDOFF_TIMEOUT_MS
+					)
+				}).pipe(Effect.timeout(LOCAL_HANDOFF_TIMEOUT_MS))
+			)
+			if (!arrived || spotifyPlaylistMix(arrived)) {
+				throw new Error('Boxsmix could not start the requested playlist row')
+			}
+			mix.index = index
+			setLocalMix(mix)
+			replan()
+		} catch (error) {
+			setLocalMix(undefined)
+			replan()
+			throw error
+		} finally {
+			busy = false
+		}
+	}
+
+	async function playLocalMix(mix: Omit<LocalMix, 'index'>) {
+		if (busy || session || previewActive() || fade) {
+			throw new Error('Wait for the current transition to finish')
+		}
+		if (!settings.enabled) throw new Error('Turn on Mix songs in Boxsmix first')
+		if (spotifyPlaylistMix(state()) && state()?.context?.uri === mix.context) {
+			throw new Error(
+				'Turn off Spotify Mix on this playlist to play it with Boxsmix'
+			)
+		}
+		await playLocalRow({ ...mix, index: 0 }, 0)
+	}
+
+	function advanceLocal(mix: LocalMix, index: number) {
+		return playLocalRow(mix, index).catch((error: unknown) => {
+			log('could not continue Boxsmix playback', error)
+			showNotification('Boxsmix could not continue the local mix', true)
+		})
+	}
+
+	function handBack(target: Track, seekMs: number, direct = false) {
 		if (busy || !session) return Promise.resolve('busy' as const)
 		busy = true
 		handingBack = true
@@ -1086,7 +1201,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 					yield* spotifyCall(() => original.seek.call(player, seekTo))
 					return true
 				})
-				if (!(yield* restoreQueue.pipe(Effect.orElseSucceed(() => false)))) {
+				if (
+					direct ||
+					!(yield* restoreQueue.pipe(Effect.orElseSucceed(() => false)))
+				) {
 					yield* spotifyCall(() =>
 						player.play(
 							{ uri: context },
@@ -1109,6 +1227,13 @@ export function createMixer(spicetify: ReadySpicetify) {
 						quietly(() => player.pause()),
 						{ startImmediately: true }
 					)
+				}
+				if (localMix) {
+					const index = localMix.queue.findIndex((track) =>
+						sameTrack(track, target)
+					)
+					if (index >= 0) localMix.index = index
+					else setLocalMix(undefined)
 				}
 				return 'completed' as const
 			}).pipe(
@@ -1153,9 +1278,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 		player.seekTo = function (ms, ...args) {
 			if (handingBack) return Promise.resolve()
 			if (session && previewActive()) {
-				return handBack(currentTrack(session, state()), ms).then(
-					() => undefined
-				)
+				const target = currentTrack(session, state())
+				// Stopping the preview first would briefly restore the outgoing song and queue.
+				const direct = !sameTrack(session.queue[0], target)
+				return handBack(target, ms, direct).then(() => undefined)
 			}
 			endFade('cancel')
 			return original.seek.call(this, ms, ...args)
@@ -1172,6 +1298,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 				)
 			}
 			endFade('cancel')
+			const mix = checkLocalMix()
+			if (mix?.queue[mix.index + 1]) {
+				return advanceLocal(mix, mix.index + 1)
+			}
+			setLocalMix(undefined)
 			return original.next.call(this, ...args)
 		}
 		player.skipToPrevious = function (...args) {
@@ -1187,6 +1318,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 				return handBack(target, 0).then(() => undefined)
 			}
 			endFade('cancel')
+			const current = state()
+			const mix = checkLocalMix(current)
+			if (mix && position(current) < 3000 && mix.index > 0) {
+				return advanceLocal(mix, mix.index - 1)
+			}
 			return original.previous.call(this, ...args)
 		}
 
@@ -1226,7 +1362,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 	function checkSession(active: Session, current: PlaybackState, item: Track) {
 		const sinceFire = Date.now() - active.firedAt
 		if (!previewActive()) {
-			if (sinceFire < 1500) return
+			const confirmationDeadline =
+				active.signalSentAt === null
+					? active.firedAt + PREVIEW_START_TIMEOUT_MS
+					: active.signalSentAt + PREVIEW_CONFIRM_TIMEOUT_MS
+			if (!active.confirmed && Date.now() < confirmationDeadline) return
 			session = null
 			plan = null
 			planKey = ''
@@ -1264,6 +1404,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			item.uri === active.queue[active.pendingIndex]?.uri
 		) {
 			active.index = active.pendingIndex
+			if (localMix) localMix.index = active.index
 			active.pendingIndex = null
 		}
 
@@ -1299,8 +1440,12 @@ export function createMixer(spicetify: ReadySpicetify) {
 			progress < plan.overlap.startAMs - 250
 		) {
 			fire(plan)
-		} else if (progress >= current.duration - 350) {
-			void (mixable(next) ? handBack(next, 0) : handBack(from, progress))
+		} else if (!current.isPaused && progress >= current.duration - 350) {
+			if (settings.enabled && current.repeat !== 2 && mixable(next)) {
+				void handBack(next, 0)
+			} else {
+				void handBack(from, progress)
+			}
 		}
 	}
 
@@ -1308,12 +1453,35 @@ export function createMixer(spicetify: ReadySpicetify) {
 		if (busy || restoringVolume) return
 		const current = state()
 		if (fade) return stepFade(fade, current)
-		if (!current?.item) return
+		if (!current?.item) {
+			if (!session) setLocalMix(undefined)
+			return
+		}
 		if (session) return checkSession(session, current, current.item)
 		if (previewActive()) return
+		if (spotifyPlaylistMix(current)) {
+			setLocalMix(undefined)
+			replan()
+			lastReason = 'Spotify Mix is handling this playlist'
+			return
+		}
 
-		const next = current.nextItems?.[0]
-		ensurePlan(current.item, next, 1, current, false)
+		const mix = checkLocalMix(current)
+		const toIdx = mix ? mix.index + 1 : 1
+		const next = mix ? mix.queue[toIdx] : current.nextItems?.[0]
+		const progress = position(current)
+		if (
+			settings.enabled &&
+			mix &&
+			next &&
+			!current.isPaused &&
+			current.repeat !== 2 &&
+			progress >= current.duration - 250
+		) {
+			void advanceLocal(mix, toIdx)
+			return
+		}
+		ensurePlan(current.item, next, toIdx, current, false)
 		if (
 			!settings.enabled ||
 			!plan ||
@@ -1324,7 +1492,6 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 		if (!sameTrack(current.item, plan.from) || !sameTrack(next, plan.to)) return
 
-		const progress = position(current)
 		if (plan.mode === 'fade') {
 			if (progress >= plan.fadeStart && progress < plan.cutAt - 300) {
 				startFade(plan)
@@ -1349,11 +1516,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 	}
 
 	function livePlan(current = state()) {
-		if (current?.repeat === 2) return null
+		if (current?.repeat === 2 || spotifyPlaylistMix(current)) return null
 		if (session) return plan?.from.uri === current?.item?.uri ? plan : null
 		return plan &&
 			sameTrack(current?.item, plan.from) &&
-			sameTrack(current?.nextItems?.[0], plan.to)
+			sameTrack(upNext(current), plan.to)
 			? plan
 			: null
 	}
@@ -1435,6 +1602,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 		get session() {
 			return session
 		},
+		get localMix(): Readonly<LocalMix> | undefined {
+			return localMix
+		},
 		get fade() {
 			return fade
 		},
@@ -1464,6 +1634,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 		nativeState,
 		state,
 		upNext,
+		playLocalMix,
+		onLocalMixChanged(listener: () => void) {
+			localMixListeners.add(listener)
+			return () => localMixListeners.delete(listener)
+		},
 		start,
 		livePlan,
 		mixing,

@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { recommended } from '@effect/tsgo/oxlint-presets'
 import { defineConfig } from 'vite-plus'
+import type { Plugin } from 'vite-plus'
+import { voidPlugin } from 'void'
 
 const ignorePatterns = [
 	'**/node_modules/**',
@@ -9,6 +12,63 @@ const ignorePatterns = [
 	'**/coverage/**',
 	'**/.vite/**',
 ]
+
+const boxsmixRuntime = 'src/boxsmix/runtime.ts'
+const extensionEntry = 'src/extension.ts'
+const backendUrl = process.env.BOXSMIX_API_URL
+	? new URL(process.env.BOXSMIX_API_URL)
+	: null
+if (
+	backendUrl &&
+	((backendUrl.protocol !== 'https:' &&
+		backendUrl.origin !== 'http://127.0.0.1:8787') ||
+		backendUrl.pathname !== '/' ||
+		backendUrl.username ||
+		backendUrl.password ||
+		backendUrl.search ||
+		backendUrl.hash)
+) {
+	throw new Error(
+		'BOXSMIX_API_URL must be an HTTPS origin or http://127.0.0.1:8787'
+	)
+}
+
+const buildId: Plugin = {
+	name: 'boxsmix-build-id',
+	generateBundle(_options, bundle) {
+		const chunk = Object.values(bundle).find(
+			({ fileName }) => fileName === 'boxsmix.js'
+		)
+		if (chunk?.type === 'chunk') {
+			const hash = createHash('sha256').update(chunk.code).digest('hex')
+			chunk.code = `/*! Boxsmix-Build: ${hash} */\n${chunk.code}`
+		}
+	},
+}
+
+const packDefaults = {
+	format: 'iife' as const,
+	minify: true,
+	clean: false,
+	deps: {
+		alwaysBundle: ['colorthief', /^effect(?:\/|$)/],
+		onlyBundle: ['colorthief', 'effect'],
+		onlyImport: [],
+	},
+	platform: 'browser' as const,
+	target: 'es2022',
+	dts: false,
+	banner: [
+		'/*! Boxsmix',
+		readFileSync(new URL('./LICENSE', import.meta.url), 'utf8').trim(),
+		'',
+		readFileSync(
+			new URL('./THIRD_PARTY_LICENSES', import.meta.url),
+			'utf8'
+		).trim(),
+		'*/',
+	].join('\n'),
+}
 
 const lintPlugins = [
 	'typescript',
@@ -19,34 +79,21 @@ const lintPlugins = [
 ] as const
 
 export default defineConfig({
+	plugins: [voidPlugin()],
+	server: { cors: false },
 	staged: {
 		'*': 'vp check --fix',
 	},
-	pack: {
-		entry: { boxsmix: 'src/index.ts' },
-		format: 'iife',
-		minify: true,
-		deps: {
-			alwaysBundle: [/^effect(?:\/|$)/],
-			onlyBundle: ['effect'],
-			onlyImport: [],
+	pack: [
+		{
+			...packDefaults,
+			entry: { boxsmix: extensionEntry },
+			define: { __BOXSMIX_API_URL__: JSON.stringify(backendUrl?.origin ?? '') },
+			inputOptions: { moduleTypes: { '.jpg': 'dataurl' } },
+			outputOptions: { entryFileNames: 'boxsmix.js', codeSplitting: false },
+			plugins: [buildId],
 		},
-		platform: 'browser',
-		target: 'es2022',
-		dts: false,
-		outputOptions: { entryFileNames: 'boxsmix.js' },
-		banner: [
-			'/*! Boxsmix',
-			readFileSync(new URL('./LICENSE', import.meta.url), 'utf8').trim(),
-			'',
-			'DJ Mix (spicetify-DJ-MOD-automix)',
-			readFileSync(
-				new URL('./THIRD_PARTY_LICENSES', import.meta.url),
-				'utf8'
-			).trim(),
-			'*/',
-		].join('\n'),
-	},
+	],
 	lint: {
 		extends: [recommended],
 		env: { browser: true, node: true },
@@ -54,7 +101,20 @@ export default defineConfig({
 			typeAware: true,
 			typeCheck: true,
 		},
-		ignorePatterns,
+		ignorePatterns: [...ignorePatterns, boxsmixRuntime, extensionEntry],
+		overrides: [
+			{
+				files: ['backend/**/*.mjs'],
+				rules: {
+					'typescript/no-unnecessary-condition': 'off',
+					'typescript/no-unsafe-argument': 'off',
+					'typescript/no-unsafe-assignment': 'off',
+					'typescript/no-unsafe-call': 'off',
+					'typescript/no-unsafe-member-access': 'off',
+					'typescript/no-unsafe-return': 'off',
+				},
+			},
+		],
 		categories: {
 			correctness: 'error',
 		},
@@ -162,7 +222,7 @@ export default defineConfig({
 		},
 	},
 	fmt: {
-		ignorePatterns,
+		ignorePatterns: [...ignorePatterns, boxsmixRuntime],
 		endOfLine: 'lf',
 		semi: false,
 		singleQuote: true,

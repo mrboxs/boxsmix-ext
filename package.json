@@ -14,13 +14,17 @@
 	},
 	"type": "module",
 	"scripts": {
+		"backend:build": "vp build",
+		"backend:deploy": "void deploy --platform cloudflare",
+		"backend:dev": "vp dev --host 127.0.0.1 --port 8787 --strictPort",
 		"build": "vp pack",
-		"check": "vp check",
+		"check": "vp check && tsc -p tsconfig.boxsmix.json",
 		"dev": "vp pack --watch",
-		"prepare": "vp config && effect-tsgo patch --typescript --oxlint --tsrs",
+		"prepare": "vp config && effect-tsgo patch --typescript --oxlint --tsrs && void prepare",
 		"test": "vp test"
 	},
 	"dependencies": {
+		"colorthief": "3.5.0",
 		"effect": "^4.1.7"
 	},
 	"devDependencies": {
@@ -28,10 +32,12 @@
 		"@types/node": "^26.6.5",
 		"typescript": "^7.0.2",
 		"vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
-		"vite-plus": "1.8.0"
+		"vite-plus": "1.8.0",
+		"void": "1.13.1"
 	},
 	"overrides": {
-		"vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
+		"vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
+		"ws": "8.23.1"
 	},
 	"devEngines": {
 		"packageManager": {

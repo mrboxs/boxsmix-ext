@@ -2,7 +2,7 @@
 
 ![Boxsmix for Spotify Desktop, with two waveforms meeting at a beat-matched overlap](assets/banner.svg)
 
-Boxsmix is a Spicetify extension that mixes consecutive tracks in Spotify Desktop. It uses Spotify's native beat-matched transitions on supported Premium playback and offers a one-track-at-a-time fade for Spotify Free.
+Boxsmix is a Spicetify extension that mixes consecutive tracks in Spotify Desktop. It uses Spotify's native beat-matched transitions on supported Premium playback and offers a one-track-at-a-time fade for Spotify Free. It also includes tools for sorting, filtering, analyzing, and managing your library.
 
 [Install](#install) · [Using Boxsmix](#using-boxsmix) · [Settings](#settings) · [How it works](#how-it-works) · [Troubleshooting](#troubleshooting)
 
@@ -17,56 +17,63 @@ Boxsmix is a Spicetify extension that mixes consecutive tracks in Spotify Deskto
 - **Live mix controls.** See the next mix point on the seek bar and in the panel, jump to it with **Mix now**, or skip the transition for the current pair.
 - **History and notifications.** See the last 12 mixes and all-time totals. Enable a Spotify toast when a mix starts.
 
+## Library tools
+
+Open **BoxsMix** on a playlist, album, artist page, Liked Songs, or Local Files for extra columns, playlist analysis, dynamic playlists, genre filtering, and AI Pick.
+
 ## Install
 
-You need the [Spotify desktop app](https://www.spotify.com/download/) and [Spicetify](https://spicetify.app/docs/getting-started) installed and applied. Use a desktop build supported by Spicetify. See its [manual extension installation guide](https://spicetify.app/docs/customization/extensions#manual-installation) for platform-specific details.
+**You need**
 
-### Build the bundle
+1. The [Spotify desktop app](https://www.spotify.com/download/). On Windows, use the installer from Spotify's website.
+2. [Spicetify](https://spicetify.app/docs/getting-started) installed and applied at least once.
 
-Install [Vite+](https://viteplus.dev/guide/) so the `vp` command is available. From a terminal:
+If you already use DJ Mix, [disable it first](#switch-from-dj-mix).
 
-```sh
-git clone --branch dev https://github.com/mrboxs/boxsmix-ext.git
-cd boxsmix-ext
-vp install
-vp run build
-```
+### Spicetify Marketplace
 
-The build produces a standalone `dist/boxsmix.js`.
+1. Open **Marketplace** in Spotify's sidebar and select **Extensions**.
+2. Search for **Boxsmix** and click **Install**. If it doesn't appear, change **Sort by** to **Last Updated**.
 
-### Switch from DJ Mix
+Need Marketplace? Follow the [Spicetify Marketplace installation guide](https://spicetify.app/docs/customization/marketplace#installation).
 
-Disable DJ Mix first so only one extension controls transitions. If you installed it manually, run `spicetify config extensions djmix.js-`. If you installed it through Marketplace, remove it from the Extensions tab. Boxsmix reads compatible DJ Mix settings, recent mixes, and totals on startup when its own saved values are missing.
+If you previously installed Boxsmix manually, run `spicetify config extensions boxsmix.js-` and `spicetify apply` before installing through Marketplace.
 
-### Linux and macOS
+### Manual installation
 
-Run these commands from the repository root:
+Download [boxsmix.js from the latest release](https://github.com/mrboxs/boxsmix-ext/releases/latest/download/boxsmix.js). Run the commands for your platform from the folder containing the downloaded file.
+
+#### Linux and macOS
 
 ```sh
 extensions_dir="$(dirname "$(spicetify -c)")/Extensions"
 mkdir -p "$extensions_dir"
-cp dist/boxsmix.js "$extensions_dir/boxsmix.js"
+cp boxsmix.js "$extensions_dir/boxsmix.js"
 spicetify config extensions boxsmix.js
 spicetify apply
 ```
 
-### Windows
-
-Run these commands in PowerShell from the repository root:
+#### Windows (PowerShell)
 
 ```powershell
 $extensionsDir = Join-Path (Split-Path (spicetify -c)) 'Extensions'
 New-Item -ItemType Directory -Force -Path $extensionsDir | Out-Null
-Copy-Item .\dist\boxsmix.js (Join-Path $extensionsDir 'boxsmix.js') -Force
+Copy-Item .\boxsmix.js (Join-Path $extensionsDir 'boxsmix.js') -Force
 spicetify config extensions boxsmix.js
 spicetify apply
 ```
 
+If you used the retired auto-updating loader, follow the manual installation steps and run `spicetify config extensions boxsmix-loader.mjs-` before `spicetify apply`.
+
+### Switch from DJ Mix
+
+Remove DJ Mix from **Marketplace → Installed**, or run `spicetify config extensions djmix.js-` and `spicetify apply` if you installed it manually. Boxsmix reads compatible DJ Mix settings, recent mixes, and totals on startup when its own saved values are missing.
+
 ### Update or uninstall
 
-To update, pull the latest changes for your branch, run `vp install` and `vp run build`, and repeat the copy and apply steps.
+For Marketplace installs, manage Boxsmix under **Marketplace → Installed**.
 
-To uninstall:
+For manual installs, update by downloading the latest bundle and repeating the copy and apply steps. To uninstall, run:
 
 ```sh
 spicetify config extensions boxsmix.js-
@@ -77,7 +84,7 @@ spicetify apply
 
 ![Illustrated Boxsmix panel with a countdown and DJ metadata, plus green Beat-match and blue Smooth fade seek-bar markers](assets/panel.svg)
 
-Start a playlist or album in Spotify Desktop and open **Boxsmix** using the sliders button beside **Queue** in the playbar. The panel shows the upcoming song, transition timing, and active engine. The seek bar marks an upcoming native overlap in green and a smooth fade in blue.
+Start a playlist or album in Spotify Desktop and select the **Boxsmix** button beside **Queue** in the playbar. The panel shows the upcoming song, transition timing, and active engine. The seek bar marks an upcoming native overlap in green and a smooth fade in blue.
 
 - **Mix now** seeks to a few seconds before the planned transition.
 - **Skip this mix** lets the current track finish normally. **Undo skip** restores the transition while the same pair is still current.
@@ -89,6 +96,18 @@ Start a playlist or album in Spotify Desktop and open **Boxsmix** using the slid
 **Now playing** and **Up next** show each track's BPM, key and Camelot code, and available genres. A dash marks an unavailable value. The panel can halve or double the next song's BPM for comparison when the result is within 15% of the current tempo. For example, against a 139 BPM track, it shows 72 BPM as 144 BPM in double time and reports a difference of +5 BPM. This calculation is for display.
 
 Boxsmix fetches metadata when the panel is open. It caches up to 200 track entries in Spicetify's local storage, with a seven-day lifetime for complete entries. Partial results refresh sooner.
+
+### Playlist sorting and mixed playtime
+
+![The BPM menu opens playlist sorting or a harmonic Boxsmix session. The mixed duration includes an estimate of time saved on intros, outros, and overlap.](assets/playlist.svg)
+
+Open a playlist and select **BPM & Key** from the **Boxsmix** menu. **Reorder this playlist** moves existing rows in a playlist you own, preserving their dates added and tempo changes. **Sort into new playlist** creates a separate copy and sorts by the tempos Spotify shows in the new playlist. Sort by BPM or by Camelot key with BPM ascending within each key. Tracks without the required analysis go to the end.
+
+**Improved automix** orders a playlist you own for harmonic mixing. It requires Spotify Mix editing access and turns on Mix before reordering if needed. **Auto** restores Spotify's automatic transitions. The 16-, 8-, and 4-bar options save Spotify-ranked transitions, falling back to a shorter or top-ranked suggestion when needed. Edit them afterward in Spotify's mix editor.
+
+**Play with Boxsmix** in the BPM menu plays a session in an order chosen for harmonic mixing. Select Auto, 16, 8, or 4 bars. Boxsmix picks ranked Spotify recipes and runs them through its playback engine. The playlist header shows the estimated duration of the planned session. This session keeps the playlist order and Spotify's saved transitions intact.
+
+Mixed playlists show their mixed playtime beside the full duration. Select **ⓘ** to see the time skipped in intros and outros, overlap, and the number of custom transitions. Boxsmix lets Spotify handle playback when the current playlist has native Mix active.
 
 ## Settings
 
@@ -154,12 +173,14 @@ Boxsmix uses internal Spotify Desktop APIs through Spicetify. Spotify updates ca
 ```sh
 vp install
 vp run dev
-vp check
+vp run check
 vp test
 ```
 
-`vp run dev` rebuilds the bundle on source changes. `vp check` runs formatting, lint, and type checks. `vp test` exercises the mixer, queue handoff, and track metadata with mocked player APIs.
+`vp run build` produces the standalone `dist/boxsmix.js`. `vp run dev` rebuilds it on source changes. `vp run check` runs formatting, lint, and TypeScript checks, including the library runtime's compatibility configuration for Spotify's dynamic APIs. `vp test` exercises the mixer, queue handoff, and track metadata with mocked player APIs.
+
+Run the [BoxsMix API](backend/README.md) for chat, shared genres, sort counters, and provider integrations. Set `BOXSMIX_API_URL` when building to connect the extension to your Worker.
 
 ## License and credits
 
-Boxsmix is licensed under the [MIT License](LICENSE). It is based on [DJ Mix v0.5.0](https://github.com/ranveerthapar025-bit/spicetify-DJ-MOD-automix/tree/289fb19) by ranveerthapar025-bit. See [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES) for the upstream license notice.
+Boxsmix is licensed under the [MIT License](LICENSE). It is based on [DJ Mix](https://github.com/ranveerthapar025-bit/spicetify-DJ-MOD-automix/tree/289fb19) by ranveerthapar025-bit and includes library tools derived from code by [hoeci](https://github.com/hoeci). See [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES) for the upstream license notices.

@@ -1,0 +1,47 @@
+{
+	"version": 1,
+	"source": {
+		"name": "boxsmix-api",
+		"account_id": "af82eb1ef0fd1d756fe34d59260dd2ec",
+		"workers_dev": true,
+		"preview_urls": true,
+		"routes": [],
+		"d1_databases": [
+			{
+				"binding": "DB",
+				"database_name": "boxsmix",
+				"database_id": "e770ce65-de19-471a-ae74-aef80f106882",
+				"migrations_dir": "backend/db/migrations"
+			}
+		],
+		"r2_buckets": [
+			{
+				"binding": "ATTACHMENTS",
+				"bucket_name": "boxsmix-chat-attachments"
+			}
+		]
+	},
+	"resolved": {
+		"name": "boxsmix-api",
+		"account_id": "af82eb1ef0fd1d756fe34d59260dd2ec",
+		"workers_dev": true,
+		"d1_databases": [
+			{
+				"binding": "DB",
+				"database_name": "boxsmix",
+				"database_id": "e770ce65-de19-471a-ae74-aef80f106882",
+				"migrations_dir": "backend/db/migrations"
+			}
+		],
+		"r2_buckets": [
+			{
+				"binding": "ATTACHMENTS",
+				"bucket_name": "boxsmix-chat-attachments"
+			}
+		],
+		"compatibility_date": "2026-02-24",
+		"preview_urls": true,
+		"routes": []
+	},
+	"text": "{\n  \"name\": \"boxsmix-api\",\n  \"account_id\": \"af82eb1ef0fd1d756fe34d59260dd2ec\",\n  \"workers_dev\": true,\n  \"d1_databases\": [\n    {\n      \"binding\": \"DB\",\n      \"database_name\": \"boxsmix\",\n      \"database_id\": \"e770ce65-de19-471a-ae74-aef80f106882\",\n      \"migrations_dir\": \"backend/db/migrations\"\n    }\n  ],\n  \"r2_buckets\": [\n    {\n      \"binding\": \"ATTACHMENTS\",\n      \"bucket_name\": \"boxsmix-chat-attachments\"\n    }\n  ],\n  \"compatibility_date\": \"2026-02-24\",\n  \"preview_urls\": true,\n  \"routes\": []\n}\n"
+}

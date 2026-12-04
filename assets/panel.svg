@@ -22,7 +22,7 @@
       <stop stop-color="#4cc3ff" stop-opacity=".75"/>
       <stop offset="1" stop-color="#4cc3ff" stop-opacity=".2"/>
     </linearGradient>
-    <path id="sliders" d="M3 2v3m0 4v5M8 2v7m0 4v1m5-12v1m0 4v7M1 7h4m1 4h4m1-6h4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    <path id="boxsmix-icon" d="M2 2h8v3h4v2H8V4H2z M14 14H6v-3H2V9h6v3h6z" fill="currentColor"/>
     <g id="checked">
       <rect width="18" height="18" rx="4" fill="#1ed760"/>
       <path d="m4 9 3.5 3.5L14 5.5" fill="none" stroke="#0b180f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -182,7 +182,7 @@
   <g transform="translate(736 172)">
     <rect width="496" height="56" rx="10" fill="#1ed760"/>
     <rect y="68" width="496" height="56" rx="10" fill="#4cc3ff"/>
-    <use href="#sliders" transform="translate(20 16) scale(1.5)" color="#0b180f"/>
+    <use href="#boxsmix-icon" transform="translate(20 16) scale(1.5)" color="#0b180f"/>
     <path d="M20 88c7 0 8 16 15 16m3 0c7 0 8-16 15-16" fill="none" stroke="#0b2029" stroke-width="2.2" stroke-linecap="round"/>
     <g class="pair pair-1" font-size="17" font-weight="750" fill="#0b180f">
       <text x="62" y="34">Mixing into Glass Current · beat-matched</text>
@@ -207,7 +207,7 @@
       <path d="M-4.5-6V6M4.5-6V6" stroke="#151c18" stroke-width="3" stroke-linecap="round"/>
     </g>
     <circle cx="456" cy="67" r="16" fill="#1ed760" fill-opacity=".12"/>
-    <use href="#sliders" x="448" y="59" color="#51e486"/>
+    <use href="#boxsmix-icon" x="448" y="59" color="#51e486"/>
     <g transform="translate(24 104)">
       <use href="#seek-track"/>
       <g clip-path="url(#seek-clip)"><use class="seek-motion" href="#seek-fill" x="280"/></g>
@@ -278,6 +278,6 @@
       <text x="161" y="27" fill="#b9c9c0" font-weight="400">+</text>
       <text x="196" y="27" fill="#51e486">D</text>
     </g>
-    <text y="72" fill="#b9c9c0" font-size="17">Toggle mixing. Open the panel with the sliders button.</text>
+    <text y="72" fill="#b9c9c0" font-size="17">Toggle mixing. Use the Boxsmix button to open the panel.</text>
   </g>
 </svg>

@@ -1,11 +1,11 @@
 import { createMixer } from './mixer.ts'
 import type { Mixer } from './mixer.ts'
 import { mountPanel } from './panel.ts'
+import { mountPlaylistTools } from './playlist-panel.ts'
 import type { ReadySpicetify, Spicetify } from './spicetify.ts'
 
 declare global {
 	interface Window {
-		Spicetify?: Spicetify
 		__boxsmix?: Mixer
 	}
 }
@@ -42,6 +42,7 @@ function initialize() {
 	mountPanel(spicetify, mixer)
 	mixer.start()
 	window.__boxsmix = mixer
+	mountPlaylistTools(spicetify, mixer)
 }
 
 initialize()
