@@ -1,5 +1,10 @@
 {
 	"$schema": "./node_modules/@effect/tsgo/schema.json",
+	"exclude": [
+		"src/extension.ts",
+		"src/boxsmix/runtime.ts",
+		"src/boxsmix/runtime-globals.d.ts"
+	],
 	"compilerOptions": {
 		"target": "esnext",
 		"lib": ["es2023", "dom", "dom.iterable"],

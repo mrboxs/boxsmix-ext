@@ -266,3 +266,9 @@ export interface ReadySpicetify extends Spicetify {
 	LocalStorage: LocalStorageAPI
 	PopupModal: NonNullable<Spicetify['PopupModal']>
 }
+
+declare global {
+	interface Window {
+		Spicetify?: Spicetify
+	}
+}

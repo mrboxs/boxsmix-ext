@@ -23,7 +23,6 @@
       <stop stop-color="#e7fff0" stop-opacity="0"/>
       <stop offset="1" stop-color="#e7fff0" stop-opacity=".11"/>
     </linearGradient>
-    <path id="wordmark-x" d="M0 21h20l10 17 11-17h19L40 50l21 30H41L30 61 19 80H0l20-30z"/>
   </defs>
   <style>
     .playhead { opacity: 0; }
@@ -56,23 +55,27 @@
   <rect x=".5" y=".5" width="1279" height="469" rx="27.5" fill="none" stroke="#b4d4bf" stroke-opacity=".16"/>
 
   <text x="64" y="94" fill="#51e486" font-size="19" font-weight="750" letter-spacing="3.5">SPICETIFY EXTENSION</text>
-  <g transform="translate(64 108)" fill="#f5faf7" fill-rule="evenodd" aria-label="Boxsmix">
-    <path d="M0 0h33c17 0 26 8 26 21 0 8-4 13-10 16 10 3 16 10 16 20 0 15-11 23-28 23H0z M18 15v16h13c6 0 10-3 10-8s-4-8-10-8z M18 45v20h16c8 0 12-4 12-10S42 45 34 45z"/>
-    <path transform="translate(70)" d="M31 20C12 20 0 33 0 50.5S12 81 31 81s31-13 31-30.5S50 20 31 20z M31 35c8.5 0 13.5 6 13.5 15.5S39.5 66 31 66 17.5 60 17.5 50.5 22.5 35 31 35z"/>
-    <use href="#wordmark-x" x="137"/>
-    <path transform="translate(201)" d="M46 26c-7-4-15-6-23-6C9 20 1 27 1 39c0 10 7 15 18 18l10 2c4 1 6 2 6 4 0 3-4 5-10 5-8 0-15-2-22-6L0 75c8 4 17 6 26 6 16 0 25-7 25-19 0-9-6-15-18-18l-10-2c-5-1-7-2-7-4 0-3 3-5 9-5 6 0 12 2 18 5z"/>
-    <path transform="translate(259)" d="M0 21h17v8c4-6 10-9 18-9 8 0 14 4 17 10 4-7 11-10 19-10 13 0 21 8 21 23v37H74V47c0-8-3-12-9-12-7 0-10 5-10 13v32H37V47c0-8-3-12-9-12-7 0-10 5-10 13v32H0z"/>
-    <path d="M361 21h18v59h-18z"/>
-    <circle cx="370" cy="6" r="9.5"/>
-    <use href="#wordmark-x" x="387"/>
+  <g transform="translate(34 53) scale(.76)" aria-label="Boxsmix">
+    <g transform="translate(24 46) scale(.64)">
+      <path fill="#a0f5af" d="M24 42H158V86H232V119H120V76H24Z"/>
+      <path fill="#48d47d" d="M232 214H98V170H24V137H136V180H232Z"/>
+    </g>
+    <g transform="translate(207 81) scale(1.22)" fill="#f5faf7" fill-rule="evenodd">
+      <path d="M0 0h33c17 0 26 8 26 21 0 8-4 13-10 16 10 3 16 10 16 20 0 15-11 23-28 23H0z M18 15v16h13c6 0 10-3 10-8s-4-8-10-8z M18 45v20h16c8 0 12-4 12-10S42 45 34 45z"/>
+      <path transform="translate(70)" d="M31 20C12 20 0 33 0 50.5S12 81 31 81s31-13 31-30.5S50 20 31 20z M31 35c8.5 0 13.5 6 13.5 15.5S39.5 66 31 66 17.5 60 17.5 50.5 22.5 35 31 35z"/>
+      <path transform="translate(137)" d="M0 21h20l10 17 11-17h19L40 50l21 30H41L30 61 19 80H0l20-30z"/>
+      <path transform="translate(201)" d="M46 26c-7-4-15-6-23-6C9 20 1 27 1 39c0 10 7 15 18 18l10 2c4 1 6 2 6 4 0 3-4 5-9 5-8 0-15-2-22-6L0 75c8 4 17 6 26 6 16 0 25-7 25-19 0-9-6-15-18-18l-10-2c-5-1-7-2-7-4 0-3 3-5 9-5 6 0 12 2 18 5z"/>
+      <path transform="translate(259)" d="M0 21h17v8c4-6 10-9 18-9 8 0 14 4 17 10 4-7 11-10 19-10 13 0 21 8 21 23v37H74V47c0-8-3-12-9-12-7 0-10 5-10 13v32H37V47c0-8-3-12-9-12-7 0-10 5-10 13v32H0z"/>
+      <path d="M361 21h18v59h-18z"/>
+      <circle cx="370" cy="6" r="9.5"/>
+      <path transform="translate(387)" d="M0 21h20l10 17 11-17h19L40 50l21 30H41L30 61 19 80H0l20-30z"/>
+    </g>
   </g>
   <text x="64" y="237" fill="#bacac0" font-size="28">Beat-matched transitions and smooth fades for Spotify Desktop.</text>
 
   <g fill="#51e486">
-    <rect x="862" y="96" width="211" height="34" rx="17" fill="#1ed760" fill-opacity=".09" stroke="#1ed760" stroke-opacity=".38"/>
-    <text x="967.5" y="118.5" font-size="14" font-weight="750" letter-spacing="1.6" text-anchor="middle">FREE + PREMIUM</text>
-    <circle cx="1160" cy="113" r="55" fill="#1ed760" fill-opacity=".09" stroke="#1ed760" stroke-opacity=".38" stroke-width="1.5"/>
-    <path d="M3 2v3m0 4v5M8 2v7m0 4v1m5-12v1m0 4v7M1 7h4m1 4h4m1-6h4" transform="translate(1128 81) scale(4)" fill="none" stroke="#51e486" stroke-width="1.5" stroke-linecap="round"/>
+    <rect x="1005" y="96" width="211" height="34" rx="17" fill="#1ed760" fill-opacity=".09" stroke="#1ed760" stroke-opacity=".38"/>
+    <text x="1110.5" y="118.5" font-size="14" font-weight="750" letter-spacing="1.6" text-anchor="middle">FREE + PREMIUM</text>
   </g>
 
   <g fill="#9fb2a7" font-size="14" font-weight="750" letter-spacing="2.5">

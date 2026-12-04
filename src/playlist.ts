@@ -6,7 +6,7 @@ import {
 	orderForAutomix,
 	pairKey,
 	pairsOf,
-	sortPlaylist,
+	orderPlaylist,
 } from './playlist-mix.ts'
 import type { BarPreference, SortMode } from './playlist-mix.ts'
 import {
@@ -22,6 +22,7 @@ import type {
 } from './spicetify.ts'
 import { AUDIO_ATTRIBUTES_V2 } from './track-metadata.ts'
 import { readJSON, saveJSON } from './storage.ts'
+import { physicalPlaylistMethods } from './boxsmix/playlist-host.ts'
 
 const MOVE_BATCH = 50
 const ADD_BATCH = 100
@@ -148,7 +149,9 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 	}
 
 	async function contents(uri: string, withAudio = false) {
-		const result = await api?.getContents?.(
+		const getContents =
+			physicalPlaylistMethods(api)?.getContents ?? api?.getContents?.bind(api)
+		const result = await getContents?.(
 			uri,
 			withAudio ? { trackExtensions: [AUDIO_ATTRIBUTES_V2] } : undefined
 		)
@@ -173,7 +176,7 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 		target: Array<PlaylistRow>,
 		beforeMove?: () => void
 	) {
-		const move = api?.move?.bind(api)
+		const move = physicalPlaylistMethods(api)?.move ?? api?.move?.bind(api)
 		if (!move) throw new Error('Spotify’s playlist reorder is unavailable')
 		let current = await contents(uri)
 		if (
@@ -276,7 +279,7 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 		if (destination === 'same' && !canReorder(meta)) {
 			throw new Error('You can only reorder playlists you own')
 		}
-		const { sortable, missing } = sortPlaylist(source, mode)
+		const { sortable, missing } = orderPlaylist(source, mode)
 		const target = [...sortable.map(({ row }) => row), ...missing]
 		if (destination === 'same') {
 			await reorder(uri, source, target, () => {
@@ -306,7 +309,7 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 			throw new Error('Spotify’s ranked transitions are unavailable')
 		}
 		const source = await contents(uri, true)
-		const { sortable, missing } = sortPlaylist(source, 'key')
+		const { sortable, missing } = orderPlaylist(source, 'key')
 		if (sortable.length < 2) {
 			throw new Error(
 				'Boxsmix automix needs at least two songs with BPM and key'
@@ -369,7 +372,7 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 		])
 		const issue = await automixIssue(meta)
 		if (issue) throw new Error(issue)
-		const { sortable, missing } = sortPlaylist(source, 'key')
+		const { sortable, missing } = orderPlaylist(source, 'key')
 		if (sortable.length < 2) {
 			throw new Error(
 				'Improved automix needs at least two tracks with BPM and key'

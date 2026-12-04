@@ -6,7 +6,6 @@ import type { ReadySpicetify, Spicetify } from './spicetify.ts'
 
 declare global {
 	interface Window {
-		Spicetify?: Spicetify
 		__boxsmix?: Mixer
 	}
 }

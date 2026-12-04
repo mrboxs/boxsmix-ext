@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="792" height="256" viewBox="0 0 792 256" role="img" aria-labelledby="title" fill="currentColor">
+  <title id="title">Boxsmix</title>
+  <g id="symbol" transform="translate(24 46) scale(.64)">
+    <path d="M24 42H158V86H232V119H120V76H24Z"/>
+    <path d="M232 214H98V170H24V137H136V180H232Z"/>
+  </g>
+  <g id="wordmark" transform="translate(207 81) scale(1.22)" fill-rule="evenodd">
+    <path d="M0 0h33c17 0 26 8 26 21 0 8-4 13-10 16 10 3 16 10 16 20 0 15-11 23-28 23H0z M18 15v16h13c6 0 10-3 10-8s-4-8-10-8z M18 45v20h16c8 0 12-4 12-10S42 45 34 45z"/>
+    <path transform="translate(70)" d="M31 20C12 20 0 33 0 50.5S12 81 31 81s31-13 31-30.5S50 20 31 20z M31 35c8.5 0 13.5 6 13.5 15.5S39.5 66 31 66 17.5 60 17.5 50.5 22.5 35 31 35z"/>
+    <path transform="translate(137)" d="M0 21h20l10 17 11-17h19L40 50l21 30H41L30 61 19 80H0l20-30z"/>
+    <path transform="translate(201)" d="M46 26c-7-4-15-6-23-6C9 20 1 27 1 39c0 10 7 15 18 18l10 2c4 1 6 2 6 4 0 3-4 5-9 5-8 0-15-2-22-6L0 75c8 4 17 6 26 6 16 0 25-7 25-19 0-9-6-15-18-18l-10-2c-5-1-7-2-7-4 0-3 3-5 9-5 6 0 12 2 18 5z"/>
+    <path transform="translate(259)" d="M0 21h17v8c4-6 10-9 18-9 8 0 14 4 17 10 4-7 11-10 19-10 13 0 21 8 21 23v37H74V47c0-8-3-12-9-12-7 0-10 5-10 13v32H37V47c0-8-3-12-9-12-7 0-10 5-10 13v32H0z"/>
+    <path d="M361 21h18v59h-18z"/>
+    <circle cx="370" cy="6" r="9.5"/>
+    <path transform="translate(387)" d="M0 21h20l10 17 11-17h19L40 50l21 30H41L30 61 19 80H0l20-30z"/>
+  </g>
+</svg>

@@ -13,8 +13,8 @@ import { FADE_LENGTH_OPTIONS, isEngine, MIX_BAR_OPTIONS } from './storage.ts'
 import type { ToggleKey } from './storage.ts'
 import { createTrackMetadata } from './track-metadata.ts'
 
-const ICON = `<svg aria-hidden="true" height="16" width="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-	<path d="M3 2v3m0 4v5M8 2v7m0 4v1m5-12v1m0 4v7M1 7h4m1 4h4m1-6h4"/>
+const ICON = `<svg aria-hidden="true" height="16" width="16" viewBox="0 0 16 16" fill="currentColor">
+	<path d="M2 2h8v3h4v2H8V4H2z M14 14H6v-3H2V9h6v3h6z"/>
 </svg>`
 
 const BAR_SELECTORS = [

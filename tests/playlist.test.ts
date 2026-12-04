@@ -2,10 +2,11 @@ import { expect, test, vi } from 'vite-plus/test'
 import {
 	calculateMixStats,
 	chooseTransition,
-	sortPlaylist,
+	orderPlaylist,
 } from '../src/playlist-mix.ts'
 import { loadMixTiming } from '../src/playlist-transitions.ts'
 import { createPlaylistTools, playlistMoves } from '../src/playlist.ts'
+import { registerPhysicalPlaylistMethods } from '../src/boxsmix/playlist-host.ts'
 import type {
 	MixingAPI,
 	PlaylistAPI,
@@ -46,8 +47,8 @@ const original = [
 const uids = (rows: Array<PlaylistRow>) => rows.map(({ uid }) => uid)
 
 test('sorts by displayed BPM and keeps rows with missing data at the end', () => {
-	const bpm = sortPlaylist(original, 'bpm')
-	const key = sortPlaylist(original, 'key')
+	const bpm = orderPlaylist(original, 'bpm')
+	const key = orderPlaylist(original, 'key')
 	expect(uids(bpm.sortable.map(({ row }) => row))).toEqual(['4', '3', '1', '2'])
 	expect(uids(bpm.missing)).toEqual(['5', '6', '7'])
 	expect(uids(key.sortable.map(({ row }) => row))).toEqual(['3', '2', '1'])
@@ -252,6 +253,7 @@ function setup(
 		PopupModal: { display: vi.fn() },
 	}
 	return {
+		api: client.Platform.PlaylistAPI,
 		tools: createPlaylistTools(client),
 		reopen: () => createPlaylistTools(client),
 		editRows: (edit: (rows: Array<PlaylistRow>) => Array<PlaylistRow>) => {
@@ -265,6 +267,34 @@ function setup(
 		setTransitionForTrack,
 	}
 }
+
+test('sorts and restores the saved playlist under a BoxsMix view sort', async () => {
+	const rows = original.slice(0, 4)
+	const app = setup(rows, true)
+	const api = app.api
+	if (!api) throw new Error('Missing test playlist API')
+
+	registerPhysicalPlaylistMethods(api, {
+		getContents: app.getContents,
+		move: app.move,
+	})
+	const view = vi.fn(() => Promise.resolve({ items: rows.toReversed() }))
+	const blockedMove = vi.fn(() => Promise.resolve())
+	api.getContents = view
+	api.move = blockedMove
+
+	await expect(app.tools.sort(source, 'bpm', 'same')).resolves.toBe(0)
+	expect((await app.getContents(source)).items).toEqual([
+		rows[3],
+		rows[2],
+		rows[0],
+		rows[1],
+	])
+	await app.tools.restoreOrder(source)
+	expect((await app.getContents(source)).items).toEqual(rows)
+	expect(view).not.toHaveBeenCalled()
+	expect(blockedMove).not.toHaveBeenCalled()
+})
 
 test('a read-only source can be copied in sorted order and cannot be reordered', async () => {
 	const app = setup(original, false)

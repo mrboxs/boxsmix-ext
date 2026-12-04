@@ -2,7 +2,7 @@
 
 ![Boxsmix for Spotify Desktop, with two waveforms meeting at a beat-matched overlap](assets/banner.svg)
 
-Boxsmix is a Spicetify extension that mixes consecutive tracks in Spotify Desktop. It uses Spotify's native beat-matched transitions on supported Premium playback and offers a one-track-at-a-time fade for Spotify Free.
+Boxsmix is a Spicetify extension that mixes consecutive tracks in Spotify Desktop. It uses Spotify's native beat-matched transitions on supported Premium playback and offers a one-track-at-a-time fade for Spotify Free. It also includes tools for sorting, filtering, analyzing, and managing your library.
 
 [Install](#install) · [Using Boxsmix](#using-boxsmix) · [Settings](#settings) · [How it works](#how-it-works) · [Troubleshooting](#troubleshooting)
 
@@ -16,6 +16,10 @@ Boxsmix is a Spicetify extension that mixes consecutive tracks in Spotify Deskto
 - **DJ metadata.** Compare BPM, musical key, Camelot notation, and track genres for the current and next songs.
 - **Live mix controls.** See the next mix point on the seek bar and in the panel, jump to it with **Mix now**, or skip the transition for the current pair.
 - **History and notifications.** See the last 12 mixes and all-time totals. Enable a Spotify toast when a mix starts.
+
+## Library tools
+
+Open **BoxsMix** on a playlist, album, artist page, Liked Songs, or Local Files for extra columns, playlist analysis, dynamic playlists, genre filtering, Last.fm, and AI Pick.
 
 ## Install
 
@@ -59,6 +63,10 @@ spicetify config extensions boxsmix.js
 spicetify apply
 ```
 
+### Optional auto-updating loader
+
+Install [boxsmix-loader.mjs](dist/boxsmix-loader.mjs) as your Boxsmix extension to check for published builds at startup. The loader caches the last working bundle for offline startup. Use `spicetify config extensions boxsmix-loader.mjs` after copying it into your Extensions directory.
+
 ### Switch from DJ Mix
 
 Remove DJ Mix from **Marketplace → Installed**, or run `spicetify config extensions djmix.js-` and `spicetify apply` if you installed it manually. Boxsmix reads compatible DJ Mix settings, recent mixes, and totals on startup when its own saved values are missing.
@@ -78,7 +86,7 @@ spicetify apply
 
 ![Illustrated Boxsmix panel with a countdown and DJ metadata, plus green Beat-match and blue Smooth fade seek-bar markers](assets/panel.svg)
 
-Start a playlist or album in Spotify Desktop and open **Boxsmix** using the sliders button beside **Queue** in the playbar. The panel shows the upcoming song, transition timing, and active engine. The seek bar marks an upcoming native overlap in green and a smooth fade in blue.
+Start a playlist or album in Spotify Desktop and select the **Boxsmix** button beside **Queue** in the playbar. The panel shows the upcoming song, transition timing, and active engine. The seek bar marks an upcoming native overlap in green and a smooth fade in blue.
 
 - **Mix now** seeks to a few seconds before the planned transition.
 - **Skip this mix** lets the current track finish normally. **Undo skip** restores the transition while the same pair is still current.
@@ -167,12 +175,14 @@ Boxsmix uses internal Spotify Desktop APIs through Spicetify. Spotify updates ca
 ```sh
 vp install
 vp run dev
-vp check
+vp run check
 vp test
 ```
 
-`vp run build` produces a standalone `dist/boxsmix.js`. `vp run dev` rebuilds it on source changes. `vp check` runs formatting, lint, and type checks. `vp test` exercises the mixer, queue handoff, and track metadata with mocked player APIs.
+`vp run build` produces the standalone `dist/boxsmix.js` and the optional `dist/boxsmix-loader.mjs`. `vp run dev` rebuilds both. `vp run check` runs formatting, lint, and TypeScript checks, including the library runtime's compatibility configuration for Spotify's dynamic APIs. `vp test` exercises the mixer, queue handoff, and track metadata with mocked player APIs.
+
+Run the [BoxsMix API](backend/README.md) for chat, shared genres, sort counters, and provider integrations. Set `BOXSMIX_API_URL` when building to connect the extension to your Worker.
 
 ## License and credits
 
-Boxsmix is licensed under the [MIT License](LICENSE). It is based on [DJ Mix v0.5.0](https://github.com/ranveerthapar025-bit/spicetify-DJ-MOD-automix/tree/289fb19) by ranveerthapar025-bit. See [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES) for the upstream license notice.
+Boxsmix is licensed under the [MIT License](LICENSE). It is based on [DJ Mix](https://github.com/ranveerthapar025-bit/spicetify-DJ-MOD-automix/tree/289fb19) by ranveerthapar025-bit and includes library tools derived from code by [hoeci](https://github.com/hoeci). See [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES) for the upstream license notices.

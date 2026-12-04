@@ -199,7 +199,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 	menu.className = 'boxsmix-playlist-popover'
 	menu.setAttribute('popover', 'manual')
 	menu.setAttribute('role', 'dialog')
-	menu.setAttribute('aria-label', 'Sort playlist for mixing')
+	menu.setAttribute('aria-label', 'Order playlist for mixing')
 	const breakdown = document.createElement('section')
 	breakdown.id = 'boxsmix-mixed-playtime'
 	breakdown.className =
@@ -229,7 +229,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 	})
 	bpm.className = 'boxsmix-playlist-button boxsmix-playlist-button--sort'
 	bpm.setAttribute('aria-label', 'BPM and key playlist tools')
-	bpm.title = 'Sort playlist by BPM or key'
+	bpm.title = 'Order playlist by BPM or key'
 	bpm.setAttribute('aria-controls', menu.id)
 	bpm.setAttribute('aria-expanded', 'false')
 	bpm.setAttribute('aria-haspopup', 'dialog')
@@ -374,7 +374,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 			localBars(playlist, metadata)
 		)
 		play.classList.add('boxsmix-sort-separate')
-		page('Sort playlist', [
+		page('Order playlist', [
 			sortChoice(
 				'Reorder this playlist',
 				allowed
@@ -512,7 +512,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 		const playlist = uri
 		const key = routeKey
 		if (!playlist || busy) return
-		page('Sort playlist', [], 'Reading playlist…')
+		page('Order playlist', [], 'Reading playlist…')
 		const request = ++menuRequest
 		try {
 			const meta = await tools.metadata(playlist)

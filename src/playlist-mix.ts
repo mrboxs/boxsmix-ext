@@ -30,7 +30,7 @@ function sortData(row: PlaylistRow) {
 	}
 }
 
-export function sortPlaylist(rows: Array<PlaylistRow>, mode: SortMode) {
+export function orderPlaylist(rows: Array<PlaylistRow>, mode: SortMode) {
 	const sortable = []
 	const missing = []
 	for (const row of rows) {
@@ -45,7 +45,7 @@ export function sortPlaylist(rows: Array<PlaylistRow>, mode: SortMode) {
 	return { sortable, missing }
 }
 
-type Analyzed = ReturnType<typeof sortPlaylist>['sortable'][number]
+type Analyzed = ReturnType<typeof orderPlaylist>['sortable'][number]
 
 function compatibility(a: Analyzed, b: Analyzed) {
 	const gap = Math.abs(Math.floor(a.key / 2) - Math.floor(b.key / 2))

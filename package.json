@@ -15,7 +15,7 @@
 	"type": "module",
 	"scripts": {
 		"build": "vp pack",
-		"check": "vp check",
+		"check": "vp check && tsc -p tsconfig.boxsmix.json",
 		"dev": "vp pack --watch",
 		"prepare": "vp config && effect-tsgo patch --typescript --oxlint --tsrs",
 		"test": "vp test"
