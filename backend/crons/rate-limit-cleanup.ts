@@ -1,5 +1,5 @@
 import { defineScheduled } from 'void'
-import worker from '../worker.mjs'
+import worker from '../worker.ts'
 
 export const cron = '17 * * * *'
 export default defineScheduled((controller, env) =>

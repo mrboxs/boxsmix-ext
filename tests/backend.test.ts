@@ -1,12 +1,9 @@
-/// <reference lib="es2023.array" />
-/// <reference types="node" />
-
 import { readFileSync, readdirSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
+import type { SQLInputValue, StatementSync } from 'node:sqlite'
 import { afterEach, expect, onTestFinished, test, vi } from 'vite-plus/test'
-import worker from '../backend/worker.mjs'
-
-/** @import { SQLInputValue, StatementSync } from 'node:sqlite' */
+import type { BackendEnv, PreparedStatement } from '../backend/bindings.ts'
+import worker from '../backend/worker.ts'
 
 const owner = 'a'.repeat(64)
 const guest = 'b'.repeat(64)
@@ -24,44 +21,60 @@ function setup() {
 	)) {
 		sqlite.exec(readFileSync(new URL(filename, migrations), 'utf8'))
 	}
-	const beforeQuery = vi.fn(
-		(
-			/** @type {string} */ _sql,
-			/** @type {Array<SQLInputValue>} */ _bindings
-		) => Promise.resolve()
+	const beforeQuery = vi.fn((_sql: string, _bindings: Array<SQLInputValue>) =>
+		Promise.resolve()
 	)
-	/** @param {string} sql @param {Array<SQLInputValue>} [bindings] */
-	function prepare(sql, bindings = []) {
-		/** @template Result @param {(statement: StatementSync) => Result} run */
-		const execute = async (run) => {
+	function prepare(
+		sql: string,
+		bindings: Array<SQLInputValue> = []
+	): PreparedStatement {
+		const execute = async <Result>(
+			run: (statement: StatementSync) => Result
+		) => {
 			await beforeQuery(sql, bindings)
 			return run(sqlite.prepare(sql))
 		}
 		return {
-			bind: (/** @type {Array<SQLInputValue>} */ ...values) =>
-				prepare(sql, values),
-			first: () => execute((statement) => statement.get(...bindings) ?? null),
-			all: () =>
-				execute((statement) => ({ results: statement.all(...bindings) })),
-			run: () => execute((statement) => ({ meta: statement.run(...bindings) })),
+			bind: (...values) => prepare(sql, values),
+			first: <Row>() =>
+				execute(
+					(statement) => (statement.get(...bindings) as Row | undefined) ?? null
+				),
+			all: <Row>() =>
+				execute((statement) => ({
+					results: statement.all(...bindings) as Array<Row>,
+				})),
+			run: () =>
+				execute((statement) => ({
+					meta: { changes: Number(statement.run(...bindings).changes) },
+				})),
 		}
 	}
-	const objects = new Set(/** @type {Array<string>} */ ([]))
+	const objects = new Set<string>()
 	const env = {
-		DB: { prepare },
+		DB: {
+			prepare,
+			batch: <Row>(statements: Array<PreparedStatement>) =>
+				Promise.all(statements.map((statement) => statement.all<Row>())),
+		},
 		ATTACHMENTS: {
-			put: vi.fn((/** @type {string} */ key) => {
+			put: vi.fn((key: string) => {
 				objects.add(key)
 				return Promise.resolve()
 			}),
-			delete: vi.fn((/** @type {Array<string>} */ keys) => {
+			delete: vi.fn((keys: Array<string>) => {
 				for (const key of keys) objects.delete(key)
+				return Promise.resolve()
 			}),
+			get: () => Promise.resolve(null),
 		},
 		CHAT_ADMIN_PASSWORD: 'test-admin-password',
-	}
-	/** @param {string} path @param {Record<string, unknown>} [payload] */
-	const call = (path, payload, token = owner) =>
+	} satisfies BackendEnv
+	const call = (
+		path: string,
+		payload?: Record<string, unknown>,
+		token = owner
+	) =>
 		worker.fetch(
 			new Request(
 				'https://boxsmix.test' + path,
@@ -153,6 +166,13 @@ test('returns Deezer genres through the provider route', async () => {
 	const response = await call(path)
 	expect(response.status).toBe(200)
 	expect(await response.json()).toEqual({ data: { genres } })
+	const cached = await call('/metadata/genres/read', {
+		isrcs: ['usabc2400001'],
+	})
+	expect(cached.status).toBe(200)
+	expect(await cached.json()).toEqual({
+		usabc2400001: { isrc: 'USABC2400001', deezer_genres: ['rock'] },
+	})
 })
 
 test.each([
@@ -221,9 +241,8 @@ test('an upload already reclaimed by cron cannot be linked by a late message wri
 
 test('an in-flight reaction cannot modify a replacement with the same message ID', async () => {
 	const { call, beforeQuery, sqlite } = setup()
-	const send = (/** @type {string} */ text) =>
-		call('/chat/send', { id: messageId, text })
-	const react = (/** @type {string} */ emoji, /** @type {string} */ token) =>
+	const send = (text: string) => call('/chat/send', { id: messageId, text })
+	const react = (emoji: string, token: string) =>
 		call('/chat/react', { id: messageId, emoji }, token)
 	expect((await send('Original')).status).toBe(200)
 	beforeQuery.mockImplementation(async (sql) => {
