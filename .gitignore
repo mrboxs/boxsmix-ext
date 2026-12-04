@@ -11,6 +11,10 @@ dist
 .env.*
 !.env.example
 
-/backend/.wrangler/
-/backend/.dev.vars*
-/backend/.env*
+.dev.vars
+.dev.vars.*
+.void
+.wrangler
+.cloudflare
+.void-wrangler.jsonc
+*.tsbuildinfo

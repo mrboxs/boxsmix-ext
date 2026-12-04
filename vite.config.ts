@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { recommended } from '@effect/tsgo/oxlint-presets'
 import { defineConfig } from 'vite-plus'
 import type { Plugin } from 'vite-plus'
+import { voidPlugin } from 'void'
 
 const ignorePatterns = [
 	'**/node_modules/**',
@@ -78,6 +79,8 @@ const lintPlugins = [
 ] as const
 
 export default defineConfig({
+	plugins: [voidPlugin()],
+	server: { cors: false },
 	staged: {
 		'*': 'vp check --fix',
 	},

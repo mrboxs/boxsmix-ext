@@ -4,13 +4,14 @@ The extension uses this Cloudflare Worker for chat, shared genre metadata, sort 
 
 ## Run locally
 
-From the root of the extension repository, run these in separate terminals as needed.
+From the repository root, apply the local D1 migrations and start the Void API.
 
 ```sh
-cd backend
-bunx wrangler@4.171.0 d1 migrations apply boxsmix --local
-bunx wrangler@4.171.0 dev --ip 127.0.0.1 --port 8787
+bunx void db migrate
+vp run backend:dev
 ```
+
+In another terminal:
 
 ```sh
 curl http://127.0.0.1:8787/health
@@ -19,29 +20,23 @@ BOXSMIX_API_URL=http://127.0.0.1:8787 vp run build
 
 Install the resulting `dist/boxsmix.js` into Spicetify to try the local API. Chat, genre caching, and counters require no provider keys. A build without `BOXSMIX_API_URL` skips backend requests.
 
-To try provider integrations locally, set these optional values in `backend/.dev.vars`.
+To try provider integrations locally, set these optional values in `.dev.vars` at the repository root.
 
 - `GEMINI_API_KEY` enables hosted AI Pick. Users can enter their own Gemini API key in the extension settings.
 - `CHAT_ADMIN_PASSWORD` enables chat moderation. Use a strong random password and enter it as `/admin <password>` in the chat's display-name dialog.
 
 ## Deploy on Cloudflare
 
-Run these commands from `backend/`.
+The [Void config](../void.config.ts) targets the existing `boxsmix-api` Worker, `boxsmix` D1 database, and `boxsmix-chat-attachments` R2 bucket. Deploy from the repository root with a Cloudflare API token or a Void Cloudflare login.
 
 ```sh
-bunx wrangler@4.171.0 login
-bunx wrangler@4.171.0 d1 create boxsmix
-bunx wrangler@4.171.0 r2 bucket create boxsmix-chat-attachments
+bunx void cloudflare login
+vp run backend:deploy
 ```
 
-Set `database_id` in `wrangler.jsonc` to the ID returned by D1. Then apply the migration and deploy.
+Void applies pending SQL migrations from `backend/db/migrations/`. Keep existing migration filenames so they match D1's migration history. Commit `void.lock.json` when Void updates it.
 
-```sh
-bunx wrangler@4.171.0 d1 migrations apply boxsmix --remote
-bunx wrangler@4.171.0 deploy
-```
-
-Set any optional credentials with `bunx wrangler@4.171.0 secret put KEY_NAME`. Build the extension from the repository root with `BOXSMIX_API_URL` set to the HTTPS Worker origin reported by Wrangler. Distribute that build to connect users to the deployed backend.
+Set optional production credentials with `bunx void secret put KEY_NAME`. The extension can use the same API origin, `https://boxsmix-api.isntboxs.workers.dev`.
 
 ## Data and providers
 
