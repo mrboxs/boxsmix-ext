@@ -47,6 +47,7 @@ type SpicetifyRuntime = {
 	ReactDOM?: unknown
 	GraphQL?: unknown
 	Platform?: { PlaylistAPI?: { getContents?: unknown } }
+	Player?: { addEventListener?: unknown }
 }
 
 export const readSpicetify = () => {

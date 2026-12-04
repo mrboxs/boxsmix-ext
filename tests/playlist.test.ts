@@ -196,7 +196,7 @@ function setup(
 			items: uri === copyUri ? copied : current,
 		})
 	)
-	const getMetadata = vi.fn(() =>
+	const getMetadata = vi.fn<NonNullable<PlaylistAPI['getMetadata']>>(() =>
 		Promise.resolve({
 			name: 'Set',
 			isOwnedBySelf: owned,
@@ -263,6 +263,7 @@ function setup(
 		add,
 		createPlaylist,
 		getContents,
+		getMetadata,
 		setMixState,
 		setTransitionForTrack,
 	}
@@ -321,8 +322,9 @@ test('a read-only source can be copied in sorted order and cannot be reordered',
 	)
 })
 
-test('Improved automix saves the half-length fallback and clears custom edits in Auto', async () => {
-	const app = setup([makeRow('1', 125, '8B'), makeRow('2', 120, '8A')], true)
+test('Improved automix saves the original order and clears custom edits in Auto', async () => {
+	const rows = [makeRow('1', 125, '8B'), makeRow('2', 120, '8A')]
+	const app = setup(rows, true)
 	await expect(app.tools.improve(source, 16, vi.fn())).resolves.toEqual({
 		missing: 0,
 		changed: 1,
@@ -352,6 +354,54 @@ test('Improved automix saves the half-length fallback and clears custom edits in
 		'2',
 		undefined
 	)
+	expect(app.tools.hasOriginalOrder(source)).toBe(true)
+	await app.tools.restoreOrder(source)
+	expect((await app.getContents(source)).items).toEqual(rows)
+})
+
+test('Improved automix leaves the original-order slot empty when no move is needed', async () => {
+	const app = setup([makeRow('2', 120, '8A'), makeRow('1', 125, '8B')], true)
+	await app.tools.improve(source, 16, vi.fn())
+	expect(app.move).not.toHaveBeenCalled()
+	expect(app.tools.hasOriginalOrder(source)).toBe(false)
+})
+
+test.each(['Mix editability', 'row speed', 'row order'])(
+	'Improved automix skips transition writes when %s changes after the reorder',
+	async (change) => {
+		const app = setup([makeRow('1', 125, '8B'), makeRow('2', 120, '8A')], true)
+		const metadata = await app.getMetadata(source)
+		app.getMetadata.mockImplementation(() => {
+			if (app.move.mock.calls.length === 0) return Promise.resolve(metadata)
+			if (change === 'Mix editability') {
+				return Promise.resolve({ ...metadata, canMixPlaylist: false })
+			}
+			app.editRows((rows) =>
+				change === 'row speed'
+					? [makeRow('2', 120, '8A', 1.15), rows[1]]
+					: rows.toReversed()
+			)
+			return Promise.resolve(metadata)
+		})
+		await expect(app.tools.improve(source, 16, vi.fn())).rejects.toThrow(
+			'Playlist reordered.'
+		)
+		expect(app.setTransitionForTrack).not.toHaveBeenCalled()
+		expect(app.tools.hasOriginalOrder(source)).toBe(true)
+	}
+)
+
+test('Improved automix preserves the first saved order across reorders', async () => {
+	const rows = [
+		makeRow('1', 125, '8B'),
+		makeRow('2', 120, '8A'),
+		makeRow('3', 115, '8B'),
+	]
+	const app = setup(rows, true)
+	await app.tools.sort(source, 'bpm', 'same')
+	await app.tools.improve(source, 16, vi.fn())
+	await app.tools.restoreOrder(source)
+	expect((await app.getContents(source)).items).toEqual(rows)
 })
 
 test('checks playlist Mix editing capability before changing any rows', async () => {

@@ -31,6 +31,7 @@ export function createBoxsmixCache<
 >() {
 	let db: IDBDatabase | null = null
 	const memory = new Map<BoxsmixStore, Map<IDBValidKey, Item<unknown>>>()
+	const revisions = new Map<BoxsmixStore, number>()
 
 	const init = () =>
 		Effect.runPromise(
@@ -67,12 +68,13 @@ export function createBoxsmixCache<
 				}
 				const missing = () => resume(Effect.succeed(null))
 				if (!db) return missing()
+				const revision = revisions.get(store)
 				const tx = db.transaction([store], 'readonly')
 				const request = tx.objectStore(store).get(key)
 				request.onsuccess = () => {
 					const record = request.result as Item<Values[S]> | undefined
 					if (!record || !isValid(record, expiryMs)) return missing()
-					mem?.set(key, record)
+					if (revision === revisions.get(store)) mem?.set(key, record)
 					resume(Effect.succeed(record.val))
 				}
 				request.onerror = tx.onerror = tx.onabort = missing
@@ -101,6 +103,7 @@ export function createBoxsmixCache<
 					}
 				}
 				if (missing.length === 0) return finish()
+				const revision = revisions.get(store)
 				const tx = db.transaction([store], 'readonly')
 				const objectStore = tx.objectStore(store)
 				for (const key of missing) {
@@ -108,7 +111,7 @@ export function createBoxsmixCache<
 					request.onsuccess = () => {
 						const record = request.result as Item<Values[S]> | undefined
 						if (record) {
-							mem?.set(key, record)
+							if (revision === revisions.get(store)) mem?.set(key, record)
 							if (isValid(record, expiryMs)) results.set(key, record.val)
 						}
 					}
@@ -122,6 +125,7 @@ export function createBoxsmixCache<
 		store: BoxsmixStore,
 		update: (target: IDBObjectStore) => void
 	) {
+		revisions.set(store, (revisions.get(store) ?? 0) + 1)
 		return Effect.runPromise(
 			Effect.callback<void>((resume) => {
 				const finish = () => resume(Effect.void)

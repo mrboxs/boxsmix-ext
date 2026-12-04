@@ -1125,3 +1125,32 @@ test('a Boxsmix session can advance normally when a pair has no transition', asy
 	expect(app.mixer.upNext()).toEqual(tracks[1])
 	expect(app.playTransitionPreview).not.toHaveBeenCalled()
 })
+
+test('disabling mixing stops automatic advancement in a Boxsmix session', async () => {
+	const app = setup()
+	await app.mixer.playLocalMix({
+		context,
+		queue: [tracks[0], tracks[2], tracks[1]],
+		recipes: [null, null],
+	})
+	app.mixer.setToggle('enabled', false)
+	app.at(0, 119800)
+	await advance(400)
+	expect(app.player.getState()?.item).toEqual(tracks[0])
+})
+
+test('a Boxsmix session notifies listeners when playback leaves its queue', async () => {
+	const app = setup()
+	const changed = vi.fn()
+	app.mixer.onLocalMixChanged(changed)
+	await app.mixer.playLocalMix({
+		context,
+		queue: [tracks[0], tracks[2], tracks[1]],
+		recipes: [null, null],
+	})
+	expect(app.mixer.localMix?.context).toBe(context)
+	app.at(1, 0)
+	await advance(400)
+	expect(app.mixer.localMix).toBeUndefined()
+	expect(changed).toHaveBeenCalledTimes(2)
+})

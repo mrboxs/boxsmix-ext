@@ -9,6 +9,12 @@ const trackFields = [
 const spotifyId = /^[a-zA-Z0-9]{22}$/
 const isrcId = /^[a-zA-Z0-9]{12}$/
 
+export function canonicalIsrc(value) {
+	return typeof value === 'string' && isrcId.test(value)
+		? value.toUpperCase()
+		: null
+}
+
 async function lookup(db, kind, ids, valid) {
 	if (
 		!Array.isArray(ids) ||
@@ -18,13 +24,14 @@ async function lookup(db, kind, ids, valid) {
 		fail(400, 'Invalid metadata identifiers')
 	}
 	if (ids.length === 0) return {}
+	const keys = [...new Set(kind === 'isrc' ? ids.map(canonicalIsrc) : ids)]
 	const query =
 		kind === 'everynoise'
 			? 'SELECT artist_id AS id, genres AS data FROM everynoise'
-			: 'SELECT id, data FROM genre_cache WHERE kind = ? AND'
+			: 'SELECT id, data FROM genre_cache WHERE kind = ? AND verified = 1 AND'
 	const statements = []
-	for (let index = 0; index < ids.length; index += 90) {
-		const batch = ids.slice(index, index + 90)
+	for (let index = 0; index < keys.length; index += 90) {
+		const batch = keys.slice(index, index + 90)
 		const predicate = kind === 'everynoise' ? 'WHERE artist_id' : 'id'
 		const sql =
 			query + ' ' + predicate + ' IN (' + batch.map(() => '?').join(',') + ')'
@@ -35,7 +42,7 @@ async function lookup(db, kind, ids, valid) {
 		)
 	}
 	const results = await db.batch(statements)
-	return Object.fromEntries(
+	const rows = Object.fromEntries(
 		results.flatMap((result) =>
 			result.results.map(({ id, data }) => {
 				const value = JSON.parse(data)
@@ -51,6 +58,13 @@ async function lookup(db, kind, ids, valid) {
 				]
 			})
 		)
+	)
+	if (kind !== 'isrc') return rows
+	return Object.fromEntries(
+		ids.flatMap((id) => {
+			const row = rows[canonicalIsrc(id)]
+			return row ? [[id, row]] : []
+		})
 	)
 }
 
@@ -71,18 +85,18 @@ function genres(value) {
 	return [...new Set(tags)]
 }
 
-async function write(db, tracks) {
+export async function writeGenres(db, tracks) {
 	if (!Array.isArray(tracks) || tracks.length > 600) {
 		fail(400, 'Invalid metadata batch')
 	}
 	const statements = []
 	function upsert(kind, id, data) {
-		if (Object.keys(data).length === 0) return
 		statements.push(
 			db
 				.prepare(
-					'INSERT INTO genre_cache (kind, id, data) VALUES (?, ?, ?) ' +
-						'ON CONFLICT(kind, id) DO UPDATE SET data = json_patch(genre_cache.data, excluded.data)'
+					'INSERT INTO genre_cache (kind, id, data, verified) VALUES (?, ?, ?, 1) ' +
+						'ON CONFLICT(kind, id) DO UPDATE SET verified = 1, ' +
+						'data = CASE WHEN genre_cache.verified = 1 THEN json_patch(genre_cache.data, excluded.data) ELSE excluded.data END'
 				)
 				.bind(kind, id, JSON.stringify(data))
 		)
@@ -94,16 +108,38 @@ async function write(db, tracks) {
 			const value = track[field]
 			if (value == null) continue
 			if (field !== 'release_date') data[field] = genres(value)
-			else if (/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(value)) data[field] = value
+			else if (
+				typeof value === 'string' &&
+				/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(value)
+			) {
+				data[field] = value
+			}
 		}
-		if (spotifyId.test(track.track_id)) {
+		if (Object.keys(data).length === 0) continue
+		if (typeof track.track_id === 'string' && spotifyId.test(track.track_id)) {
 			upsert('track', track.track_id, { ...data, track_id: track.track_id })
 		}
-		if (isrcId.test(track.isrc)) {
-			upsert('isrc', track.isrc, { ...data, isrc: track.isrc })
-		}
+		const isrc = canonicalIsrc(track.isrc)
+		if (isrc) upsert('isrc', isrc, { ...data, isrc })
 	}
 	if (statements.length > 0) await db.batch(statements)
+}
+
+async function requireGenreWriter(request, env) {
+	const token = /^Bearer (\S+)$/.exec(
+		request.headers.get('Authorization') ?? ''
+	)?.[1]
+	if (!env.GENRE_WRITE_TOKEN || !token) {
+		fail(401, 'Trusted metadata credentials required')
+	}
+	const encoder = new TextEncoder()
+	const [expected, provided] = await Promise.all([
+		crypto.subtle.digest('SHA-256', encoder.encode(env.GENRE_WRITE_TOKEN)),
+		crypto.subtle.digest('SHA-256', encoder.encode(token)),
+	])
+	if (!crypto.subtle.timingSafeEqual(expected, provided)) {
+		fail(401, 'Trusted metadata credentials required')
+	}
 }
 
 async function artists(db, ids, includeEveryNoise) {
@@ -124,6 +160,10 @@ export async function metadata(request, env, path) {
 		return json(await lookup(db, 'everynoise', ids, spotifyId))
 	}
 	if (request.method !== 'POST') fail(405, 'Method not allowed')
+	if (path === '/sync/write' || path === '/genres') {
+		await rateLimit(request, env, 'genre-write', 120)
+		await requireGenreWriter(request, env)
+	}
 	const input = await body(request)
 	if (!input || typeof input !== 'object') fail(400, 'Expected metadata input')
 	switch (path) {
@@ -149,8 +189,7 @@ export async function metadata(request, env, path) {
 		}
 		case '/sync/write':
 		case '/genres':
-			await rateLimit(request, env, 'genre-write', 120)
-			await write(db, path === '/genres' ? input : (input.tracks ?? []))
+			await writeGenres(db, path === '/genres' ? input : (input.tracks ?? []))
 			return json({ success: true })
 		case '/artists':
 			// EveryNoise comes from the local dataset. Clients only echo entries already read from it.

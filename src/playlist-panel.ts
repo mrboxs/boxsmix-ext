@@ -210,8 +210,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 	let menuRequest = 0
 	let lastHeader: string | undefined
 	let time: HTMLElement | undefined
-	let playtime: MixStats | undefined
-	let localPlaytime: { playlist: string; stats: MixStats } | undefined
+	let playtime: { stats: MixStats; local: boolean } | undefined
 	let popup: { panel: HTMLElement; trigger: HTMLButtonElement } | undefined
 	let menuTrigger: HTMLButtonElement | undefined
 
@@ -459,16 +458,6 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 						throw new Error('Reopen the playlist to play this mix')
 					}
 					await mixer.playLocalMix(mix)
-					localPlaytime = {
-						playlist,
-						stats: calculateMixStats(
-							mix.queue,
-							mix.recipes.map((recipe) => ({
-								overlap: recipe?.overlap,
-								custom: false,
-							}))
-						),
-					}
 					const omitted = mix.omitted
 						? ` · ${mix.omitted} unavailable or unsupported items skipped`
 						: ''
@@ -539,13 +528,13 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 		time?.remove()
 		time = document.createElement('span')
 		time.className = 'boxsmix-playlist-time'
-		const stats = playtime
+		const { stats, local } = playtime
 		const info = makeButton('ⓘ', () => {
 			if (popup?.panel === breakdown) closePopup(true)
 			else {
 				breakdown.replaceChildren(
 					popupHeading('Mixed playtime'),
-					buildBreakdown(spicetify, stats, localPlaytime?.playlist === uri)
+					buildBreakdown(spicetify, stats, local)
 				)
 				openPopup(breakdown, info)
 				breakdown.querySelector('button')?.focus({ preventScroll: true })
@@ -565,12 +554,27 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 		const request = ++revision
 		window.clearTimeout(timer)
 		measurement?.abort()
-		if (localPlaytime && localPlaytime.playlist === playlist) {
-			playtime = localPlaytime.stats
+		const mix = mixer.localMix
+		if (mix && mix.context === playlist) {
+			playtime = {
+				stats: calculateMixStats(
+					mix.queue,
+					mix.recipes.map((recipe) => ({
+						overlap: recipe?.overlap,
+						custom: false,
+					}))
+				),
+				local: true,
+			}
 			time?.remove()
 			if (popup?.panel === breakdown) closePopup()
 			schedule()
 			return
+		}
+		if (playtime?.local) {
+			playtime = undefined
+			time?.remove()
+			if (popup?.panel === breakdown) closePopup()
 		}
 		if (!playlist || !tools.canMeasure) return
 		const controller = new AbortController()
@@ -586,7 +590,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 				})
 				.then((stats) => {
 					if (request !== revision) return
-					playtime = stats
+					playtime = stats ? { stats, local: false } : undefined
 					time?.remove()
 					if (popup?.panel === breakdown) closePopup()
 					schedule()
@@ -658,6 +662,7 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 		},
 	})
 	history?.listen?.(schedule)
+	mixer.onLocalMixChanged(refresh)
 	new MutationObserver(schedule).observe(document.body, {
 		subtree: true,
 		childList: true,

@@ -46,13 +46,13 @@ export async function rateLimit(request, env, scope, perIp, global = null) {
 		env.DB.prepare(
 			'INSERT INTO rate_limits (key, window, count) VALUES (?, ?, 1) ' +
 				'ON CONFLICT(key) DO UPDATE SET count = CASE WHEN window = excluded.window THEN count + 1 ELSE 1 END, ' +
-				'window = excluded.window RETURNING count'
+				'window = excluded.window WHERE excluded.window >= rate_limits.window RETURNING count'
 		).bind(key, window)
 	const client = await statement(scope + ':' + ip).first()
-	if (client.count > perIp) fail(429, 'Try again in a minute')
+	if (!client || client.count > perIp) fail(429, 'Try again in a minute')
 	if (global !== null) {
 		const total = await statement(scope + ':total').first()
-		if (total.count > global) {
+		if (!total || total.count > global) {
 			fail(429, 'Provider quota reached. Try again in a minute.')
 		}
 	}

@@ -35,7 +35,8 @@
 		"void": "1.13.1"
 	},
 	"overrides": {
-		"vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
+		"vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
+		"ws": "8.23.1"
 	},
 	"devEngines": {
 		"packageManager": {

@@ -42,6 +42,12 @@ function sameOrder(a: Array<PlaylistRow>, b: Array<PlaylistRow>) {
 	)
 }
 
+function sameOrderAndSpeed(a: Array<PlaylistRow>, b: Array<PlaylistRow>) {
+	return (
+		sameOrder(a, b) && a.every((row, i) => itemSpeed(row) === itemSpeed(b[i]))
+	)
+}
+
 export function playlistMoves(
 	current: Array<PlaylistRow>,
 	target: Array<PlaylistRow>
@@ -53,7 +59,7 @@ export function playlistMoves(
 		new Set(target.map((row) => row.uid)).size !== target.length ||
 		target.some((row) => !row.uid || byUid.get(row.uid)?.row.uri !== row.uri)
 	) {
-		throw new Error('Playlist rows changed. Open the BPM menu to try again')
+		throw new Error('Playlist rows changed. Open the Boxsmix menu to try again')
 	}
 
 	const moves = []
@@ -179,10 +185,7 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 		const move = physicalPlaylistMethods(api)?.move ?? api?.move?.bind(api)
 		if (!move) throw new Error('Spotify’s playlist reorder is unavailable')
 		let current = await contents(uri)
-		if (
-			!sameOrder(current, source) ||
-			current.some((row, i) => itemSpeed(row) !== itemSpeed(source[i]))
-		) {
+		if (!sameOrderAndSpeed(current, source)) {
 			throw new Error(
 				'The playlist changed while Boxsmix was sorting it. Try again'
 			)
@@ -222,6 +225,25 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 			return saved
 		}
 		return undefined
+	}
+
+	function reorderWithSnapshot(
+		uri: string,
+		source: Array<PlaylistRow>,
+		target: Array<PlaylistRow>
+	) {
+		return reorder(uri, source, target, () => {
+			if (
+				!originalOrder(uri) &&
+				!saveJSON(
+					spicetify.LocalStorage,
+					orderKey(uri),
+					source.map((row) => row.uid)
+				)
+			) {
+				throw new Error('Boxsmix could not save the original playlist order')
+			}
+		})
 	}
 
 	async function restoreOrder(uri: string) {
@@ -282,18 +304,7 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 		const { sortable, missing } = orderPlaylist(source, mode)
 		const target = [...sortable.map(({ row }) => row), ...missing]
 		if (destination === 'same') {
-			await reorder(uri, source, target, () => {
-				if (
-					!originalOrder(uri) &&
-					!saveJSON(
-						spicetify.LocalStorage,
-						orderKey(uri),
-						source.map((row) => row.uid)
-					)
-				) {
-					throw new Error('Boxsmix could not save the original playlist order')
-				}
-			})
+			await reorderWithSnapshot(uri, source, target)
 		} else {
 			await copy(`${meta.name} (${mode === 'bpm' ? 'BPM' : 'Key'})`, target)
 		}
@@ -412,15 +423,22 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 			}
 		}
 		status('Reordering playlist…')
-		await reorder(uri, source, target)
+		await reorderWithSnapshot(uri, source, target)
 
 		const fresh = await metadata(uri)
 		if (
 			!isMixed(fresh) ||
 			fresh.formatListData?.attributes?.['mix-type'] === 'only-auto' ||
-			!canReorder(fresh)
+			!canReorder(fresh) ||
+			fresh.canMixPlaylist === false
 		) {
 			throw new Error('Playlist reordered. Mix editing is no longer available')
+		}
+		const current = await contents(uri)
+		if (!sameOrderAndSpeed(current, target)) {
+			throw new Error(
+				'Playlist reordered. The track order or speeds changed before saving transitions.'
+			)
 		}
 		status(
 			preference === 'auto'
@@ -429,7 +447,7 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 		)
 		let changed = 0
 		let failed = 0
-		for (const pair of pairs) {
+		for (const pair of pairsOf(current)) {
 			const ranked = transitions.get(pairKey(pair)) ?? []
 			const selected =
 				preference === 'auto' ? undefined : chooseTransition(ranked, preference)

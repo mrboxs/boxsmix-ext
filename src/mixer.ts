@@ -221,6 +221,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 	let planKey = ''
 	let planning = false
 	let localMix: LocalMix | undefined
+	const localMixListeners = new Set<() => void>()
 	let cachedRecipe:
 		| { key: string; value: Transition | null | undefined }
 		| undefined
@@ -1067,6 +1068,12 @@ export function createMixer(spicetify: ReadySpicetify) {
 		})
 	}
 
+	function setLocalMix(mix: LocalMix | undefined) {
+		if (localMix === mix) return
+		localMix = mix
+		for (const listener of localMixListeners) listener()
+	}
+
 	async function playLocalRow(mix: LocalMix, index: number) {
 		const track = mix.queue.at(index)
 		if (busy || !track) {
@@ -1094,10 +1101,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 				throw new Error('Boxsmix could not start the requested playlist row')
 			}
 			mix.index = index
-			localMix = mix
+			setLocalMix(mix)
 			replan()
 		} catch (error) {
-			localMix = undefined
+			setLocalMix(undefined)
 			replan()
 			throw error
 		} finally {
@@ -1201,7 +1208,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 						sameTrack(track, target)
 					)
 					if (index >= 0) localMix.index = index
-					else localMix = undefined
+					else setLocalMix(undefined)
 				}
 				return 'completed' as const
 			}).pipe(
@@ -1269,7 +1276,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			if (localMix?.queue[localMix.index + 1]) {
 				return advanceLocal(localMix, localMix.index + 1)
 			}
-			localMix = undefined
+			setLocalMix(undefined)
 			return original.next.call(this, ...args)
 		}
 		player.skipToPrevious = function (...args) {
@@ -1414,10 +1421,14 @@ export function createMixer(spicetify: ReadySpicetify) {
 		if (busy || restoringVolume) return
 		const current = state()
 		if (fade) return stepFade(fade, current)
-		if (!current?.item) return
+		if (!current?.item) {
+			if (!session) setLocalMix(undefined)
+			return
+		}
 		if (session) return checkSession(session, current, current.item)
 		if (previewActive()) return
 		if (spotifyPlaylistMix(current)) {
+			setLocalMix(undefined)
 			replan()
 			lastReason = 'Spotify Mix is handling this playlist'
 			return
@@ -1428,13 +1439,14 @@ export function createMixer(spicetify: ReadySpicetify) {
 			(current.context?.uri !== localMix.context ||
 				!sameTrack(current.item, localMix.queue[localMix.index]))
 		) {
-			localMix = undefined
+			setLocalMix(undefined)
 			replan()
 		}
 		const toIdx = localMix ? localMix.index + 1 : 1
 		const next = localMix ? localMix.queue[toIdx] : current.nextItems?.[0]
 		const progress = position(current)
 		if (
+			settings.enabled &&
 			localMix &&
 			next &&
 			!current.isPaused &&
@@ -1565,6 +1577,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 		get session() {
 			return session
 		},
+		get localMix(): Readonly<LocalMix> | undefined {
+			return localMix
+		},
 		get fade() {
 			return fade
 		},
@@ -1595,6 +1610,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 		state,
 		upNext,
 		playLocalMix,
+		onLocalMixChanged(listener: () => void) {
+			localMixListeners.add(listener)
+			return () => localMixListeners.delete(listener)
+		},
 		start,
 		livePlan,
 		mixing,

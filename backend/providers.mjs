@@ -1,4 +1,5 @@
 import { body, fail, json, rateLimit } from './http.mjs'
+import { canonicalIsrc, writeGenres } from './genres.mjs'
 
 async function providerFetch(url, options = {}) {
 	const original = new URL(url)
@@ -22,8 +23,9 @@ async function providerFetch(url, options = {}) {
 	return fail(502, 'Too many provider redirects')
 }
 
-async function deezer(isrc) {
-	if (!/^[A-Z0-9]{12}$/i.test(isrc ?? '')) fail(400, 'Invalid ISRC')
+async function deezer(env, rawIsrc) {
+	const isrc = canonicalIsrc(rawIsrc)
+	if (!isrc) fail(400, 'Invalid ISRC')
 	const track = await providerFetch('https://api.deezer.com/track/isrc:' + isrc)
 	if (track.status === 404) return json({ isNotFound: true })
 	const data = await track.json()
@@ -35,12 +37,31 @@ async function deezer(isrc) {
 	const albumId = data.album?.id
 	if (!Number.isSafeInteger(albumId) || albumId <= 0) return json({ data: {} })
 	const album = await providerFetch('https://api.deezer.com/album/' + albumId)
+	if (album.status === 404) return json({ isNotFound: true })
 	const albumData = await album.json()
-	if (album.status === 404 || albumData.error?.code === 800) {
+	if (albumData.error?.code === 800) {
 		return json({ isNotFound: true })
 	}
 	if (!album.ok || albumData.error) {
 		return json({ error: albumData.error }, album.ok ? 502 : album.status)
+	}
+	const genres = albumData.genres?.data
+	if (Array.isArray(genres)) {
+		const tags = genres
+			.flatMap((entry) =>
+				typeof entry?.name === 'string'
+					? entry.name.toLowerCase().split('/')
+					: []
+			)
+			.map((name) => name.trim())
+			.filter((name) => name.length > 0 && name.length <= 120)
+		if (tags.length > 0 && tags.length <= 150) {
+			try {
+				await writeGenres(env.DB, [{ isrc, deezer_genres: tags }])
+			} catch {
+				console.error('BoxsMix could not cache Deezer genres')
+			}
+		}
 	}
 	return json({ data: { genres: albumData.genres } })
 }
@@ -78,13 +99,13 @@ async function gemini(request, env) {
 			}),
 		}
 	)
-	const data = await result.json()
 	if (!result.ok) {
 		return json(
 			{ error: 'Gemini provider returned ' + result.status },
 			result.status
 		)
 	}
+	const data = await result.json()
 	const text = (data.candidates?.[0]?.content?.parts ?? [])
 		.filter((part) => !part.thought)
 		.map((part) => part.text ?? '')
@@ -102,7 +123,7 @@ export async function providers(request, env, url) {
 	switch (url.pathname) {
 		case '/providers/deezer':
 			await rateLimit(request, env, 'deezer', 100, 250)
-			return deezer(params.get('isrc'))
+			return deezer(env, params.get('isrc'))
 		case '/providers/lyrics': {
 			await rateLimit(request, env, 'lyrics', 80, 200)
 			const lyricsUrl = new URL('https://lrclib.net/api/get')

@@ -120,13 +120,13 @@ async function files(bucket, input, previous, revision, uploaded) {
 		const dimensions = (value) =>
 			Number.isInteger(value) && value >= 1 && value <= 8192 ? value : undefined
 		const contentType = isFile ? 'application/octet-stream' : image[1]
+		uploaded.push(key)
 		await bucket.put(key, data, {
 			httpMetadata: {
 				contentType,
 				contentDisposition: isFile ? 'attachment' : 'inline',
 			},
 		})
-		uploaded.push(key)
 		const filename =
 			typeof entry.name === 'string' ? entry.name.trim().slice(0, 180) : ''
 		metadata.push(
@@ -150,13 +150,48 @@ async function files(bucket, input, previous, revision, uploaded) {
 	return metadata
 }
 
-async function cleanup(bucket, keys) {
+async function removeQueuedAttachments(env, keys) {
 	if (keys.length === 0) return
 	try {
-		await bucket.delete(keys)
+		await env.ATTACHMENTS.delete(keys)
+		await env.DB.prepare(
+			'DELETE FROM chat_attachment_cleanup WHERE key IN (SELECT value FROM json_each(?))'
+		)
+			.bind(JSON.stringify(keys))
+			.run()
 	} catch {
-		console.error('BoxsMix chat could not remove old attachments')
+		console.error('BoxsMix chat attachment cleanup will retry')
 	}
+}
+
+async function discardUploads(env, keys) {
+	if (keys.length === 0) return
+	try {
+		const { results } = await env.DB.prepare(
+			'INSERT OR IGNORE INTO chat_attachment_cleanup (key) ' +
+				'SELECT value FROM json_each(?) AS upload ' +
+				'WHERE NOT EXISTS (SELECT 1 FROM chat_attachments WHERE key = upload.value) ' +
+				'RETURNING key'
+		)
+			.bind(JSON.stringify(keys))
+			.all()
+		await removeQueuedAttachments(
+			env,
+			results.map(({ key }) => key)
+		)
+	} catch {
+		console.error('BoxsMix chat could not queue unused uploads for cleanup')
+	}
+}
+
+export async function retryAttachmentCleanup(env) {
+	const { results } = await env.DB.prepare(
+		'SELECT key FROM chat_attachment_cleanup ORDER BY rowid LIMIT 1000'
+	).all()
+	await removeQueuedAttachments(
+		env,
+		results.map(({ key }) => key)
+	)
 }
 
 async function mutate(request, env, action) {
@@ -215,7 +250,8 @@ async function mutate(request, env, action) {
 						revision,
 						row.id
 					)
-		await query.run()
+		const result = await query.run()
+		if (!result.meta.changes) fail(404, 'Message not found')
 		return json({ success: true })
 	}
 
@@ -232,8 +268,8 @@ async function mutate(request, env, action) {
 			.bind(row.id, row.revision)
 			.run()
 		if (!result.meta.changes) fail(409, 'Message changed. Please retry.')
-		await cleanup(
-			env.ATTACHMENTS,
+		await removeQueuedAttachments(
+			env,
 			previous.map((file) => file.key)
 		)
 		return json({ success: true })
@@ -283,7 +319,7 @@ async function mutate(request, env, action) {
 			if (!result.meta.changes) {
 				const existing = await message(env.DB, input.id)
 				if (existing?.owner !== owner) fail(409, 'Message ID already in use')
-				await cleanup(env.ATTACHMENTS, uploaded)
+				await discardUploads(env, uploaded)
 				return json({ success: true, attachment: render(existing).attachment })
 			}
 		} else {
@@ -296,12 +332,12 @@ async function mutate(request, env, action) {
 			if (!result.meta.changes) fail(409, 'Message changed. Please retry.')
 		}
 	} catch (error) {
-		await cleanup(env.ATTACHMENTS, uploaded)
+		await discardUploads(env, uploaded)
 		throw error
 	}
 	const kept = new Set(attachments.map((file) => file.key))
-	await cleanup(
-		env.ATTACHMENTS,
+	await removeQueuedAttachments(
+		env,
 		previous.filter((file) => !kept.has(file.key)).map((file) => file.key)
 	)
 	const attachment = attachments.length > 0 ? JSON.stringify(attachments) : null
@@ -340,6 +376,12 @@ async function read(request, env, url) {
 	if (action.startsWith('file/')) {
 		const key = action.slice('file/'.length)
 		if (!/^[0-9a-f-]{36}\/\d{1,2}$/.test(key)) fail(404, 'Attachment not found')
+		const reference = await env.DB.prepare(
+			'SELECT 1 FROM chat_attachments WHERE key = ?'
+		)
+			.bind(key)
+			.first()
+		if (!reference) fail(404, 'Attachment not found')
 		const object = await env.ATTACHMENTS.get(key)
 		if (!object) fail(404, 'Attachment not found')
 		const headers = new Headers()

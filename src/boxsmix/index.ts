@@ -16,7 +16,12 @@ const waitForSpicetify = Effect.gen(function* () {
 			yield* browserDelay(10)
 			continue
 		}
-		if (hasPlaylistAPI(host)) return host
+		if (
+			typeof host.Player?.addEventListener === 'function' &&
+			hasPlaylistAPI(host)
+		) {
+			return host
+		}
 		yield* browserDelay(50)
 	}
 })

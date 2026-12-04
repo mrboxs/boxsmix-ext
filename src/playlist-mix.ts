@@ -12,7 +12,7 @@ const GOOD_SCORE = 3
 const positive = (value: number | undefined, fallback: number) =>
 	Number.isFinite(value) && (value ?? 0) > 0 ? (value ?? fallback) : fallback
 
-export const itemSpeed = (row: PlaylistRow) =>
+export const itemSpeed = (row: Pick<PlaylistRow, 'formatListAttributes'>) =>
 	positive(Number.parseFloat(row.formatListAttributes?.['item.speed'] ?? ''), 1)
 
 export const canAnalyze = (row: PlaylistRow) =>
@@ -175,7 +175,7 @@ export interface MixStats {
 }
 
 export function calculateMixStats(
-	rows: Array<PlaylistRow>,
+	rows: ReadonlyArray<Pick<PlaylistRow, 'duration' | 'formatListAttributes'>>,
 	transitions: Array<{ overlap?: Overlap; custom: boolean }>
 ): MixStats {
 	const lengths = rows.map((row) =>

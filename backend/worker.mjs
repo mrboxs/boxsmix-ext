@@ -1,4 +1,4 @@
-import { chat } from './chat.mjs'
+import { chat, retryAttachmentCleanup } from './chat.mjs'
 import { metadata } from './genres.mjs'
 import { fail, HttpError, json, rateLimit } from './http.mjs'
 import { providers } from './providers.mjs'
@@ -65,8 +65,11 @@ export default {
 		return new Response(response.body, { status: response.status, headers })
 	},
 	async scheduled(_event, env) {
-		await env.DB.prepare('DELETE FROM rate_limits WHERE window < ?')
-			.bind(Math.floor(Date.now() / 60_000) - 120)
-			.run()
+		await Promise.all([
+			env.DB.prepare('DELETE FROM rate_limits WHERE window < ?')
+				.bind(Math.floor(Date.now() / 60_000) - 120)
+				.run(),
+			retryAttachmentCleanup(env),
+		])
 	},
 }

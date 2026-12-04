@@ -146,10 +146,19 @@ function writeCache(record?: CachedBundle) {
 
 const clearCache = () => writeCache()
 
-function fetchWithTimeout(url: string, options: RequestInit, timeout: number) {
-	return attempt((signal) => fetch(url, { ...options, signal })).pipe(
-		Effect.timeout(timeout)
-	)
+function fetchTextWithTimeout(
+	url: string,
+	options: RequestInit,
+	timeout: number
+) {
+	return attempt(async (signal) => {
+		const response = await fetch(url, { ...options, signal })
+		if (!response.ok) {
+			await response.body?.cancel()
+			throw new LoaderError({ message: `HTTP ${response.status}` })
+		}
+		return { status: response.status, text: await response.text() }
+	}).pipe(Effect.timeout(timeout))
 }
 
 function executeBlob(blob: Blob) {
@@ -173,16 +182,14 @@ function isReloadNav() {
 
 const checkRemote = Effect.gen(function* () {
 	const bucket = isReloadNav() ? Date.now() : Math.floor(Date.now() / 60_000)
-	const response = yield* fetchWithTimeout(
+	const { status, text } = yield* fetchTextWithTimeout(
 		`${RAW_URL}?t=${bucket}`,
 		{ headers: { Range: `bytes=0-${RANGE_BYTES}` }, cache: 'no-store' },
 		CHECK_TIMEOUT
 	)
-	if (!response.ok) return null
-	const text = yield* attempt(() => response.text())
 	const version = parseVersion(text)
 	return version
-		? { version, bundle: response.status === 200 ? parseBundle(text) : null }
+		? { version, bundle: status === 200 ? parseBundle(text) : null }
 		: null
 }).pipe(Effect.orElseSucceed(() => null))
 
@@ -191,15 +198,11 @@ const fetchBundle = (versionHint: string | null) =>
 		const query = versionHint
 			? `v=${encodeURIComponent(versionHint)}`
 			: `t=${Date.now()}`
-		const response = yield* fetchWithTimeout(
+		const { text } = yield* fetchTextWithTimeout(
 			`${RAW_URL}?${query}`,
 			{ cache: 'no-store' },
 			FETCH_TIMEOUT
 		)
-		if (!response.ok) {
-			return yield* new LoaderError({ message: `HTTP ${response.status}` })
-		}
-		const text = yield* attempt(() => response.text())
 		return (
 			parseBundle(text) ??
 			(yield* new LoaderError({ message: 'Invalid payload' }))
