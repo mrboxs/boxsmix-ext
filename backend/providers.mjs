@@ -1,19 +1,18 @@
-import { body, fail, json, rateLimit } from './http.mjs'
+import { fail, json, rateLimit } from './http.mjs'
 import { canonicalIsrc, writeGenres } from './genres.mjs'
 
-async function providerFetch(url, options = {}) {
+async function providerFetch(url) {
 	const original = new URL(url)
 	let target = original
 	const signal = AbortSignal.timeout(15_000)
 	for (let attempt = 0; attempt < 3; attempt++) {
 		const response = await fetch(target, {
-			...options,
 			redirect: 'manual',
 			signal,
 		})
 		if (response.status < 300 || response.status >= 400) return response
 		const location = response.headers.get('Location')
-		if (!location || options.method) fail(502, 'Provider redirected')
+		if (!location) fail(502, 'Provider redirected')
 		target = new URL(location, target)
 		if (target.origin !== original.origin) {
 			fail(502, 'Provider redirected outside its origin')
@@ -66,91 +65,9 @@ async function deezer(env, rawIsrc) {
 	return json({ data: { genres: albumData.genres } })
 }
 
-async function gemini(request, env) {
-	if (!env.GEMINI_API_KEY) {
-		fail(
-			503,
-			'Gemini is not configured. Add your own API key in BoxsMix settings.'
-		)
-	}
-	const input = await body(request, 1_000_000)
-	if (
-		!input ||
-		typeof input.model !== 'string' ||
-		!/^gemini-(?:flash(?:-lite)?-latest|3\.[78]-flash)$/.test(input.model) ||
-		typeof input.contents !== 'string' ||
-		input.contents.length === 0
-	) {
-		fail(400, 'Invalid Gemini request')
-	}
-	await rateLimit(request, env, 'gemini', 4, 12)
-	const result = await providerFetch(
-		'https://generativelanguage.googleapis.com/v1beta/models/' +
-			input.model +
-			':generateContent',
-		{
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/json',
-				'x-goog-api-key': env.GEMINI_API_KEY,
-			},
-			body: JSON.stringify({
-				contents: [{ parts: [{ text: input.contents }] }],
-				generationConfig: { maxOutputTokens: 4096 },
-			}),
-		}
-	)
-	if (!result.ok) {
-		return json(
-			{ error: 'Gemini provider returned ' + result.status },
-			result.status
-		)
-	}
-	const data = await result.json()
-	const text = (data.candidates?.[0]?.content?.parts ?? [])
-		.filter((part) => !part.thought)
-		.map((part) => part.text ?? '')
-		.join('')
-	return json({ text, promptFeedback: data.promptFeedback })
-}
-
 export async function providers(request, env, url) {
-	if (url.pathname === '/providers/gemini' && request.method === 'POST') {
-		return gemini(request, env)
-	}
+	if (url.pathname !== '/providers/deezer') fail(404, 'Unknown provider')
 	if (request.method !== 'GET') fail(405, 'Method not allowed')
-
-	const params = url.searchParams
-	switch (url.pathname) {
-		case '/providers/deezer':
-			await rateLimit(request, env, 'deezer', 100, 250)
-			return deezer(env, params.get('isrc'))
-		case '/providers/lyrics': {
-			await rateLimit(request, env, 'lyrics', 80, 200)
-			const lyricsUrl = new URL('https://lrclib.net/api/get')
-			for (const key of [
-				'track_name',
-				'artist_name',
-				'album_name',
-				'duration',
-			]) {
-				const value = params.get(key)
-				if (!value || value.length > 400) fail(400, 'Invalid lyrics lookup')
-				lyricsUrl.searchParams.set(key, value)
-			}
-			const result = await providerFetch(lyricsUrl)
-			if (result.ok) return json(await result.json(), result.status)
-			const data = await result.json().catch(() => ({
-				error: 'Lyrics provider returned ' + result.status,
-			}))
-			const retryAfter = result.headers.get('Retry-After')
-			return Response.json(data, {
-				status: result.status,
-				headers:
-					retryAfter === null ? undefined : { 'Retry-After': retryAfter },
-			})
-		}
-		default:
-			fail(404, 'Unknown provider')
-	}
+	await rateLimit(request, env, 'deezer', 100, 250)
+	return deezer(env, url.searchParams.get('isrc'))
 }

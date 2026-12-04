@@ -59,7 +59,6 @@ function setup() {
 			}),
 		},
 		CHAT_ADMIN_PASSWORD: 'test-admin-password',
-		GEMINI_API_KEY: 'fixture-key',
 	}
 	/** @param {string} path @param {Record<string, unknown>} [payload] */
 	const call = (path, payload, token = owner) =>
@@ -141,55 +140,32 @@ test('increments the live global quota when a request crosses a minute boundary'
 	})
 })
 
-test('preserves lyric provider errors and retry intervals across JSON and text responses', async () => {
+test('returns Deezer genres through the provider route', async () => {
 	const { call } = setup()
-	const lyrics = { plainLyrics: 'Example lyric' }
-	vi.stubGlobal(
-		'fetch',
-		vi
-			.fn()
-			.mockResolvedValueOnce(new Response('Limit reached', { status: 429 }))
-			.mockResolvedValueOnce(
-				Response.json(
-					{ message: 'Slow down' },
-					{ status: 429, headers: { 'Retry-After': '120' } }
-				)
-			)
-			.mockResolvedValueOnce(Response.json(lyrics))
-	)
-	const path =
-		'/providers/lyrics?track_name=Song&artist_name=Artist&album_name=Album&duration=100'
-	let response = await call(path)
-	expect(response.status).toBe(429)
-	expect(response.headers.get('Retry-After')).toBe('60')
-	expect(await response.json()).toEqual({
-		error: 'Lyrics provider returned 429',
-	})
-	response = await call(path)
-	expect(response.status).toBe(429)
-	expect(response.headers.get('Retry-After')).toBe('120')
-	expect(await response.json()).toEqual({ message: 'Slow down' })
-	response = await call(path)
+	const genres = { data: [{ name: 'Rock' }] }
+	const fetchProvider = vi
+		.fn()
+		.mockResolvedValueOnce(Response.json({ album: { id: 123 } }))
+		.mockResolvedValueOnce(Response.json({ genres }))
+	vi.stubGlobal('fetch', fetchProvider)
+	const path = '/providers/deezer?isrc=USABC2400001'
+	expect((await call(path, {})).status).toBe(405)
+	const response = await call(path)
 	expect(response.status).toBe(200)
-	expect(await response.json()).toEqual(lyrics)
+	expect(await response.json()).toEqual({ data: { genres } })
 })
 
-test.each([{ model: ['gemini-flash-latest'] }, { model: { toString: null } }])(
-	'rejects a non-string Gemini model (%j)',
-	async ({ model }) => {
-		const { call } = setup()
-		const fetch = vi
-			.fn()
-			.mockRejectedValue(new Error('Unexpected provider call'))
-		vi.stubGlobal('fetch', fetch)
-		const response = await call('/providers/gemini', {
-			model,
-			contents: 'Pick tracks',
-		})
-		expect(response.status).toBe(400)
-		expect(fetch).not.toHaveBeenCalled()
-	}
-)
+test.each([
+	{ path: '/providers/gemini', payload: {} },
+	{ path: '/providers/lyrics', payload: undefined },
+])('returns 404 for the retired provider $path', async ({ path, payload }) => {
+	const { call } = setup()
+	const fetchProvider = vi.fn()
+	vi.stubGlobal('fetch', fetchProvider)
+	const response = await call(path, payload)
+	expect(response.status).toBe(404)
+	expect(fetchProvider).not.toHaveBeenCalled()
+})
 
 test('recovers an unlinked upload after D1 returns and leaves linked attachments intact', async () => {
 	const { call, env, sqlite, beforeQuery, objects } = setup()

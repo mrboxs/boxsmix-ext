@@ -1,7 +1,6 @@
 import { afterEach, expect, test, vi } from 'vite-plus/test'
 import { processBatchesWithDelay } from '../src/boxsmix/batch.ts'
 import { fetchMetadataWithTimeout, request } from '../src/boxsmix/effects.ts'
-import { generateGeminiContent } from '../src/boxsmix/gemini.ts'
 import { startBoxsmix } from '../src/boxsmix/index.ts'
 
 afterEach(() => {
@@ -55,67 +54,4 @@ test('BoxsMix waits for the player API before starting the library', async () =>
 	host.Player.addEventListener = vi.fn()
 	await vi.advanceTimersByTimeAsync(50)
 	expect(start).toHaveBeenCalledOnce()
-})
-
-test('requests Gemini through REST and reads text from the first candidate', async () => {
-	const fetchGemini = vi.fn(() =>
-		Promise.resolve(
-			Response.json({
-				candidates: [
-					{
-						content: {
-							parts: [
-								{ text: 'internal', thought: true },
-								{ text: 'first' },
-								{ text: ' second' },
-							],
-						},
-					},
-					{ content: { parts: [{ text: 'unused candidate' }] } },
-				],
-			})
-		)
-	)
-	vi.stubGlobal('fetch', fetchGemini)
-	const result = await generateGeminiContent(
-		'fixture-key',
-		'gemini-flash-lite-latest',
-		'Pick tracks'
-	)
-	expect(fetchGemini).toHaveBeenCalledWith(
-		'https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent',
-		{
-			method: 'POST',
-			redirect: 'error',
-			headers: {
-				'Content-Type': 'application/json',
-				'x-goog-api-key': 'fixture-key',
-			},
-			body: JSON.stringify({
-				contents: [{ role: 'user', parts: [{ text: 'Pick tracks' }] }],
-			}),
-		}
-	)
-	expect(result.text).toBe('first second')
-})
-
-test('preserves Gemini block feedback and HTTP errors with plain-text bodies', async () => {
-	const fetchGemini = vi
-		.fn()
-		.mockResolvedValueOnce(
-			Response.json({ promptFeedback: { blockReason: 'SAFETY' } })
-		)
-		.mockResolvedValueOnce(new Response('Quota exceeded', { status: 429 }))
-	vi.stubGlobal('fetch', fetchGemini)
-	const generate = () =>
-		generateGeminiContent(
-			'fixture-key',
-			'gemini-flash-lite-latest',
-			'Pick tracks'
-		)
-	await expect(generate()).resolves.toMatchObject({
-		text: '',
-		promptFeedback: { blockReason: 'SAFETY' },
-	})
-	await expect(generate()).rejects.toMatchObject({ status: 429 })
 })

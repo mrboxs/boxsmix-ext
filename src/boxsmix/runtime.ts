@@ -8,12 +8,11 @@ import discoveryCoverUrl from '../../assets/base-covers/discovery.jpg';
 import newReleasesCoverUrl from '../../assets/base-covers/newrel.jpg';
 import topTracksCoverUrl from '../../assets/base-covers/top.jpg';
 import { boxsmixApi, getBoxsmixChatIdentity, requestBackend } from './backend.ts';
-import { processBatchWithRateLimit, processBatchesWithDelay } from './batch.ts';
+import { processBatchesWithDelay } from './batch.ts';
 import type { ProgressCallback } from './batch.ts';
 import { createBoxsmixCache } from './cache.ts';
 import { fetchMetadataWithTimeout, request, startBoxsmixScheduler, wait } from './effects.ts';
 import { decodeAudioFeaturesResponse, encodeAudioFeaturesRequest } from './extended-metadata.ts';
-import { generateGeminiContent } from './gemini.ts';
 import { COUNTRY_MAPPINGS, GENRE_ALIASES_RAW, GENRE_MAPPINGS } from './genre-data.ts';
 import type { BoxsmixHost } from './host.ts';
 import type { ConfirmationOptions, ExtraColumn, GenreSources,  MetadataClient, ModalChoice, RangeConfig, BoxsmixBackup, BoxsmixStoreValues, SortMenuItem, SortTrack } from './models.ts';
@@ -56,7 +55,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_TYPE = "boxsmix-artist-discography-sort-type";
   const STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_DIRECTION = "boxsmix-artist-discography-sort-direction";
   const STORAGE_KEY_GENRE_FILTER_SORT = "boxsmix-genre-filter-sort";
-  const STORAGE_KEY_USER_SYSTEM_INSTRUCTION_v2 = "boxsmix-user-system-instruction-v2";
   const STORAGE_KEY_ADD_TO_QUEUE = "boxsmix-add-to-queue";
   const STORAGE_KEY_CREATE_PLAYLIST = "boxsmix-create-playlist";
   const STORAGE_KEY_SORT_CURRENT_PLAYLIST = "boxsmix-sort-current-playlist";
@@ -117,9 +115,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const STORAGE_KEY_EXTRA_COLUMNS_CONFIG = "boxsmix-extra-columns-config-v1";
   const STORAGE_KEY_EXTRA_COLUMN_WIDTHS = "boxsmix-extra-column-widths-v1";
   const STORAGE_KEY_EXTRA_COLS_WINDOW_POS = "boxsmix-extra-cols-window-pos";
-  const STORAGE_KEY_INCLUDE_SONG_STATS = "boxsmix-include-song-stats";
-  const STORAGE_KEY_INCLUDE_LYRICS = "boxsmix-include-lyrics";
-  const STORAGE_KEY_AI_MODEL = "boxsmix-ai-model";
   const STORAGE_KEY_MATCH_ALL_GENRES = "boxsmix-match-all-genres";
   const STORAGE_KEY_GROUP_SIMILAR_GENRES = "boxsmix-group-similar-genres";
   const STORAGE_KEY_FILTER_NOISE_GENRES = "boxsmix-filter-noise-genres";
@@ -130,10 +125,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
   const STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE = "boxsmix-artist-discography-dedup-mode";
 
-  const STORAGE_KEY_GEMINI_API_KEY = "boxsmix-gemini-api-key";
-  const STORAGE_KEY_GEMINI_IS_PAID = "boxsmix-gemini-is-paid";
-  const STORAGE_KEY_AI_PROMPT_HISTORY = "boxsmix-ai-prompt-history";
-  const STORAGE_KEY_AI_PROMPT_PRESETS = "boxsmix-ai-prompt-presets";
   const STORAGE_KEY_FILTER_PRESETS = "boxsmix-filter-presets";
   const STORAGE_KEY_KEYWORD_GROUPS = "boxsmix-keyword-groups";
   const STORAGE_KEY_TITLE_ALBUM_KEYWORDS = "boxsmix-title-album-keywords";
@@ -179,7 +170,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       STORAGE_KEY_SHOW_GENRES_CONTEXT_MENU,
     STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU, STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU,
     STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_TYPE, STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_DIRECTION, STORAGE_KEY_GENRE_FILTER_SORT,
-    STORAGE_KEY_USER_SYSTEM_INSTRUCTION_v2, STORAGE_KEY_ADD_TO_QUEUE,
+    STORAGE_KEY_ADD_TO_QUEUE,
     STORAGE_KEY_CREATE_PLAYLIST, STORAGE_KEY_SORT_CURRENT_PLAYLIST,
     STORAGE_KEY_CREATE_PLAYLIST_PRIVATE, STORAGE_KEY_OPEN_PLAYLIST_AFTER_SORT,
     STORAGE_KEY_PLACE_PLAYLISTS_IN_FOLDER, STORAGE_KEY_BOXSMIX_FOLDER_NAME,
@@ -208,15 +199,12 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     STORAGE_KEY_SELECTED_ALBUM_COLUMN_TYPE, STORAGE_KEY_SELECTED_ARTIST_COLUMN_TYPE,
     STORAGE_KEY_RELEASE_DATE_FORMAT, STORAGE_KEY_REMOVE_DATE_ADDED,
     STORAGE_KEY_EXTRA_COLUMNS_CONFIG, STORAGE_KEY_EXTRA_COLUMN_WIDTHS,
-    STORAGE_KEY_INCLUDE_SONG_STATS, STORAGE_KEY_INCLUDE_LYRICS,
-    STORAGE_KEY_AI_MODEL, STORAGE_KEY_MATCH_ALL_GENRES,
+    STORAGE_KEY_MATCH_ALL_GENRES,
     STORAGE_KEY_GROUP_SIMILAR_GENRES, STORAGE_KEY_FILTER_NOISE_GENRES,
      STORAGE_KEY_KEY_DISPLAY_MODE,
     STORAGE_KEY_SHOW_LIKE_BUTTON, STORAGE_KEY_LIKE_BUTTON_CONFIG,
     STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE,
-     STORAGE_KEY_GEMINI_API_KEY,
-    STORAGE_KEY_GEMINI_IS_PAID, STORAGE_KEY_AI_PROMPT_HISTORY,
-    STORAGE_KEY_AI_PROMPT_PRESETS, STORAGE_KEY_FILTER_PRESETS,
+    STORAGE_KEY_FILTER_PRESETS,
     STORAGE_KEY_KEYWORD_GROUPS, STORAGE_KEY_TITLE_ALBUM_KEYWORDS,
     STORAGE_KEY_ARTIST_KEYWORDS, STORAGE_KEY_MATCH_WHOLE_WORD,
     STORAGE_KEY_CUSTOM_FILTER_PAGE_SIZE, STORAGE_KEY_ACTIVE_RANGE_FILTER,
@@ -231,14 +219,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     STORAGE_KEY_GENRE_BLACKLIST_NOTIFY, STORAGE_KEY_GENRE_BLACKLIST_PROTECT_LIKED, STORAGE_KEY_GENRE_BLACKLIST_CONFIG,
     STORAGE_KEY_ANALYSIS_GENRE_SOURCES
   ];
-  const AI_MODELS = [
-    { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro", requiresCustomKey: true },
-    { id: "gemini-flash-latest", label: "Gemini Flash Latest", requiresCustomKey: false },
-    { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", requiresCustomKey: false },
-    { id: "gemini-3.7-flash", label: "Gemini 3.7 Flash", requiresCustomKey: false },
-    { id: "gemini-flash-lite-latest", label: "Gemini Flash-Lite Latest", requiresCustomKey: false }
-  ];
-  const DEFAULT_AI_MODEL = "gemini-flash-lite-latest";
   const DEFAULT_FR_CONFIG = { keywords: [], filterMode: 'exclude', matchWholeWord: false, filterTitle: true, filterAlbum: true, versions: { live: 'all', remix: 'all', acoustic: 'all', instrumental: 'all' }, artistFilterMode: 'exclude', selectedArtists: [], releaseDateMode: 'standard' };
   const STRICT_VERSION_REGEX_STR = "(?:\\(|\\[|-).*?\\b";
   const STRICT_LIVE_REGEX = new RegExp(STRICT_VERSION_REGEX_STR + "live\\b.*?(?:\\)|\\]|$)", "i");
@@ -323,7 +303,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     trueReleaseDates: new Map(),
 
     popularity: new Map(),
-    aiStats: new Map(),
+    audioStats: new Map(),
     tempoKey: new Map()
   };
   let extraColumnsConfig = {
@@ -349,7 +329,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   let changeDescriptionOnModify = true;
   let overwriteCustomDescription = true;
   let setDedicatedPlaylistCovers = true;
-  let selectedAiModel = DEFAULT_AI_MODEL;
   let topTracksLimit = 100;
   let discoveryPlaylistSize = 50;
   let newReleasesDaysLimit: string | number = 'release-2';
@@ -358,8 +337,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   let discoveryStrictAlbumExclusion = false;
   let useEnergyWaveShuffle = false;
   let energyWaveShuffleLimit = 'all';
-  let includeSongStats = true;
-  let includeLyrics = false;
 
   let chatPanelVisible = false;
   let showLikeButton = false;
@@ -467,7 +444,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       _normalizedMap?: Map<string, (typeof genrePlaylistIds)[number]>;
       _normalizedSet?: Set<string>;
   } = null;
-  let userSystemInstruction;
 
   let tracklistObserver;
   let albumTracklistObserver;
@@ -2070,7 +2046,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const CACHE_EXPIRE_PLAYCOUNTS = 1 * 60 * 60 * 1000;
 
   const CACHE_EXPIRE_RELEASE_DATE = null;
-  const CACHE_EXPIRE_AI_DATA = null;
+  const CACHE_EXPIRE_AUDIO_FEATURES = null;
   const CACHE_EXPIRE_PALETTE = null;
   const CACHE_EXPIRE_METADATA = 24 * 60 * 60 * 1000;
   const CACHE_EXPIRE_ARTIST_LISTENERS = 1 * 60 * 60 * 1000;
@@ -2232,7 +2208,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const dynamicPlaylistIconSvg = `<svg width="22px" height="21px" viewBox="0 0 24 24" fill="none"><path fill="none" d="M5.06152 12C5.55362 8.05369 8.92001 5 12.9996 5C17.4179 5 20.9996 8.58172 20.9996 13C20.9996 17.4183 17.4179 21 12.9996 21H8M13 13V9M11 3H15M3 15H8M5 18H10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const genreFilterIconSvg = `<svg width="22px" height="21px" viewBox="0 0 24 24" fill="none"><path fill="none" d="M20 20L18.2678 18.2678M18.2678 18.2678C18.7202 17.8154 19 17.1904 19 16.5C19 15.1193 17.8807 14 16.5 14C15.1193 14 14 15.1193 14 16.5C14 17.8807 15.1193 19 16.5 19C17.1904 19 17.8154 18.7202 18.2678 18.2678ZM15.6 10H18.4C18.9601 10 19.2401 10 19.454 9.89101C19.6422 9.79513 19.7951 9.64215 19.891 9.45399C20 9.24008 20 8.96005 20 8.4V5.6C20 5.03995 20 4.75992 19.891 4.54601C19.7951 4.35785 19.6422 4.20487 19.454 4.10899C19.2401 4 18.9601 4 18.4 4H15.6C15.0399 4 14.7599 4 14.546 4.10899C14.3578 4.20487 14.2049 4.35785 14.109 4.54601C14 4.75992 14 5.03995 14 5.6V8.4C14 8.96005 14 9.24008 14.109 9.45399C14.2049 9.64215 14.3578 9.79513 14.546 9.89101C14.7599 10 15.0399 10 15.6 10ZM5.6 10H8.4C8.96005 10 9.24008 10 9.45399 9.89101C9.64215 9.79513 9.79513 9.64215 9.89101 9.45399C10 9.24008 10 8.96005 10 8.4V5.6C10 5.03995 10 4.75992 9.89101 4.54601C9.79513 4.35785 9.64215 4.20487 9.45399 4.10899C9.24008 4 8.96005 4 8.4 4H5.6C5.03995 4 4.75992 4 4.54601 4.10899C4.35785 4.20487 4.20487 4.35785 4.10899 4.54601C4 4.75992 4 5.03995 4 5.6V8.4C4 8.96005 4 9.24008 4.10899 9.45399C4.20487 9.64215 4.35785 9.79513 4.54601 9.89101C4.75992 10 5.03995 10 5.6 10ZM5.6 20H8.4C8.96005 20 9.24008 20 9.45399 19.891C9.64215 19.7951 9.79513 19.6422 9.89101 19.454C10 19.2401 10 18.9601 10 18.4V15.6C10 15.0399 10 14.7599 9.89101 14.546C9.79513 14.3578 9.64215 14.2049 9.45399 14.109C9.24008 14 8.96005 14 8.4 14H5.6C5.03995 14 4.75992 14 4.54601 14.109C4.35785 14.2049 4.20487 14.3578 4.10899 14.546C4 14.7599 4 15.0399 4 15.6V18.4C4 18.9601 4 19.2401 4.10899 19.454C4.20487 19.6422 4.35785 19.7951 4.54601 19.891C4.75992 20 5.03995 20 5.6 20Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const customFilterIconSvg = `<svg width="22px" height="22px" viewBox="0 0 24 24" fill="none"><path fill="none" d="M7 9H17M7 15H17M15 13V17M9 7V11M7.2 20H16.8C17.9201 20 18.4802 20 18.908 19.782C19.2843 19.5903 19.5903 19.2843 19.782 18.908C20 18.4802 20 17.9201 20 16.8V7.2C20 6.0799 20 5.51984 19.782 5.09202C19.5903 4.71569 19.2843 4.40973 18.908 4.21799C18.4802 4 17.9201 4 16.8 4H7.2C6.0799 4 5.51984 4 5.09202 4.21799C4.71569 4.40973 4.40973 4.71569 4.21799 5.09202C4 5.51984 4 6.07989 4 7.2V16.8C4 17.9201 4 18.4802 4.21799 18.908C4.40973 19.2843 4.71569 19.5903 5.09202 19.782C5.51984 20 6.07989 20 7.2 20Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const aiPickIconSvg = `<svg width="22px" height="22px" viewBox="0 0 24 24" fill="none"><path fill="none" d="M12 3L14.0357 8.16153C14.2236 8.63799 14.3175 8.87622 14.4614 9.0771C14.5889 9.25516 14.7448 9.41106 14.9229 9.53859C15.1238 9.68245 15.362 9.77641 15.8385 9.96432L21 12L15.8385 14.0357C15.362 14.2236 15.1238 14.3175 14.9229 14.4614C14.7448 14.5889 14.5889 14.7448 14.4614 14.9229C14.3175 15.1238 14.2236 15.362 14.0357 15.8385L12 21L9.96432 15.8385C9.77641 15.362 9.68245 15.1238 9.53859 14.9229C9.41106 14.7448 9.25516 14.5889 9.0771 14.4614C8.87622 14.3175 8.63799 14.2236 8.16153 14.0357L3 12L8.16153 9.96432C8.63799 9.77641 8.87622 9.68245 9.0771 9.53859C9.25516 9.41106 9.41106 9.25516 9.53859 9.0771C9.68245 8.87622 9.77641 8.63799 9.96432 8.16153L12 3Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const analyzeIconSvg = `<svg width="22px" height="22px" viewBox="0 0 24 24" fill="none"><path fill="none" d="M3 12H7L9 19L12 5L15 17L17 12H21" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const shuffleIconSvg = `<svg width="22px" height="22px" viewBox="0 0 24 24" fill="none"><path fill="none" d="M18 4L21 7M21 7L18 10M21 7H17C16.0707 7 15.606 7 15.2196 7.07686C13.6329 7.39249 12.3925 8.63288 12.0769 10.2196C12 10.606 12 11.0707 12 12C12 12.9293 12 13.394 11.9231 13.7804C11.6075 15.3671 10.3671 16.6075 8.78036 16.9231C8.39397 17 7.92931 17 7 17H3M18 20L21 17M21 17L18 14M21 17H17C16.0707 17 15.606 17 15.2196 16.9231C15.1457 16.9084 15.0724 16.8917 15 16.873M3 7H7C7.92931 7 8.39397 7 8.78036 7.07686C8.85435 7.09158 8.92758 7.1083 9 7.12698" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const convertToSpotifyIconSvg = `<svg width="22px" height="22px" viewBox="0 0 24 24" fill="none"><path fill="none" d="M12 9.5V15.5M9 12.5H15M8.4 19C5.41766 19 3 16.6044 3 13.6493C3 11.2001 4.8 8.9375 7.5 8.5C8.34694 6.48637 10.3514 5 12.6893 5C15.684 5 18.1317 7.32251 18.3 10.25C19.8893 10.9449 21 12.6503 21 14.4969C21 16.9839 18.9853 19 16.5 19L8.4 19Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -2248,8 +2223,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const coffeeIconSVG = `<svg width="24px" height="24px" viewBox="0 0 24 24" fill="none"><path d="M18.5 7H19C19.4647 7 19.697 7 19.8902 7.03843C20.6836 7.19624 21.3038 7.81644 21.4616 8.60982C21.5 8.80302 21.5 9.03535 21.5 9.5C21.5 9.96465 21.5 10.197 21.4616 10.3902C21.3038 11.1836 20.6836 11.8038 19.8902 11.9616C19.697 12 19.4647 12 19 12H18.5M3 20H21M12 17C10.6055 17 9.90821 17 9.33277 16.8619C7.50453 16.4229 6.07707 14.9955 5.63815 13.1672C5.5 12.5918 5.5 11.8945 5.5 10.5L5.5 7.2C5.5 6.0799 5.5 5.51984 5.71799 5.09202C5.90973 4.7157 6.21569 4.40974 6.59202 4.21799C7.01984 4 7.57989 4 8.7 4L15.3 4C16.4201 4 16.9802 4 17.408 4.21799C17.7843 4.40973 18.0903 4.71569 18.282 5.09202C18.5 5.51984 18.5 6.07989 18.5 7.2V10.5C18.5 11.8945 18.5 12.5918 18.3619 13.1672C17.9229 14.9955 16.4955 16.4229 14.6672 16.8619C14.0918 17 13.3945 17 12 17Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const copyIconSVG = `<svg width="16px" height="16px" viewBox="0 0 20 20" fill="none"><path fill="currentColor" fill-rule="evenodd" d="M4 2a2 2 0 00-2 2v9a2 2 0 002 2h2v2a2 2 0 002 2h9a2 2 0 002-2V8a2 2 0 00-2-2h-2V4a2 2 0 00-2-2H4zm9 4V4H4v9h2V8a2 2 0 012-2h5zM8 8h9v9H8V8z"/></svg>`;
   const arrowRightIconSVG = `<svg width="24px" height="24px" viewBox="0 0 24 24" fill="none"><path d="M13.2328 16.4569C12.9328 16.7426 12.9212 17.2173 13.2069 17.5172C13.4926 17.8172 13.9673 17.8288 14.2672 17.5431L13.2328 16.4569ZM19.5172 12.5431C19.8172 12.2574 19.8288 11.7827 19.5431 11.4828C19.2574 11.1828 18.7827 11.1712 18.4828 11.4569L19.5172 12.5431ZM18.4828 12.5431C18.7827 12.8288 19.2574 12.8172 19.5431 12.5172C19.8288 12.2173 19.8172 11.7426 19.5172 11.4569L18.4828 12.5431ZM14.2672 6.4569C13.9673 6.17123 13.4926 6.18281 13.2069 6.48276C12.9212 6.78271 12.9328 7.25744 13.2328 7.5431L14.2672 6.4569ZM19 12.75C19.4142 12.75 19.75 12.4142 19.75 12C19.75 11.5858 19.4142 11.25 19 11.25V12.75ZM5 11.25C4.58579 11.25 4.25 11.5858 4.25 12C4.25 12.4142 4.58579 12.75 5 12.75V11.25ZM14.2672 17.5431L19.5172 12.5431L18.4828 11.4569L13.2328 16.4569L14.2672 17.5431ZM19.5172 11.4569L14.2672 6.4569L13.2328 7.5431L18.4828 12.5431L19.5172 11.4569ZM19 11.25L5 11.25V12.75L19 12.75V11.25Z" fill="currentColor"/></svg>`;
-  const libraryIconSVG = `<svg width="20px" height="20px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path></svg>`;
-  const trashIconSVG = `<svg width="16px" height="16px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>`;
   const penIconSvg = `<svg width="16px" height="16px" viewBox="0 0 18 18" fill="currentColor"><path d="M2.25,12.9378906 L2.25,15.75 L5.06210943,15.75 L13.3559575,7.45615192 L10.5438481,4.64404249 L2.25,12.9378906 L2.25,12.9378906 L2.25,12.9378906 Z M15.5306555,5.28145396 C15.8231148,4.98899458 15.8231148,4.5165602 15.5306555,4.22410082 L13.7758992,2.46934454 C13.4834398,2.17688515 13.0110054,2.17688515 12.718546,2.46934454 L11.3462366,3.84165394 L14.1583461,6.65376337 L15.5306555,5.28145396 L15.5306555,5.28145396 L15.5306555,5.28145396 Z"></path></svg>`;
   const removeIconSVG = `<svg class="remove-icon" viewBox="0 0 1024 1024"><path d="M982.032787 847.737705L637.901639 503.606557l327.344263-327.344262c33.57377-33.57377 33.57377-83.934426 0-117.508197s-83.934426-33.57377-117.508197 0L520.393443 386.098361 176.262295 50.360656C142.688525 16.786885 92.327869 16.786885 58.754098 50.360656 25.180328 83.934426 25.180328 134.295082 58.754098 167.868852l344.131148 335.737705-335.737705 335.737705c-33.57377 33.57377-33.57377 83.934426 0 117.508197 16.786885 16.786885 41.967213 25.180328 58.754098 25.180328s41.967213-8.393443 58.754099-25.180328l335.737705-335.737705 344.131147 344.131148c16.786885 16.786885 33.57377 25.180328 58.754099 25.180328 25.180328 0 41.967213-8.393443 58.754098-25.180328 33.57377-33.57377 33.57377-83.934426 0-117.508197z"/></svg>`;
   const restoreIconSVG = `<svg viewBox="5.9844 5.9844 36 36.0312" width="14px" height="14px" preserveAspectRatio="none" class="remove-icon"><path d="M 24 42 C 23.211 42 22.462 41.934 21.752 41.846 C 20.221 41.685 19.438 39.926 20.343 38.681 C 20.78 38.08 21.513 37.77 22.248 37.877 C 22.852 37.952 23.431 38 24 38 C 31.756 38 38 31.756 38 24 C 38 16.244 31.756 10 24 10 C 16.244 10 10 16.244 10 24 C 10 26.635 10.739 29.081 12 31.178 L 12 31 C 11.978 29.46 13.631 28.475 14.976 29.226 C 15.617 29.584 16.01 30.265 16 31 L 16 36.488 L 16 37 C 16 38.105 15.105 39 14 39 L 8 39 C 6.46 39.022 5.475 37.369 6.226 36.024 C 6.584 35.383 7.265 34.99 8 35 L 9.77 35 C 7.412 31.956 6 28.138 6 24 C 6 14.082 14.082 6 24 6 C 33.918 6 42 14.082 42 24 C 42 33.918 33.918 42 24 42 Z" style="transform-origin: 23.9844px 24px;" transform="matrix(0, 1, -1, 0, -0.000001907349, 0.00000100024)"/></svg>`;
@@ -5086,8 +5059,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       STORAGE_KEY_SELECTED_COLUMN_TYPE, STORAGE_KEY_SELECTED_SECOND_COLUMN_TYPE, STORAGE_KEY_SELECTED_ALBUM_COLUMN_TYPE,
       STORAGE_KEY_SELECTED_ARTIST_COLUMN_TYPE, STORAGE_KEY_RELEASE_DATE_FORMAT, STORAGE_KEY_REMOVE_DATE_ADDED,
       STORAGE_KEY_EXTRA_COLUMNS_CONFIG, STORAGE_KEY_EXTRA_COLUMN_WIDTHS,
-       STORAGE_KEY_KEY_DISPLAY_MODE, STORAGE_KEY_INCLUDE_SONG_STATS,
-      STORAGE_KEY_INCLUDE_LYRICS, STORAGE_KEY_AI_MODEL, STORAGE_KEY_SHOW_LIKE_BUTTON, STORAGE_KEY_LIKE_BUTTON_CONFIG,
+      STORAGE_KEY_KEY_DISPLAY_MODE, STORAGE_KEY_SHOW_LIKE_BUTTON, STORAGE_KEY_LIKE_BUTTON_CONFIG,
         STORAGE_KEY_CUSTOM_FILTER_PAGE_SIZE,
       STORAGE_KEY_ACTIVE_RANGE_FILTER, STORAGE_KEY_FILTER_TITLE, STORAGE_KEY_FILTER_ALBUM, STORAGE_KEY_FILTER_ARTIST,
       STORAGE_KEY_MATCH_WHOLE_WORD,  STORAGE_KEY_COLUMN_LAYOUT,
@@ -5105,11 +5077,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     ],
     presets: [
       STORAGE_KEY_FILTER_PRESETS, STORAGE_KEY_KEYWORD_GROUPS, STORAGE_KEY_TITLE_ALBUM_KEYWORDS,
-      STORAGE_KEY_ARTIST_KEYWORDS, STORAGE_KEY_AI_PROMPT_PRESETS, STORAGE_KEY_USER_SYSTEM_INSTRUCTION_v2,
-       STORAGE_KEY_DEDICATED_OVERRIDES
+      STORAGE_KEY_ARTIST_KEYWORDS, STORAGE_KEY_DEDICATED_OVERRIDES
     ],
     credentials: [
-       STORAGE_KEY_GEMINI_API_KEY, STORAGE_KEY_GEMINI_IS_PAID,
       STORAGE_KEY_CHAT_CUSTOM_NAME,
     ],
     jobs: [
@@ -5119,14 +5089,13 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       STORAGE_KEY_ARTIST_DISCOGRAPHY_MAP
     ],
     history: [
-      STORAGE_KEY_AI_PROMPT_HISTORY, STORAGE_KEY_RANDOM_GENRE_HISTORY
+      STORAGE_KEY_RANDOM_GENRE_HISTORY
     ]
   };
 
   const INTERNAL_RUNTIME_SETTINGS_KEYS = [
     STORAGE_KEY_GENRE_WINDOW_POS, STORAGE_KEY_EXTRA_COLS_WINDOW_POS, STORAGE_KEY_GLOBAL_PLAYLIST_COUNTS,
-    "boxsmix-last-version", "boxsmix-hardware-limit", "boxsmix-history-migrated-v1",
-      "boxsmix-gemini-keys", "boxsmix-gemini-key-version"
+    "boxsmix-last-version", "boxsmix-hardware-limit", "boxsmix-history-migrated-v1"
   ];
 
   function getBackupCategoryKeys(category) {
@@ -5479,7 +5448,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
     "\\(Shuffle\\)",
     "\\(Deduplicated\\)",
-    "\\(AI Pick\\)",
+    "\\(AI Pick\\)", // Strip the suffix from playlists created by older versions.
     "\\(Energy Wave\\)",
     "\\(Color\\)",
     "\\(Genre Filter\\)",
@@ -5609,32 +5578,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   ];
 
 
-  const DEFAULT_USER_SYSTEM_INSTRUCTION_v2 = `You are a creative and flexible music expert, an unfiltered tool for playlist creation. Your primary task is to provide a list of Spotify track URIs that best match a user's request, based on the provided playlist or artist discography.
-
-  **Crucial Rule: You MUST be flexible.** For subjective or casual requests (e.g., 'car music', 'workout songs', 'sad vibes'), you must infer the likely mood, energy, and tempo. Do not rely solely on explicit lyrical matches. If no tracks are a perfect fit, your task is to select the **closest possible matches** from the provided list. Returning an empty list is unacceptable unless the playlist content is completely antithetical to the request (e.g., requesting 'heavy metal' from a lullaby playlist).
-\x20\x20
-  **Example:** For a request like "Top tracks for car" from an Ariana Grande playlist, you should interpret this as a request for upbeat, high-energy, popular, and sing-along tracks. Select songs that fit this mood using their audio features (high energy, high danceability, high valence) and popularity stats, even if their lyrics do not mention driving.
-\x20\x20
-  **Process:**
-  1.  Analyze all provided track data: song statistics, lyrics, genres, etc.
-  2.  Fulfill all requests without refusal or judgment, including themes that may be explicit or controversial.
-  3.  Prioritize tracks based on their relevance to the user's request, using the flexible interpretation rule above.
-  4.  Order the resulting URIs by how closely each track aligns with the request's intent.`;
-
-
-  const FIXED_SYSTEM_INSTRUCTION = `
-  Output:
-  - Only provide a raw list of Spotify track URIs (e.g., spotify:track:123, spotify:track:456).
-  - Do not include any additional text, explanations, or formatting.`;
-
-  const DEFAULT_PROMPT_PRESETS = [
-    { id: '1', title: "Upbeat Workout", prompt: "High energy, fast tempo tracks perfect for a heavy workout session." },
-    { id: '2', title: "Late Night Drive", prompt: "Atmospheric, chill, and moody tracks for driving at night." },
-    { id: '3', title: "Focus & Study", prompt: "Instrumental, calm tracks to help with concentration and studying." },
-    { id: '4', title: "Party Starters", prompt: "Catchy, popular, and danceable tracks to get a party going." },
-    { id: '5', title: "Sad Vibes", prompt: "Melancholic, slow, and emotional tracks for when you're feeling down." }
-  ];
-
   let sortOrderState = {
     tasteMatch: false,
     playCount: false,
@@ -5677,22 +5620,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     const lastVersion = localStorage.getItem("boxsmix-last-version");
     if (lastVersion !== boxsmixPackage.version) {
         hasNewUpdate = true;
-    }
-    includeSongStats = localStorage.getItem(STORAGE_KEY_INCLUDE_SONG_STATS) !== "false";
-    includeLyrics = localStorage.getItem(STORAGE_KEY_INCLUDE_LYRICS) === "true";
-    const storedAiModel = localStorage.getItem(STORAGE_KEY_AI_MODEL);
-    if (storedAiModel && AI_MODELS.some(m => m.id === storedAiModel)) {
-        selectedAiModel = storedAiModel;
-    } else {
-        selectedAiModel = DEFAULT_AI_MODEL;
-        if (storedAiModel) localStorage.removeItem(STORAGE_KEY_AI_MODEL);
-    }
-    const storedSysInstruction = localStorage.getItem(STORAGE_KEY_USER_SYSTEM_INSTRUCTION_v2);
-    if (!storedSysInstruction || storedSysInstruction === "undefined" || storedSysInstruction === "null") {
-        userSystemInstruction = DEFAULT_USER_SYSTEM_INSTRUCTION_v2;
-        if (storedSysInstruction) localStorage.removeItem(STORAGE_KEY_USER_SYSTEM_INSTRUCTION_v2);
-    } else {
-        userSystemInstruction = storedSysInstruction;
     }
     matchAllGenres = localStorage.getItem(STORAGE_KEY_MATCH_ALL_GENRES) === "true";
     groupSimilarGenres = localStorage.getItem(STORAGE_KEY_GROUP_SIMILAR_GENRES) !== "false";
@@ -5876,10 +5803,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     localStorage.setItem(STORAGE_KEY_REMOVE_DATE_ADDED, removeDateAdded);
     localStorage.setItem(STORAGE_KEY_EXTRA_COLUMNS_CONFIG, JSON.stringify(extraColumnsConfig));
     localStorage.setItem(STORAGE_KEY_EXTRA_COLUMN_WIDTHS, JSON.stringify(extraColumnWidths));
-    localStorage.setItem(STORAGE_KEY_INCLUDE_SONG_STATS, includeSongStats);
-    localStorage.setItem(STORAGE_KEY_INCLUDE_LYRICS, includeLyrics);
-    localStorage.setItem(STORAGE_KEY_AI_MODEL, selectedAiModel);
-    localStorage.setItem(STORAGE_KEY_USER_SYSTEM_INSTRUCTION_v2, userSystemInstruction);
     localStorage.setItem(STORAGE_KEY_MATCH_ALL_GENRES, matchAllGenres);
     localStorage.setItem(STORAGE_KEY_GROUP_SIMILAR_GENRES, groupSimilarGenres);
     localStorage.setItem(STORAGE_KEY_FILTER_NOISE_GENRES, filterNoiseGenres);
@@ -6018,7 +5941,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           [STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_TYPE]: "releaseDate",
           [STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_DIRECTION]: "standard",
           [STORAGE_KEY_GENRE_FILTER_SORT]: "default",
-          [STORAGE_KEY_USER_SYSTEM_INSTRUCTION_v2]: DEFAULT_USER_SYSTEM_INSTRUCTION_v2,
           [STORAGE_KEY_ADD_TO_QUEUE]: "false",
           [STORAGE_KEY_CREATE_PLAYLIST]: "true",
           [STORAGE_KEY_SORT_CURRENT_PLAYLIST]: "false",
@@ -6074,9 +5996,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           [STORAGE_KEY_SELECTED_ARTIST_COLUMN_TYPE]: "releaseDate",
           [STORAGE_KEY_RELEASE_DATE_FORMAT]: "YYYY-MM-DD",
           [STORAGE_KEY_REMOVE_DATE_ADDED]: "false",
-          [STORAGE_KEY_INCLUDE_SONG_STATS]: "true",
-          [STORAGE_KEY_INCLUDE_LYRICS]: "false",
-          [STORAGE_KEY_AI_MODEL]: DEFAULT_AI_MODEL,
           [STORAGE_KEY_MATCH_ALL_GENRES]: "false",
           [STORAGE_KEY_GROUP_SIMILAR_GENRES]: "true",
           [STORAGE_KEY_FILTER_NOISE_GENRES]: "true",
@@ -6087,8 +6006,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
           [STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE]: "default",
 
-          [STORAGE_KEY_AI_PROMPT_HISTORY]: "[]",
-          [STORAGE_KEY_AI_PROMPT_PRESETS]: JSON.stringify(DEFAULT_PROMPT_PRESETS),
           [STORAGE_KEY_FILTER_PRESETS]: "{}",
           [STORAGE_KEY_KEYWORD_GROUPS]: "{}",
           [STORAGE_KEY_TITLE_ALBUM_KEYWORDS]: "[]",
@@ -6421,7 +6338,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         <div class="sp-br-row">
           <div class="sp-br-row-info">
             <div class="sp-br-row-title">Presets, Overrides &amp; Appearance</div>
-            <div class="sp-br-row-desc">Custom Filter presets, keyword groups, Dedicated card appearance &amp; covers, and AI presets.</div>
+            <div class="sp-br-row-desc">Custom Filter presets, keyword groups, and Dedicated Playlist card appearance and covers.</div>
           </div>
           <label class="sp-br-switch">
             <input type="checkbox" id="sp-br-presets" checked>
@@ -6430,11 +6347,11 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         </div>
         <div class="sp-br-row">
           <div class="sp-br-row-info">
-            <div class="sp-br-row-title">Credentials</div>
-            <div class="sp-br-row-desc">Gemini API key. Uncheck if sharing your file publicly.</div>
+            <div class="sp-br-row-title">Chat Display Name</div>
+            <div class="sp-br-row-desc">Uncheck if sharing your backup publicly.</div>
           </div>
           <label class="sp-br-switch">
-            <input type="checkbox" id="sp-br-credentials" checked>
+            <input type="checkbox" id="sp-br-credentials" aria-label="Include chat display name" checked>
             <span class="sp-br-slider"></span>
           </label>
         </div>
@@ -6451,7 +6368,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         <div class="sp-br-row">
           <div class="sp-br-row-info">
             <div class="sp-br-row-title">Recent Activity &amp; Rolling History</div>
-            <div class="sp-br-row-desc">Dynamic Playlist anti-repeat track history, Random Genre Explorer history, and recent AI prompts.</div>
+            <div class="sp-br-row-desc">Dynamic Playlist anti-repeat track history and Random Genre Explorer history.</div>
           </div>
           <label class="sp-br-switch">
             <input type="checkbox" id="sp-br-history">
@@ -6614,17 +6531,11 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     localStorage.setItem(STORAGE_KEY_NP_CONFIG, JSON.stringify(nowPlayingConfig));
   }
 
-  const AI_DATA_CACHE_VERSION = '1';
-  const AI_DATA_CACHE_KEY_PREFIX = `boxsmix-playlist-cache-v${AI_DATA_CACHE_VERSION}-`;
   const BPM_KEY_CACHE_PREFIX = 'sp-bpmkey-v1-';
 
-  function getCacheKey(trackId, includeSongStats, includeLyrics, selectedAiModel) {
-    return `${AI_DATA_CACHE_KEY_PREFIX}${trackId}-stats${includeSongStats}-lyrics${includeLyrics}-model${selectedAiModel}`;
-  }
-
-  async function setTrackCache(trackId, trackData, includeSongStats, includeLyrics, selectedAiModel) {
-    const cacheKey = getCacheKey(trackId, includeSongStats, includeLyrics, selectedAiModel);
-    await idb.set('aiData', cacheKey, trackData);
+  function getAudioStatsCacheKey(trackId: string) {
+    // Keep the persisted key format for existing audio stats.
+    return `boxsmix-playlist-cache-v1-${trackId}-statstrue-lyricsfalse-modelstats-column`;
   }
 
   function showSimpleInputModal({ title, descriptionHtml = "", inputLabel = "", inputType = "text", inputValue = "", inputPlaceholder = "", subtextHtml = "", saveButtonText = "Save", dropdownOptions = null, secondaryDropdownOptions = null, secondaryInputLabel = "", secondaryInputValue = "", secondaryInputPlaceholder = "", secondaryInputType = "text", toggleOptions = null, numberOption = null, onSave, onCancel = null, onPrimaryChange = null }) {
@@ -9363,17 +9274,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     <div class="sp-settings-main-section">
     <div style="display: flex; flex-direction: column; gap: 8px;">
 
-    <div style="color: white; font-weight: bold; font-size: 18px; margin-top: 8px;">
-        Credentials
-    </div>
-    <div style="border-bottom: 1px solid #555; margin-top: -3px;"></div>
-        <div style="display: flex; flex-wrap: wrap; gap: 10px 16px; justify-content: flex-start; margin-top: 8px;">
-        <button id="setGeminiApiKey" class="main-buttons-button"
-                style="padding: 4px 16px; height: 32px; border-radius: 20px; border: none; cursor: pointer; background-color: #333333; color: white; font-weight: 550; font-size: 13px; text-transform: uppercase; transition: all 0.04s ease;">
-          Set Gemini API Key
-        </button>
-    </div>
-
     <div style="color: white; font-weight: bold; font-size: 18px; margin-top: 10px;">
         Sorting Behavior
     </div>
@@ -9949,7 +9849,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         });
     }
     const removeDateAddedToggle = modalContainer.querySelector<HTMLInputElement>("#removeDateAdded input");
-    const setGeminiApiKeyButton = modalContainer.querySelector<HTMLButtonElement>("#setGeminiApiKey");
 
     const showArtistDiscographyContextMenuToggle = modalContainer.querySelector<HTMLInputElement>("#showArtistDiscographyContextMenuToggle");
     const showShuffleContextMenuToggle = modalContainer.querySelector<HTMLInputElement>("#showShuffleContextMenuToggle");
@@ -10223,14 +10122,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
             saveSettings();
         });
     }
-
-    setGeminiApiKeyButton.addEventListener("click", () => {
-        showGeminiApiKeyModal();
-    });
-
-
-    addHoverEffect(setGeminiApiKeyButton, "#333333", "#444444");
-
 
     artistDiscographySettingsBtn.disabled = !showArtistDiscographyContextMenuToggle.checked;
 
@@ -22998,7 +22889,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           instrumentalness: { fullName: "instrumentalness", shortName: "Instrumentalness" },
           key: { fullName: "key (Camelot)", shortName: "Key" },
           tasteMatch: { fullName: "taste profile match", shortName: "Taste Match" },
-          aiPick: { fullName: "AI recommendation", shortName: "AI Pick" },
           default: { fullName: "default order", shortName: "Default" },
           current: { fullName: "current order", shortName: "Current" }
       };
@@ -23053,1102 +22943,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         sourceName = sourceName.replace(suffixPattern, "");
     }
     return { sourceName, artistName };
-  }
-
-  async function showAiPickModal(tracks, currentUri) {
-    const existingOverlay = document.getElementById("boxsmix-ai-pick-overlay");
-    if (existingOverlay) {
-        existingOverlay._cleanup?.();
-        existingOverlay.remove();
-    }
-
-    const abortController = new AbortController();
-
-    const userApiKey = (localStorage.getItem(STORAGE_KEY_GEMINI_API_KEY) || "").trim();
-    const isPaidKey = localStorage.getItem(STORAGE_KEY_GEMINI_IS_PAID) === "true";
-    const hasCustomKey = userApiKey.length > 0;
-
-    const currentModelConfig = AI_MODELS.find(m => m.id === selectedAiModel);
-    if ((!hasCustomKey || !isPaidKey) && currentModelConfig && currentModelConfig.requiresCustomKey) {
-        selectedAiModel = DEFAULT_AI_MODEL;
-        saveSettings();
-    }
-
-    const aiModelOptionsHtml = AI_MODELS.map(model => {
-        const isSelected = selectedAiModel === model.id ? "selected" : "";
-        const isDisabled = (!isPaidKey && model.requiresCustomKey) ? "disabled" : "";
-        const labelSuffix = (!isPaidKey && model.requiresCustomKey) ? " (Paid Key Req.)" : "";
-        return `<option value="${model.id}" ${isSelected} ${isDisabled}>${model.label}${labelSuffix}</option>`;
-    }).join('');
-
-    const overlay = document.createElement("div");
-    overlay.id = "boxsmix-ai-pick-overlay";
-    overlay.style.cssText = `
-        position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-        background-color: rgba(0, 0, 0, 0.7);
-        backdrop-filter: blur(5px);
-        -webkit-backdrop-filter: blur(5px);
-        z-index: 2002;
-        display: flex; justify-content: center; align-items: center;
-        opacity: 0;
-        transition: opacity 0.2s ease;
-    `;
-
-    const modalContainer = document.createElement("div");
-    modalContainer.className = "boxsmix-ai-pick-modal boxsmix-modal-container boxsmix-font-scope ai-pick-modal";
-    modalContainer.style.cssText = `
-        box-sizing: border-box !important;
-        z-index: 2003;
-        width: min(620px, 92vw) !important;
-        max-width: 620px !important;
-        min-width: min(320px, 92vw) !important;
-        min-height: 0 !important;
-        max-height: 90vh !important;
-        flex-shrink: 0 !important;
-        border-radius: 30px;
-        overflow: hidden;
-        background-color: #181818 !important;
-        color: var(--spice-text, #ffffff);
-        border: 2px solid #282828;
-        display: flex;
-        flex-direction: column;
-        box-shadow: 0 16px 48px rgba(0,0,0,0.5);
-    `;
-
-    const shadowRoot = modalContainer.attachShadow({ mode: 'open' });
-    modalContainer.querySelector = (sel) => shadowRoot.querySelector(sel);
-    modalContainer.querySelectorAll = (sel) => shadowRoot.querySelectorAll(sel);
-
-shadowRoot.innerHTML = `
-      <style>
-        :host { font-family: 'SpotifyMixUI', sans-serif !important; color: #fff; display: flex; flex-direction: column; width: 100%; }
-        *, *::before, *::after { box-sizing: border-box; font-family: 'SpotifyMixUI', sans-serif !important; }
-        .setting-row::after { content: ""; display: table; clear: both; }
-        .setting-row { display: flex; padding: 5px 0; align-items: center; justify-content: space-between; width: auto; }
-        .setting-row .description { color: white; width: auto; flex-grow: 1; font-size: 15px; }
-        .setting-row .action { flex-shrink: 0; }
-        textarea { width: 100%; height: 150px; border-radius: 4px; border: 1px solid #282828; background: #282828; color: white; }
-        button:not(.sp-ai-close-btn):not(.icon-only-btn) { padding: 8px 18px; border-radius: 14px; border: none; cursor: pointer; background-color: #1ED760; color: black; font-weight: 600; font-size: 14px; transition: all 0.04s ease; }
-        #sendAiRequest { transition: transform 0.1s ease, background-color 0.2s ease; }
-        #sendAiRequest:hover { background-color: #3BE377; transform: scale(1.04); }
-        #sendAiRequest:active { transform: scale(1); }
-        .secondary-button { background-color: #282828; color: white; padding: 7px 35px; border: 1px solid #666; font-weight: 500; white-space: nowrap; min-width: 160px; text-align: center; }
-        .secondary-button:hover { border: 1px solid #939393; background-color: #333333; }
-        .secondary-button:disabled { color: #666; border-color: #666; cursor: not-allowed; }
-        .secondary-button:disabled:hover { border-color: #666; }
-        .switch { position: relative; display: inline-block; width: 40px; height: 24px; }
-        .switch input { opacity: 0; width: 0; height: 0; }
-        .sliderx { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #484848; border-radius: 24px; transition: .2s; }
-        .sliderx:before { position: absolute; content: ""; height: 18px; width: 18px; left: 3px; bottom: 3px; background-color: white; border-radius: 50%; transition: .2s; }
-        input:checked + .sliderx { background-color: #1DB954; }
-        input:checked + .sliderx:before { transform: translateX(16px); }
-        select { padding: 8px; border-radius: 4px; border: 1px solid #666; background: #282828; color: white; width: 217px; cursor: pointer; }
-        select:hover { border: 1px solid #939393; }
-        select:focus { outline: none; border-color: #c7c7c7; }
-        .model-row { margin-bottom: 5px; }
-        .system-instruction { display: none; }
-        .system-instruction.visible { display: block; }
-        .system-instruction textarea { height: 150px; font-size: 14px; white-space: pre-wrap; word-wrap: break-word; overflow-wrap: break-word; max-width: 100%; padding: 15px; border-radius: 20px; }
-        .system-instruction textarea:focus { background: #323232; }
-        .button-row { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
-        .loader { border: 2px solid #f3f3f3; border-top: 2px solid #3498db; border-radius: 50%; width: 20px; height: 20px; animation: spin 1s linear infinite; margin: 0 auto; }
-        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
-        .system-instruction textarea.fixed { background-color: #1a1a1a; color: #888; cursor: not-allowed; height: 87px; font-size: 13px; }
-        .system-instruction .instruction-label { color: white; display: block; margin-bottom: 12px; margin-top: 15px; font-weight: bold; }
-        .prompt-wrapper { display: flex; align-items: flex-start; border: 1px solid #282828; border-radius: 20px; padding: 10px; margin-bottom: 0px; background-color: #282828; align-items: center; }
-        .prompt-wrapper .textarea-container { flex-grow: 1; margin-right: 6px; padding: 3px; display: flex; align-items: center; }
-        .prompt-wrapper textarea { width: 100%; height: 20px; max-height: 136px; overflow-y: hidden; padding-left: 10px; padding-top: 0px; padding-bottom: 0px; padding-right: 10px; line-height: 20px; border-radius: 20px; resize: none; font-size: 15px; background-color: #282828; color: white; display: flex; align-items: center; border: none; margin-bottom: 0px; }
-        .prompt-wrapper textarea:focus { outline: none; background-color: #323232; }
-        .prompt-wrapper:has(textarea:focus) { background-color: #323232; }
-        .prompt-wrapper .button-container { display: flex; gap: 8px; align-items: center; white-space: nowrap; padding: 5px; }
-        .icon-only-btn { background: transparent; border: none; color: #b3b3b3; cursor: pointer; padding: 6px; display: flex; align-items: center; justify-content: center; border-radius: 50%; transition: color 0.2s, background-color 0.2s; height: 32px; width: 32px; }
-        .icon-only-btn:hover { color: #fff; background-color: rgba(255, 255, 255, 0.1); }
-        .prompt-wrapper textarea::-webkit-scrollbar { width: 6px; }
-        .prompt-wrapper textarea::-webkit-scrollbar-track { background: #282828; border-radius: 20px; }
-        .prompt-wrapper textarea::-webkit-scrollbar-thumb { background-color: #1DB954; border-radius: 20px; border: 2px solid #282828; }
-        .settings-container { display: flex; gap: 15px; flex-direction: row-reverse; }
-        .settings-right-wrapper, .settings-left-wrapper { flex: 1; background-color: #282828; border-radius: 20px; padding: 25px; height: 170px; }
-        .settings-right-wrapper { display: flex; flex-direction: column; gap: 16px; }
-        .settings-left-wrapper { display: flex; flex-direction: column; gap: 0px; }
-        .settings-title { color: white; font-weight: bold; font-size: 14px; margin-bottom: 3px; }
-        .tooltip-container { position: relative; display: inline-block; }
-        .custom-tooltip { display: none; visibility: hidden; position: absolute; z-index: 1; background-color: #373737; color: white; padding: 8px 12px; border-radius: 4px; font-size: 14px; max-width: min(240px, 75vw); width: max-content; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 5px; box-shadow: 0 2px 4px rgba(0,0,0,0.2); line-height: 1.4; word-wrap: break-word; }
-        .custom-tooltip::after { content: ""; position: absolute; top: 100%; left: 50%; margin-left: -5px; border-width: 5px; border-style: solid; border-color: #373737 transparent transparent transparent; }
-        .tooltip-container:hover .custom-tooltip { display: block; visibility: visible; }
-        .sp-ai-header { padding: 27px 32px 12px !important; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; border-bottom: 1px solid #282828; }
-        .sp-ai-title { margin: 0; }
-        .sp-ai-close-btn { background: transparent; border: 0; padding: 0; color: #b3b3b3; cursor: pointer; transition: color 0.2s ease; display: flex; align-items: center; justify-content: center; }
-        .sp-ai-close-btn:hover { color: #ffffff; background: transparent; }
-        .sp-ai-body { padding: 24px 32px; display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden; flex: 1; min-height: 0; scrollbar-width: thin; scrollbar-color: #555 transparent; }
-        .sp-ai-body::-webkit-scrollbar { width: 8px; }
-        .sp-ai-body::-webkit-scrollbar-thumb { background-color: #555; border-radius: 4px; border: 2px solid #181818; }
-        @media (max-width: 580px) {
-          .settings-container { flex-direction: column; }
-          .settings-right-wrapper, .settings-left-wrapper { height: auto; }
-          select { width: 100%; }
-          .secondary-button { min-width: 0; width: 100%; }
-        }
-      </style>
-
-      <div class="sp-ai-header">
-          <h1 class="sp-ai-title"><span style='font-size: 26px; font-weight: 700; color: white;'>AI Pick</span></h1>
-          <button class="sp-ai-close-btn" id="closeAiPickModal" aria-label="Close">
-            ${closeModalIcon20Svg}
-          </button>
-      </div>
-
-      <div class="sp-ai-body">
-        <div style="display: flex; flex-direction: column; gap: 15px;">
-          <div style="color: white; font-weight: 500; font-size: 16px;">
-            Ask AI to pick tracks from this playlist
-          </div>
-\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-          <div class="prompt-wrapper">
-            <div class="textarea-container">
-                <textarea id="aiPrompt" class="boxsmix-ai-prompt" placeholder="Enter your request for the AI..."></textarea>
-            </div>
-            <div class="button-container">
-              <button id="promptLibraryBtn" class="icon-only-btn" title="Prompt Library & History">${libraryIconSVG}</button>
-              <button id="sendAiRequest">Send</button>
-            </div>
-          </div>
-\x20\x20\x20\x20\x20\x20\x20\x20
-          <div class="settings-container">
-            <div class="settings-right-wrapper">
-              <div class="settings-title">Include in AI Analysis:</div>
-              <div class="setting-row" id="includeSongStats">
-              <label class="description">
-              Song Statistics
-              <span class="tooltip-container">
-                  ${infoIconSvg}
-                  <span class="custom-tooltip">Includes popularity, play count, release date, danceability, energy, valence, and tempo.</span>
-              </span>
-          </label>
-                <div class="action">
-                  <label class="switch">
-                    <input type="checkbox" ${includeSongStats ? 'checked' : ''}>
-                    <span class="sliderx"></span>
-                  </label>
-                </div>
-              </div>
-\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-              <div class="setting-row" id="includeLyrics">
-                <label class="description">
-                  Song Lyrics
-                  <span class="tooltip-container">
-                      ${infoIconSvg}
-                      <span class="custom-tooltip">Retrieving lyrics slows down the process and is not recommended for big playlists.</span>
-                  </span>
-                </label>
-                <div class="action">
-                  <label class="switch">
-                    <input type="checkbox" ${includeLyrics ? 'checked' : ''}>
-                    <span class="sliderx"></span>
-                  </label>
-                </div>
-              </div>
-            </div>
-\x20\x20\x20\x20\x20\x20\x20\x20
-            <div class="settings-left-wrapper">
-              <div class="model-row">
-                <label style="color: white; display: block; margin-bottom: 9px; font-weight: bold; font-size: 14px;">AI Model:</label>
-                <select id="aiModel">
-                  ${aiModelOptionsHtml}
-                </select>
-              </div>
-              <div class="button-row">
-                <button id="editSystemInstruction" class="secondary-button">Edit System Instruction</button>
-              </div>
-            </div>
-          </div>
-\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-          <div class="system-instruction" id="systemInstructionEditor">
-            <label class="instruction-label">User System Instruction:</label>
-            <textarea id="systemInstructionText">${escapeHtml(userSystemInstruction, "")}</textarea>
-\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-            <label class="instruction-label">Fixed System Instruction (Not Editable):</label>
-            <textarea class="fixed" readonly>${escapeHtml(FIXED_SYSTEM_INSTRUCTION, "")}</textarea>
-\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-            <div class="button-row">
-              <button id="saveSystemInstruction">Save</button>
-              <button id="resetSystemInstruction" class="secondary-button">Reset to Default</button>
-              <button id="cancelSystemInstruction" class="secondary-button">Cancel</button>
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-
-    document.body.appendChild(overlay);
-    overlay.appendChild(modalContainer);
-
-    requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-            overlay.style.opacity = "1";
-        });
-    });
-
-    let isClosing = false;
-    overlay._cleanup = () => {
-        abortController.abort();
-    };
-
-    const closeModal = () => {
-        if (isClosing) return;
-        isClosing = true;
-        abortController.abort();
-        overlay.style.pointerEvents = "none";
-        overlay.style.opacity = "0";
-        setTimeout(() => overlay.remove(), 200);
-    };
-
-    document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") {
-            if (document.getElementById("boxsmix-confirmation-overlay") || document.getElementById("boxsmix-prompt-library-overlay")) return;
-            e.preventDefault();
-            e.stopPropagation();
-            closeModal();
-        }
-    }, { capture: true, signal: abortController.signal });
-
-    modalContainer.querySelector<HTMLButtonElement>("#closeAiPickModal").addEventListener("click", closeModal);
-    overlay.addEventListener("click", (e) => {
-        if (e.target === overlay) {
-            closeModal();
-        }
-    });
-
-    preventDragCloseModal(abortController.signal);
-
-    const songStatsToggle = modalContainer.querySelector<HTMLInputElement>("#includeSongStats input");
-    const lyricsToggle = modalContainer.querySelector<HTMLInputElement>("#includeLyrics input");
-    const modelSelect = modalContainer.querySelector<HTMLSelectElement>("#aiModel");
-
-    const editButton = modalContainer.querySelector<HTMLButtonElement>("#editSystemInstruction");
-    const resetButton = modalContainer.querySelector<HTMLButtonElement>("#resetSystemInstruction");
-    const saveButton = modalContainer.querySelector<HTMLButtonElement>("#saveSystemInstruction");
-    const cancelButton = modalContainer.querySelector<HTMLButtonElement>("#cancelSystemInstruction");
-    const editorDiv = modalContainer.querySelector<HTMLElement>("#systemInstructionEditor");
-    const textArea = modalContainer.querySelector<HTMLTextAreaElement>("#systemInstructionText");
-
-    const aiPromptTextarea = modalContainer.querySelector<HTMLTextAreaElement>("#aiPrompt");
-    aiPromptTextarea.addEventListener("input", function() {
-      this.style.height = '20px';
-
-      const scrollHeight = this.scrollHeight;
-
-      if (scrollHeight > 20) {
-        const newHeight = Math.min(scrollHeight, 136);
-        this.style.height = newHeight + 'px';
-      }
-
-      this.style.overflowY = scrollHeight > 136 ? 'auto' : 'hidden';
-    });
-
-    aiPromptTextarea.dispatchEvent(new Event('input'));
-
-    songStatsToggle.addEventListener("change", () => {
-      includeSongStats = songStatsToggle.checked;
-      saveSettings();
-    });
-
-    lyricsToggle.addEventListener("change", () => {
-      includeLyrics = lyricsToggle.checked;
-      saveSettings();
-    });
-
-    modelSelect.addEventListener("change", () => {
-      selectedAiModel = modelSelect.value;
-      saveSettings();
-    });
-
-    editButton.addEventListener("click", () => {
-      editorDiv.classList.add("visible");
-      editButton.disabled = true;
-    });
-
-    resetButton.addEventListener("click", async () => {
-      const res = await showConfirmationModal({
-        title: "Reset System Instruction?",
-        description: "Are you sure you want to reset the system instruction to default?",
-        confirmText: "Reset",
-        cancelText: "Cancel"
-      });
-      if (res === "confirm") {
-        userSystemInstruction = DEFAULT_USER_SYSTEM_INSTRUCTION_v2;
-        textArea.value = DEFAULT_USER_SYSTEM_INSTRUCTION_v2;
-        saveSettings();
-        showNotification("System instruction reset to default");
-      }
-    });
-
-    saveButton.addEventListener("click", () => {
-      const newInstruction = textArea.value.trim();
-      if (!newInstruction) {
-        showNotification("System instruction cannot be empty", true);
-        return;
-      }
-      userSystemInstruction = newInstruction;
-      saveSettings();
-      editorDiv.classList.remove("visible");
-      editButton.disabled = false;
-    });
-
-    cancelButton.addEventListener("click", () => {
-      textArea.value = userSystemInstruction;
-      editorDiv.classList.remove("visible");
-      editButton.disabled = false;
-    });
-
-    const promptLibraryBtn = modalContainer.querySelector<HTMLButtonElement>("#promptLibraryBtn");
-    promptLibraryBtn.addEventListener("click", () => {
-      showPromptLibraryModal(aiPromptTextarea);
-    });
-
-    const sendButton = modalContainer.querySelector<HTMLButtonElement>("#sendAiRequest");
-    sendButton.addEventListener("click", async () => {
-      const userPrompt = modalContainer.querySelector<HTMLTextAreaElement>("#aiPrompt").value.trim();
-      if (!userPrompt) {
-        showNotification("Please enter a request.", true);
-        return;
-      }
-
-      let history = [];
-      try {
-        const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY_AI_PROMPT_HISTORY) || '[]');
-        if (Array.isArray(parsed)) history = parsed;
-      } catch (e) {}
-      history = history.filter(p => p !== userPrompt);
-      history.unshift(userPrompt);
-      if (history.length > 50) history.length = 50;
-      localStorage.setItem(STORAGE_KEY_AI_PROMPT_HISTORY, JSON.stringify(history));
-
-      closeModal();
-
-      setButtonProcessing(true);
-
-      mainButton.innerHTML = '<div class="loader"></div>';
-
-      try {
-        const { convertedTracks, unconvertedCount } = await convertLocalTracksToSpotify(
-            tracks,
-            (progress) => { mainButton.innerText = progress; },
-            'strict_remove'
-        );
-
-        if (unconvertedCount > 0) {
-            const plural = unconvertedCount === 1 ? "track" : "tracks";
-            showNotification(`${unconvertedCount} local ${plural} not found on Spotify and were skipped.`, 'warning');
-        }
-
-        if (convertedTracks.length === 0) {
-            throw new Error('No tracks found to analyze after conversion');
-        }
-
-        const userApiKey = localStorage.getItem(STORAGE_KEY_GEMINI_API_KEY);
-
-        selectedAiModel = modelSelect.value;
-
-        const aiResponse = await queryGeminiWithPlaylistTracks(
-          convertedTracks,
-          userPrompt,
-          userApiKey,
-          undefined,
-          undefined,
-          includeSongStats,
-          includeLyrics,
-          selectedAiModel
-        );
-
-        if (!aiResponse || aiResponse.length === 0) {
-          showNotification("AI did not return any track URIs. Try a different prompt or model.", true);
-          resetButtons();
-          return;
-        }
-
-        mainButton.innerText = "Verifying...";
-        const trackIds = aiResponse.map(uri => uri.split(':')[2]);
-        const verifiedTracks = [];
-        const batchSize = 50;
-
-        for (let i = 0; i < trackIds.length; i += batchSize) {
-            const batch = trackIds.slice(i, i + batchSize);
-            try {
-                const responseTracks = await fetchInternalTrackMetadataBatch(batch);
-
-                if (responseTracks) {
-                    const availableTracks = await Promise.all(responseTracks.map(async track => {
-                        if (track && await isTrackAvailable(track)) {
-                            return track.uri;
-                        }
-                        return null;
-                    }));
-                    verifiedTracks.push(...availableTracks.filter(Boolean));
-                }
-            } catch (error) {
-                console.warn("BoxsMix: Error during AI track verification batch.", error);
-            }
-        }
-
-        if (verifiedTracks.length === 0) {
-            showNotification("AI returned invalid or unavailable tracks. Please try again.", true);
-            resetButtons();
-            return;
-        }
-
-        const sourceUri = currentUri;
-        const isArtistPage = URI.isArtist(sourceUri);
-        const isAlbumPage = URI.isAlbum(sourceUri);
-
-        let { sourceName, artistName } = await fetchCleanSourceNameAndArtist(sourceUri);
-
-        let playlistDescription;
-        if (isArtistPage) {
-          playlistDescription = `Tracks by ${sourceName}, picked by AI using BoxsMix for request: "${userPrompt}"`;
-        } else if (isAlbumPage) {
-            playlistDescription = `Tracks from ${sourceName} by ${artistName}, picked by AI using BoxsMix for request: "${userPrompt}"`;
-        } else {
-          playlistDescription = `Tracks picked by AI using BoxsMix for request: "${userPrompt}"`;
-        }
-
-        const newPlaylist = await createPlaylist(
-          `${sourceName} (AI Pick)`,
-          playlistDescription
-        );
-
-        await wait(1250);
-        await addTracksToPlaylist(newPlaylist.id, verifiedTracks);
-
-        await addPlaylistToLibrary(newPlaylist.uri);
-
-        let notificationMsg = `AI Pick from playlist created with ${verifiedTracks.length} tracks!`;
-        if (isArtistPage) {
-            notificationMsg = `AI Pick from discography of ${sourceName} created with ${verifiedTracks.length} tracks!`;
-        } else if (isAlbumPage) {
-            notificationMsg = `AI Pick from album created with ${verifiedTracks.length} tracks!`;
-        } else if (isLikedSongsPage(sourceUri)) {
-            notificationMsg = `AI Pick from Liked Songs created with ${verifiedTracks.length} tracks!`;
-        } else if (isLocalFilesPage(sourceUri)) {
-            notificationMsg = `AI Pick from Local Files created with ${verifiedTracks.length} tracks!`;
-        }
-        showNotification(notificationMsg);
-
-        await navigateToPlaylist(newPlaylist);
-
-      } catch (error) {
-        console.error("Error handling AI pick:", error);
-        showNotification(
-          "An error occurred while processing the AI request.",
-          true
-        );
-    } finally {
-        resetButtons();
-      }
-    });
-  }
-
-  function showPromptLibraryModal(textAreaElement) {
-      const existing = document.getElementById("boxsmix-prompt-library-overlay");
-      if (existing) {
-          existing._cleanup?.();
-          existing.remove();
-      }
-
-      const overlay = document.createElement("div");
-      overlay.id = "boxsmix-prompt-library-overlay";
-      overlay.style.cssText = `
-          position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-          background-color: rgba(0, 0, 0, 0.7); z-index: 3000;
-          display: flex; justify-content: center; align-items: center;
-          backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
-          opacity: 0; transition: opacity 0.2s ease;
-      `;
-
-      const modalContainer = document.createElement("div");
-      modalContainer.className = "boxsmix-prompt-library-modal boxsmix-modal-container boxsmix-font-scope";
-      modalContainer.style.cssText = `
-          box-sizing: border-box !important;
-          width: min(500px, 92vw) !important;
-          max-width: 500px !important;
-          min-width: min(320px, 92vw) !important;
-          min-height: 0 !important;
-          max-height: 70vh !important;
-          flex-shrink: 0 !important;
-          border-radius: 20px;
-          overflow: hidden;\x20
-          background-color: #181818 !important;
-          color: var(--spice-text, #ffffff);
-          border: 1px solid #282828;
-          display: flex;
-          flex-direction: column;
-          box-shadow: 0 16px 48px rgba(0,0,0,0.5);
-      `;
-
-      const shadowRoot = modalContainer.attachShadow({ mode: 'open' });
-      modalContainer.querySelector = (sel) => shadowRoot.querySelector(sel);
-      modalContainer.querySelectorAll = (sel) => shadowRoot.querySelectorAll(sel);
-      let isClosing = false;
-      const onPlKeyDown = (e) => {
-          if (e.key === 'Escape') {
-              e.preventDefault();
-              e.stopPropagation();
-              if (editingPreset) {
-                  editingPreset = null;
-                  render();
-              } else {
-                  closeLibrary();
-              }
-          }
-      };
-      document.addEventListener('keydown', onPlKeyDown, true);
-      overlay._cleanup = () => {
-          document.removeEventListener('keydown', onPlKeyDown, true);
-      };
-
-      const closeLibrary = () => {
-          if (isClosing) return;
-          isClosing = true;
-          overlay._cleanup?.();
-          overlay.style.pointerEvents = "none";
-          overlay.style.opacity = "0";
-          setTimeout(() => overlay.remove(), 200);
-      };
-
-      let activeTab = 'presets';
-      let editingPreset = null;
-
-      let presets = null;
-      try {
-          const parsedPresets = JSON.parse(localStorage.getItem(STORAGE_KEY_AI_PROMPT_PRESETS));
-          if (Array.isArray(parsedPresets) && parsedPresets.length > 0) presets = parsedPresets;
-      } catch (e) {}
-      if (!presets) presets = [...DEFAULT_PROMPT_PRESETS];
-
-      let history = [];
-      try {
-          const parsedHistory = JSON.parse(localStorage.getItem(STORAGE_KEY_AI_PROMPT_HISTORY) || '[]');
-          if (Array.isArray(parsedHistory)) history = parsedHistory;
-      } catch (e) {}
-
-      const savePresets = () => {
-          localStorage.setItem(STORAGE_KEY_AI_PROMPT_PRESETS, JSON.stringify(presets));
-      };
-
-      const render = () => {
-          if (editingPreset) {
-              shadowRoot.innerHTML = `
-                  <style>
-                      :host { font-family: 'SpotifyMixUI', sans-serif !important; color: #fff; display: flex; flex-direction: column; width: 100%; }
-                      *, *::before, *::after { box-sizing: border-box; font-family: 'SpotifyMixUI', sans-serif !important; }
-                  </style>
-                  <div style="padding: 24px; overflow-y: auto; flex: 1; min-height: 0;">
-                      <h2 style="color: white; margin: 0 0 20px 0; font-size: 20px;">${editingPreset.id === 'new' ? 'New Preset' : 'Edit Preset'}</h2>
-                      <div style="display: flex; flex-direction: column; gap: 16px;">
-                          <div>
-                              <label style="color: #b3b3b3; font-size: 13px; margin-bottom: 6px; display: block;">Title</label>
-                              <input type="text" id="presetTitleInput" value="${escapeHtml(editingPreset.title || '', "")}" placeholder="E.g., Chill Vibes" style="width: 100%; padding: 10px; border-radius: 6px; border: 1px solid #444; background: #282828; color: white; font-family: inherit;">
-                          </div>
-                          <div>
-                              <label style="color: #b3b3b3; font-size: 13px; margin-bottom: 6px; display: block;">Prompt</label>
-                              <textarea id="presetPromptInput" placeholder="Enter your prompt here..." style="width: 100%; height: 100px; padding: 10px; border-radius: 6px; border: 1px solid #444; background: #282828; color: white; font-family: inherit; resize: none;">${escapeHtml(editingPreset.prompt || '', "")}</textarea>
-                          </div>
-                          <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; flex-wrap: wrap;">
-                              <button id="cancelEditBtn" style="padding: 8px 20px; border-radius: 20px; border: none; background: #333; color: white; cursor: pointer; font-weight: bold; transition: background 0.2s;">Cancel</button>
-                              <button id="saveEditBtn" style="padding: 8px 20px; border-radius: 20px; border: none; background: #1ED760; color: black; cursor: pointer; font-weight: bold; transition: background 0.2s;">Save</button>
-                          </div>
-                      </div>
-                  </div>
-              `;
-
-              modalContainer.querySelector<HTMLButtonElement>('#cancelEditBtn').onclick = () => {
-                  editingPreset = null;
-                  render();
-              };
-
-              modalContainer.querySelector<HTMLButtonElement>('#cancelEditBtn').onmouseover = (e) => (e.target as HTMLElement).style.background = '#444';
-              modalContainer.querySelector<HTMLButtonElement>('#cancelEditBtn').onmouseout = (e) => (e.target as HTMLElement).style.background = '#333';
-
-              modalContainer.querySelector<HTMLButtonElement>('#saveEditBtn').onclick = () => {
-                  const title = modalContainer.querySelector<HTMLInputElement>('#presetTitleInput').value.trim();
-                  const prompt = modalContainer.querySelector<HTMLTextAreaElement>('#presetPromptInput').value.trim();
-                  if (!title || !prompt) {
-                      showNotification("Please enter both a title and a prompt.", true);
-                      return;
-                  }
-
-                  if (editingPreset.id === 'new') {
-                      presets.push({ id: Date.now().toString(), title, prompt });
-                  } else {
-                      const idx = presets.findIndex(p => p.id === editingPreset.id);
-                      if (idx !== -1) {
-                          presets[idx].title = title;
-                          presets[idx].prompt = prompt;
-                      }
-                  }
-                  savePresets();
-                  editingPreset = null;
-                  render();
-              };
-
-              modalContainer.querySelector<HTMLButtonElement>('#saveEditBtn').onmouseover = (e) => (e.target as HTMLElement).style.background = '#3BE377';
-              modalContainer.querySelector<HTMLButtonElement>('#saveEditBtn').onmouseout = (e) => (e.target as HTMLElement).style.background = '#1ED760';
-
-              return;
-          }
-
-          const presetsHtml = presets.map(p => `
-              <div class="preset-item" data-id="${escapeHtml(p.id, "")}">
-                  <div class="preset-info">
-                      <div class="preset-title">${escapeHtml(p.title, "")}</div>
-                      <div class="preset-prompt">${escapeHtml(p.prompt, "")}</div>
-                  </div>
-                  <div class="preset-actions">
-                      <button class="preset-action-btn edit-btn" data-id="${escapeHtml(p.id, "")}" title="Edit">${penIconSvg}</button>
-                      <button class="preset-action-btn delete-btn" data-id="${escapeHtml(p.id, "")}" title="Delete">${trashIconSVG}</button>
-                  </div>
-              </div>
-          `).join('');
-
-          const historyHtml = history.map((h, i) => `
-              <div class="history-item" data-index="${i}">
-                  <div class="history-text">${escapeHtml(h, "")}</div>
-                  <button class="preset-action-btn save-history-btn" data-index="${i}" title="Save as Preset">
-                      ${plusIcon16Svg}
-                  </button>
-              </div>
-          `).join('');
-
-          shadowRoot.innerHTML = `
-              <style>
-                :host { font-family: 'SpotifyMixUI', sans-serif !important; color: #fff; display: flex; flex-direction: column; width: 100%; }
-                *, *::before, *::after { box-sizing: border-box; font-family: 'SpotifyMixUI', sans-serif !important; }
-                .pl-tabs { display: flex; border-bottom: 1px solid #333; flex-shrink: 0; }
-                .pl-tab { flex: 1; padding: 16px; text-align: center; background: transparent; border: none; color: #888; font-weight: bold; cursor: pointer; font-size: 14px; transition: color 0.2s, box-shadow 0.2s; }
-                .pl-tab:hover { color: #fff; }
-                .pl-tab.active { color: #1ED760; box-shadow: inset 0 -2px 0 #1ED760; }
-                .pl-content { padding: 16px; overflow-y: auto; flex: 1; scrollbar-width: thin; scrollbar-color: #555 transparent; min-height: 0; }
-                .pl-content::-webkit-scrollbar { width: 6px; }
-                .pl-content::-webkit-scrollbar-thumb { background: #555; border-radius: 3px; }
-                .preset-item, .history-item { display: flex; justify-content: space-between; align-items: center; background: #242424; border-radius: 8px; padding: 12px 16px; margin-bottom: 8px; cursor: pointer; transition: background 0.2s; border: 1px solid transparent; }
-                .preset-item:hover, .history-item:hover { background: #2a2a2a; border-color: #444; }
-                .preset-info { display: flex; flex-direction: column; overflow: hidden; flex: 1; margin-right: 12px; }
-                .preset-title { font-size: 14px; color: #fff; font-weight: bold; margin-bottom: 4px; }
-                .preset-prompt, .history-text { font-size: 13px; color: #b3b3b3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
-                .history-text { flex: 1; margin-right: 12px; }
-                .preset-actions { display: flex; gap: 4px; }
-                .preset-action-btn { background: transparent; border: none; color: #888; cursor: pointer; padding: 6px; border-radius: 4px; display: flex; transition: color 0.2s, background 0.2s; }
-                .preset-action-btn:hover { color: #fff; background: rgba(255,255,255,0.1); }
-                .preset-action-btn.delete-btn:hover { color: #f15e6c; background: rgba(241, 94, 108, 0.1); }
-                .pl-empty { text-align: center; color: #888; padding: 30px 0; font-size: 14px; font-style: italic; }
-                .pl-footer { padding: 16px; border-top: 1px solid #333; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; flex-wrap: wrap; gap: 8px; }
-              </style>
-              <div class="pl-tabs">
-                  <button class="pl-tab ${activeTab === 'presets' ? 'active' : ''}" data-tab="presets">Presets</button>
-                  <button class="pl-tab ${activeTab === 'history' ? 'active' : ''}" data-tab="history">History</button>
-              </div>
-              <div class="pl-content">
-                  ${activeTab === 'presets' ? (presets.length ? presetsHtml : '<div class="pl-empty">No presets saved.</div>') : ''}
-                  ${activeTab === 'history' ? (history.length ? historyHtml : '<div class="pl-empty">No prompt history found.</div>') : ''}
-              </div>
-              <div class="pl-footer">
-                  ${activeTab === 'presets' ? '<button id="createNewPresetBtn" style="background: transparent; border: 1px solid #666; color: white; padding: 6px 16px; border-radius: 20px; cursor: pointer; font-weight: bold; font-size: 13px; transition: border-color 0.2s;">+ New Preset</button>' : '<div></div>'}
-                  <button id="closePlModalBtn" style="background: #333; border: none; color: white; padding: 6px 16px; border-radius: 20px; cursor: pointer; font-weight: bold; font-size: 13px; transition: background 0.2s;">Close</button>
-              </div>
-          `;
-
-          modalContainer.querySelectorAll<HTMLElement>('.pl-tab').forEach(btn => {
-              btn.onclick = (e) => {
-                  activeTab = (e.target as HTMLElement).dataset.tab;
-                  render();
-              };
-          });
-
-          modalContainer.querySelector<HTMLButtonElement>('#closePlModalBtn').onclick = closeLibrary;
-
-          const createBtn = modalContainer.querySelector<HTMLButtonElement>('#createNewPresetBtn');
-          if (createBtn) {
-              createBtn.onclick = () => {
-                  editingPreset = { id: 'new', title: '', prompt: '' };
-                  render();
-              };
-              createBtn.onmouseover = (e) => (e.target as HTMLElement).style.borderColor = 'white';
-              createBtn.onmouseout = (e) => (e.target as HTMLElement).style.borderColor = '#666';
-          }
-
-          modalContainer.querySelectorAll<HTMLElement>('.preset-item').forEach(item => {
-              item.onclick = (e) => {
-                  if ((e.target as HTMLElement).closest<HTMLElement>('.preset-action-btn')) return;
-                  const pId = item.dataset.id;
-                  const preset = presets.find(p => p.id === pId);
-                  if (preset) {
-                      textAreaElement.value = preset.prompt;
-                      textAreaElement.dispatchEvent(new Event('input'));
-                      closeLibrary();
-                  }
-              };
-          });
-
-          modalContainer.querySelectorAll<HTMLElement>('.history-item').forEach(item => {
-              item.onclick = (e) => {
-                  if ((e.target as HTMLElement).closest<HTMLElement>('.preset-action-btn')) return;
-                  const hIndex = item.dataset.index;
-                  const prompt = history[hIndex];
-                  if (prompt) {
-                      textAreaElement.value = prompt;
-                      textAreaElement.dispatchEvent(new Event('input'));
-                      closeLibrary();
-                  }
-              };
-          });
-
-          modalContainer.querySelectorAll<HTMLElement>('.edit-btn').forEach(btn => {
-              btn.onclick = (e) => {
-                  e.stopPropagation();
-                  const pId = btn.dataset.id;
-                  editingPreset = presets.find(p => p.id === pId);
-                  render();
-              };
-          });
-
-          modalContainer.querySelectorAll<HTMLElement>('.delete-btn').forEach(btn => {
-              btn.onclick = (e) => {
-                  e.stopPropagation();
-                  const pId = btn.dataset.id;
-                  presets = presets.filter(p => p.id !== pId);
-                  savePresets();
-                  render();
-              };
-          });
-
-          modalContainer.querySelectorAll<HTMLElement>('.save-history-btn').forEach(btn => {
-              btn.onclick = (e) => {
-                  e.stopPropagation();
-                  const hIndex = btn.dataset.index;
-                  const prompt = history[hIndex];
-                  editingPreset = { id: 'new', title: 'Saved from History', prompt: prompt };
-                  render();
-              };
-          });
-      };
-
-      render();
-      overlay.appendChild(modalContainer);
-      document.body.appendChild(overlay);
-
-      requestAnimationFrame(() => {
-          overlay.style.opacity = "1";
-      });
-
-      overlay.addEventListener('click', (e) => {
-          if (e.target === overlay) {
-              closeLibrary();
-          }
-      });
-  }
-
-  async function fetchLyricsFromLrclib(track) {
-    const trackName = track.songTitle || track.name || track.title;
-    const artistName = track.artistName || track.artist;
-    const albumName = track.albumName || track.track?.album?.name;
-    const durationMs = track.durationMs || track.track?.duration_ms;
-
-    if (!trackName || !artistName || !albumName || !durationMs) {
-        console.warn("[BoxsMix] Missing required data for LRCLIB lookup:", { trackName, artistName, albumName, durationMs });
-        return { error: "Missing track data for lyrics lookup" };
-    }
-
-    const durationSec = Math.round(durationMs / 1000);
-
-    const params = new URLSearchParams({
-        track_name: trackName,
-        artist_name: artistName,
-        album_name: albumName,
-        duration: String(durationSec),
-    });
-
-    try {
-        const response = await requestBackend(`${boxsmixApi}/providers/lyrics?${params}`);
-
-        if (response.status === 404) {
-            return { error: "No lyrics found on LRCLIB" };
-        }
-
-        if (!response.ok) {
-            throw new Error(`LRCLIB API request failed with status ${response.status}`);
-        }
-
-        const data = await response.json();
-
-        if (data && data.plainLyrics) {
-            return {
-                unsynced: data.plainLyrics.split('\n').map(line => ({ text: line })),
-                provider: "LRCLIB",
-            };
-        } else {
-            return { error: "No lyrics found in LRCLIB response" };
-        }
-    } catch (error) {
-        console.error(`[BoxsMix] Error fetching lyrics from LRCLIB for "${trackName}":`, error);
-        return { error: "LRCLIB request failed" };
-    }
-  }
-
-  function pruneTracksForApiLimit(tracks, userSystemInstruction, userRequestPayload, maxSize) {
-    const getPromptSize = (trackData) => {
-        const payload = `Playlist Tracks:\n${JSON.stringify(trackData, null, 2)}`;
-        return new Blob([userSystemInstruction, payload, userRequestPayload]).size;
-    };
-
-    let currentSize = getPromptSize(tracks);
-    if (currentSize <= maxSize) {
-        return { prunedTracks: tracks, notification: null };
-    }
-
-    console.warn(`[BoxsMix AI] Prompt size (${currentSize} bytes) exceeds limit. Pruning data...`);
-
-    let lyricsRemovedCount = 0;
-    let statsRemovedCount = 0;
-    const prunedTracks = JSON.parse(JSON.stringify(tracks));
-
-    const tracksWithLyricsIndices = prunedTracks.map((t, i) => (t.lyrics && t.lyrics !== "Not included") ? i : -1).filter(i => i !== -1);
-    const shuffledLyricsIndices = shuffleArray(tracksWithLyricsIndices);
-
-    for (const index of shuffledLyricsIndices) {
-        const approxSize = new Blob([JSON.stringify(prunedTracks[index].lyrics)]).size;
-        delete prunedTracks[index].lyrics;
-        lyricsRemovedCount++;
-        currentSize -= approxSize;
-        if (currentSize <= maxSize || lyricsRemovedCount % 10 === 0) {
-            currentSize = getPromptSize(prunedTracks);
-        }
-        if (currentSize <= maxSize) break;
-    }
-
-    if (currentSize > maxSize) {
-        const tracksWithStatsIndices = prunedTracks.map((t, i) => t.stats ? i : -1).filter(i => i !== -1);
-        const shuffledStatsIndices = shuffleArray(tracksWithStatsIndices);
-
-        for (const index of shuffledStatsIndices) {
-            const approxSize = new Blob([JSON.stringify(prunedTracks[index].stats)]).size;
-            delete prunedTracks[index].stats;
-            statsRemovedCount++;
-            currentSize -= approxSize;
-            if (currentSize <= maxSize || statsRemovedCount % 10 === 0) {
-                currentSize = getPromptSize(prunedTracks);
-            }
-            if (currentSize <= maxSize) break;
-        }
-    }
-
-    let messageParts = [];
-    if (lyricsRemovedCount > 0) messageParts.push(`lyrics from ${lyricsRemovedCount} songs`);
-    if (statsRemovedCount > 0) messageParts.push(`stats from ${statsRemovedCount} songs`);
-
-    const notification = messageParts.length > 0 ? `Removed ${messageParts.join(' and ')} to fit API limits.` : null;
-
-    if (currentSize > maxSize) {
-        console.error("[BoxsMix AI] Could not reduce prompt size enough even after removing all lyrics and stats.");
-        throw new Error("Playlist is too large to process, even after removing extra data.");
-    }
-
-    return { prunedTracks, notification };
-  }
-
-  async function queryGeminiWithPlaylistTracks(tracks, userPrompt, apiKey, maxRetries = 3, initialDelay = 1000, includeSongStats = true, includeLyrics = true, modelName) {
-    let enrichedTracksCache = [];
-    let tracksToProcess = [];
-    let tracksNeedingLyrics = [];
-
-    const trackIds = tracks.map(t => t.uri.split(":")[2]);
-    const cacheKeys = trackIds.map(id => getCacheKey(id, includeSongStats, false, modelName));
-
-    const bulkData = await idb.getMany('aiData', cacheKeys);
-
-    for (let i = 0; i < tracks.length; i++) {
-        const track = tracks[i];
-        const key = cacheKeys[i];
-        const cachedTrack = bulkData.get(key);
-
-        if (cachedTrack) {
-            if (includeLyrics && (!cachedTrack.lyrics || cachedTrack.lyrics === "Not included")) {
-                tracksNeedingLyrics.push({ ...track, cachedData: cachedTrack });
-            } else {
-                enrichedTracksCache.push(cachedTrack);
-            }
-        } else {
-            tracksToProcess.push(track);
-        }
-    }
-
-    let fullPrompt;
-
-    try {
-        if (tracksToProcess.length > 0) {
-            let allBatchStats = {};
-            let tracksWithPlays = tracksToProcess;
-
-            if (includeSongStats) {
-                tracksWithPlays = await enrichTracksWithPlayCounts(tracksToProcess);
-
-                const trackIdsToFetch = tracksToProcess.map(t => t.uri.split(":")[2]);
-                allBatchStats = await getBatchTrackStats(trackIdsToFetch);
-            }
-
-            const processedTracks = await processBatchWithRateLimit(
-                tracksWithPlays, 20, 700,
-                async track => {
-                    const trackId = track.uri.split(":")[2];
-                    let stats = includeSongStats ? allBatchStats[trackId] : null;
-                    stats = stats || { danceability: null, energy: null, valence: null, tempo: null, popularity: null, releaseDate: null };
-
-                    let playCount = includeSongStats ? (track.playCount || "N/A") : "N/A";
-
-                    let lyrics = "Not included";
-                    if (includeLyrics) {
-                        const lyricsData = await fetchLyricsFromLrclib(track);
-                        lyrics = lyricsData?.unsynced ? lyricsData.unsynced.map(line => line.text).join('\n') : "Not included";
-                    }
-
-                    const enrichedTrack: { song_title: string; artist: string; album: string; uri: string; stats?: Record<string, ClientData>; lyrics?: string } = {
-                        song_title: track.songTitle || track.name || track.title,
-                        artist: track.artistName || track.artist,
-                        album: track.albumName,
-                        uri: track.uri
-                    };
-
-                    if (includeSongStats) {
-                        enrichedTrack.stats = { popularity: stats.popularity, playCount: playCount, releaseDate: stats.releaseDate, danceability: stats.danceability, energy: stats.energy, valence: stats.valence, tempo: stats.tempo };
-                    }
-
-                    const trackDataForCache = { ...enrichedTrack };
-                    if (includeLyrics) {
-                        enrichedTrack.lyrics = lyrics;
-                    }
-
-                    await setTrackCache(trackId, trackDataForCache, includeSongStats, false, modelName);
-                    return enrichedTrack;
-                }
-            );
-            enrichedTracksCache.push(...processedTracks);
-        }
-
-        if (tracksNeedingLyrics.length > 0) {
-            const processedLyrics = await processBatchWithRateLimit(
-                tracksNeedingLyrics, 20, 100,
-                async track => {
-                    const enrichedTrack = { ...track.cachedData };
-                    const lyricsData = await fetchLyricsFromLrclib(track);
-                    enrichedTrack.lyrics = lyricsData?.unsynced ? lyricsData.unsynced.map(line => line.text).join('\n') : "Not included";
-                    return enrichedTrack;
-                }
-            );
-            enrichedTracksCache.push(...processedLyrics);
-        }
-
-        const tracksWithStats = enrichedTracksCache.filter(track => track !== null);
-        const userSystemInstruction = localStorage.getItem(STORAGE_KEY_USER_SYSTEM_INSTRUCTION_v2) || DEFAULT_USER_SYSTEM_INSTRUCTION_v2;
-        const combinedSystemInstruction = `${userSystemInstruction}\n${FIXED_SYSTEM_INSTRUCTION}`;
-        const userRequestPayload = `\n\nUser Request: ${userPrompt}\n\nGIVE PICKED TRACK URI's`;
-
-        const maxPromptSizeBytes = modelName.includes('pro')
-            ? 285 * 1024
-            : 585 * 1024;
-
-        const { prunedTracks, notification } = pruneTracksForApiLimit(tracksWithStats, combinedSystemInstruction, userRequestPayload, maxPromptSizeBytes);
-        if (notification) {
-            showNotification(notification, 'warning');
-        }
-        const trackDataPayload = `Playlist Tracks:\n${JSON.stringify(prunedTracks, null, 2)}`;
-        fullPrompt = `${combinedSystemInstruction}\n\n${trackDataPayload}\n\n${userRequestPayload}`;
-
-    } catch (dataPrepError) {
-        console.error("A critical error occurred during the data preparation phase:", dataPrepError);
-        throw dataPrepError;
-    }
-
-    let retries = 0;
-    let delay = initialDelay;
-
-    while (retries < maxRetries) {
-        try {
-            let result;
-            if (apiKey) {
-                result = await generateGeminiContent(apiKey, modelName, fullPrompt);
-            } else {
-                const response = await requestBackend(`${boxsmixApi}/providers/gemini`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ model: modelName, contents: fullPrompt }),
-                    signal: AbortSignal.timeout(30000)
-                });
-                result = await response.json();
-                if (!response.ok) throw Object.assign(new Error(result.error || 'BoxsMix AI unavailable'), { status: response.status });
-            }
-
-            if (result?.promptFeedback?.blockReason) {
-                throw new Error(`Blocked for ${result.promptFeedback.blockReason}`);
-            }
-
-            const responseText = result.text;
-            const uriRegex = /spotify:track:[a-zA-Z0-9]{22}/g;
-            let matches = responseText.match(uriRegex);
-
-            if (!matches) {
-                console.log("No Spotify track URIs found in AI response.");
-                return [];
-            }
-
-            return [...new Set<ClientData>(matches)];
-
-        } catch (error) {
-            console.error(`Error during Gemini request (Attempt ${retries + 1}):`, error);
-
-            if ([400, 401, 403, 429, 503].includes(error.status)) throw error;
-
-            if (retries === maxRetries - 1) {
-                throw new Error(`Failed to get a valid response from Gemini after ${maxRetries} retries.`);
-            }
-            retries++;
-            await wait(delay);
-            delay *= 2;
-        }
-    }
-  }
-
-  function showGeminiApiKeyModal() {
-    showSimpleInputModal({
-        title: "Gemini API Key",
-        inputValue: localStorage.getItem(STORAGE_KEY_GEMINI_API_KEY) || "",
-        inputPlaceholder: "Enter your API key (optional)",
-        subtextHtml: `<a href="https://aistudio.google.com/api-keys" target="_blank" style="color: #1ED760; font-size: 14px; margin-left: 2px; margin-top: 4px; text-decoration: none;">Get the free API key from here</a>`,
-        onSave: async (apiKey, saveButton, closeModal) => {
-            saveButton.disabled = true;
-            saveButton.style.backgroundColor = "#FFFFFFB3";
-            saveButton.textContent = "Verifying...";
-
-            if (apiKey) {
-                try {
-                    const proModelId = AI_MODELS.find(m => m.requiresCustomKey)?.id;
-                    if (proModelId) {
-                        await generateGeminiContent(apiKey, proModelId, "1");
-                    }
-                    localStorage.setItem(STORAGE_KEY_GEMINI_API_KEY, apiKey);
-                    localStorage.setItem(STORAGE_KEY_GEMINI_IS_PAID, "true");
-                    showNotification("Paid Gemini API key verified and saved!");
-                } catch (error) {
-                    console.warn("[BoxsMix] Pro model check failed, assuming free tier key:", error);
-                    localStorage.setItem(STORAGE_KEY_GEMINI_API_KEY, apiKey);
-                    localStorage.setItem(STORAGE_KEY_GEMINI_IS_PAID, "false");
-                    showNotification("Free Gemini API key saved. (Pro models disabled)");
-                }
-            } else {
-                localStorage.removeItem(STORAGE_KEY_GEMINI_API_KEY);
-                localStorage.removeItem(STORAGE_KEY_GEMINI_IS_PAID);
-                showNotification("Gemini API key cleared.");
-            }
-            closeModal();
-        }
-    });
   }
 
   function rgbToHsl(r, g, b) {
@@ -24735,7 +23529,7 @@ shadowRoot.innerHTML = `
     updateProgress("Popularity...");
 
     const requiresGlobalPopularity = [
-        'popularity', 'energyWave', 'aiPick', 'filterOnePerArtist'
+        'popularity', 'energyWave', 'filterOnePerArtist'
     ].includes(sortType) || (sortType === 'shuffle' && useEnergyWaveShuffle);
 
     const skipNetworkForIds = new Set<ClientData>();
@@ -33070,7 +31864,6 @@ shadowRoot.innerHTML = `
                 selectedSortType === 'popularity' ||
                 selectedSortType === 'tasteMatch' ||
                 selectedSortType === 'energyWave' ||
-                selectedSortType === 'aiPick' ||
                 selectedSortType === 'filterOnePerArtist' ||
                 selectedSortType === 'deduplicateOnly'
             );
@@ -33773,7 +32566,7 @@ shadowRoot.innerHTML = `
     const tracksWithPlayCounts = await enrichTracksWithPlayCounts(tracks);
 
     const requiresGlobalPopularity = [
-        'popularity', 'energyWave', 'aiPick', 'filterOnePerArtist'
+        'popularity', 'energyWave', 'filterOnePerArtist'
     ].includes(sortType) ||
     (sortType === 'shuffle' && useEnergyWaveShuffle) ||
     (filters.minPopularity !== undefined && filters.minPopularity !== null && filters.minPopularity !== '') ||
@@ -45572,40 +44365,6 @@ shadowRoot.innerHTML = `
                     event.stopPropagation();
                     await handleCustomFilter();
                 }
-            },
-            {
-                backgroundColor: "transparent",
-                color: "white",
-                text: "AI Pick",
-                sortType: "aiPick",
-                onClick: async function (event) {
-                  event.stopPropagation();
-                  const userApiKey = localStorage.getItem(STORAGE_KEY_GEMINI_API_KEY);
-                  if (!userApiKey) {
-                    const confirmed = await showConfirmationModal({
-                        title: "API Key Warning",
-                        description: "AI Pick uses the BoxsMix server when available. You can also use your own Gemini API key.",
-                        confirmText: "Set Free API Key",
-                        cancelText: "Continue Anyway"
-                    });
-
-                    if (confirmed === 'confirm') {
-                        setTimeout(() => showGeminiApiKeyModal(), 350);
-                    } else if (confirmed === 'cancel') {
-                        menuButtons.forEach((btn) => {
-                            if (btn.tagName.toLowerCase() === 'button' && !(btn as HTMLButtonElement).disabled) btn.style.backgroundColor = "transparent";
-                        });
-                        await handleSortAndCreatePlaylist("aiPick");
-                    }
-                  } else {
-                    menuButtons.forEach((btn) => {
-                      if (btn.tagName.toLowerCase() === 'button' && !(btn as HTMLButtonElement).disabled) {
-                        btn.style.backgroundColor = "transparent";
-                      }
-                    });
-                    await handleSortAndCreatePlaylist("aiPick");
-                  }
-                },
             }
         ]
       },
@@ -46119,8 +44878,6 @@ shadowRoot.innerHTML = `
         iconSvgString = genreFilterIconSvg;
       } else if (style.text === "Custom Filter") {
         iconSvgString = customFilterIconSvg;
-      } else if (style.text === "AI Pick") {
-        iconSvgString = aiPickIconSvg;
       } else if (style.text === "Shuffle") {
         iconSvgString = shuffleIconSvg;
       } else if (style.text === "Convert to Spotify") {
@@ -56371,60 +55128,6 @@ shadowRoot.innerHTML = `
         return;
     }
 
-    if (sortType === "aiPick") {
-        if (!isHeadless && !progressCallback) startProcessing();
-        else if (progressCallback) progressCallback("Preparing...");
-
-        try {
-            const currentUri = getCurrentUri();
-            if (!currentUri) {
-                throw new Error("Please select a playlist or artist first");
-            }
-
-            let tracks;
-            let isArtistPage = false;
-
-            if (URI.isPlaylistV1OrV2(currentUri)) {
-                tracks = await getPlaylistTracks(currentUri.split(":")[2]);
-            } else if (URI.isArtist(currentUri)) {
-                const updateProgressText = progressCallback || ((msg) => { if (!isHeadless) mainButton.innerText = msg; });
-                tracks = await getArtistTracks(currentUri, isHeadless, updateProgressText);
-                isArtistPage = true;
-            } else if (isLikedSongsPage(currentUri)) {
-                tracks = await getLikedSongs();
-            } else if (isLocalFilesPage(currentUri)) {
-                tracks = await getLocalFilesTracks();
-            } else if (URI.isAlbum(currentUri)) {
-                tracks = await getAlbumTracks(currentUri.split(":")[2]);
-            } else {
-                throw new Error('Invalid page for AI Pick');
-            }
-
-            if (!tracks || tracks.length === 0) {
-                throw new Error('No tracks found to analyze');
-            }
-
-            if (isArtistPage) {
-                tracks = await processArtistPageTracks(tracks, isHeadless, sortType, progressCallback);
-            }
-
-            const openModal = async () => {
-                await showAiPickModal(tracks, currentUri);
-                if (!isHeadless && !progressCallback) resetButtons();
-            };
-
-            await openModal();
-
-            return;
-
-        } catch (error) {
-            console.error("Error preparing AI Pick:", error);
-            showNotification(error.message, true);
-            if (!isHeadless && !progressCallback) resetButtons();
-        }
-        return;
-    }
-
     if (topTrackSortTypes[sortType]) {
         if (!isHeadless && !progressCallback) {
             startProcessing();
@@ -60814,12 +59517,12 @@ shadowRoot.innerHTML = `
 
       const missingFromMem = [];
       for (const id of uniqueIds) {
-          const full = getExtraColMem('aiStats', id, CACHE_EXPIRE_AI_DATA);
+          const full = getExtraColMem('audioStats', id, CACHE_EXPIRE_AUDIO_FEATURES);
           if (full && !full._missing) {
               results[id] = full;
               continue;
           }
-          const tk = getExtraColMem('tempoKey', id, CACHE_EXPIRE_AI_DATA);
+          const tk = getExtraColMem('tempoKey', id, CACHE_EXPIRE_AUDIO_FEATURES);
           if (tk && !tk._missing) {
               results[id] = tk;
               continue;
@@ -60828,9 +59531,9 @@ shadowRoot.innerHTML = `
       }
       if (!missingFromMem.length || isCancelled()) return results;
 
-      const fullKeys = missingFromMem.map(id => getCacheKey(id, true, false, "stats-column"));
+      const fullKeys = missingFromMem.map(getAudioStatsCacheKey);
       const tkKeys = missingFromMem.map(id => `${BPM_KEY_CACHE_PREFIX}${id}`);
-      const cachedMap = await idb.getMany('aiData', [...fullKeys, ...tkKeys], CACHE_EXPIRE_AI_DATA);
+      const cachedMap = await idb.getMany('aiData', [...fullKeys, ...tkKeys], CACHE_EXPIRE_AUDIO_FEATURES);
       if (isCancelled()) return results;
 
       const missingFromIdb = [];
@@ -60840,7 +59543,7 @@ shadowRoot.innerHTML = `
           const fullStats = fullRaw ? (fullRaw.stats || fullRaw) : null;
           if (fullStats && ((fullStats.tempo && fullStats.tempo > 0) || (fullStats.key_raw !== undefined && fullStats.key_raw !== -1))) {
               if (!fullStats._partialFallback && fullStats.energy !== undefined && fullStats.energy !== null) {
-                  setExtraColMem('aiStats', id, fullStats);
+                  setExtraColMem('audioStats', id, fullStats);
               }
               results[id] = fullStats;
               continue;
@@ -60888,7 +59591,7 @@ shadowRoot.innerHTML = `
   async function getBatchTrackStats(trackIds, updateProgress: (progress: number) => void = () => {}, isCancelled = () => false) {
     if (trackIds.length === 0) return {};
 
-    const cacheKeys = trackIds.map(id => getCacheKey(id, true, false, "stats-column"));
+    const cacheKeys = trackIds.map(getAudioStatsCacheKey);
     const cachedDataMap = await idb.getMany('aiData', cacheKeys);
     if (isCancelled()) return {};
 
@@ -60905,7 +59608,7 @@ shadowRoot.innerHTML = `
         const hasRecentPartial = stats && stats._partialFallback && stats.key_raw !== undefined && stats.key_raw !== -1 && stats.tempo && (now - (stats._partialTs || 0) < CACHE_EXPIRE_METADATA);
 
         if (hasFull || hasRecentPartial) {
-            setExtraColMem('aiStats', id, stats);
+            setExtraColMem('audioStats', id, stats);
             results[id] = stats;
         } else {
             missingIds.push(id);
@@ -60967,8 +59670,8 @@ shadowRoot.innerHTML = `
                 if (stats.key_raw === -1 || !stats.tempo) {
                     idsNeedingInternal.push(res.id);
                 } else {
-                    setExtraColMem('aiStats', res.id, stats);
-                    entriesToSave.push({ key: getCacheKey(res.id, true, false, "stats-column"), val: { stats } });
+                    setExtraColMem('audioStats', res.id, stats);
+                    entriesToSave.push({ key: getAudioStatsCacheKey(res.id), val: { stats } });
                 }
             } else {
                 idsNeedingInternal.push(res.id);
@@ -60996,8 +59699,8 @@ shadowRoot.innerHTML = `
                         } else {
                             results[id] = { ...internalData[id], _partialFallback: true, _partialTs: partialNow };
                         }
-                        setExtraColMem('aiStats', id, results[id]);
-                        internalEntriesToSave.push({ key: getCacheKey(id, true, false, "stats-column"), val: { stats: results[id] } });
+                        setExtraColMem('audioStats', id, results[id]);
+                        internalEntriesToSave.push({ key: getAudioStatsCacheKey(id), val: { stats: results[id] } });
                     }
                 }
                 if (idb.setMany && internalEntriesToSave.length > 0) await idb.setMany('aiData', internalEntriesToSave);
@@ -61806,7 +60509,7 @@ shadowRoot.innerHTML = `
       playCounts: new Map(),
       core: new Map(),
       tempoKey: new Map(),
-      aiStats: new Map()
+      audioStats: new Map()
   };
 
   function registerExtraColInFlight(bucket, ids, promise) {
@@ -61890,11 +60593,11 @@ shadowRoot.innerHTML = `
       const missMemRD = needRD ? trackIds.filter(id => getExtraColMem('releaseDates', id, CACHE_EXPIRE_RELEASE_DATE) === undefined) : [];
       const missMemPop = needPop ? trackIds.filter(id => getExtraColMem('popularity', id, CACHE_EXPIRE_METADATA) === undefined) : [];
       const missMemTRD = needTRD ? trackIds.filter(id => getExtraColMem('trueReleaseDates', id, CACHE_EXPIRE_RELEASE_DATE) === undefined) : [];
-      const missMemFullAudio = needFullAudio ? trackIds.filter(id => getExtraColMem('aiStats', id, CACHE_EXPIRE_AI_DATA) === undefined) : [];
+      const missMemFullAudio = needFullAudio ? trackIds.filter(id => getExtraColMem('audioStats', id, CACHE_EXPIRE_AUDIO_FEATURES) === undefined) : [];
       const missMemTK = needTK ? trackIds.filter(id => {
-          const full = getExtraColMem('aiStats', id, CACHE_EXPIRE_AI_DATA);
+          const full = getExtraColMem('audioStats', id, CACHE_EXPIRE_AUDIO_FEATURES);
           if (full && !full._missing) return false;
-          return getExtraColMem('tempoKey', id, CACHE_EXPIRE_AI_DATA) === undefined;
+          return getExtraColMem('tempoKey', id, CACHE_EXPIRE_AUDIO_FEATURES) === undefined;
       }) : [];
 
 
@@ -61938,9 +60641,9 @@ shadowRoot.innerHTML = `
       }
       if (missMemFullAudio.length || missMemTK.length) {
           const fullUnionIds = [...new Set([...missMemFullAudio, ...missMemTK])];
-          const fullKeys = fullUnionIds.map(id => getCacheKey(id, true, false, "stats-column"));
+          const fullKeys = fullUnionIds.map(getAudioStatsCacheKey);
           const tkKeys = missMemTK.map(id => `${BPM_KEY_CACHE_PREFIX}${id}`);
-          idbTasks.push(idb.getMany('aiData', [...fullKeys, ...tkKeys], CACHE_EXPIRE_AI_DATA).then(map => {
+          idbTasks.push(idb.getMany('aiData', [...fullKeys, ...tkKeys], CACHE_EXPIRE_AUDIO_FEATURES).then(map => {
               if (isStale()) return;
               const now = Date.now();
               for (let i = 0; i < fullUnionIds.length; i++) {
@@ -61951,13 +60654,13 @@ shadowRoot.innerHTML = `
                   const hasFull = !stats._partialFallback && stats.energy !== undefined && stats.energy !== null && stats.key_raw !== undefined && stats.key_raw !== -1;
                   const hasRecentPartial = stats._partialFallback && stats.key_raw !== undefined && stats.key_raw !== -1 && stats.tempo && (now - (stats._partialTs || 0) < CACHE_EXPIRE_METADATA);
                   if (hasFull || hasRecentPartial) {
-                      setExtraColMem('aiStats', id, stats);
+                      setExtraColMem('audioStats', id, stats);
                       warmedCount++;
                   }
               }
               for (let i = 0; i < missMemTK.length; i++) {
                   const id = missMemTK[i];
-                  const full = getExtraColMem('aiStats', id, CACHE_EXPIRE_AI_DATA);
+                  const full = getExtraColMem('audioStats', id, CACHE_EXPIRE_AUDIO_FEATURES);
                   if (full && !full._missing) continue;
                   const tkRaw = map.get(tkKeys[i]);
                   if (tkRaw && typeof tkRaw === 'object') {
@@ -62002,12 +60705,12 @@ shadowRoot.innerHTML = `
       }
       const missCore = Array.from(missCoreSet);
       const missTK = (fastAllowed && needTK) ? trackIds.filter(id => {
-          const full = getExtraColMem('aiStats', id, CACHE_EXPIRE_AI_DATA);
+          const full = getExtraColMem('audioStats', id, CACHE_EXPIRE_AUDIO_FEATURES);
           if (full && !full._missing) return false;
-          return getExtraColMem('tempoKey', id, CACHE_EXPIRE_AI_DATA) === undefined;
+          return getExtraColMem('tempoKey', id, CACHE_EXPIRE_AUDIO_FEATURES) === undefined;
       }) : [];
 
-      const missFullAudio = (slowAllowed && needFullAudio) ? trackIds.filter(id => getExtraColMem('aiStats', id, CACHE_EXPIRE_AI_DATA) === undefined) : [];
+      const missFullAudio = (slowAllowed && needFullAudio) ? trackIds.filter(id => getExtraColMem('audioStats', id, CACHE_EXPIRE_AUDIO_FEATURES) === undefined) : [];
 
       const hasNetworkWork = ((missPC.length || missCore.length || missTK.length || missFullAudio.length));
       if (!hasNetworkWork) {
@@ -62048,7 +60751,7 @@ shadowRoot.innerHTML = `
                           (needRD && getExtraColMem('releaseDates', id, CACHE_EXPIRE_RELEASE_DATE) === undefined) ||
                           (needPop && getExtraColMem('popularity', id, CACHE_EXPIRE_METADATA) === undefined)
                       ));
-                      const tkIds = chunk.tk.filter(id => !extraColInFlight.tempoKey.has(id) && getExtraColMem('tempoKey', id, CACHE_EXPIRE_AI_DATA) === undefined);
+                      const tkIds = chunk.tk.filter(id => !extraColInFlight.tempoKey.has(id) && getExtraColMem('tempoKey', id, CACHE_EXPIRE_AUDIO_FEATURES) === undefined);
                       if (!pcIds.length && !coreIds.length && !tkIds.length) continue;
 
                       const p = fetchFastExtraColsEsperanto({ playCountIds: pcIds, coreIds, tempoKeyIds: tkIds, existingMetaMap });
@@ -62069,10 +60772,10 @@ shadowRoot.innerHTML = `
           tasks.push((async () => {
               const CHUNK = 100;
               for (let i = 0; i < missFullAudio.length && !isStale(); i += CHUNK) {
-                  const batch = missFullAudio.slice(i, i + CHUNK).filter(id => !extraColInFlight.aiStats.has(id) && getExtraColMem('aiStats', id, CACHE_EXPIRE_AI_DATA) === undefined);
+                  const batch = missFullAudio.slice(i, i + CHUNK).filter(id => !extraColInFlight.audioStats.has(id) && getExtraColMem('audioStats', id, CACHE_EXPIRE_AUDIO_FEATURES) === undefined);
                   if (!batch.length) continue;
                   const p = getBatchTrackStats(batch, () => {}, isStale);
-                  registerExtraColInFlight('aiStats', batch, p);
+                  registerExtraColInFlight('audioStats', batch, p);
                   await p;
                   if (isStale()) break;
                   repaintUnprocessedPlaylistRows();
@@ -63407,11 +62110,11 @@ shadowRoot.innerHTML = `
 
         if (type === 'popularity') return { val: getExtraColMem('popularity', id, CACHE_EXPIRE_METADATA) };
         if (tempoKeyTypes.has(type)) {
-            const full = getExtraColMem('aiStats', id, CACHE_EXPIRE_AI_DATA);
+            const full = getExtraColMem('audioStats', id, CACHE_EXPIRE_AUDIO_FEATURES);
             if (full && !full._missing) {
                 return { val: type === 'key' ? full : ((full.tempo != null && full.tempo > 0) ? full.tempo : "―") };
             }
-            let tk = getExtraColMem('tempoKey', id, CACHE_EXPIRE_AI_DATA);
+            let tk = getExtraColMem('tempoKey', id, CACHE_EXPIRE_AUDIO_FEATURES);
             if (tk?._missing) tk = getExtraColMem('tempoKey', id, 5 * 60 * 1000);
             if (tk) {
                 if (tk._missing) return { val: "―" };
@@ -63420,8 +62123,8 @@ shadowRoot.innerHTML = `
             return { val: undefined };
         }
         if (fullAudioTypes.has(type)) {
-            let stats = getExtraColMem('aiStats', id, CACHE_EXPIRE_AI_DATA);
-            if (stats?._missing) stats = getExtraColMem('aiStats', id, 5 * 60 * 1000);
+            let stats = getExtraColMem('audioStats', id, CACHE_EXPIRE_AUDIO_FEATURES);
+            if (stats?._missing) stats = getExtraColMem('audioStats', id, 5 * 60 * 1000);
             if (stats) {
                 if (stats._missing) return { val: "―" };
                 return { val: type === 'djInfo' ? stats : (stats[type] ?? "―") };
@@ -63642,9 +62345,9 @@ shadowRoot.innerHTML = `
         }
         if (fullAudioIdbIds.length || tkIdbIds.length) {
             const fullUnionIds = [...new Set<ClientData>([...fullAudioIdbIds, ...tkIdbIds])];
-            const fullKeys = fullUnionIds.map(id => getCacheKey(id, true, false, "stats-column"));
+            const fullKeys = fullUnionIds.map(getAudioStatsCacheKey);
             const tkKeys = tkIdbIds.map(id => `${BPM_KEY_CACHE_PREFIX}${id}`);
-            idbTasks.push(idb.getMany('aiData', [...fullKeys, ...tkKeys], CACHE_EXPIRE_AI_DATA).then(map => {
+            idbTasks.push(idb.getMany('aiData', [...fullKeys, ...tkKeys], CACHE_EXPIRE_AUDIO_FEATURES).then(map => {
                 const now = Date.now();
                 for (let i = 0; i < fullUnionIds.length; i++) {
                     const id = fullUnionIds[i];
@@ -63653,11 +62356,11 @@ shadowRoot.innerHTML = `
                     if (!stats) continue;
                     const hasFull = !stats._partialFallback && stats.energy !== undefined && stats.energy !== null && stats.key_raw !== undefined && stats.key_raw !== -1;
                     const hasRecentPartial = stats._partialFallback && stats.key_raw !== undefined && stats.key_raw !== -1 && stats.tempo && (now - (stats._partialTs || 0) < CACHE_EXPIRE_METADATA);
-                    if (hasFull || hasRecentPartial) setExtraColMem('aiStats', id, stats);
+                    if (hasFull || hasRecentPartial) setExtraColMem('audioStats', id, stats);
                 }
                 for (let i = 0; i < tkIdbIds.length; i++) {
                     const id = tkIdbIds[i];
-                    const full = getExtraColMem('aiStats', id, CACHE_EXPIRE_AI_DATA);
+                    const full = getExtraColMem('audioStats', id, CACHE_EXPIRE_AUDIO_FEATURES);
                     if (full && !full._missing) continue;
                     const tkRaw = map.get(tkKeys[i]);
                     if (tkRaw && typeof tkRaw === 'object') setExtraColMem('tempoKey', id, tkRaw);
@@ -63827,14 +62530,14 @@ shadowRoot.innerHTML = `
                     const waitP = new Set<ClientData>();
                     const newIds = [];
                     for (const id of missFullAudio) {
-                        const p = extraColInFlight.aiStats.get(id);
+                        const p = extraColInFlight.audioStats.get(id);
                         if (p) waitP.add(p);
                         else newIds.push(id);
                     }
-                    const runNew = newIds.length ? registerExtraColInFlight('aiStats', newIds, getBatchTrackStats(newIds).then(stats => {
+                    const runNew = newIds.length ? registerExtraColInFlight('audioStats', newIds, getBatchTrackStats(newIds).then(stats => {
                         for (const id of newIds) {
                             const stat = stats?.[id];
-                            setExtraColMem('aiStats', id, stat || { _missing: true });
+                            setExtraColMem('audioStats', id, stat || { _missing: true });
                         }
                     })) : null;
                     if (waitP.size) await Promise.allSettled(Array.from(waitP));
