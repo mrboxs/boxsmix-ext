@@ -51,8 +51,8 @@ const packDefaults = {
 	minify: true,
 	clean: false,
 	deps: {
-		alwaysBundle: [/^effect(?:\/|$)/],
-		onlyBundle: ['effect'],
+		alwaysBundle: ['colorthief', /^effect(?:\/|$)/],
+		onlyBundle: ['colorthief', 'effect'],
 		onlyImport: [],
 	},
 	platform: 'browser' as const,
@@ -92,14 +92,6 @@ export default defineConfig({
 			inputOptions: { moduleTypes: { '.jpg': 'dataurl' } },
 			outputOptions: { entryFileNames: 'boxsmix.js', codeSplitting: false },
 			plugins: [buildId],
-		},
-		{
-			...packDefaults,
-			entry: { 'boxsmix-loader': 'src/boxsmix-loader.ts' },
-			outputOptions: {
-				entryFileNames: 'boxsmix-loader.mjs',
-				codeSplitting: false,
-			},
 		},
 	],
 	lint: {

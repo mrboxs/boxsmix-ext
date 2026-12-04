@@ -24,6 +24,7 @@
 		"test": "vp test"
 	},
 	"dependencies": {
+		"colorthief": "3.5.0",
 		"effect": "^4.1.7"
 	},
 	"devDependencies": {

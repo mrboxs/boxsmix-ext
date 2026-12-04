@@ -1,15 +1,4 @@
-import { readField } from './protobuf.ts'
-
-function writeVarint(value: number): Array<number> {
-	const bytes: Array<number> = []
-	value = Math.max(0, Math.floor(value))
-	while (value >= 0x80) {
-		bytes.push((value % 128) | 0x80)
-		value = Math.floor(value / 128)
-	}
-	bytes.push(value)
-	return bytes
-}
+import { readField, writeVarint } from './protobuf.ts'
 
 // Field 5 is the preview start position. Field 6 switches it from relative to absolute.
 export function patchStartPosition(

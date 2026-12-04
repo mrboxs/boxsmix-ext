@@ -1,3 +1,4 @@
+import { getPaletteSync } from 'colorthief';
 import { BOXSMIX_ICON } from '../icon.ts';
 import { playlistToolsMenu } from '../playlist-tools-menu.ts';
 // Library tools adapted from hoeci v6.16.0 (752d9b8), MIT. See THIRD_PARTY_LICENSES.
@@ -10,7 +11,9 @@ import { boxsmixApi, getBoxsmixChatIdentity, requestBackend } from './backend.ts
 import { processBatchWithRateLimit, processBatchesWithDelay } from './batch.ts';
 import type { ProgressCallback } from './batch.ts';
 import { createBoxsmixCache } from './cache.ts';
-import { attempt, fetchMetadataWithTimeout, request, runBrowser, startBoxsmixScheduler, wait } from './effects.ts';
+import { fetchMetadataWithTimeout, request, startBoxsmixScheduler, wait } from './effects.ts';
+import { decodeAudioFeaturesResponse, encodeAudioFeaturesRequest } from './extended-metadata.ts';
+import { generateGeminiContent } from './gemini.ts';
 import { COUNTRY_MAPPINGS, GENRE_ALIASES_RAW, GENRE_MAPPINGS } from './genre-data.ts';
 import type { BoxsmixHost } from './host.ts';
 import type { ConfirmationOptions, ExtraColumn, GenreSources,  MetadataClient, ModalChoice, RangeConfig, BoxsmixBackup, BoxsmixStoreValues, SortMenuItem, SortTrack } from './models.ts';
@@ -460,8 +463,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   let cachedSpotifyAccessToken = null;
   let cachedSpotifyAccessTokenExp = 0;
 
-  let googleAiSdk = null;
-  let colorThiefLib = null;
   let genrePlaylistsCache: typeof genrePlaylistIds & {
       _normalizedMap?: Map<string, (typeof genrePlaylistIds)[number]>;
       _normalizedSet?: Set<string>;
@@ -4825,87 +4826,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       return likedIsrcSet;
   }
 
-  const extendedMetadataJsonDescriptor = {
-    nested: {
-        Message: {
-            fields: {
-                header: { type: "Header", id: 1 },
-                request: { type: "Request", id: 2, rule: "repeated" }
-            }
-        },
-        Header: {
-            fields: {
-                country: { type: "string", id: 1 },
-                catalogue: { type: "string", id: 2 },
-                task_id: { type: "bytes", id: 3 }
-            }
-        },
-        Request: {
-            fields: {
-                entity_uri: { type: "string", id: 1 },
-                query: { type: "Query", id: 2 }
-            }
-        },
-        Query: {
-            fields: {
-                extension_kind: { type: "uint32", id: 1 }
-            }
-        }
-    }
-  };
-
-  const audioFeaturesJsonDescriptor = {
-    nested: {
-        Message: {
-            fields: {
-                header: { type: "Header", id: 1 },
-                extension_kind: { type: "uint32", id: 2 },
-                response: { type: "Response", id: 3, rule: "repeated" }
-            }
-        },
-        Header: {
-            fields: { status: { type: "uint32", id: 1 } }
-        },
-        Response: {
-            fields: {
-                info: { type: "ResponseInfo", id: 1 },
-                track: { type: "string", id: 2 },
-                attributes: { type: "AudioAttributesWrapper", id: 3, rule: "optional" }
-            }
-        },
-        ResponseInfo: {
-            fields: { status: { type: "uint32", id: 1 } }
-        },
-        AudioAttributesWrapper: {
-            fields: {
-                typestr: { type: "string", id: 1 },
-                attributes: { type: "AudioAttributes", id: 2 }
-            }
-        },
-        AudioAttributes: {
-            fields: {
-                bpm: { type: "double", id: 1 },
-                key: { type: "Key", id: 2 },
-                danceability: { type: "double", id: 3 },
-                energy: { type: "double", id: 4 }
-            }
-        },
-        Key: {
-            fields: {
-                key: { type: "string", id: 1 },
-                majorMinor: { type: "uint32", id: 2 },
-                camelot: { type: "CamelotKey", id: 3 }
-            }
-        },
-        CamelotKey: {
-            fields: {
-                key: { type: "string", id: 1 },
-                backgroundColor: { type: "string", id: 2 }
-            }
-        }
-    }
-  };
-
   async function getSpotifyAccessToken(forceRefresh = false) {
       const now = Date.now();
       if (!forceRefresh && cachedSpotifyAccessToken && now < cachedSpotifyAccessTokenExp - 30000) {
@@ -6706,72 +6626,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     const cacheKey = getCacheKey(trackId, includeSongStats, includeLyrics, selectedAiModel);
     await idb.set('aiData', cacheKey, trackData);
   }
-
-  async function loadGoogleAI() {
-    if (googleAiSdk) {
-      return googleAiSdk;
-    }
-
-    try {
-      const sdkUrl = "https://cdn.jsdelivr.net/npm/@google/genai@1.20.0/+esm";
-      const sdkModule = await runBrowser(attempt(() => import(sdkUrl)));
-
-      googleAiSdk = sdkModule.GoogleGenAI;
-      if (!googleAiSdk) {
-        throw new Error('GoogleGenAI constructor not found in loaded SDK module');
-      }
-
-      return googleAiSdk;
-    } catch (error) {
-      console.error('Error loading Google Gen AI SDK:', error);
-      throw error;
-    }
-  }
-
-  try {
-    await loadGoogleAI();
-  } catch (error) {
-    console.error("Failed to load Google AI SDK:", error);
-  }
-
-
-  async function loadColorThief() {
-    if (colorThiefLib) {
-        return colorThiefLib;
-    }
-    try {
-        const response = await request("https://cdnjs.cloudflare.com/ajax/libs/color-thief/2.3.0/color-thief.umd.js");
-        const scriptText = await response.text();
-        const getLibrary = new Function('exports', 'module', `(function(exports, module) { ${scriptText} }).call(this, exports, module); return module.exports || this.ColorThief;`);
-        colorThiefLib = getLibrary({}, {});
-        if (!colorThiefLib) {
-            throw new Error('ColorThief constructor not found in loaded script');
-        }
-        return colorThiefLib;
-    } catch (error) {
-        console.error('Error loading ColorThief library:', error);
-        throw error;
-    }
-  }
-
-  try {
-    await loadColorThief();
-  } catch (error) {
-      console.error("Failed to load Color Thief library, color sorting will not be available.", error);
-  }
-
-  async function loadProtobuf() {
-    if (typeof window.protobuf !== 'undefined') return window.protobuf;
-    return new Promise<ClientData>((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = 'https://cdn.jsdelivr.net/npm/protobufjs@7.2.5/dist/protobuf.min.js';
-        script.onload = () => resolve(window.protobuf);
-        script.onerror = reject;
-        document.head.appendChild(script);
-    });
-  }
-
-
 
   function showSimpleInputModal({ title, descriptionHtml = "", inputLabel = "", inputType = "text", inputValue = "", inputPlaceholder = "", subtextHtml = "", saveButtonText = "Save", dropdownOptions = null, secondaryDropdownOptions = null, secondaryInputLabel = "", secondaryInputValue = "", secondaryInputPlaceholder = "", secondaryInputType = "text", toggleOptions = null, numberOption = null, onSave, onCancel = null, onPrimaryChange = null }) {
     const existingSimple = document.getElementById("boxsmix-simple-input-overlay");
@@ -24219,10 +24073,7 @@ shadowRoot.innerHTML = `
         try {
             let result;
             if (apiKey) {
-                const GoogleGenAI = await loadGoogleAI();
-                if (!GoogleGenAI) throw new Error('Failed to load Google AI SDK');
-                const ai = new GoogleGenAI({ apiKey });
-                result = await ai.models.generateContent({ model: modelName, contents: fullPrompt });
+                result = await generateGeminiContent(apiKey, modelName, fullPrompt);
             } else {
                 const response = await requestBackend(`${boxsmixApi}/providers/gemini`, {
                     method: 'POST',
@@ -24279,9 +24130,7 @@ shadowRoot.innerHTML = `
                 try {
                     const proModelId = AI_MODELS.find(m => m.requiresCustomKey)?.id;
                     if (proModelId) {
-                        const GoogleGenAI = await loadGoogleAI();
-                        const ai = new GoogleGenAI({ apiKey: apiKey });
-                        await ai.models.generateContent({ model: proModelId, contents: "1" });
+                        await generateGeminiContent(apiKey, proModelId, "1");
                     }
                     localStorage.setItem(STORAGE_KEY_GEMINI_API_KEY, apiKey);
                     localStorage.setItem(STORAGE_KEY_GEMINI_IS_PAID, "true");
@@ -24339,23 +24188,18 @@ shadowRoot.innerHTML = `
   }
 
   async function getPaletteAnalysis(imageUrl) {
-      if (!colorThiefLib) {
-          try { await loadColorThief(); } catch {}
-      }
-      if (!colorThiefLib) {
-          throw new Error("ColorThief library not loaded.");
-      }
-
       try {
           const img = await loadImageDirectly(imageUrl);
-          const colorThief = new colorThiefLib();
-          const paletteRgb = colorThief.getPalette(img, 5);
+          const palette = getPaletteSync(img, { colorCount: 5, colorSpace: 'rgb' });
 
-          if (!paletteRgb || paletteRgb.length === 0) {
+          if (!palette?.length) {
               throw new Error("ColorThief could not extract a palette.");
           }
 
-          const paletteHsl = paletteRgb.map((rgb: [number, number, number]) => rgbToHsl(...rgb));
+          const paletteHsl = palette.map(color => {
+              const { r, g, b } = color.rgb();
+              return rgbToHsl(r, g, b);
+          });
           const dominantHsl = paletteHsl[0];
 
           const MONOCHROME_SATURATION_THRESHOLD = 0.10;
@@ -24394,11 +24238,6 @@ shadowRoot.innerHTML = `
           if (onProgress) onProgress(100);
           return results;
       }
-
-      if (!colorThiefLib) {
-          try { await loadColorThief(); } catch {}
-      }
-      if (!colorThiefLib) return results;
 
       const workItems = [];
       const META_BATCH_SIZE = 500;
@@ -60685,10 +60524,9 @@ shadowRoot.innerHTML = `
     };
   }
 
-  function parseAudioAttributesV2Buffer(rawBytes) {
+  function parseAudioAttributesV2Buffer(rawBytes, allowPartial = false) {
     const bytes = toUint8Array(rawBytes);
     const len = bytes.byteLength;
-    if (len === 0) return null;
     const view = new DataView(bytes.buffer, bytes.byteOffset, len);
     let pos = 0;
 
@@ -60786,7 +60624,7 @@ shadowRoot.innerHTML = `
       }
     } catch {}
 
-    if (bpm === null && keyStr === null && camelotVal === null) return null;
+    if (!allowPartial && bpm === null && keyStr === null && camelotVal === null) return null;
     return formatAudioAttributesV2(bpm, keyStr, majorMinor, camelotVal, danceability, energy);
   }
 
@@ -60834,14 +60672,10 @@ shadowRoot.innerHTML = `
     if (missingIds.length === 0) return results;
 
     try {
-        const protobuf = await loadProtobuf();
         const { ProductStateAPI, PlatformData } = Spicetify.Platform;
         const productState = await ProductStateAPI.getValues();
         const country = productState.country || "US";
         const catalogue = productState.catalogue || "premium";
-
-        const rootRequest = protobuf.Root.fromJSON(extendedMetadataJsonDescriptor).lookupType("Message");
-        const rootResponse = protobuf.Root.fromJSON(audioFeaturesJsonDescriptor).lookupType("Message");
 
         const taskId = new Uint8Array(16);
         crypto.getRandomValues(taskId);
@@ -60849,15 +60683,7 @@ shadowRoot.innerHTML = `
         const BATCH_SIZE = 100;
         for (let i = 0; i < missingIds.length; i += BATCH_SIZE) {
             const batch = missingIds.slice(i, i + BATCH_SIZE);
-            const payload = {
-                header: { country, catalogue, task_id: taskId },
-                request: batch.map(id => ({
-                    entity_uri: `spotify:track:${id}`,
-                    query: { extension_kind: 222 }
-                }))
-            };
-
-            const buffer = rootRequest.encode(payload).finish();
+            const buffer = encodeAudioFeaturesRequest(country, catalogue, taskId, batch);
             const res = await fetchWithSpotifyAuth(
                 "https://spclient.wg.spotify.com/extended-metadata/v0/extended-metadata",
                 {
@@ -60873,25 +60699,10 @@ shadowRoot.innerHTML = `
             );
             if (!res || !res.ok) continue;
 
-            const resBuffer = new Uint8Array(await res.arrayBuffer());
-            const decoded = rootResponse.decode(resBuffer);
-            const data = rootResponse.toObject(decoded, { longs: String, enums: String, bytes: String });
-
-            if (data.response) {
-                data.response.forEach(resp => {
-                    if (resp.attributes && resp.attributes.attributes) {
-                        const attr = resp.attributes.attributes;
-                        const trackId = resp.track.split(":")[2];
-                        results[trackId] = formatAudioAttributesV2(
-                            attr.bpm,
-                            attr.key?.key,
-                            attr.key?.majorMinor,
-                            attr.key?.camelot?.key,
-                            attr.danceability,
-                            attr.energy
-                        );
-                    }
-                });
+            const tracks = decodeAudioFeaturesResponse(new Uint8Array(await res.arrayBuffer()));
+            for (const { trackUri, attributes } of tracks) {
+                const trackId = trackUri.split(":")[2];
+                if (trackId) results[trackId] = parseAudioAttributesV2Buffer(attributes, true);
             }
         }
         return results;

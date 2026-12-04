@@ -1,6 +1,46 @@
 import { expect, test, vi } from 'vite-plus/test'
+import {
+	decodeAudioFeaturesResponse,
+	encodeAudioFeaturesRequest,
+} from '../src/boxsmix/extended-metadata.ts'
 import { tempoForComparison } from '../src/dj-view.ts'
 import { createTrackMetadata } from '../src/track-metadata.ts'
+
+test('encodes the Spotify audio features request with repeated tracks', () => {
+	const bytes = encodeAudioFeaturesRequest(
+		'ID',
+		'premium',
+		Uint8Array.of(1, 2),
+		['one', 'two']
+	)
+	expect(Buffer.from(bytes).toString('hex')).toBe(
+		'0a110a02494412077072656d69756d1a020102' +
+			'12180a1173706f746966793a747261636b3a6f6e65120308de01' +
+			'12180a1173706f746966793a747261636b3a74776f120308de01'
+	)
+})
+
+test('reads audio attributes while skipping missing tracks and unknown fields', () => {
+	const bytes = Buffer.from(
+		'10de011a30121173706f746966793a747261636b3a6f6e651a1b0a05617564696f' +
+			'1212090000000000005e4021000000000000e83f' +
+			'1a13121173706f746966793a747261636b3a74776f' +
+			'1a22121373706f746966793a747261636b3a74687265651a0b120921000000000000e03f900305',
+		'hex'
+	)
+	expect(
+		decodeAudioFeaturesResponse(bytes).map(({ trackUri, attributes }) => [
+			trackUri,
+			Buffer.from(attributes).toString('hex'),
+		])
+	).toEqual([
+		['spotify:track:one', '090000000000005e4021000000000000e83f'],
+		['spotify:track:three', '21000000000000e03f'],
+	])
+	expect(() => decodeAudioFeaturesResponse(bytes.subarray(0, 5))).toThrow(
+		'Invalid Spotify extended metadata response'
+	)
+})
 
 const track = 'spotify:track:a'
 const cacheKey = 'boxsmix:track-metadata:v1'

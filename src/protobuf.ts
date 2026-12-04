@@ -1,3 +1,14 @@
+export function writeVarint(value: number): Array<number> {
+	const bytes: Array<number> = []
+	value = Math.max(0, Math.floor(value))
+	while (value >= 0x80) {
+		bytes.push((value % 128) | 0x80)
+		value = Math.floor(value / 128)
+	}
+	bytes.push(value)
+	return bytes
+}
+
 export function readVarint(
 	bytes: Uint8Array,
 	start: number

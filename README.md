@@ -63,9 +63,7 @@ spicetify config extensions boxsmix.js
 spicetify apply
 ```
 
-### Optional auto-updating loader
-
-Install [boxsmix-loader.mjs](dist/boxsmix-loader.mjs) as your Boxsmix extension to check for published builds at startup. The loader caches the last working bundle for offline startup. Use `spicetify config extensions boxsmix-loader.mjs` after copying it into your Extensions directory.
+If you used the retired auto-updating loader, follow the manual installation steps and run `spicetify config extensions boxsmix-loader.mjs-` before `spicetify apply`.
 
 ### Switch from DJ Mix
 
@@ -179,7 +177,7 @@ vp run check
 vp test
 ```
 
-`vp run build` produces the standalone `dist/boxsmix.js` and the optional `dist/boxsmix-loader.mjs`. `vp run dev` rebuilds both. `vp run check` runs formatting, lint, and TypeScript checks, including the library runtime's compatibility configuration for Spotify's dynamic APIs. `vp test` exercises the mixer, queue handoff, and track metadata with mocked player APIs.
+`vp run build` produces the standalone `dist/boxsmix.js`. `vp run dev` rebuilds it on source changes. `vp run check` runs formatting, lint, and TypeScript checks, including the library runtime's compatibility configuration for Spotify's dynamic APIs. `vp test` exercises the mixer, queue handoff, and track metadata with mocked player APIs.
 
 Run the [BoxsMix API](backend/README.md) for chat, shared genres, sort counters, and provider integrations. Set `BOXSMIX_API_URL` when building to connect the extension to your Worker.
 
