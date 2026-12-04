@@ -1,24 +1,5 @@
 import { body, fail, json, rateLimit } from './http.mjs'
 
-const lastfmMethods = new Set([
-	'artist.getcorrection',
-	'artist.getinfo',
-	'artist.getsimilar',
-	'artist.gettopalbums',
-	'artist.gettoptags',
-	'artist.gettoptracks',
-	'artist.search',
-	'track.getcorrection',
-	'track.getinfo',
-	'track.getsimilar',
-	'track.gettoptags',
-	'user.getlovedtracks',
-	'user.getrecenttracks',
-	'user.gettoptracks',
-	'user.gettrackscrobbles',
-	'user.getweeklytrackchart',
-])
-
 async function providerFetch(url, options = {}) {
 	const original = new URL(url)
 	let target = original
@@ -39,83 +20,6 @@ async function providerFetch(url, options = {}) {
 		await response.body?.cancel()
 	}
 	return fail(502, 'Too many provider redirects')
-}
-
-async function lastfm(env, params) {
-	if (!env.LASTFM_API_KEY) fail(503, 'Last.fm is not configured')
-	if (!lastfmMethods.has(params.get('method')?.toLowerCase())) {
-		fail(400, 'Unknown Last.fm method')
-	}
-	params.set('api_key', env.LASTFM_API_KEY)
-	params.set('format', 'json')
-	const result = await providerFetch(
-		'https://ws.audioscrobbler.com/2.0/?' + params,
-		{
-			headers: {
-				'User-Agent': 'BoxsMix (https://github.com/mrboxs/boxsmix-ext)',
-			},
-		}
-	)
-	const response = await result.json()
-	if (response.error === 29) return json(response, 429)
-	return json(response, result.status)
-}
-
-function segment(params, key) {
-	const value = params.get(key)
-	if (!value || value.length > 400 || value === '.' || value === '..') {
-		fail(400, 'Invalid ' + key)
-	}
-	return encodeURIComponent(value)
-}
-
-async function lastfmPage(env, params) {
-	const type = params.get('type')
-	if (type === 'trend') {
-		const response = await lastfm(
-			env,
-			new URLSearchParams({
-				method: 'track.getInfo',
-				artist: params.get('artist')?.replace(/%2B/gi, '+') ?? '',
-				track: params.get('track')?.replace(/%2B/gi, '+') ?? '',
-				autocorrect: params.has('noredirect') ? '0' : '1',
-			})
-		)
-		if (!response.ok) return response
-		const { track } = await response.json()
-		return json(
-			track
-				? {
-						listeners: Number(track.listeners),
-						playcount: Number(track.playcount),
-					}
-				: {}
-		)
-	}
-	let path
-	if (type === 'obsessions' || type === 'neighbours') {
-		path = '/user/' + segment(params, 'user') + '/' + type
-	} else {
-		path =
-			'/music/' +
-			segment(params, 'artist') +
-			'/_/' +
-			segment(params, 'track') +
-			'/+shoutbox'
-	}
-	const page = new URL('https://www.last.fm' + path)
-	for (const key of ['page', 'sort']) {
-		if (params.has(key)) page.searchParams.set(key, params.get(key))
-	}
-	const response = await providerFetch(page)
-	const html = await response.text()
-	if (/<title>\s*Client Challenge\s*<\/title>/i.test(html)) {
-		fail(503, 'Last.fm did not serve the public page')
-	}
-	return new Response(html, {
-		status: response.status,
-		headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-	})
 }
 
 async function deezer(isrc) {
@@ -196,12 +100,6 @@ export async function providers(request, env, url) {
 
 	const params = url.searchParams
 	switch (url.pathname) {
-		case '/providers/lastfm':
-			await rateLimit(request, env, 'lastfm', 90, 180)
-			return lastfm(env, params)
-		case '/providers/lastfm-page':
-			await rateLimit(request, env, 'lastfm-page', 20, 100)
-			return lastfmPage(env, params)
 		case '/providers/deezer':
 			await rateLimit(request, env, 'deezer', 100, 250)
 			return deezer(params.get('isrc'))

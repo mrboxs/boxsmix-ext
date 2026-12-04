@@ -19,7 +19,7 @@ Boxsmix is a Spicetify extension that mixes consecutive tracks in Spotify Deskto
 
 ## Library tools
 
-Open **BoxsMix** on a playlist, album, artist page, Liked Songs, or Local Files for extra columns, playlist analysis, dynamic playlists, genre filtering, Last.fm, and AI Pick.
+Open **BoxsMix** on a playlist, album, artist page, Liked Songs, or Local Files for extra columns, playlist analysis, dynamic playlists, genre filtering, and AI Pick.
 
 ## Install
 

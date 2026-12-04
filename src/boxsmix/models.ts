@@ -14,9 +14,6 @@ type KnownStoreValues = {
 	playCounts: number | 'N/A'
 	releaseDates: ReleaseDate
 	trueReleaseDates: ReleaseDate
-	scrobbles: number
-	personalScrobbles: { count: number; pendingUpdate: boolean }
-	lastScrobbledDates: number
 	artistMonthlyListeners: number
 	generatedCovers: string
 	jobHistory: Array<string>
@@ -33,8 +30,6 @@ export type GenreSource =
 	| 'spotify_track'
 	| 'spotify_artist'
 	| 'everynoise_artist'
-	| 'lastfm_track'
-	| 'lastfm_artist'
 	| 'deezer'
 
 export type GenreSources = Partial<Record<GenreSource, boolean>>
@@ -142,16 +137,4 @@ export type ExtraColumn = {
 	enabled: boolean
 	format?: string
 	align?: 'left' | 'right'
-}
-
-export type LastFmFallbackTrack = {
-	name: string
-	url: string
-	listeners: string
-	playcount: string
-	artist: { name: string; url: string }
-	toptags: { tag: Array<ClientData> }
-	_fromBackslashFallback: boolean
-	userplaycount?: string
-	album?: { title: string; image: Array<ClientData> }
 }

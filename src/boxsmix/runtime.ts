@@ -2,7 +2,6 @@
 import boxsmixPackage from '../../package.json' with { type: 'json' };
 import genrePlaylistIds from '../../assets/genre_playlist_ids.json' with { type: 'json' };
 import discoveryCoverUrl from '../../assets/base-covers/discovery.jpg';
-import lastFmCoverUrl from '../../assets/base-covers/lastfm.jpg';
 import newReleasesCoverUrl from '../../assets/base-covers/newrel.jpg';
 import topTracksCoverUrl from '../../assets/base-covers/top.jpg';
 import { boxsmixApi, getBoxsmixChatIdentity, requestBackend } from './backend.ts';
@@ -12,7 +11,7 @@ import { createBoxsmixCache } from './cache.ts';
 import { attempt, fetchMetadataWithTimeout, request, runBrowser, startBoxsmixScheduler, wait } from './effects.ts';
 import { COUNTRY_MAPPINGS, GENRE_ALIASES_RAW, GENRE_MAPPINGS } from './genre-data.ts';
 import type { BoxsmixHost } from './host.ts';
-import type { ConfirmationOptions, ExtraColumn, GenreSources, LastFmFallbackTrack, MetadataClient, ModalChoice, RangeConfig, BoxsmixBackup, BoxsmixStoreValues, SortMenuItem, SortTrack } from './models.ts';
+import type { ConfirmationOptions, ExtraColumn, GenreSources,  MetadataClient, ModalChoice, RangeConfig, BoxsmixBackup, BoxsmixStoreValues, SortMenuItem, SortTrack } from './models.ts';
 import type { ClientData } from './host.ts';
 import { registerPhysicalPlaylistMethods } from './playlist-host.ts';
 
@@ -36,18 +35,16 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const STORAGE_KEY_GENRE_SEPARATOR = "boxsmix-genre-separator";
   const STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY = "boxsmix-genre-sources-np-spotify";
   const STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY_TRACK = "boxsmix-genre-sources-np-spotify-track";
-  const STORAGE_KEY_GENRE_SOURCES_NP_LASTFM = "boxsmix-genre-sources-np-lastfm";
+
   const STORAGE_KEY_GENRE_SOURCES_NP_DEEZER = "boxsmix-genre-sources-np-deezer";
   const STORAGE_KEY_GENRE_SOURCES_AP_SPOTIFY = "boxsmix-genre-sources-ap-spotify";
-  const STORAGE_KEY_GENRE_SOURCES_AP_LASTFM = "boxsmix-genre-sources-ap-lastfm";
+
   const STORAGE_KEY_GENRE_SOURCES_NP_EVERYNOISE = "boxsmix-genre-sources-np-everynoise";
   const STORAGE_KEY_GENRE_SOURCES_AP_EVERYNOISE = "boxsmix-genre-sources-ap-everynoise";
   const STORAGE_KEY_USE_GENRE_PLAYLIST_DATABASE = "boxsmix-use-genre-playlist-database";
   const STORAGE_KEY_AUTO_UPDATE_GENRE_MODAL = "boxsmix-auto-update-genre-modal";
   const STORAGE_KEY_CHAT_PANEL_VISIBLE = "boxsmix-chat-panel-visible";
-  const STORAGE_KEY_LASTFM_USERNAME = "boxsmix-lastfm-username";
-  const STORAGE_KEY_SHOW_LASTFM_CONTEXT_MENU = "boxsmix-show-lastfm-context-menu";
-  const STORAGE_KEY_SHOW_LASTFM_ARTIST_CONTEXT_MENU = "boxsmix-show-lastfm-artist-context-menu";
+
   const STORAGE_KEY_SHOW_GENRES_CONTEXT_MENU = "boxsmix-show-genres-context-menu";
   const STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU = "boxsmix-show-artist-discography-context-menu";
   const STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU = "boxsmix-show-shuffle-context-menu";
@@ -98,10 +95,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const STORAGE_KEY_NOW_PLAYING_KEY_FORMAT = "boxsmix-now-playing-key-format";
   const STORAGE_KEY_NOW_PLAYING_POPULARITY_FORMAT = "boxsmix-now-playing-popularity-format";
   const STORAGE_KEY_NOW_PLAYING_SEPARATOR = "boxsmix-now-playing-separator";
-  const STORAGE_KEY_NOW_PLAYING_SCROBBLES_FORMAT = "boxsmix-now-playing-scrobbles-format";
-  const STORAGE_KEY_NOW_PLAYING_PERSONAL_SCROBBLES_FORMAT = "boxsmix-now-playing-personal-scrobbles-format";
-  const STORAGE_KEY_LAST_SCROBBLED_FORMAT = "boxsmix-last-scrobbled-format";
-  const STORAGE_KEY_NOW_PLAYING_LAST_SCROBBLED_FORMAT = "boxsmix-now-playing-last-scrobbled-format";
+
   const STORAGE_KEY_GLOBAL_PLAYLIST_COUNTS = "boxsmix-global-playlist-counts";
   const STORAGE_KEY_ARTIST_DISCOGRAPHY_MAP = "boxsmix-artist-discography-map";
   const STORAGE_KEY_ARTIST_DISCOGRAPHY_SHOW_DUP_MODAL = "boxsmix-artist-discography-show-dup-modal";
@@ -124,14 +118,13 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const STORAGE_KEY_MATCH_ALL_GENRES = "boxsmix-match-all-genres";
   const STORAGE_KEY_GROUP_SIMILAR_GENRES = "boxsmix-group-similar-genres";
   const STORAGE_KEY_FILTER_NOISE_GENRES = "boxsmix-filter-noise-genres";
-  const STORAGE_KEY_MY_SCROBBLES_DISPLAY_MODE = "boxsmix-my-scrobbles-display-mode";
+
   const STORAGE_KEY_KEY_DISPLAY_MODE = "boxsmix-key-display-mode";
   const STORAGE_KEY_SHOW_LIKE_BUTTON = "boxsmix-show-like-button";
   const STORAGE_KEY_LIKE_BUTTON_CONFIG = "boxsmix-like-button-config";
-  const STORAGE_KEY_LASTFM_AUTOCORRECT = "boxsmix-lastfm-autocorrect";
+
   const STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE = "boxsmix-artist-discography-dedup-mode";
-  const STORAGE_KEY_LFM_OVERRIDES = "boxsmix-lfm-overrides";
-  const STORAGE_KEY_LFM_COMMENTS_COLLAPSED = "boxsmix-lfm-comments-collapsed";
+
   const STORAGE_KEY_GEMINI_API_KEY = "boxsmix-gemini-api-key";
   const STORAGE_KEY_GEMINI_IS_PAID = "boxsmix-gemini-is-paid";
   const STORAGE_KEY_AI_PROMPT_HISTORY = "boxsmix-ai-prompt-history";
@@ -154,10 +147,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const STORAGE_KEY_LOCAL_FILES_HANDLING = "boxsmix-local-files-handling";
   const STORAGE_KEY_FOLLOWED_RELEASES_CONFIG = "boxsmix-followed-releases-config";
   const STORAGE_KEY_TASTE_PROFILE = "boxsmix-taste-profile";
-  const STORAGE_KEY_CF_FETCH_LASTFM = "boxsmix-cf-fetch-lastfm";
+
   const STORAGE_KEY_COLUMN_LAYOUT = "boxsmix-column-layout";
   const STORAGE_KEY_CF_RELEASE_DATE_FORMAT = "boxsmix-cf-release-date-format";
-  const STORAGE_KEY_CF_MY_SCROBBLES_MODE = "boxsmix-cf-my-scrobbles-mode";
+
   const STORAGE_KEY_CF_KEY_MODE = "boxsmix-cf-key-mode";
   const STORAGE_KEY_PRESERVE_DATE_ADDED = "boxsmix-preserve-date-added";
   const STORAGE_KEY_DEDICATED_OVERRIDES = "boxsmix-dedicated-overrides";
@@ -173,12 +166,12 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const SYNCABLE_SETTINGS_KEYS = [
     STORAGE_KEY_SHOW_GENRE_TAGS, STORAGE_KEY_SHOW_GENRE_TAGS_NP, STORAGE_KEY_SHOW_GENRE_TAGS_AP,
     STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY, STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY_TRACK,
-    STORAGE_KEY_GENRE_SOURCES_NP_LASTFM, STORAGE_KEY_GENRE_SOURCES_NP_DEEZER,
-    STORAGE_KEY_GENRE_SOURCES_AP_SPOTIFY, STORAGE_KEY_GENRE_SOURCES_AP_LASTFM,
+     STORAGE_KEY_GENRE_SOURCES_NP_DEEZER,
+    STORAGE_KEY_GENRE_SOURCES_AP_SPOTIFY,
     STORAGE_KEY_GENRE_SOURCES_NP_EVERYNOISE, STORAGE_KEY_GENRE_SOURCES_AP_EVERYNOISE,
     STORAGE_KEY_USE_GENRE_PLAYLIST_DATABASE, STORAGE_KEY_AUTO_UPDATE_GENRE_MODAL,
-    STORAGE_KEY_CHAT_PANEL_VISIBLE, STORAGE_KEY_LASTFM_USERNAME,
-    STORAGE_KEY_SHOW_LASTFM_CONTEXT_MENU, STORAGE_KEY_SHOW_LASTFM_ARTIST_CONTEXT_MENU, STORAGE_KEY_SHOW_GENRES_CONTEXT_MENU,
+    STORAGE_KEY_CHAT_PANEL_VISIBLE,
+      STORAGE_KEY_SHOW_GENRES_CONTEXT_MENU,
     STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU, STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU,
     STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_TYPE, STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_DIRECTION, STORAGE_KEY_GENRE_FILTER_SORT,
     STORAGE_KEY_USER_SYSTEM_INSTRUCTION_v2, STORAGE_KEY_ADD_TO_QUEUE,
@@ -202,8 +195,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     STORAGE_KEY_NOW_PLAYING_ENERGY_FORMAT, STORAGE_KEY_NOW_PLAYING_DANCEABILITY_FORMAT,
     STORAGE_KEY_NOW_PLAYING_VALENCE_FORMAT, STORAGE_KEY_NOW_PLAYING_KEY_FORMAT,
     STORAGE_KEY_NOW_PLAYING_POPULARITY_FORMAT, STORAGE_KEY_NOW_PLAYING_SEPARATOR,
-    STORAGE_KEY_NOW_PLAYING_SCROBBLES_FORMAT, STORAGE_KEY_NOW_PLAYING_PERSONAL_SCROBBLES_FORMAT,
-    STORAGE_KEY_LAST_SCROBBLED_FORMAT, STORAGE_KEY_NOW_PLAYING_LAST_SCROBBLED_FORMAT,
+
     STORAGE_KEY_ARTIST_DISCOGRAPHY_MAP, STORAGE_KEY_ARTIST_DISCOGRAPHY_SHOW_DUP_MODAL,
     STORAGE_KEY_SHOW_ADDITIONAL_COLUMN, STORAGE_KEY_SHOW_SECOND_ADDITIONAL_COLUMN,
     STORAGE_KEY_SHOW_ALBUM_COLUMN, STORAGE_KEY_SHOW_ARTIST_COLUMN,
@@ -214,10 +206,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     STORAGE_KEY_INCLUDE_SONG_STATS, STORAGE_KEY_INCLUDE_LYRICS,
     STORAGE_KEY_AI_MODEL, STORAGE_KEY_MATCH_ALL_GENRES,
     STORAGE_KEY_GROUP_SIMILAR_GENRES, STORAGE_KEY_FILTER_NOISE_GENRES,
-    STORAGE_KEY_MY_SCROBBLES_DISPLAY_MODE, STORAGE_KEY_KEY_DISPLAY_MODE,
-    STORAGE_KEY_SHOW_LIKE_BUTTON, STORAGE_KEY_LIKE_BUTTON_CONFIG, STORAGE_KEY_LASTFM_AUTOCORRECT,
-    STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE, STORAGE_KEY_LFM_OVERRIDES,
-    STORAGE_KEY_LFM_COMMENTS_COLLAPSED, STORAGE_KEY_GEMINI_API_KEY,
+     STORAGE_KEY_KEY_DISPLAY_MODE,
+    STORAGE_KEY_SHOW_LIKE_BUTTON, STORAGE_KEY_LIKE_BUTTON_CONFIG,
+    STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE,
+     STORAGE_KEY_GEMINI_API_KEY,
     STORAGE_KEY_GEMINI_IS_PAID, STORAGE_KEY_AI_PROMPT_HISTORY,
     STORAGE_KEY_AI_PROMPT_PRESETS, STORAGE_KEY_FILTER_PRESETS,
     STORAGE_KEY_KEYWORD_GROUPS, STORAGE_KEY_TITLE_ALBUM_KEYWORDS,
@@ -227,8 +219,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     STORAGE_KEY_AUTO_HIDE_DISCOGRAPHY_NOTIFICATION, STORAGE_KEY_GENRE_SEPARATOR,
     STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED, STORAGE_KEY_GENRE_FILTER_SOURCES,
     STORAGE_KEY_LOCAL_FILES_HANDLING, STORAGE_KEY_FOLLOWED_RELEASES_CONFIG,
-    STORAGE_KEY_CF_FETCH_LASTFM, STORAGE_KEY_COLUMN_LAYOUT,
-    STORAGE_KEY_CF_RELEASE_DATE_FORMAT, STORAGE_KEY_CF_MY_SCROBBLES_MODE, STORAGE_KEY_CF_KEY_MODE,
+     STORAGE_KEY_COLUMN_LAYOUT,
+    STORAGE_KEY_CF_RELEASE_DATE_FORMAT,  STORAGE_KEY_CF_KEY_MODE,
     STORAGE_KEY_PRESERVE_DATE_ADDED, STORAGE_KEY_DEDICATED_OVERRIDES, STORAGE_KEY_BACKUP_UNAVAILABLE_ON_REMOVE,
     STORAGE_KEY_BACKUP_DUPLICATES_ON_REMOVE, STORAGE_KEY_GENRE_BLACKLIST, STORAGE_KEY_GENRE_BLACKLIST_ENABLED,
     STORAGE_KEY_GENRE_BLACKLIST_NOTIFY, STORAGE_KEY_GENRE_BLACKLIST_PROTECT_LIKED, STORAGE_KEY_GENRE_BLACKLIST_CONFIG,
@@ -252,9 +244,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   let showSecondAdditionalColumn = false;
   let selectedColumnType = 'playCount';
   let selectedSecondColumnType = 'releaseDate';
-  let selectedAlbumColumnType = 'scrobbles';
+  let selectedAlbumColumnType = 'trueReleaseDate';
   let selectedArtistColumnType = 'releaseDate';
-  let myScrobblesDisplayMode = 'number';
+
   let keyDisplayMode = 'standard';
   let releaseDateFormat = 'YYYY-MM-DD';
   let showAlbumColumn = false;
@@ -265,9 +257,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     popularity: { label: 'Popularity', fullLabel: 'Popularity', weight: 1.1, minW: 80, numeric: true },
     releaseDate: { label: 'Rel. Date', fullLabel: 'Release Date', weight: 1.5, minW: 98, numeric: true },
     trueReleaseDate: { label: 'True Date', fullLabel: 'True Release Date', weight: 1.5, minW: 98, numeric: true },
-    scrobbles: { label: 'Scrobbles', fullLabel: 'Scrobbles', weight: 1.65, minW: 98, numeric: true },
-    personalScrobbles: { label: 'My Scrobbles', fullLabel: 'My Scrobbles', weight: 1.4, minW: 96, numeric: true },
-    lastScrobbled: { label: 'Last Played', fullLabel: 'Last Scrobbled', weight: 1.65, minW: 108 },
+
     djInfo: { label: 'DJ Info', fullLabel: 'DJ Info', weight: 2.05, minW: 132 },
     key: { label: 'Key', fullLabel: 'Key', weight: 1.05, minW: 70 },
     tempo: { label: 'BPM', fullLabel: 'Tempo (BPM)', weight: 0.9, minW: 58, numeric: true },
@@ -281,16 +271,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       { value: 'abbreviated', label: 'Short (1.2M)' },
       { value: 'rounded_abbreviated', label: 'Simple (1M)' }
     ],
-    scrobbles: [
-      { value: 'raw', label: 'Full (1,234,567)' },
-      { value: 'abbreviated', label: 'Short (1.2M)' },
-      { value: 'rounded_abbreviated', label: 'Simple (1M)' }
-    ],
-    personalScrobbles: [
-      { value: 'number', label: 'Full (1,234)' },
-      { value: 'abbreviated', label: 'Short (1.2K)' },
-      { value: 'sign', label: 'Checkmark (✅)' }
-    ],
+
     releaseDate: [
       { value: 'YYYY-MM-DD', label: 'YYYY-MM-DD' },
       { value: 'MM-DD-YYYY', label: 'MM-DD-YYYY' },
@@ -313,12 +294,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       { value: 'MM-YYYY', label: 'MM-YYYY' },
       { value: 'YYYY', label: 'YYYY' }
     ],
-    lastScrobbled: [
-      { value: 'relative', label: 'Time Ago' },
-      { value: 'tiered', label: 'Tiered (Words)' },
-      { value: 'standard', label: 'Date Only' },
-      { value: 'datetime', label: 'Date & Time' }
-    ],
+
     djInfo: [
       { value: 'standard', label: 'Standard (Cm)' },
       { value: 'camelot', label: 'Camelot (5A)' },
@@ -340,9 +316,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     playCounts: new Map(),
     releaseDates: new Map(),
     trueReleaseDates: new Map(),
-    scrobbles: new Map(),
-    personalScrobbles: new Map(),
-    lastScrobbled: new Map(),
+
     popularity: new Map(),
     aiStats: new Map(),
     tempoKey: new Map()
@@ -381,9 +355,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   let energyWaveShuffleLimit = 'all';
   let includeSongStats = true;
   let includeLyrics = false;
-  let lastFmAutocorrect = false;
-  let showLastFmContextMenu = false;
-  let showLastFmArtistContextMenu = false;
+
   let chatPanelVisible = false;
   let showLikeButton = false;
   let likeButtonConfig = { trackRows: true, nowPlayingBar: true, nowPlayingView: true, watchFeed: true };
@@ -403,10 +375,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   let selectedNowPlayingKeyFormat = 'standard';
   let selectedNowPlayingPopularityFormat = 'raw';
   let selectedNowPlayingSeparator = '•';
-  let selectedNowPlayingScrobblesFormat = 'raw';
-  let selectedNowPlayingPersonalScrobblesFormat = 'raw';
-  let lastScrobbledFormat = 'relative';
-  let selectedNowPlayingLastScrobbledFormat = 'relative';
+
   let showGenreTags = false;
   let showGenreTagsNowPlaying = true;
   let showGenreTagsArtistPage = true;
@@ -416,19 +385,19 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   let useGenrePlaylistDatabase = true;
   let genreSourcesNpSpotify = true;
   let genreSourcesNpSpotifyTrack = true;
-  let genreSourcesNpLastfm = true;
+
   let genreSourcesNpDeezer = true;
   let genreSourcesApSpotify = true;
-  let genreSourcesApLastfm = true;
+
   let genreSourcesNpEveryNoise = true;
   let genreSourcesApEveryNoise = true;
   let autoUpdateGenreModal = false;
   let autoHideDiscographyNotification = false;
-  let cfFetchLastFm = false;
+
   let genreSeparator = ',';
   let followedReleasesConfig = { ...DEFAULT_FR_CONFIG };
   let cfReleaseDateFormat = 'YYYY-MM-DD';
-  let cfMyScrobblesDisplayMode = 'number';
+
   let cfKeyDisplayMode = 'standard';
   let preserveDateBehavior = 'ask';
   let genreBlacklistEnabled = true;
@@ -438,8 +407,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const DEFAULT_GENRE_FILTER_SOURCES = {
     spotify_track: true,
     spotify_artist: true,
-    lastfm_track: false,
-    lastfm_artist: false,
+
     deezer: false,
     everynoise_artist: true
   };
@@ -448,8 +416,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       spotify_track: true,
       spotify_artist: true,
       everynoise_artist: true,
-      lastfm_track: true,
-      lastfm_artist: true,
+
       deezer: false
     },
     minSpotifyConfidence: 25
@@ -484,13 +451,13 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const playlistViewSortRefreshTimers = new Map();
   const playlistRawItemsCache = new Map();
   const viewSortUnresolvedPlayCounts = new Map();
-  let viewSortRecentScrobblesCache = { username: null, map: null, ts: 0 };
+
   let isSyntheticViewSortUpdate = false;
   let playlistViewSortSeq = 0;
   let internalTokenRefreshPromise = null;
   let cachedSpotifyAccessToken = null;
   let cachedSpotifyAccessTokenExp = 0;
-  let lfmKeyIndex = 0;
+
   let googleAiSdk = null;
   let colorThiefLib = null;
   let genrePlaylistsCache: typeof genrePlaylistIds & {
@@ -498,7 +465,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       _normalizedSet?: Set<string>;
   } = null;
   let userSystemInstruction;
-  let currentTrackUriForScrobbleCache = null;
+
   let tracklistObserver;
   let albumTracklistObserver;
   let artistTracklistObserver;
@@ -516,8 +483,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   let mountLikeButton_debounceTimer = null;
   let mountLikeButton_isRunning = false;
   let mountLikeButton_failedAttempts = 0;
-  let lastFmContextMenuItem = null;
-  let lastFmArtistContextMenuItem = null;
+
   let showGenresContextMenu = false;
   let genresContextMenuItem = null;
   let showArtistDiscographyContextMenu = false;
@@ -534,9 +500,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const activeDiscographyJobs = new Map();
   const runningJobIds = new Set<ClientData>();
   const artistGenreCache = new Map();
-  const lastfmCache = new Map();
-  const lastfmArtistTagsCache = new Map();
-  const lastfmTrackTagsCache = new Map();
+
   const sessionGenreCache = new Map();
   const nowPlayingGenreCache = new Map();
   const artistPageGenreCache = new Map();
@@ -817,7 +781,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       return isMapped || isInJson;
   }
 
-  const lastfmArtistRawTagsCache = new Map();
 
   const SPLIT_TAG_SYNTHESIS_RULES = [
     {
@@ -1988,95 +1951,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     }
   ];
 
-  function synthesizeLastfmSplitTags(rawTags, extraContextTags = null) {
-    if (!rawTags || !Array.isArray(rawTags) || rawTags.length === 0) return [];
-    const lowerTags = rawTags.map(t => {
-      const s = typeof t === 'string' ? t : (t?.name || '');
-      return String(s).toLowerCase().trim();
-    }).filter(Boolean);
-    const tagSet = new Set(lowerTags);
-    const fullContextSet = new Set(lowerTags);
-
-    if (extraContextTags && Array.isArray(extraContextTags)) {
-      for (let i = 0; i < extraContextTags.length; i++) {
-        const item = extraContextTags[i];
-        const s = typeof item === 'string' ? item : (item?.name || '');
-        if (s) fullContextSet.add(String(s).toLowerCase().trim());
-      }
-    }
-
-    const toAdd = new Set<ClientData>();
-    const toRemove = new Set<ClientData>();
-
-    for (let i = 0; i < SPLIT_TAG_SYNTHESIS_RULES.length; i++) {
-      const rule = SPLIT_TAG_SYNTHESIS_RULES[i];
-      const matchedBases = rule.baseTags.filter(b => tagSet.has(b));
-      if (matchedBases.length === 0) continue;
-
-      const hasContext = rule.contextTags.some(c => fullContextSet.has(c));
-      if (!hasContext) continue;
-
-      if (rule.excludeIfPresent && rule.excludeIfPresent.some(ex => fullContextSet.has(ex))) {
-        continue;
-      }
-
-      toAdd.add(rule.synthesized);
-      if (rule.replaceBase) {
-        for (let j = 0; j < matchedBases.length; j++) {
-          toRemove.add(matchedBases[j]);
-        }
-      }
-    }
-
-    if (toAdd.size === 0 && toRemove.size === 0) return lowerTags;
-
-    const result = [];
-    const seen = new Set<ClientData>();
-    for (let i = 0; i < lowerTags.length; i++) {
-      const t = lowerTags[i];
-      if (toRemove.has(t)) continue;
-      if (!seen.has(t)) {
-        seen.add(t);
-        result.push(t);
-      }
-    }
-    for (const synth of toAdd) {
-      if (!seen.has(synth)) {
-        seen.add(synth);
-        result.push(synth);
-      }
-    }
-    return result;
-  }
-
-  function hydrateCachedGenreRecord(record) {
-    if (!record || typeof record !== 'object') return record;
-
-    const hasTrackTags = Array.isArray(record.lastfm_track_genres) && record.lastfm_track_genres.length > 0;
-    const hasArtistTags = Array.isArray(record.lastfm_artist_genres) && record.lastfm_artist_genres.length > 0;
-    const hasSpTrack = Array.isArray(record.spotify_track_genres) && record.spotify_track_genres.length > 0;
-    const hasEveryNoise = Array.isArray(record.everynoise_artist_genres) && record.everynoise_artist_genres.length > 0;
-    const sig = `${hasTrackTags ? record.lastfm_track_genres.length : 0}:${hasArtistTags ? record.lastfm_artist_genres.length : 0}:${hasSpTrack ? 1 : 0}:${hasEveryNoise ? 1 : 0}`;
-
-    if (record._lfm_synthesized === sig) return record;
-
-    if (hasTrackTags || hasArtistTags) {
-      const trackTags = hasTrackTags ? record.lastfm_track_genres : [];
-      const artistTags = hasArtistTags ? record.lastfm_artist_genres : [];
-      const extraCtx = [];
-      if (hasSpTrack) extraCtx.push(...record.spotify_track_genres);
-      if (hasEveryNoise) extraCtx.push(...record.everynoise_artist_genres);
-
-      const synthTrack = synthesizeLastfmSplitTags(trackTags, [...artistTags, ...extraCtx]);
-      const synthArtist = synthesizeLastfmSplitTags(artistTags, [...(synthTrack.length > 0 ? synthTrack : trackTags), ...extraCtx]);
-
-      record.lastfm_track_genres = synthTrack;
-      record.lastfm_artist_genres = synthArtist;
-    }
-
-    record._lfm_synthesized = `${record.lastfm_track_genres?.length || 0}:${record.lastfm_artist_genres?.length || 0}:${hasSpTrack ? 1 : 0}:${hasEveryNoise ? 1 : 0}`;
-    return record;
-  }
   const MUSIC_MODEL_MAP = {
     "chill": { M: 1.0 }, "nostalgia": { M: 1.0 }, "easy listening": { M: 1.0 }, "relaxing": { M: 1.0 },
     "slow": { M: 1.0 }, "mellow": { M: 1.0 }, "love": { M: 1.0 }, "soft": { M: 1.0 },
@@ -2169,7 +2043,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   }
 
   const shoutboxCache = new Map();
-  const lfmDetailsCache = new Map();
+
   const spotifyImageCache = new Map();
   const dominantColorCache = new Map();
   let cachedNativeMenuStyles = null;
@@ -2191,8 +2065,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const MAX_NOTIFICATION_HISTORY = 100;
 
   const CACHE_EXPIRE_PLAYCOUNTS = 1 * 60 * 60 * 1000;
-  const CACHE_EXPIRE_PERSONAL_SCROBBLES = 30 * 60 * 1000;
-  const CACHE_EXPIRE_GLOBAL_SCROBBLES = 2 * 24 * 60 * 60 * 1000;
+
   const CACHE_EXPIRE_RELEASE_DATE = null;
   const CACHE_EXPIRE_AI_DATA = null;
   const CACHE_EXPIRE_PALETTE = null;
@@ -2202,10 +2075,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const CACHE_EXPIRE_EVERYNOISE = null;
   const CACHE_EXPIRE_SHOUTBOX = 60 * 60 * 1000;
   const CACHE_EXPIRE_MODAL_ASSETS = 60 * 60 * 1000;
-  const CACHE_EXPIRE_LFM_DETAILS = 30 * 1000;
 
-
-  const LFM_SHOUTBOX_GATEWAY_URL = `${boxsmixApi}/providers/lastfm-page`;
   const GENRE_CACHE_URL = `${boxsmixApi}/metadata`;
   const EVERYNOISE_GATEWAY_URL = `${GENRE_CACHE_URL}/everynoise/`;
   const DEEZER_GATEWAY_URL = `${boxsmixApi}/providers/deezer`;
@@ -2335,8 +2205,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     { id: "durationMs", label: "Duration", locked: false, visible: true },
     { id: "playCount", label: "Plays", locked: false, visible: true },
     { id: "popularity", label: "Popularity", locked: false, visible: true },
-    { id: "scrobbles", label: "Scrobbles", locked: false, visible: false },
-    { id: "personalScrobbles", label: "My Scrobbles", locked: false, visible: false },
+
     { id: "likedStr", label: "Liked", locked: false, visible: false },
     { id: "trashedStr", label: "Trashed", locked: false, visible: false },
     { id: "explicitStr", label: "Explicit", locked: false, visible: false },
@@ -2430,7 +2299,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const durationIconSvg = `<svg data-encore-id="icon" role="img" aria-hidden="true" viewBox="0 0 16 16" class="Svg-sc-ytk21e-0 Svg-img-icon-small"><path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8z"></path><path d="M8 3.25a.75.75 0 0 1 .75.75v3.25H11a.75.75 0 0 1 0 1.5H7.25V4A.75.75 0 0 1 8 3.25z"></path></svg>`;
   const linkIconSVG = `<svg width="14px" height="14px" viewBox="0 0 24 24" fill="none"><path d="M14 7H16C18.7614 7 21 9.23858 21 12C21 14.7614 18.7614 17 16 17H14M10 7H8C5.23858 7 3 9.23858 3 12C3 14.7614 5.23858 17 8 17H10M8 12H16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const genreTagIconSvg = `<svg width="16" height="16" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M22 3v13a4 4 0 1 1-8 0 4 4 0 0 1 6-3.46V4.18l-10 1.67V18a4 4 0 1 1-8 0 4 4 0 0 1 6-3.46V5c0-.5.4-.9.8-1l12-2c.6-.1 1.2.3 1.2 1ZM20 16a2 2 0 1 0-4 0 2 2 0 0 0 4 0ZM8 18a2 2 0 1 0-4 0 2 2 0 0 0 4 0Z"/></svg>`;
-  const lastFmIconSvg = `<svg width="18" height="18" viewBox="1 0 24 24" fill="currentColor"><path d="M7,13v6a1,1,0,0,1-2,0V13a1,1,0,0,1,2,0Zm11,7a1,1,0,0,0,1-1V5a1,1,0,0,0-2,0V19A1,1,0,0,0,18,20Zm-6,0a1,1,0,0,0,1-1V9a1,1,0,0,0-2,0V19A1,1,0,0,0,12,20Z"/></svg>`;
+
   const selectDropdownIconSvgDataUri = "data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e";
   const spSpinnerLoaderStyle = `.sp-spinner-loader { border: 2px solid rgba(255, 255, 255, 0.2); border-top: 2px solid #1db954; border-radius: 50%; width: 24px; height: 24px; animation: spSpinnerSpin 1s linear infinite; box-sizing: border-box; display: block; } @keyframes spSpinnerSpin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }`;
   const sunSvg = `<svg viewBox="0 0 24 24" width="100%" height="100%" fill="currentColor"><path d="M7.5 12a4.5 4.5 0 119 0 4.5 4.5 0 01-9 0zM12.75 3a.75.75 0 00-1.5 0v2.25a.75.75 0 001.5 0V3zM12.75 18.75a.75.75 0 00-1.5 0V21a.75.75 0 001.5 0v-2.25zM21 11.25h-2.25a.75.75 0 000 1.5H21a.75.75 0 000-1.5zM5.25 11.25H3a.75.75 0 000 1.5h2.25a.75.75 0 000-1.5zM18.894 6.166a.75.75 0 00-1.06-1.06l-1.591 1.591a.75.75 0 001.06 1.06l1.591-1.591zM6.166 5.106a.75.75 0 00-1.06 1.06l1.591 1.591a.75.75 0 001.06-1.06l-1.591-1.591zM17.834 18.894a.75.75 0 001.06-1.06l-1.591-1.591a.75.75 0 00-1.06 1.06l1.591 1.591zM5.106 17.834a.75.75 0 001.06 1.06l1.591-1.591a.75.75 0 00-1.06-1.06l-1.591 1.591z"/></svg>`;
@@ -2591,7 +2460,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           popularity: trackData.popularity,
           trackNumber: trackData.trackNumber || trackData.track_number || 0,
           discNumber: trackData.discNumber || trackData.disc_number || 1,
-          explicit: trackData.explicit || false,
+          explicit: (trackData.explicit),
           external_ids: trackData.external_ids || {},
           id: trackData.id,
           uri: trackData.uri || `spotify:track:${trackData.id}`,
@@ -2934,98 +2803,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     }
   }
 
-  function formatScrobbles(count, format) {
-      if (count === null || isNaN(count)) return '―';
-      const num = Number(count);
-
-      let val = new Intl.NumberFormat('en-US').format(num);
-      let shortVal = val;
-
-      if (num >= 1000000) shortVal = (num / 1000000).toFixed(1).replace(/\.0$/, '') + 'M';
-      else if (num >= 1000) shortVal = (num / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
-
-      switch (format) {
-          case 'abbreviated': return shortVal;
-          case 'with_label': return `LFM: ${shortVal}`;
-          case 'raw': default: return val;
-      }
-  }
-
-  function formatPersonalScrobbles(count, format) {
-      if (count === null || isNaN(count)) return '―';
-      const num = Number(count);
-      const val = new Intl.NumberFormat('en-US').format(num);
-
-      switch (format) {
-          case 'with_label': return `Me: ${val}`;
-          case 'with_suffix': return `${val} scrobbles`;
-          case 'raw': default: return val;
-      }
-  }
-
-  function formatLastScrobbled(timestamp, format) {
-      if (timestamp === null || timestamp === undefined || timestamp === -1) return 'Err';
-      if (timestamp === 0) return '—';
-
-      const date = new Date(timestamp);
-      const now = new Date();
-      const diffMs = Math.max(0, now.getTime() - date.getTime());
-
-      const diffSec = Math.floor(diffMs / 1000);
-      const diffMin = Math.floor(diffSec / 60);
-      const diffHour = Math.floor(diffMin / 60);
-      const diffDay = Math.floor(diffHour / 24);
-      const diffWeek = Math.floor(diffDay / 7);
-      const diffMonth = Math.floor(diffDay / 30.44);
-      const diffYear = Math.floor(diffDay / 365.25);
-
-      const isCurrentYear = date.getFullYear() === now.getFullYear();
-      const dateOptions: Intl.DateTimeFormatOptions = isCurrentYear
-          ? { month: 'short', day: 'numeric' }
-          : { year: 'numeric', month: 'short', day: 'numeric' };
-
-      if (format === 'relative') {
-          if (diffMin < 1) return 'Just now';
-          if (diffMin === 1) return '1 min ago';
-          if (diffMin < 60) return `${diffMin} mins ago`;
-          if (diffHour === 1) return '1 hour ago';
-          if (diffHour < 24) return `${diffHour} hours ago`;
-          if (diffDay === 1) return 'Yesterday';
-          if (diffDay < 7) return `${diffDay} days ago`;
-          if (diffWeek === 1) return 'Last week';
-          if (diffWeek < 4) return `${diffWeek} weeks ago`;
-          if (diffMonth === 1) return 'Last month';
-          if (diffMonth < 12) return `${diffMonth} months ago`;
-          if (diffYear === 1) return 'Last year';
-          return `${diffYear} years ago`;
-      }
-
-      if (format === 'standard') {
-          return date.toLocaleDateString(undefined, dateOptions);
-      }
-
-      if (format === 'datetime') {
-          const dateStr = date.toLocaleDateString(undefined, dateOptions);
-          const timeStr = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-          return `${dateStr} • ${timeStr}`;
-      }
-
-      if (format === 'tiered') {
-          if (diffHour < 24) return 'Today';
-          if (diffDay === 1) return 'Yesterday';
-          if (diffDay <= 7) return 'This Week';
-          if (diffDay <= 14) return 'Last Week';
-          if (diffDay <= 30) return 'This Month';
-          if (diffMonth === 1) return 'Last Month';
-          if (diffMonth <= 3) return 'Past 3 Months';
-          if (diffMonth <= 6) return 'Past 6 Months';
-          if (diffYear < 1) return 'This Year';
-          if (diffYear === 1) return 'Last Year';
-          return `${diffYear} Years Ago`;
-      }
-
-      return date.toLocaleDateString(undefined, dateOptions);
-  }
 
   function formatSpotifyDateAdded(timestamp) {
       if (!timestamp) return "N/A";
@@ -5346,7 +5123,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                           images: t.albumOfTrack.coverArt?.sources?.map(s => ({ url: s.url })) || []
                       },
                       duration_ms: t.duration.totalMilliseconds,
-                      explicit: t.explicit || false,
+                      explicit: (t.explicit),
                       trackNumber: parseInt(t.trackNumber, 10) || 0,
                       discNumber: parseInt(t.discNumber, 10) || 1,
                       is_playable: t.playability?.playable
@@ -5360,10 +5137,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     core: [
       STORAGE_KEY_SHOW_GENRE_TAGS, STORAGE_KEY_SHOW_GENRE_TAGS_NP, STORAGE_KEY_SHOW_GENRE_TAGS_AP,
       STORAGE_KEY_GENRE_SEPARATOR, STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY, STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY_TRACK,
-      STORAGE_KEY_GENRE_SOURCES_NP_LASTFM, STORAGE_KEY_GENRE_SOURCES_NP_DEEZER, STORAGE_KEY_GENRE_SOURCES_AP_SPOTIFY,
-      STORAGE_KEY_GENRE_SOURCES_AP_LASTFM, STORAGE_KEY_GENRE_SOURCES_NP_EVERYNOISE, STORAGE_KEY_GENRE_SOURCES_AP_EVERYNOISE,
+       STORAGE_KEY_GENRE_SOURCES_NP_DEEZER, STORAGE_KEY_GENRE_SOURCES_AP_SPOTIFY,
+       STORAGE_KEY_GENRE_SOURCES_NP_EVERYNOISE, STORAGE_KEY_GENRE_SOURCES_AP_EVERYNOISE,
       STORAGE_KEY_USE_GENRE_PLAYLIST_DATABASE, STORAGE_KEY_AUTO_UPDATE_GENRE_MODAL, STORAGE_KEY_CHAT_PANEL_VISIBLE,
-      STORAGE_KEY_SHOW_LASTFM_CONTEXT_MENU, STORAGE_KEY_SHOW_LASTFM_ARTIST_CONTEXT_MENU, STORAGE_KEY_SHOW_GENRES_CONTEXT_MENU,
+        STORAGE_KEY_SHOW_GENRES_CONTEXT_MENU,
       STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU, STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU,
       STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_TYPE, STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_DIRECTION,
       STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE, STORAGE_KEY_ARTIST_DISCOGRAPHY_SHOW_DUP_MODAL,
@@ -5381,24 +5158,24 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       STORAGE_KEY_NOW_PLAYING_DATA_POSITION, STORAGE_KEY_NOW_PLAYING_DATA_FORMAT, STORAGE_KEY_NOW_PLAYING_PLAY_COUNT_FORMAT,
       STORAGE_KEY_NOW_PLAYING_TEMPO_FORMAT, STORAGE_KEY_NOW_PLAYING_ENERGY_FORMAT, STORAGE_KEY_NOW_PLAYING_DANCEABILITY_FORMAT,
       STORAGE_KEY_NOW_PLAYING_VALENCE_FORMAT, STORAGE_KEY_NOW_PLAYING_KEY_FORMAT, STORAGE_KEY_NOW_PLAYING_POPULARITY_FORMAT,
-      STORAGE_KEY_NOW_PLAYING_SEPARATOR, STORAGE_KEY_NOW_PLAYING_SCROBBLES_FORMAT, STORAGE_KEY_NOW_PLAYING_PERSONAL_SCROBBLES_FORMAT,
-      STORAGE_KEY_LAST_SCROBBLED_FORMAT, STORAGE_KEY_NOW_PLAYING_LAST_SCROBBLED_FORMAT, STORAGE_KEY_SHOW_ADDITIONAL_COLUMN,
+      STORAGE_KEY_NOW_PLAYING_SEPARATOR,
+        STORAGE_KEY_SHOW_ADDITIONAL_COLUMN,
       STORAGE_KEY_SHOW_SECOND_ADDITIONAL_COLUMN, STORAGE_KEY_SHOW_ALBUM_COLUMN, STORAGE_KEY_SHOW_ARTIST_COLUMN,
       STORAGE_KEY_SELECTED_COLUMN_TYPE, STORAGE_KEY_SELECTED_SECOND_COLUMN_TYPE, STORAGE_KEY_SELECTED_ALBUM_COLUMN_TYPE,
       STORAGE_KEY_SELECTED_ARTIST_COLUMN_TYPE, STORAGE_KEY_RELEASE_DATE_FORMAT, STORAGE_KEY_REMOVE_DATE_ADDED,
       STORAGE_KEY_EXTRA_COLUMNS_CONFIG, STORAGE_KEY_EXTRA_COLUMN_WIDTHS,
-      STORAGE_KEY_MY_SCROBBLES_DISPLAY_MODE, STORAGE_KEY_KEY_DISPLAY_MODE, STORAGE_KEY_INCLUDE_SONG_STATS,
+       STORAGE_KEY_KEY_DISPLAY_MODE, STORAGE_KEY_INCLUDE_SONG_STATS,
       STORAGE_KEY_INCLUDE_LYRICS, STORAGE_KEY_AI_MODEL, STORAGE_KEY_SHOW_LIKE_BUTTON, STORAGE_KEY_LIKE_BUTTON_CONFIG,
-      STORAGE_KEY_LASTFM_AUTOCORRECT, STORAGE_KEY_LFM_COMMENTS_COLLAPSED, STORAGE_KEY_CUSTOM_FILTER_PAGE_SIZE,
+        STORAGE_KEY_CUSTOM_FILTER_PAGE_SIZE,
       STORAGE_KEY_ACTIVE_RANGE_FILTER, STORAGE_KEY_FILTER_TITLE, STORAGE_KEY_FILTER_ALBUM, STORAGE_KEY_FILTER_ARTIST,
-      STORAGE_KEY_MATCH_WHOLE_WORD, STORAGE_KEY_CF_FETCH_LASTFM, STORAGE_KEY_COLUMN_LAYOUT,
-      STORAGE_KEY_CF_RELEASE_DATE_FORMAT, STORAGE_KEY_CF_MY_SCROBBLES_MODE, STORAGE_KEY_CF_KEY_MODE,
+      STORAGE_KEY_MATCH_WHOLE_WORD,  STORAGE_KEY_COLUMN_LAYOUT,
+      STORAGE_KEY_CF_RELEASE_DATE_FORMAT,  STORAGE_KEY_CF_KEY_MODE,
       STORAGE_KEY_AUTO_HIDE_DISCOGRAPHY_NOTIFICATION, STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED, STORAGE_KEY_LOCAL_FILES_HANDLING,
       STORAGE_KEY_FOLLOWED_RELEASES_CONFIG, STORAGE_KEY_PRESERVE_DATE_ADDED, STORAGE_KEY_BACKUP_UNAVAILABLE_ON_REMOVE,
       STORAGE_KEY_BACKUP_DUPLICATES_ON_REMOVE, STORAGE_KEY_GENRE_BLACKLIST, STORAGE_KEY_GENRE_BLACKLIST_ENABLED,
       STORAGE_KEY_GENRE_BLACKLIST_NOTIFY, STORAGE_KEY_GENRE_BLACKLIST_PROTECT_LIKED, STORAGE_KEY_GENRE_BLACKLIST_CONFIG,
       "boxsmix-compact-mode", "boxsmix-ignore-extreme-warning", "boxsmix-large-playlist-action",
-      "boxsmix-massive-playlist-action", "boxsmix-last-active-dedicated", "boxsmix-last-scrobble-range",
+      "boxsmix-massive-playlist-action", "boxsmix-last-active-dedicated",
       "boxsmix-library-sort-albums", "boxsmix-library-sort-artists", "boxsmix-library-sort-folder",
       "boxsmix-library-sort-global", "boxsmix-vibe-append-name", "boxsmix-vibe-limit-count",
       "boxsmix-vibe-limit-enabled", "boxsmix-vibe-strictness", "boxsmix-timeline-chart-type",
@@ -5407,10 +5184,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     presets: [
       STORAGE_KEY_FILTER_PRESETS, STORAGE_KEY_KEYWORD_GROUPS, STORAGE_KEY_TITLE_ALBUM_KEYWORDS,
       STORAGE_KEY_ARTIST_KEYWORDS, STORAGE_KEY_AI_PROMPT_PRESETS, STORAGE_KEY_USER_SYSTEM_INSTRUCTION_v2,
-      STORAGE_KEY_LFM_OVERRIDES, STORAGE_KEY_DEDICATED_OVERRIDES
+       STORAGE_KEY_DEDICATED_OVERRIDES
     ],
     credentials: [
-      STORAGE_KEY_LASTFM_USERNAME, STORAGE_KEY_GEMINI_API_KEY, STORAGE_KEY_GEMINI_IS_PAID,
+       STORAGE_KEY_GEMINI_API_KEY, STORAGE_KEY_GEMINI_IS_PAID,
       STORAGE_KEY_CHAT_CUSTOM_NAME,
     ],
     jobs: [
@@ -5427,7 +5204,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const INTERNAL_RUNTIME_SETTINGS_KEYS = [
     STORAGE_KEY_GENRE_WINDOW_POS, STORAGE_KEY_EXTRA_COLS_WINDOW_POS, STORAGE_KEY_GLOBAL_PLAYLIST_COUNTS,
     "boxsmix-last-version", "boxsmix-hardware-limit", "boxsmix-history-migrated-v1",
-    "boxsmix-lfm-keys", "boxsmix-lfm-key-version", "boxsmix-gemini-keys", "boxsmix-gemini-key-version"
+      "boxsmix-gemini-keys", "boxsmix-gemini-key-version"
   ];
 
   function getBackupCategoryKeys(category) {
@@ -5577,13 +5354,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     }
   }
 
-  async function setCachedScrobbles(key, scrobbleCount) {
-    const existing = await idb.get('scrobbles', key);
-    const bestCount = (typeof existing === 'number' && existing > scrobbleCount) ? existing : scrobbleCount;
-    await idb.set('scrobbles', key, bestCount);
-    setExtraColMem('scrobbles', key, bestCount);
-    return bestCount;
-  }
 
   async function setCachedReleaseDate(trackId, rawReleaseDate, trackNumber = 0, discNumber = 1) {
     await idb.set('releaseDates', trackId, { date: rawReleaseDate, trackNumber: trackNumber, discNumber: discNumber });
@@ -5595,14 +5365,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     setExtraColMem('playCounts', trackId, playCount);
   }
 
-  async function getCachedPersonalScrobbles(key) {
-    return await idb.get('personalScrobbles', key, CACHE_EXPIRE_PERSONAL_SCROBBLES);
-  }
-  async function setCachedPersonalScrobbles(key, scrobbleCount, isPending) {
-    await idb.set('personalScrobbles', key, { count: scrobbleCount, pendingUpdate: isPending });
-    if (isPending) extraColMemCache.personalScrobbles.delete(key);
-    else setExtraColMem('personalScrobbles', key, scrobbleCount);
-  }
 
   async function getCachedPaletteAnalysis(albumId) {
       return await idb.get('palettes', albumId, CACHE_EXPIRE_PALETTE);
@@ -5611,19 +5373,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       await idb.set('palettes', albumId, analysisData);
   }
 
-  async function flagCachedPersonalScrobbleForUpdate(key) {
-    try {
-      extraColMemCache.personalScrobbles.delete(key);
-      const cached = await idb.get('personalScrobbles', key);
-
-      if (cached) {
-        cached.pendingUpdate = true;
-        await idb.set('personalScrobbles', key, cached);
-      }
-    } catch (error) {
-      console.error('Error flagging personal scrobble cache:', error);
-    }
-  }
 
   const notificationStyles = document.createElement('style');
   notificationStyles.innerHTML = `
@@ -5795,38 +5544,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       };
   }
 
-  const LFM_PRIORITY = { HIGH: 0, NORMAL: 1, LOW: 2 };
-  const inFlightLfmTrackInfo = new Map();
-  const inFlightLfmLastScrobbled = new Map();
-  const inFlightLfmTrends = new Map();
-  const pendingLfmArtistFetches = new Map();
-  const pendingLfmTrackGenresFetches = new Map();
-  const lfmRequests: Array<{ priority: number; start: () => void }> = [];
-  let activeLfmRequests = 0;
-
-  function getLfmWorkerConcurrency(mode = 'normal') {
-    return mode === 'normal' ? 3 : 2;
-  }
-
-  async function fetchLfmWithGateway(params, { priority = LFM_PRIORITY.NORMAL } = {}) {
-    await new Promise<void>(resolve => {
-      if (activeLfmRequests < getLfmWorkerConcurrency()) {
-        activeLfmRequests++;
-        resolve();
-      } else {
-        lfmRequests.push({ priority, start: resolve });
-        lfmRequests.sort((a, b) => a.priority - b.priority);
-      }
-    });
-    try {
-      const endpoint = `${boxsmixApi}/providers/lastfm?${params}`;
-      return await requestBackend(endpoint, { signal: AbortSignal.timeout(20000) });
-    } finally {
-      const next = lfmRequests.shift();
-      if (next) next.start();
-      else activeLfmRequests--;
-    }
-  }
 
   const possibleSuffixes = [
     "\\(Unavailable\\)",
@@ -5837,12 +5554,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     "\\(True Date\\)",
     "\\(Artist & Date\\)",
     "\\(Artist & Release Date\\)",
-    "\\(Scrobbles\\)",
-    "\\(My Scrobbles\\)",
-    "\\(My Scrobbles: .*\\)",
-    "\\(LFM My Scrobbles\\)",
-    "\\(LFM Scrobbles\\)",
-    "\\(Last Scrobbled\\)",
+
     "\\(Shuffle\\)",
     "\\(Deduplicated\\)",
     "\\(AI Pick\\)",
@@ -5898,11 +5610,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     backgroundColor: "#161221",
     textColor: "#BBA0F2",
   };
-  const COVER_LASTFM: PlaylistCover = {
-    imageUrl: lastFmCoverUrl,
-    backgroundColor: "#1C1114",
-    textColor: "#FA928F",
-  };
+
 
   const DEDICATED_PLAYLIST_COVERS = {
     'topThisMonth': COVER_TOP,
@@ -5913,9 +5621,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     'recommendAllTime': COVER_DISCOVERY,
     'pureDiscovery': COVER_DISCOVERY,
     'randomGenreExplorer': COVER_DISCOVERY,
-    'infiniteVibe': COVER_LASTFM,
-    'neighborsMix': COVER_LASTFM,
-    'tastemakerProfile': COVER_LASTFM,
+
     'default': COVER_TOP
   };
 
@@ -5928,9 +5634,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     'recommendAllTime': { name: "Discovery: All-Time Taste", uiName: "All-Time Discovery", title: "Discovery", sub: "All-Time" },
     'pureDiscovery': { name: "Pure Discovery", uiName: "Pure Discovery", title: "Discovery", sub: "Pure" },
     'randomGenreExplorer': { name: "Random Genre Explorer", uiName: "Random Genre Explorer", title: "Genre Explorer", sub: "Random" },
-    'infiniteVibe': { name: "Infinite Vibe", uiName: "Infinite Vibe", title: "Infinite Vibe", sub: "Last.fm" },
-    'neighborsMix': { name: "Neighbors Mix", uiName: "Neighbors Mix", title: "Neighbors Mix", sub: "Last.fm" },
-    'tastemakerProfile': { name: "Tastemaker Profile", uiName: "Tastemaker Profile", title: "Taste of", sub: "Tastemaker" }
+
   };
 
   const dedicatedJobRunners = {
@@ -5942,8 +5646,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     'recommendAllTime': (isHeadless = false) => generateSpotifyRecommendations('recommendAllTime', { isHeadless }),
     'pureDiscovery': (isHeadless = false) => generateSpotifyRecommendations('pureDiscovery', { isHeadless }),
     'randomGenreExplorer': (isHeadless = false) => generateRandomGenrePlaylist({ isHeadless }),
-    'infiniteVibe': (isHeadless = false) => generateInfiniteVibe({ isHeadless }),
-    'neighborsMix': (isHeadless = false) => generateNeighborsMix({ isHeadless }),
+
   };
 
   async function runDedicatedJob(jobConfig) {
@@ -5972,14 +5675,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
             { id: 'randomGenreExplorer', name: DEDICATED_PLAYLIST_DEFAULTS.randomGenreExplorer.uiName, description: 'Explore a random mix of 20 genres from across Spotify.', thumbnailUrl: DEDICATED_PLAYLIST_COVERS.randomGenreExplorer.imageUrl, broken: false },
         ]
     },
-    {
-        title: 'Last.fm',
-        cards: [
-            { id: 'infiniteVibe', name: DEDICATED_PLAYLIST_DEFAULTS.infiniteVibe.uiName, description: 'An endless mix of fresh tracks based on your recent obsessions and favorites.', thumbnailUrl: DEDICATED_PLAYLIST_COVERS.infiniteVibe.imageUrl, broken: false },
-            { id: 'tastemakerProfile', name: DEDICATED_PLAYLIST_DEFAULTS.tastemakerProfile.uiName, description: 'Explore music through the top tracks of a specific Last.fm user.', thumbnailUrl: DEDICATED_PLAYLIST_COVERS.tastemakerProfile.imageUrl, broken: false },
-            { id: 'neighborsMix', name: DEDICATED_PLAYLIST_DEFAULTS.neighborsMix.uiName, description: 'Discover obsessions, trends, and favorites from your Last.fm neighbors.', thumbnailUrl: DEDICATED_PLAYLIST_COVERS.neighborsMix.imageUrl, version: 'v2', broken: false },
-        ]
-    },
+
     {
         title: 'My Top Tracks',
         cards: [
@@ -6025,10 +5721,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     releaseDate: false,
     trueReleaseDate: false,
     artistReleaseDate: false,
-    scrobbles: false,
-    personalScrobbles: false,
-    personalScrobblesRange: false,
-    lastScrobbled: false,
+
     averageColor: false,
     energyWave: false,
     tempo: false,
@@ -6091,7 +5784,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     createPlaylistPrivate = createPlaylistPrivateStored === null ? true : createPlaylistPrivateStored === "true";
     const openPlaylistStored = localStorage.getItem(STORAGE_KEY_OPEN_PLAYLIST_AFTER_SORT);
     openPlaylistAfterSortEnabled = openPlaylistStored === null ? false : openPlaylistStored === "true";
-    myScrobblesDisplayMode = localStorage.getItem(STORAGE_KEY_MY_SCROBBLES_DISPLAY_MODE) || 'number';
+
     keyDisplayMode = localStorage.getItem(STORAGE_KEY_KEY_DISPLAY_MODE) || 'standard';
     colorSortMode = localStorage.getItem(STORAGE_KEY_COLOR_SORT_MODE) || 'perceptual';
     topTracksLimit = parseInt(localStorage.getItem(STORAGE_KEY_TOP_TRACKS_LIMIT), 10) || 100;
@@ -6153,13 +5846,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     selectedNowPlayingKeyFormat = localStorage.getItem(STORAGE_KEY_NOW_PLAYING_KEY_FORMAT) || 'standard';
     selectedNowPlayingPopularityFormat = localStorage.getItem(STORAGE_KEY_NOW_PLAYING_POPULARITY_FORMAT) || 'raw';
     selectedNowPlayingSeparator = localStorage.getItem(STORAGE_KEY_NOW_PLAYING_SEPARATOR) || '•';
-    selectedNowPlayingScrobblesFormat = localStorage.getItem(STORAGE_KEY_NOW_PLAYING_SCROBBLES_FORMAT) || 'raw';
-    selectedNowPlayingPersonalScrobblesFormat = localStorage.getItem(STORAGE_KEY_NOW_PLAYING_PERSONAL_SCROBBLES_FORMAT) || 'raw';
-    lastScrobbledFormat = localStorage.getItem(STORAGE_KEY_LAST_SCROBBLED_FORMAT) || 'relative';
-    selectedNowPlayingLastScrobbledFormat = localStorage.getItem(STORAGE_KEY_NOW_PLAYING_LAST_SCROBBLED_FORMAT) || 'relative';
-    lastFmAutocorrect = localStorage.getItem(STORAGE_KEY_LASTFM_AUTOCORRECT) === "true";
-    showLastFmContextMenu = localStorage.getItem(STORAGE_KEY_SHOW_LASTFM_CONTEXT_MENU) === "true";
-    showLastFmArtistContextMenu = localStorage.getItem(STORAGE_KEY_SHOW_LASTFM_ARTIST_CONTEXT_MENU) === "true";
+
     showGenresContextMenu = localStorage.getItem(STORAGE_KEY_SHOW_GENRES_CONTEXT_MENU) === "true";
     showArtistDiscographyContextMenu = localStorage.getItem(STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU) === "true";
     const showShuffleContextMenuStored = localStorage.getItem(STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU);
@@ -6174,10 +5861,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     showGenreTagsArtistPage = localStorage.getItem(STORAGE_KEY_SHOW_GENRE_TAGS_AP) !== "false";
     genreSourcesNpSpotify = localStorage.getItem(STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY) !== "false";
     genreSourcesNpSpotifyTrack = localStorage.getItem(STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY_TRACK) !== "false";
-    genreSourcesNpLastfm = localStorage.getItem(STORAGE_KEY_GENRE_SOURCES_NP_LASTFM) !== "false";
+
     genreSourcesNpDeezer = localStorage.getItem(STORAGE_KEY_GENRE_SOURCES_NP_DEEZER) !== "false";
     genreSourcesApSpotify = localStorage.getItem(STORAGE_KEY_GENRE_SOURCES_AP_SPOTIFY) !== "false";
-    genreSourcesApLastfm = localStorage.getItem(STORAGE_KEY_GENRE_SOURCES_AP_LASTFM) !== "false";
+
     genreSourcesNpEveryNoise = localStorage.getItem(STORAGE_KEY_GENRE_SOURCES_NP_EVERYNOISE) !== "false";
     genreSourcesApEveryNoise = localStorage.getItem(STORAGE_KEY_GENRE_SOURCES_AP_EVERYNOISE) !== "false";
     useGenrePlaylistDatabase = localStorage.getItem(STORAGE_KEY_USE_GENRE_PLAYLIST_DATABASE) !== "false";
@@ -6201,9 +5888,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     }
     rangeExcludeUnlistened = localStorage.getItem(STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED) === "true";
     localFilesHandling = localStorage.getItem(STORAGE_KEY_LOCAL_FILES_HANDLING) || 'convert_keep';
-    cfFetchLastFm = localStorage.getItem(STORAGE_KEY_CF_FETCH_LASTFM) === "true";
+
     cfReleaseDateFormat = localStorage.getItem(STORAGE_KEY_CF_RELEASE_DATE_FORMAT) || 'YYYY-MM-DD';
-    cfMyScrobblesDisplayMode = localStorage.getItem(STORAGE_KEY_CF_MY_SCROBBLES_MODE) || 'number';
+
     cfKeyDisplayMode = localStorage.getItem(STORAGE_KEY_CF_KEY_MODE) || 'standard';
     preserveDateBehavior = localStorage.getItem(STORAGE_KEY_PRESERVE_DATE_ADDED) || 'ask';
     const storedGblEnabled = localStorage.getItem(STORAGE_KEY_GENRE_BLACKLIST_ENABLED);
@@ -6223,8 +5910,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         spotify_track: true,
         spotify_artist: true,
         everynoise_artist: true,
-        lastfm_track: true,
-        lastfm_artist: true,
+
         deezer: false
       },
       minSpotifyConfidence: 25
@@ -6249,7 +5935,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         const storedValue = localStorage.getItem(`boxsmix-${sortType}-reverse`);
         sortOrderState[sortType] = storedValue === "true";
     }
-    lfmOverridesCache = null;
+
     migrateLegacyNpSettings();
     migrateAndLoadExtraColumnsConfig();
     prefetchBlacklistMap.clear();
@@ -6280,7 +5966,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     localStorage.setItem(STORAGE_KEY_SORT_CURRENT_PLAYLIST, sortCurrentPlaylistEnabled);
     localStorage.setItem(STORAGE_KEY_CREATE_PLAYLIST_PRIVATE, createPlaylistPrivate);
     localStorage.setItem(STORAGE_KEY_OPEN_PLAYLIST_AFTER_SORT, openPlaylistAfterSortEnabled);
-    localStorage.setItem(STORAGE_KEY_MY_SCROBBLES_DISPLAY_MODE, myScrobblesDisplayMode);
+
     localStorage.setItem(STORAGE_KEY_KEY_DISPLAY_MODE, keyDisplayMode);
     localStorage.setItem(STORAGE_KEY_COLOR_SORT_MODE, colorSortMode);
     localStorage.setItem(STORAGE_KEY_TOP_TRACKS_LIMIT, topTracksLimit);
@@ -6313,13 +5999,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     localStorage.setItem(STORAGE_KEY_NOW_PLAYING_KEY_FORMAT, selectedNowPlayingKeyFormat);
     localStorage.setItem(STORAGE_KEY_NOW_PLAYING_POPULARITY_FORMAT, selectedNowPlayingPopularityFormat);
     localStorage.setItem(STORAGE_KEY_NOW_PLAYING_SEPARATOR, selectedNowPlayingSeparator);
-    localStorage.setItem(STORAGE_KEY_NOW_PLAYING_SCROBBLES_FORMAT, selectedNowPlayingScrobblesFormat);
-    localStorage.setItem(STORAGE_KEY_NOW_PLAYING_PERSONAL_SCROBBLES_FORMAT, selectedNowPlayingPersonalScrobblesFormat);
-    localStorage.setItem(STORAGE_KEY_LAST_SCROBBLED_FORMAT, lastScrobbledFormat);
-    localStorage.setItem(STORAGE_KEY_NOW_PLAYING_LAST_SCROBBLED_FORMAT, selectedNowPlayingLastScrobbledFormat);
-    localStorage.setItem(STORAGE_KEY_LASTFM_AUTOCORRECT, lastFmAutocorrect);
-    localStorage.setItem(STORAGE_KEY_SHOW_LASTFM_CONTEXT_MENU, showLastFmContextMenu);
-    localStorage.setItem(STORAGE_KEY_SHOW_LASTFM_ARTIST_CONTEXT_MENU, showLastFmArtistContextMenu);
+
     localStorage.setItem(STORAGE_KEY_SHOW_GENRES_CONTEXT_MENU, showGenresContextMenu);
     localStorage.setItem(STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU, showArtistDiscographyContextMenu);
     localStorage.setItem(STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_TYPE, artistDiscographySortType);
@@ -6332,10 +6012,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     localStorage.setItem(STORAGE_KEY_SHOW_GENRE_TAGS_AP, showGenreTagsArtistPage);
     localStorage.setItem(STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY, genreSourcesNpSpotify);
     localStorage.setItem(STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY_TRACK, genreSourcesNpSpotifyTrack);
-    localStorage.setItem(STORAGE_KEY_GENRE_SOURCES_NP_LASTFM, genreSourcesNpLastfm);
+
     localStorage.setItem(STORAGE_KEY_GENRE_SOURCES_NP_DEEZER, genreSourcesNpDeezer);
     localStorage.setItem(STORAGE_KEY_GENRE_SOURCES_AP_SPOTIFY, genreSourcesApSpotify);
-    localStorage.setItem(STORAGE_KEY_GENRE_SOURCES_AP_LASTFM, genreSourcesApLastfm);
+
     localStorage.setItem(STORAGE_KEY_GENRE_SOURCES_NP_EVERYNOISE, genreSourcesNpEveryNoise);
     localStorage.setItem(STORAGE_KEY_GENRE_SOURCES_AP_EVERYNOISE, genreSourcesApEveryNoise);
     localStorage.setItem(STORAGE_KEY_USE_GENRE_PLAYLIST_DATABASE, useGenrePlaylistDatabase);
@@ -6346,9 +6026,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     localStorage.setItem(STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED, rangeExcludeUnlistened);
     localStorage.setItem(STORAGE_KEY_LOCAL_FILES_HANDLING, localFilesHandling);
     localStorage.setItem(STORAGE_KEY_NP_CONFIG, JSON.stringify(nowPlayingConfig));
-    localStorage.setItem(STORAGE_KEY_CF_FETCH_LASTFM, cfFetchLastFm);
+
     localStorage.setItem(STORAGE_KEY_CF_RELEASE_DATE_FORMAT, cfReleaseDateFormat);
-    localStorage.setItem(STORAGE_KEY_CF_MY_SCROBBLES_MODE, cfMyScrobblesDisplayMode);
+
     localStorage.setItem(STORAGE_KEY_CF_KEY_MODE, cfKeyDisplayMode);
     localStorage.setItem(STORAGE_KEY_PRESERVE_DATE_ADDED, preserveDateBehavior);
     localStorage.setItem(STORAGE_KEY_GENRE_BLACKLIST_ENABLED, genreBlacklistEnabled);
@@ -6362,8 +6042,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     }
 
     try { updateGenresContextMenu(); } catch(e) { console.error("BoxsMix: Context Menu Update Error", e); }
-    try { updateLastFmContextMenu(); } catch(e) { console.error("BoxsMix: Context Menu Update Error", e); }
-    try { updateLastFmArtistContextMenu(); } catch(e) { console.error("BoxsMix: Context Menu Update Error", e); }
+
     try { updateArtistDiscographyContextMenu(); } catch(e) { console.error("BoxsMix: Context Menu Update Error", e); }
     try { updateShuffleContextMenu(); } catch(e) { console.error("BoxsMix: Context Menu Update Error", e); }
   }
@@ -6401,17 +6080,16 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           [STORAGE_KEY_SHOW_GENRE_TAGS_AP]: "true",
           [STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY]: "true",
           [STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY_TRACK]: "true",
-          [STORAGE_KEY_GENRE_SOURCES_NP_LASTFM]: "true",
+
           [STORAGE_KEY_GENRE_SOURCES_NP_DEEZER]: "true",
           [STORAGE_KEY_GENRE_SOURCES_AP_SPOTIFY]: "true",
-          [STORAGE_KEY_GENRE_SOURCES_AP_LASTFM]: "true",
+
           [STORAGE_KEY_GENRE_SOURCES_NP_EVERYNOISE]: "true",
           [STORAGE_KEY_GENRE_SOURCES_AP_EVERYNOISE]: "true",
           [STORAGE_KEY_USE_GENRE_PLAYLIST_DATABASE]: "true",
           [STORAGE_KEY_AUTO_UPDATE_GENRE_MODAL]: "false",
           [STORAGE_KEY_CHAT_PANEL_VISIBLE]: "false",
-          [STORAGE_KEY_SHOW_LASTFM_CONTEXT_MENU]: "false",
-          [STORAGE_KEY_SHOW_LASTFM_ARTIST_CONTEXT_MENU]: "false",
+
           [STORAGE_KEY_SHOW_GENRES_CONTEXT_MENU]: "false",
           [STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU]: "false",
           [STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU]: "true",
@@ -6461,10 +6139,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           [STORAGE_KEY_NOW_PLAYING_KEY_FORMAT]: "standard",
           [STORAGE_KEY_NOW_PLAYING_POPULARITY_FORMAT]: "raw",
           [STORAGE_KEY_NOW_PLAYING_SEPARATOR]: "•",
-          [STORAGE_KEY_NOW_PLAYING_SCROBBLES_FORMAT]: "raw",
-          [STORAGE_KEY_NOW_PLAYING_PERSONAL_SCROBBLES_FORMAT]: "raw",
-          [STORAGE_KEY_LAST_SCROBBLED_FORMAT]: "relative",
-          [STORAGE_KEY_NOW_PLAYING_LAST_SCROBBLED_FORMAT]: "relative",
+
           [STORAGE_KEY_ARTIST_DISCOGRAPHY_MAP]: "{}",
           [STORAGE_KEY_ARTIST_DISCOGRAPHY_SHOW_DUP_MODAL]: "true",
           [STORAGE_KEY_SHOW_ADDITIONAL_COLUMN]: "false",
@@ -6483,14 +6158,13 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           [STORAGE_KEY_MATCH_ALL_GENRES]: "false",
           [STORAGE_KEY_GROUP_SIMILAR_GENRES]: "true",
           [STORAGE_KEY_FILTER_NOISE_GENRES]: "true",
-          [STORAGE_KEY_MY_SCROBBLES_DISPLAY_MODE]: "number",
+
           [STORAGE_KEY_KEY_DISPLAY_MODE]: "standard",
           [STORAGE_KEY_SHOW_LIKE_BUTTON]: "false",
           [STORAGE_KEY_LIKE_BUTTON_CONFIG]: JSON.stringify({ trackRows: true, nowPlayingBar: true, nowPlayingView: true, watchFeed: true }),
-          [STORAGE_KEY_LASTFM_AUTOCORRECT]: "false",
+
           [STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE]: "default",
-          [STORAGE_KEY_LFM_OVERRIDES]: "{}",
-          [STORAGE_KEY_LFM_COMMENTS_COLLAPSED]: "false",
+
           [STORAGE_KEY_AI_PROMPT_HISTORY]: "[]",
           [STORAGE_KEY_AI_PROMPT_PRESETS]: JSON.stringify(DEFAULT_PROMPT_PRESETS),
           [STORAGE_KEY_FILTER_PRESETS]: "{}",
@@ -6509,9 +6183,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           [STORAGE_KEY_FOLLOWED_RELEASES_CONFIG]: JSON.stringify(DEFAULT_FR_CONFIG),
           [STORAGE_KEY_LOCAL_FILES_HANDLING]: "convert_keep",
           [STORAGE_KEY_GENRE_FILTER_SOURCES]: JSON.stringify(DEFAULT_GENRE_FILTER_SOURCES),
-          [STORAGE_KEY_CF_FETCH_LASTFM]: "false",
+
           [STORAGE_KEY_CF_RELEASE_DATE_FORMAT]: "YYYY-MM-DD",
-          [STORAGE_KEY_CF_MY_SCROBBLES_MODE]: "number",
+
           [STORAGE_KEY_CF_KEY_MODE]: "standard",
           [STORAGE_KEY_PRESERVE_DATE_ADDED]: "ask",
           [STORAGE_KEY_DEDICATED_OVERRIDES]: "{}",
@@ -6521,7 +6195,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           [STORAGE_KEY_GENRE_BLACKLIST_NOTIFY]: "true",
           [STORAGE_KEY_GENRE_BLACKLIST_PROTECT_LIKED]: "true",
           [STORAGE_KEY_GENRE_BLACKLIST]: "[]",
-          [STORAGE_KEY_GENRE_BLACKLIST_CONFIG]: JSON.stringify({ sources: { spotify_track: true, spotify_artist: true, everynoise_artist: true, lastfm_track: true, lastfm_artist: true, deezer: false }, minSpotifyConfidence: 25 }),
+          [STORAGE_KEY_GENRE_BLACKLIST_CONFIG]: JSON.stringify({ sources: { spotify_track: true, spotify_artist: true, everynoise_artist: true,   deezer: false }, minSpotifyConfidence: 25 }),
           [STORAGE_KEY_EXTRA_COLUMN_WIDTHS]: JSON.stringify({ layouts: {}, cols: {} }),
           "boxsmix-dedicated-playlist-meta": "{}"
         };
@@ -6699,8 +6373,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       }
       try { document.dispatchEvent(new CustomEvent("boxsmix_likeButtonConfigChanged")); } catch (e) {}
       try { updateGenresContextMenu(); } catch (e) {}
-      try { updateLastFmContextMenu(); } catch (e) {}
-      try { updateLastFmArtistContextMenu(); } catch (e) {}
+
       try { updateArtistDiscographyContextMenu(); } catch (e) {}
       try { updateShuffleContextMenu(); } catch (e) {}
       try { displayNowPlayingData(); } catch (e) {}
@@ -6826,7 +6499,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         <div class="sp-br-row">
           <div class="sp-br-row-info">
             <div class="sp-br-row-title">Presets, Overrides &amp; Appearance</div>
-            <div class="sp-br-row-desc">Custom Filter presets, keyword groups, Last.fm track overrides, Dedicated card appearance &amp; covers, and AI presets.</div>
+            <div class="sp-br-row-desc">Custom Filter presets, keyword groups, Dedicated card appearance &amp; covers, and AI presets.</div>
           </div>
           <label class="sp-br-switch">
             <input type="checkbox" id="sp-br-presets" checked>
@@ -6836,7 +6509,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         <div class="sp-br-row">
           <div class="sp-br-row-info">
             <div class="sp-br-row-title">Credentials</div>
-            <div class="sp-br-row-desc">Last.fm username and Gemini API key. Uncheck if sharing your file publicly.</div>
+            <div class="sp-br-row-desc">Gemini API key. Uncheck if sharing your file publicly.</div>
           </div>
           <label class="sp-br-switch">
             <input type="checkbox" id="sp-br-credentials" checked>
@@ -6985,9 +6658,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         case 'valence': format = selectedNowPlayingValenceFormat; break;
         case 'key': format = selectedNowPlayingKeyFormat; break;
         case 'popularity': format = selectedNowPlayingPopularityFormat; break;
-        case 'scrobbles': format = selectedNowPlayingScrobblesFormat; break;
-        case 'personalScrobbles': format = selectedNowPlayingPersonalScrobblesFormat; break;
-        case 'lastScrobbled': format = selectedNowPlayingLastScrobbledFormat; break;
+
     }
 
     const item = {
@@ -7098,13 +6769,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     });
   }
 
-  function saveLastFmUsername(username) {
-    localStorage.setItem(STORAGE_KEY_LASTFM_USERNAME, username);
-  }
-
-  function loadLastFmUsername() {
-    return localStorage.getItem(STORAGE_KEY_LASTFM_USERNAME);
-  }
 
 
   function showSimpleInputModal({ title, descriptionHtml = "", inputLabel = "", inputType = "text", inputValue = "", inputPlaceholder = "", subtextHtml = "", saveButtonText = "Save", dropdownOptions = null, secondaryDropdownOptions = null, secondaryInputLabel = "", secondaryInputValue = "", secondaryInputPlaceholder = "", secondaryInputType = "text", toggleOptions = null, numberOption = null, onSave, onCancel = null, onPrimaryChange = null }) {
@@ -7357,32 +7021,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     });
   }
 
-  function showLastFmUsernameModal(onSuccess = null) {
-    showSimpleInputModal({
-        title: "Last.fm Username",
-        inputValue: loadLastFmUsername() || "",
-        inputPlaceholder: "Enter your username",
-        onSave: (username, saveButton, closeModal) => {
-            saveButton.disabled = true;
-            saveButton.style.backgroundColor = "#FFFFFFB3";
-            saveButton.textContent = "Saving...";
-
-            saveLastFmUsername(username);
-
-            const myScrobblesButton = menuButtons.find(b => b.querySelector("span")?.innerText === "My Scrobbles");
-            if (myScrobblesButton) {
-                const innerSvg = myScrobblesButton.querySelector("svg");
-                if (innerSvg) innerSvg.style.fill = "#ffffffe6";
-            }
-
-            if (username) showNotification("Last.fm username saved successfully!");
-            else showNotification("Last.fm username cleared.");
-
-            closeModal();
-            if (onSuccess) onSuccess();
-        }
-    });
-  }
 
   function toggleChatPanel() {
     if (!chatIdentity) {
@@ -7432,10 +7070,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         <button data-format="YYYY" class="${val === 'YYYY' ? 'selected' : ''}">YYYY</button>
   `;
 
-  const getMyScrobblesDropdownHtml = (val) => `
-        <button data-mode="number" class="${val === 'number' ? 'selected' : ''}">Number Mode</button>
-        <button data-mode="sign" class="${val === 'sign' ? 'selected' : ''}">Sign Mode</button>
-  `;
 
   const getKeyDropdownHtml = (val) => `
         <button data-mode="standard" class="${val === 'standard' ? 'selected' : ''}">Standard (Cm)</button>
@@ -7445,12 +7079,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         <button data-mode="standard_camelot" class="${val === 'standard_camelot' ? 'selected' : ''}">Standard + Camelot</button>
   `;
 
-  const getLastScrobbledDropdownHtml = (val) => `
-        <button data-format="relative" class="${val === 'relative' ? 'selected' : ''}">Time Ago (Relative)</button>
-        <button data-format="tiered" class="${val === 'tiered' ? 'selected' : ''}">Tiered (Words)</button>
-        <button data-format="standard" class="${val === 'standard' ? 'selected' : ''}">Date Only</button>
-        <button data-format="datetime" class="${val === 'datetime' ? 'selected' : ''}">Date & Time</button>
-  `;
 
   function positionChatPanel(chatPanel) {
     if (!chatPanel) return;
@@ -7745,7 +7373,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   function hasActiveBlacklistRules() {
     if (!genreBlacklistEnabled || !Array.isArray(genreBlacklistRules) || genreBlacklistRules.length === 0) return false;
     const src = genreBlacklistConfig?.sources;
-    if (src && !src.spotify_track && !src.everynoise_artist && !src.lastfm_track && !src.lastfm_artist && !src.deezer) return false;
+    if (src && !src.spotify_track && !src.spotify_artist && !src.everynoise_artist && !src.deezer) return false;
     return genreBlacklistRules.some(r => r && r.enabled !== false && r.name && r.name.trim().length > 0);
   }
 
@@ -7878,8 +7506,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         spotify_track: false,
         spotify_artist: false,
         everynoise_artist: false,
-        lastfm_track: false,
-        lastfm_artist: false,
+
         deezer: false
       };
 
@@ -7888,10 +7515,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         if (genreSourcesNpSpotifyTrack && minConf >= 5) coveredSources.spotify_track = true;
         if (genreSourcesNpSpotify) coveredSources.spotify_artist = true;
         if (genreSourcesNpEveryNoise) coveredSources.everynoise_artist = true;
-        if (genreSourcesNpLastfm) {
-          coveredSources.lastfm_track = true;
-          coveredSources.lastfm_artist = true;
-        }
+
         if (genreSourcesNpDeezer) coveredSources.deezer = true;
 
         for (const item of cachedMap.values()) {
@@ -7907,10 +7531,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
               isSourceActive = true;
             } else if (s.startsWith("EveryNoise") && confSources.everynoise_artist) {
               isSourceActive = true;
-            } else if (s.startsWith("Last.fm Track") && confSources.lastfm_track) {
-              isSourceActive = true;
-            } else if (s.startsWith("Last.fm Artist") && confSources.lastfm_artist) {
-              isSourceActive = true;
             } else if (s.startsWith("Deezer") && confSources.deezer) {
               isSourceActive = true;
             }
@@ -7924,7 +7544,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
       const cachedRecord = sessionGenreCache.get(track.uri) || (track.isrc ? sessionGenreCache.get(track.isrc) : null);
       if (cachedRecord && typeof cachedRecord === 'object' && !(cachedRecord instanceof Map)) {
-        hydrateCachedGenreRecord(cachedRecord);
         const spTrackItems = Array.isArray(cachedRecord.spotify_track_genres)
           ? cachedRecord.spotify_track_genres.map(g => (typeof g === 'string' && cachedRecord._spotify_track_genre_scores?.[g] !== undefined)
               ? { name: g, score: cachedRecord._spotify_track_genre_scores[g] }
@@ -7934,8 +7553,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         if (spTrackItems && minConf > 5) coveredSources.spotify_track = true;
         if (cachedRecord._sp_artist_checked) coveredSources.spotify_artist = true;
         if (cachedRecord._everynoise_checked) coveredSources.everynoise_artist = true;
-        if (cachedRecord._lfm_track_checked) coveredSources.lastfm_track = true;
-        if (cachedRecord._lfm_artist_checked) coveredSources.lastfm_artist = true;
+
         if (cachedRecord._deezer_checked) coveredSources.deezer = true;
 
         const addCachedList = (list, isSpTrack = false) => {
@@ -7953,18 +7571,16 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         if (confSources.spotify_track && spTrackItems) addCachedList(spTrackItems, true);
         if (confSources.spotify_artist) addCachedList(cachedRecord.spotify_artist_genres);
         if (confSources.everynoise_artist) addCachedList(cachedRecord.everynoise_artist_genres);
-        if (confSources.lastfm_track) addCachedList(cachedRecord.lastfm_track_genres);
-        if (confSources.lastfm_artist) addCachedList(cachedRecord.lastfm_artist_genres);
+
         if (confSources.deezer) addCachedList(cachedRecord.deezer_genres);
       }
 
       const needSpotifyTrack = Boolean(confSources.spotify_track && !coveredSources.spotify_track);
       const needSpotifyArtist = Boolean(confSources.spotify_artist && !coveredSources.spotify_artist);
       const needEveryNoise = Boolean(confSources.everynoise_artist && !coveredSources.everynoise_artist);
-      const needLfmTrack = Boolean(confSources.lastfm_track && !coveredSources.lastfm_track);
-      const needLfmArtist = Boolean(confSources.lastfm_artist && !coveredSources.lastfm_artist);
+
       const needDeezer = Boolean(confSources.deezer && !coveredSources.deezer);
-      const hasUncoveredSources = needSpotifyTrack || needSpotifyArtist || needEveryNoise || needLfmTrack || needLfmArtist || needDeezer;
+      const hasUncoveredSources = ((needSpotifyTrack || needSpotifyArtist || needEveryNoise)) || needDeezer;
 
       const deferredMatches = [];
 
@@ -8110,21 +7726,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       const artistName = track.artists?.[0]?.name || track.artistName || track.metadata?.artist_name || "";
       const trackName = track.name || track.songTitle || track.metadata?.title || "";
 
-      if ((needLfmTrack || needLfmArtist) && artistName) {
-        promises.push((async () => {
-          try {
-            const lfmData = await getLastfmGenres(artistName, trackName, !needLfmArtist);
-            if (lfmData) {
-              if (needLfmTrack && lfmData.track_genres?.length) {
-                checkSourceResult(lfmData.track_genres, 'lastfm_track');
-              }
-              if (needLfmArtist && lfmData.artist_genres?.length) {
-                checkSourceResult(lfmData.artist_genres, 'lastfm_artist');
-              }
-            }
-          } catch (e) {}
-        })());
-      }
 
       if (needDeezer && track.uri) {
         promises.push((async () => {
@@ -9224,20 +8825,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                 </label>
               </div>
               <div class="setting-row">
-                <label class="setting-label" for="srcLastfmTrack">Last.fm (Track Tags)</label>
-                <label class="switch">
-                  <input type="checkbox" id="srcLastfmTrack" ${genreBlacklistConfig.sources.lastfm_track ? 'checked' : ''}>
-                  <span class="sliderx"></span>
-                </label>
-              </div>
-              <div class="setting-row">
-                <label class="setting-label" for="srcLastfmArtist">Last.fm (Artist Tags)</label>
-                <label class="switch">
-                  <input type="checkbox" id="srcLastfmArtist" ${genreBlacklistConfig.sources.lastfm_artist ? 'checked' : ''}>
-                  <span class="sliderx"></span>
-                </label>
-              </div>
-              <div class="setting-row">
                 <label class="setting-label" for="srcEverynoise">Every Noise (Artist Tags)</label>
                 <label class="switch">
                   <input type="checkbox" id="srcEverynoise" ${genreBlacklistConfig.sources.everynoise_artist ? 'checked' : ''}>
@@ -9309,8 +8896,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     const srcSpotifyTrack = shadowRoot.querySelector<HTMLInputElement>("#srcSpotifyTrack");
     const srcSpotifyArtist = shadowRoot.querySelector<HTMLInputElement>("#srcSpotifyArtist");
     const srcEverynoise = shadowRoot.querySelector<HTMLInputElement>("#srcEverynoise");
-    const srcLastfmTrack = shadowRoot.querySelector<HTMLInputElement>("#srcLastfmTrack");
-    const srcLastfmArtist = shadowRoot.querySelector<HTMLInputElement>("#srcLastfmArtist");
+
     const srcDeezer = shadowRoot.querySelector<HTMLInputElement>("#srcDeezer");
 
     const recheckLiveTrack = () => {
@@ -9328,8 +8914,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       genreBlacklistConfig.sources.spotify_track = srcSpotifyTrack.checked;
       genreBlacklistConfig.sources.spotify_artist = srcSpotifyArtist.checked;
       genreBlacklistConfig.sources.everynoise_artist = srcEverynoise.checked;
-      genreBlacklistConfig.sources.lastfm_track = srcLastfmTrack.checked;
-      genreBlacklistConfig.sources.lastfm_artist = srcLastfmArtist.checked;
+
       genreBlacklistConfig.sources.deezer = srcDeezer.checked;
       const parsedConf = parseInt(confSelect.value, 10);
       genreBlacklistConfig.minSpotifyConfidence = Number.isNaN(parsedConf) ? 25 : parsedConf;
@@ -9338,9 +8923,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       recheckLiveTrack();
     };
 
-    [srcSpotifyTrack, srcSpotifyArtist, srcEverynoise, srcLastfmTrack, srcLastfmArtist, srcDeezer, confSelect].forEach(el => {
-      el.addEventListener("change", saveSourcesConfig);
-    });
     const mgrNotifyToggle = shadowRoot.querySelector<HTMLInputElement>("#mgrNotifyToggle");
     const mgrProtectLikedToggle = shadowRoot.querySelector<HTMLInputElement>("#mgrProtectLikedToggle");
 
@@ -9930,10 +9512,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     </div>
     <div style="border-bottom: 1px solid #555; margin-top: -3px;"></div>
         <div style="display: flex; flex-wrap: wrap; gap: 10px 16px; justify-content: flex-start; margin-top: 8px;">
-        <button id="setLastFmUsername" class="main-buttons-button"
-                style="padding: 4px 16px; height: 32px; border-radius: 20px; border: none; cursor: pointer; background-color: #333333; color: white; font-weight: 550; font-size: 13px; text-transform: uppercase; transition: all 0.04s ease;">
-          Set Last.fm Username
-        </button>
         <button id="setGeminiApiKey" class="main-buttons-button"
                 style="padding: 4px 16px; height: 32px; border-radius: 20px; border: none; cursor: pointer; background-color: #333333; color: white; font-weight: 550; font-size: 13px; text-transform: uppercase; transition: all 0.04s ease;">
           Set Gemini API Key
@@ -10220,37 +9798,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         </div>
     </div>
 
-    <div class="setting-row" id="lastFmContextMenuSetting">
-        <label class="col description">
-            Last.fm Details (Track Menu)
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Adds a "Last.fm Details" option to the track right-click menu to view details in a popup window.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <label class="switch">
-                <input type="checkbox" id="showLastFmContextMenuToggle" ${showLastFmContextMenu ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
-
-    <div class="setting-row" id="lastFmArtistContextMenuSetting">
-        <label class="col description">
-            Last.fm Details (Artist Menu)
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Adds a "Last.fm Details" option to the artist right-click menu to view details in a popup window.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <label class="switch">
-                <input type="checkbox" id="showLastFmArtistContextMenuToggle" ${showLastFmArtistContextMenu ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
 
     <div class="setting-row" id="shuffleContextMenuSetting">
         <label class="col description">
@@ -10407,40 +9954,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     </div>
 
     <div style="color: white; font-weight: bold; font-size: 18px; margin-top: 10px;">
-        Last.fm
-    </div>
-    <div style="border-bottom: 1px solid #555; margin-top: -3px;"></div>
-
-    <div class="setting-row" id="manageLfmOverridesSetting" style="display: flex; align-items: center; width: 100%; justify-content: space-between; padding: 5px 0;">
-        <label class="col description" style="float: none; flex: 1; display: flex; align-items: center; margin: 0; padding-right: 15px;">
-            Manage Track Overrides
-            <span class="tooltip-container" style="display: inline-flex; align-items: center; margin-left: 4px;">
-                ${infoIconSvg.replace('margin-bottom: 4px;', 'margin-bottom: -2px;')}
-                <span class="custom-tooltip wide">Manually link Spotify tracks to the correct Last.fm pages so BoxsMix can fetch the right stats when track names don't match.<br><br><span style="opacity: 0.85; font-style: italic;">Note: This does NOT edit your actual outgoing scrobbles.</span></span>
-            </span>
-        </label>
-        <div class="col action" style="float: none; margin-left: auto; display: flex; align-items: center;">
-            <button id="manageLfmOverridesBtn" class="main-buttons-button main-button-secondary" style="padding: 5px 15px; border-radius: 20px; border: 1px solid #666; cursor: pointer; color: white; font-weight: 500; font-size: 12px; background-color: transparent; transition: background-color 0.2s;">Manage</button>
-        </div>
-    </div>
-\x20\x20\x20\x20
-    <div class="setting-row" id="lastFmAutocorrectSetting">
-        <label class="col description">
-            Last.fm Autocorrect
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Uses Last.fm's native 'autocorrect' parameter to resolve misspelled artist/track names.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <label class="switch">
-                <input type="checkbox" id="lastFmAutocorrectToggle" ${lastFmAutocorrect ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
-
-    <div style="color: white; font-weight: bold; font-size: 18px; margin-top: 10px;">
         Genre Blocking
     </div>
     <div style="border-bottom: 1px solid #555; margin-top: -3px;"></div>
@@ -10581,11 +10094,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     }
     const removeDateAddedToggle = modalContainer.querySelector<HTMLInputElement>("#removeDateAdded input");
     const setGeminiApiKeyButton = modalContainer.querySelector<HTMLButtonElement>("#setGeminiApiKey");
-    const setLastFmUsernameButton = modalContainer.querySelector<HTMLButtonElement>("#setLastFmUsername");
-    const lastFmAutocorrectToggle = modalContainer.querySelector<HTMLInputElement>("#lastFmAutocorrectToggle");
-    const manageLfmOverridesBtn = modalContainer.querySelector<HTMLButtonElement>("#manageLfmOverridesBtn");
-    const showLastFmContextMenuToggle = modalContainer.querySelector<HTMLInputElement>("#showLastFmContextMenuToggle");
-    const showLastFmArtistContextMenuToggle = modalContainer.querySelector<HTMLInputElement>("#showLastFmArtistContextMenuToggle");
+
     const showArtistDiscographyContextMenuToggle = modalContainer.querySelector<HTMLInputElement>("#showArtistDiscographyContextMenuToggle");
     const showShuffleContextMenuToggle = modalContainer.querySelector<HTMLInputElement>("#showShuffleContextMenuToggle");
     const artistDiscographySettingsBtn = modalContainer.querySelector<HTMLButtonElement>("#artistDiscographySettingsBtn");
@@ -10666,11 +10175,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         }
     });
 
-    manageLfmOverridesBtn.addEventListener("click", () => {
-        showLfmOverridesManagerModal();
-    });
-    manageLfmOverridesBtn.addEventListener("mouseenter", () => manageLfmOverridesBtn.style.backgroundColor = "rgba(255, 255, 255, 0.1)");
-    manageLfmOverridesBtn.addEventListener("mouseleave", () => manageLfmOverridesBtn.style.backgroundColor = "transparent");
 
     showLikeButtonToggle.addEventListener("change", () => {
         showLikeButton = showLikeButtonToggle.checked;
@@ -10868,31 +10372,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         showGeminiApiKeyModal();
     });
 
-    setLastFmUsernameButton.addEventListener("click", () => {
-        showLastFmUsernameModal();
-    });
 
     addHoverEffect(setGeminiApiKeyButton, "#333333", "#444444");
-    addHoverEffect(setLastFmUsernameButton, "#333333", "#444444");
 
-    lastFmAutocorrectToggle.addEventListener("change", async () => {
-        lastFmAutocorrect = lastFmAutocorrectToggle.checked;
-        saveSettings();
-        clearExtraColMem(['scrobbles', 'personalScrobbles', 'lastScrobbled']);
-        await idb.clear('scrobbles');
-        await idb.clear('personalScrobbles');
-        await idb.clear('lastScrobbledDates');
-    });
-
-    showLastFmContextMenuToggle.addEventListener("change", () => {
-        showLastFmContextMenu = showLastFmContextMenuToggle.checked;
-        saveSettings();
-    });
-
-    showLastFmArtistContextMenuToggle.addEventListener("change", () => {
-        showLastFmArtistContextMenu = showLastFmArtistContextMenuToggle.checked;
-        saveSettings();
-    });
 
     artistDiscographySettingsBtn.disabled = !showArtistDiscographyContextMenuToggle.checked;
 
@@ -10915,8 +10397,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                     { value: 'artistMonthlyListeners', label: 'Monthly Listeners' },
                     { value: 'releaseDate', label: 'Release Date' },
                     { value: 'trueReleaseDate', label: 'True Release Date' },
-                    { value: 'scrobbles', label: 'Scrobbles' },
-                    { value: 'personalScrobbles', label: 'My Scrobbles' },
+
                     { value: 'shuffle', label: 'Shuffle' },
                     { value: 'tempo', label: 'Tempo' },
                     { value: 'energy', label: 'Energy' },
@@ -10938,7 +10419,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                         if (wrapper) wrapper.style.display = 'flex';
                         const standardOpt = secondarySelect.options[0];
                         const reversedOpt = secondarySelect.options[1];
-                        if (primaryValue.includes('Date') || primaryValue === 'lastScrobbled') {
+                        if ((primaryValue.includes('Date'))) {
                             standardOpt.text = "Newest to Oldest";
                             reversedOpt.text = "Oldest to Newest";
                         } else if (primaryValue === 'averageColor') {
@@ -14896,13 +14377,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                           </label>
                       </div>
                       <div class="setting-row">
-                          <label class="setting-label" for="npLastfmToggle">Last.fm (Filtered Track & Artist Tags)</label>
-                          <label class="switch">
-                              <input type="checkbox" id="npLastfmToggle" ${genreSourcesNpLastfm ? 'checked' : ''}>
-                              <span class="sliderx"></span>
-                          </label>
-                      </div>
-                      <div class="setting-row">
                           <label class="setting-label" for="npEveryNoiseToggle">Every Noise (Artist Tags)</label>
                           <label class="switch">
                               <input type="checkbox" id="npEveryNoiseToggle" ${genreSourcesNpEveryNoise ? 'checked' : ''}>
@@ -14925,13 +14399,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                           <label class="setting-label" for="apSpotifyToggle">Spotify (Artist Tags)</label>
                           <label class="switch">
                               <input type="checkbox" id="apSpotifyToggle" ${genreSourcesApSpotify ? 'checked' : ''}>
-                              <span class="sliderx"></span>
-                          </label>
-                      </div>
-                      <div class="setting-row">
-                          <label class="setting-label" for="apLastfmToggle">Last.fm (Filtered Artist Tags)</label>
-                          <label class="switch">
-                              <input type="checkbox" id="apLastfmToggle" ${genreSourcesApLastfm ? 'checked' : ''}>
                               <span class="sliderx"></span>
                           </label>
                       </div>
@@ -15005,10 +14472,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     const showGenresCtxToggle2 = modalContainer.querySelector<HTMLInputElement>("#showGenresCtxToggle2");
     const npSpotifyToggle = modalContainer.querySelector<HTMLInputElement>("#npSpotifyToggle");
     const npSpotifyTrackToggle = modalContainer.querySelector<HTMLInputElement>("#npSpotifyTrackToggle");
-    const npLastfmToggle = modalContainer.querySelector<HTMLInputElement>("#npLastfmToggle");
+
     const npDeezerToggle = modalContainer.querySelector<HTMLInputElement>("#npDeezerToggle");
     const apSpotifyToggle = modalContainer.querySelector<HTMLInputElement>("#apSpotifyToggle");
-    const apLastfmToggle = modalContainer.querySelector<HTMLInputElement>("#apLastfmToggle");
+
     const npEveryNoiseToggle = modalContainer.querySelector<HTMLInputElement>("#npEveryNoiseToggle");
     const apEveryNoiseToggle = modalContainer.querySelector<HTMLInputElement>("#apEveryNoiseToggle");
     const useGenreDbToggle = modalContainer.querySelector<HTMLInputElement>("#useGenreDbToggle");
@@ -15042,10 +14509,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         showGenreTagsArtistPage = showTagsApToggle.checked;
         showGenresContextMenu = showGenresCtxToggle2.checked;
         genreSourcesNpSpotify = npSpotifyToggle ? npSpotifyToggle.checked : genreSourcesNpSpotify;
-        genreSourcesNpLastfm = npLastfmToggle.checked;
+
         genreSourcesNpDeezer = npDeezerToggle.checked;
         genreSourcesApSpotify = apSpotifyToggle ? apSpotifyToggle.checked : genreSourcesApSpotify;
-        genreSourcesApLastfm = apLastfmToggle.checked;
+
         genreSourcesNpEveryNoise = npEveryNoiseToggle.checked;
         genreSourcesApEveryNoise = apEveryNoiseToggle.checked;
         useGenrePlaylistDatabase = useGenreDbToggle.checked;
@@ -15080,10 +14547,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     showGenresCtxToggle2.addEventListener("change", updateVarsAndSave);
     if (npSpotifyToggle) npSpotifyToggle.addEventListener("change", updateVarsAndSave);
     npSpotifyTrackToggle.addEventListener("change", updateVarsAndSave);
-    npLastfmToggle.addEventListener("change", updateVarsAndSave);
+
     npDeezerToggle.addEventListener("change", updateVarsAndSave);
     if (apSpotifyToggle) apSpotifyToggle.addEventListener("change", updateVarsAndSave);
-    apLastfmToggle.addEventListener("change", updateVarsAndSave);
+
     npEveryNoiseToggle.addEventListener("change", updateVarsAndSave);
     apEveryNoiseToggle.addEventListener("change", updateVarsAndSave);
     useGenreDbToggle.addEventListener("change", updateVarsAndSave);
@@ -15226,9 +14693,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         { value: 'trueReleaseDate', label: 'True Release Date' },
         { value: 'playCount', label: 'Play Count' },
         { value: 'popularity', label: 'Popularity' },
-        { value: 'scrobbles', label: 'Scrobbles' },
-        { value: 'personalScrobbles', label: 'My Scrobbles' },
-        { value: 'lastScrobbled', label: 'Last Scrobbled' },
+
         { value: 'tempo', label: 'Tempo (BPM)' },
         { value: 'energy', label: 'Energy' },
         { value: 'danceability', label: 'Danceability' },
@@ -15259,22 +14724,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
             { value: 'percentage', label: 'Percentage (75%)' },
             { value: 'with_label', label: 'Label (Pop: 75)' }
         ],
-        scrobbles: [
-            { value: 'raw', label: 'Raw Number' },
-            { value: 'abbreviated', label: 'Abbreviated (1.2k)' },
-            { value: 'with_label', label: 'Label (LFM: 1.2k)' }
-        ],
-        personalScrobbles: [
-            { value: 'raw', label: 'Raw Number' },
-            { value: 'with_label', label: 'Label (Me: 123)' },
-            { value: 'with_suffix', label: 'Suffix (123 scrobbles)' }
-        ],
-        lastScrobbled: [
-            { value: 'relative', label: 'Time Ago (2 hr ago)' },
-            { value: 'tiered', label: 'Tiered (Today)' },
-            { value: 'standard', label: 'Date Only' },
-            { value: 'datetime', label: 'Date & Time' }
-        ],
+
         tempo: [
             { value: 'with_unit', label: '120 BPM' },
             { value: 'raw', label: '120' }
@@ -15769,7 +15219,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     const TYPE_GROUPS = [
         { label: 'Spotify Stats', types: ['playCount', 'popularity'] },
         { label: 'Release Info', types: ['releaseDate', 'trueReleaseDate'] },
-        { label: 'Last.fm', types: ['scrobbles', 'personalScrobbles', 'lastScrobbled'] },
         { label: 'Audio / DJ', types: ['djInfo', 'key', 'tempo', 'energy', 'danceability', 'valence'] }
     ];
 
@@ -16180,30 +15629,12 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         const isCtxActive = ctxCfg.enabled !== false && cols.some(c => c.enabled);
         const activeCount = isCtxActive ? cols.filter(c => c.enabled).length : 0;
         const crowdWarn = (activeTab === 'playlist' && activeCount > 5) || (activeTab === 'album' && activeCount > 4) || (activeTab === 'artist' && activeCount > 2);
-        const missingLfmNames = [];
-        if (!loadLastFmUsername() && isCtxActive) {
-            for (const c of cols) {
-                if (c.enabled && (c.type === 'personalScrobbles' || c.type === 'lastScrobbled')) {
-                    const label = EXTRA_COLUMN_TYPES[c.type]?.fullLabel;
-                    if (label && !missingLfmNames.includes(label)) missingLfmNames.push(label);
-                }
-            }
-        }
 
         const parts = [];
-        if (missingLfmNames.length > 0) {
-            parts.push(`<div class="ec-notice ec-notice-warn"><span>Last.fm username required for ${escapeHtml(missingLfmNames.join(' & '))}.</span><button type="button" class="ec-link-btn" id="ec-set-lfm-btn">Set Username</button></div>`);
-        }
         if (crowdWarn) {
             parts.push(`<div class="ec-notice ec-notice-info"><span>Rightmost columns auto-hide first on narrow windows.</span></div>`);
         }
         noticesEl.innerHTML = parts.join('');
-        noticesEl.querySelector<HTMLButtonElement>('#ec-set-lfm-btn')?.addEventListener('click', () => {
-            showLastFmUsernameModal(() => {
-                scheduleRefresh(activeTab);
-                syncNotices();
-            });
-        });
     };
 
     const syncFooter = () => {
@@ -17017,7 +16448,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
             const newName = modalContainer.querySelector<HTMLInputElement>('#app-name-input').value.trim();
             const isCustomName = newName && newName !== actualDefaultName && newName !== defaultCardData.name;
-            const hasCustomImg = tempImageData ? true : (custom.hasCustomImage || false);
+            const hasCustomImg = tempImageData ? true : custom.hasCustomImage;
 
             if (isCustomName || hasCustomImg) {
                 overrides[cardId] = {
@@ -18230,7 +17661,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
             if (section.title === 'Discovery') defaultColor = '143, 70, 215';
             else if (section.title === 'New Releases') defaultColor = '55, 152, 165';
             else if (section.title === 'My Top Tracks') defaultColor = '36, 191, 112';
-            else if (section.title === 'Last.fm') defaultColor = '209, 23, 14';
+            else {}
             break;
         }
     }
@@ -18280,15 +17711,13 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
             rgbColor = '55, 152, 165';
         } else if (category === 'topTracks') {
             rgbColor = '36, 191, 112';
-        } else if (category === 'lastFm') {
-            rgbColor = '209, 23, 14';
-        }
+        } else {}
 
         return cards.map(card => {
             const isBroken = !!card.broken;
             const behavior = dedicatedPlaylistBehavior[card.id] || 'createOnce';
             const badgeHtml = getBadgeHtml(behavior, card.id);
-            const allowSettings = card.id !== 'tastemakerProfile' && !isBroken;
+            const allowSettings = (!isBroken);
 
             const custom = overrides[card.id] || {};
             const defaultCreationName = DEDICATED_PLAYLIST_DEFAULTS[card.id]?.name;
@@ -18372,7 +17801,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     const newReleasesData = playlistCardsData.find(s => s.title === 'New Releases');
     const discoveryData = playlistCardsData.find(s => s.title === 'Discovery');
     const topTracksData = playlistCardsData.find(s => s.title === 'My Top Tracks');
-    const lastFmData = playlistCardsData.find(s => s.title === 'Last.fm');
+
 
     let contentHtml = `<div class="columns-container">`;
 
@@ -18419,16 +17848,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
     contentHtml += `<div class="category-column">`;
 
-    if (lastFmData) {
-        contentHtml += `
-            <div class="category-section">
-                <div class="category-header">Last.fm Engine</div>
-                <div class="cards-stack">
-                    ${generateCardsHtml(lastFmData.cards, 'lastFm')}
-                </div>
-            </div>
-        `;
-    }
 
     contentHtml += `</div>`;
 
@@ -18851,41 +18270,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                 }
             }
 
-            if (cardId === 'neighborsMix') {
-                const hasUsername = loadLastFmUsername();
-                if (!hasUsername) {
-                    const result = await showConfirmationModal({
-                        title: "Last.fm Account Required",
-                        description: "The Neighbors Mix requires a Last.fm username to find listeners with similar taste. Do you have an active Last.fm account linked to your Spotify?",
-                        confirmText: "I have one",
-                        cancelText: "I don't have one"
-                    });
-
-                    if (result === 'confirm') {
-                        showLastFmUsernameModal(() => {
-                            closeModal();
-                            generateNeighborsMix();
-                        });
-                    }
-                    return;
-                }
-            }
-
-            if (cardId === 'tastemakerProfile') {
-                showTastemakerInputModal((targetUsername) => {
-                    closeModal();
-                    generateTastemakerProfile(targetUsername);
-                });
-                return;
-            }
 
             closeModal();
             if (cardId === 'randomGenreExplorer') {
                 generateRandomGenrePlaylist();
-            } else if (cardId === 'neighborsMix') {
-                generateNeighborsMix();
-            } else if (cardId === 'infiniteVibe') {
-                generateInfiniteVibe();
             } else {
                 handleSortAndCreatePlaylist(cardId);
             }
@@ -19314,333 +18702,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     });
   }
 
-  function showScrobblesRangeModal() {
-      return new Promise<RangeConfig | null>((resolve) => {
-          const existing = document.getElementById("boxsmix-range-overlay");
-          if (existing) {
-              existing._cleanup?.();
-              existing.remove();
-          }
-
-          const overlay = document.createElement("div");
-          overlay.id = "boxsmix-range-overlay";
-          overlay.className = "boxsmix-font-scope";
-          overlay.style.cssText = `
-              position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-              background-color: rgba(0, 0, 0, 0.7);
-              backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-              z-index: 2002; display: flex; justify-content: center; align-items: center;
-              opacity: 0; transition: opacity 0.2s ease;
-          `;
-
-          const currentYear = new Date().getFullYear();
-
-          const modal = document.createElement("div");
-          modal.className = "boxsmix-scrobbles-range-modal boxsmix-font-scope";
-          modal.style.cssText = `
-              box-sizing: border-box !important;
-              width: min(420px, 92vw) !important;
-              max-width: 420px !important;
-              min-width: min(320px, 92vw) !important;
-              min-height: 0 !important;
-              max-height: 90vh !important;
-              flex-shrink: 0 !important;
-              display: flex;
-              flex-direction: column;
-              border-radius: 24px;
-              overflow: hidden;
-              background-color: #181818 !important;
-              color: var(--spice-text, #ffffff);
-              border: 1px solid #282828;
-              box-shadow: 0 10px 40px rgba(0,0,0,0.5);
-          `;
-
-          const shadowRoot = modal.attachShadow({ mode: 'open' });
-          modal.querySelector = (sel) => shadowRoot.querySelector(sel);
-          modal.querySelectorAll = (sel) => shadowRoot.querySelectorAll(sel);
-
-          shadowRoot.innerHTML = `
-              <style>
-                  :host { font-family: 'SpotifyMixUI', sans-serif !important; color: #fff; display: flex; flex-direction: column; width: 100%; }
-                  *, *::before, *::after { box-sizing: border-box; font-family: 'SpotifyMixUI', sans-serif !important; }
-                  .sp-range-header-container { padding: 24px 24px 16px; border-bottom: 1px solid #282828; flex-shrink: 0; }
-                  .sp-range-title { margin: 0; font-size: 22px; font-weight: 700; color: white; }
-                  .sp-range-close-btn { background: transparent; border: 0; padding: 0; color: #b3b3b3; cursor: pointer; transition: color 0.2s ease; display: flex; align-items: center; justify-content: center; }
-                  .sp-range-close-btn:hover { color: #ffffff; }
-                  .sp-range-body { padding: 16px 24px 20px; display: flex; flex-direction: column; gap: 16px; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: #535353 transparent; max-height: 60vh; }
-                  .sp-range-body::-webkit-scrollbar { width: 8px; }
-                  .sp-range-body::-webkit-scrollbar-thumb { background-color: #535353; border-radius: 4px; }
-                  .sp-preset-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-                  .sp-preset-btn { background-color: transparent; border: 1px solid #444; color: #b3b3b3; padding: 8px; border-radius: 6px; font-size: 13px; font-weight: 500; cursor: pointer; transition: all 0.2s ease; text-align: center; }
-                  .sp-preset-btn:hover { border-color: #888; color: white; background-color: rgba(255,255,255,0.05); }
-                  .sp-preset-btn.active { background-color: rgba(30, 215, 96, 0.1); border-color: #1ED760; color: #1ed760; font-weight: 600; }
-                  .sp-range-divider { display: flex; align-items: center; color: #888; font-size: 11px; text-transform: uppercase; font-weight: 700; margin: 4px 0; letter-spacing: 0.5px; }
-                  .sp-range-divider::before, .sp-range-divider::after { content: ""; flex: 1; border-bottom: 1px solid #333; }
-                  .sp-range-divider::before { margin-right: 10px; }
-                  .sp-range-divider::after { margin-left: 10px; }
-                  .sp-custom-dates { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-                  .sp-date-input { background: #181818; border: 1px solid #444; color: white; padding: 8px 10px; border-radius: 6px; font-size: 13px; flex: 1; color-scheme: dark; cursor: text; transition: border-color 0.2s; width: 100%; min-width: 0; }
-                  .sp-date-input:focus { border-color: #1ed760; outline: none; }
-                  .sp-date-separator { color: #666; font-weight: bold; font-size: 14px; }
-                  .sp-range-switch { position: relative; display: inline-block; width: 36px; height: 20px; flex-shrink: 0; }
-                  .sp-range-switch input { opacity: 0; width: 0; height: 0; }
-                  .sp-range-slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #484848; transition: .2s; border-radius: 20px; }
-                  .sp-range-slider:before { position: absolute; content: ""; height: 16px; width: 16px; left: 2px; bottom: 2px; background-color: white; transition: .2s; border-radius: 50%; }
-                  .sp-range-switch input:checked + .sp-range-slider { background-color: #1DB954; }
-                  .sp-range-switch input:checked + .sp-range-slider:before { transform: translateX(16px); }
-                  .tooltip-container { position: relative; display: inline-block; vertical-align: middle; margin-left: 2px; }
-                  .custom-tooltip { display: none; visibility: hidden; position: absolute; z-index: 1000; background-color: #373737; color: white; padding: 8px 12px; border-radius: 4px; font-size: 13px; max-width: min(240px, 75vw); width: max-content; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 5px; box-shadow: 0 2px 4px rgba(0,0,0,0.2); line-height: 1.4; word-wrap: break-word; text-align: left; font-weight: normal; text-transform: none; cursor: default; }
-                  .custom-tooltip::after { content: ""; position: absolute; top: 100%; left: 50%; margin-left: -5px; border-width: 5px; border-style: solid; border-color: #373737 transparent transparent transparent; }
-                  .tooltip-container:hover .custom-tooltip { display: block; visibility: visible; }
-                  .sp-range-btn { padding: 8px 18px; border-radius: 20px; font-weight: 550; font-size: 13px; text-transform: uppercase; cursor: pointer; border: none; transition: background-color 0.1s ease; }
-                  .sp-range-btn-primary { background-color: #1ED760; color: black; }
-                  .sp-range-btn-primary:hover { background-color: #3BE377; }
-                  .sp-range-btn-secondary { background-color: #333333; color: white; }
-                  .sp-range-btn-secondary:hover { background-color: #444444; }
-              </style>
-
-              <div class="sp-range-header-container">
-                  <div style="display: flex; justify-content: space-between; align-items: center;">
-                      <h1 class="sp-range-title">My Scrobbles Range</h1>
-                      <button class="sp-range-close-btn" id="sp-range-close-x" aria-label="Close">
-                          ${closeModalIcon20Svg}
-                      </button>
-                  </div>
-                  <p style="color: #b3b3b3; font-size: 13px; margin: 8px 0 0 0; line-height: 1.4;">Sort tracks by your scrobbles within a specific date range.</p>
-              </div>
-\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-              <div class="sp-range-body">
-                  <div class="sp-preset-grid">
-                      <button class="sp-preset-btn" data-preset="7">Last 7 days</button>
-                      <button class="sp-preset-btn" data-preset="14">Last 14 days</button>
-\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-                      <button class="sp-preset-btn" data-preset="30">Last 30 days</button>
-                      <button class="sp-preset-btn" data-preset="60">Last 60 days</button>
-\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-                      <button class="sp-preset-btn" data-preset="90">Last 90 days</button>
-                      <button class="sp-preset-btn" data-preset="180">Last 180 days</button>
-\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-                      <button class="sp-preset-btn" data-preset="365">Last 365 days</button>
-                      <button class="sp-preset-btn active" data-preset="all">All time</button>
-                  </div>
-
-                  <div class="sp-range-divider"><span>Years</span></div>
-
-                  <div class="sp-preset-grid">
-                      <button class="sp-preset-btn" data-preset="y_${currentYear - 3}">${currentYear - 3}</button>
-                      <button class="sp-preset-btn" data-preset="y_${currentYear - 2}">${currentYear - 2}</button>
-                      <button class="sp-preset-btn" data-preset="y_${currentYear - 1}">${currentYear - 1}</button>
-                      <button class="sp-preset-btn" data-preset="y_${currentYear}">${currentYear}</button>
-                  </div>
-
-                  <div class="sp-range-divider"><span>Custom Date</span></div>
-
-                  <div class="sp-custom-dates">
-                      <input type="date" id="sp-range-from" class="sp-date-input" title="From Date">
-                      <span class="sp-date-separator">→</span>
-                      <input type="date" id="sp-range-to" class="sp-date-input" title="To Date">
-                  </div>
-                  <div id="sp-custom-range-summary" style="display: none; margin-top: 8px; text-align: center;">
-                      <span id="sp-range-display-title" style="color: #1ed760; font-size: 13px; font-weight: 500;"></span>
-                  </div>
-              </div>
-
-              <div style="padding: 14px 24px; border-top: 1px solid #282828; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-shrink: 0; flex-wrap: wrap;">
-                  <label style="color: #c1c1c1; font-size: 13px; display: flex; align-items: center; gap: 8px; cursor: pointer;">
-                      <div class="sp-range-switch">
-                          <input type="checkbox" id="sp-range-exclude-toggle" ${rangeExcludeUnlistened ? 'checked' : ''}>
-                          <span class="sp-range-slider"></span>
-                      </div>
-                      <div style="display: flex; align-items: center;">
-                          Exclude unlistened
-                          <span class="tooltip-container">
-                              ${infoIconSvg.replace('margin-bottom: 4px;', 'margin-bottom: 2px;')}
-                              <span class="custom-tooltip">Excludes tracks that haven't been played within the selected date range.</span>
-                          </span>
-                      </div>
-                  </label>
-                  <div style="display: flex; gap: 10px;">
-                      <button id="sp-range-cancel-btn" class="sp-range-btn sp-range-btn-secondary">Cancel</button>
-                      <button id="sp-range-apply-btn" class="sp-range-btn sp-range-btn-primary">Apply</button>
-                  </div>
-              </div>
-          `;
-
-          document.body.appendChild(overlay);
-          overlay.appendChild(modal);
-
-          requestAnimationFrame(() => {
-              requestAnimationFrame(() => {
-                  overlay.style.opacity = "1";
-              });
-          });
-
-          const displayTitle = modal.querySelector<HTMLElement>('#sp-range-display-title');
-          const summaryBox = modal.querySelector<HTMLElement>('#sp-custom-range-summary');
-          const fromInput = modal.querySelector<HTMLInputElement>('#sp-range-from');
-          const toInput = modal.querySelector<HTMLInputElement>('#sp-range-to');
-          let activePreset = 'all';
-
-          const updateActivePreset = (presetId, label) => {
-              activePreset = presetId;
-              displayTitle.innerText = label;
-
-              if (summaryBox) {
-                  summaryBox.style.display = presetId === 'custom' ? 'block' : 'none';
-              }
-
-              modal.querySelectorAll<HTMLElement>('.sp-preset-btn').forEach(btn => btn.classList.remove('active'));
-              if (presetId !== 'custom') {
-                  const activeBtn = modal.querySelector<HTMLElement>(`.sp-preset-btn[data-preset="${presetId}"]`);
-                  if (activeBtn) activeBtn.classList.add('active');
-              }
-          };
-
-          const setDateInputs = (offsetDays) => {
-              const to = new Date();
-              const from = new Date();
-              from.setDate(to.getDate() - offsetDays);
-              toInput.value = to.toISOString().split('T')[0];
-              fromInput.value = from.toISOString().split('T')[0];
-          };
-
-          const savedStateStr = localStorage.getItem('boxsmix-last-scrobble-range');
-          if (savedStateStr) {
-              try {
-                  const savedState = JSON.parse(savedStateStr);
-                  if (savedState.preset) {
-                      fromInput.value = savedState.from || '';
-                      toInput.value = savedState.to || '';
-                      updateActivePreset(savedState.preset, savedState.label || 'All time');
-
-                      if (savedState.preset !== 'all' && savedState.preset !== 'custom' && !savedState.preset.startsWith('y_')) {
-                          setDateInputs(parseInt(savedState.preset, 10));
-                      }
-                  }
-              } catch(e) {}
-          }
-
-          modal.querySelectorAll<HTMLElement>('.sp-preset-btn').forEach(btn => {
-              btn.addEventListener('click', (e) => {
-                  const preset = (e.target as HTMLElement).dataset.preset;
-                  const text = (e.target as HTMLElement).innerText;
-                  updateActivePreset(preset, text);
-
-                  if (preset === 'all') {
-                      fromInput.value = '';
-                      toInput.value = '';
-                  } else if (preset.startsWith('y_')) {
-                      const year = preset.split('_')[1];
-                      fromInput.value = `${year}-01-01`;
-                      toInput.value = `${year}-12-31`;
-                  } else {
-                      setDateInputs(parseInt(preset, 10));
-                  }
-              });
-          });
-
-          const onCustomDateChange = () => {
-              if (fromInput.value || toInput.value) {
-                  const formatDate = (dateString, isEndOfDay) => {
-                      if (!dateString) return '...';
-                      const date = new Date(dateString + (isEndOfDay ? 'T23:59:59' : 'T00:00:00'));
-                      return isNaN(date.getTime()) ? '...' : date.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
-                  };
-                  const fromStr = formatDate(fromInput.value, false);
-                  const toStr = formatDate(toInput.value, true);
-                  updateActivePreset('custom', `${fromStr} to ${toStr}`);
-              }
-          };
-
-          fromInput.addEventListener('change', onCustomDateChange);
-          toInput.addEventListener('change', onCustomDateChange);
-
-          let isClosing = false;
-          const onRangeKeyDown = (e) => {
-              if (e.key === 'Escape') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  closeAndResolve(null);
-              }
-          };
-          document.addEventListener('keydown', onRangeKeyDown, true);
-          overlay._cleanup = () => {
-              document.removeEventListener('keydown', onRangeKeyDown, true);
-          };
-
-          const closeAndResolve = (result) => {
-              if (isClosing) return;
-              isClosing = true;
-              overlay._cleanup?.();
-              overlay.style.pointerEvents = "none";
-              overlay.style.opacity = "0";
-              setTimeout(() => {
-                  overlay.remove();
-                  resolve(result);
-              }, 200);
-          };
-
-          modal.querySelector<HTMLButtonElement>('#sp-range-close-x').addEventListener('click', () => closeAndResolve(null));
-          modal.querySelector<HTMLButtonElement>('#sp-range-cancel-btn').addEventListener('click', () => closeAndResolve(null));
-          overlay.addEventListener('click', (e) => { if (e.target === overlay) closeAndResolve(null); });
-
-          modal.querySelector<HTMLButtonElement>('#sp-range-apply-btn').addEventListener('click', () => {
-              const saveState = (finalLabel) => {
-                  localStorage.setItem('boxsmix-last-scrobble-range', JSON.stringify({
-                      preset: activePreset,
-                      from: fromInput.value,
-                      to: toInput.value,
-                      label: finalLabel
-                  }));
-              };
-
-              if (activePreset === 'all') {
-                  rangeExcludeUnlistened = modal.querySelector<HTMLInputElement>('#sp-range-exclude-toggle').checked;
-                  saveSettings();
-                  saveState('All time');
-                  closeAndResolve({ type: 'all_time', excludeUnlistened: rangeExcludeUnlistened });
-                  return;
-              }
-
-              let fromDate, toDate, label;
-
-              if (activePreset !== 'custom') {
-                  label = displayTitle.innerText;
-              }
-
-              if (!fromInput.value || !toInput.value) {
-                  showNotification("Please select both a start and end date.", true);
-                  return;
-              }
-
-              fromDate = new Date(fromInput.value + 'T00:00:00');
-              toDate = new Date(toInput.value + 'T23:59:59');
-
-              if (fromDate > toDate) {
-                  showNotification("Start date must be before end date.", true);
-                  return;
-              }
-
-              if (activePreset === 'custom') {
-                  const fromStr = fromDate.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
-                  const toStr = toDate.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
-                  label = `${fromStr} to ${toStr}`;
-              }
-
-              rangeExcludeUnlistened = modal.querySelector<HTMLInputElement>('#sp-range-exclude-toggle').checked;
-              saveSettings();
-              saveState(label);
-
-              closeAndResolve({
-                  type: 'range',
-                  from: fromDate.getTime(),
-                  to: toDate.getTime(),
-                  label: label,
-                  excludeUnlistened: rangeExcludeUnlistened
-              });
-          });
-      });
-  }
 
   function showConfirmationModal(options: ConfirmationOptions & { checkboxLabel: string }): Promise<ModalChoice>;
   function showConfirmationModal(options: ConfirmationOptions & { checkboxLabel?: undefined }): Promise<string>;
@@ -19745,7 +18806,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           setTimeout(() => {
               overlay.remove();
               if (checkboxLabel) {
-                  const isChecked = modalContainer.querySelector<HTMLInputElement>("#confirmCheckbox")?.checked || false;
+                  const isChecked = (modalContainer.querySelector<HTMLInputElement>("#confirmCheckbox")?.checked);
                   resolve({ action, checked: isChecked });
               } else {
                   resolve(action);
@@ -20081,8 +19142,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       const mappedSources = {
           spotify_track: genreSourcesNpSpotifyTrack,
           everynoise_artist: genreSourcesNpEveryNoise,
-          lastfm_artist: genreSourcesNpLastfm,
-          lastfm_track: false,
+
           spotify_artist: genreSourcesNpSpotify,
           deezer: false,
           apple_music: false
@@ -20091,7 +19151,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       const getSourceClass = (s) => {
           if (s.startsWith("Spotify")) return "sp-src-spotify";
           if (s.startsWith("EveryNoise")) return "sp-src-everynoise";
-          if (s.startsWith("Last.fm")) return "sp-src-lastfm";
+
           return "";
       };
 
@@ -20156,7 +19216,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
               if (mappedSources.spotify_track) processSourceList(rawData.spotify_track_genres, "Spotify Track", true);
               if (mappedSources.everynoise_artist) processSourceList(rawData.everynoise_artist_genres, "EveryNoise");
-              if (mappedSources.lastfm_artist) processSourceList(rawData.lastfm_artist_genres, "Last.fm");
+
               if (mappedSources.spotify_artist) processSourceList(rawData.spotify_artist_genres, "Spotify Artist");
 
               if (trackGenresMap.size > 0) {
@@ -20176,7 +19236,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
               if (s.startsWith("Spotify Track")) return 1;
               if (s.startsWith("Spotify")) return 2;
               if (s.startsWith("EveryNoise")) return 3;
-              if (s.startsWith("Last.fm")) return 4;
+
               return 5;
           };
 
@@ -20373,7 +19433,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           .sp-pg-source-dot { width: 6px; height: 6px; border-radius: 50%; background: rgba(255, 255, 255, 0.4); flex-shrink: 0; }
           .sp-pg-source-dot.sp-src-spotify { background: #1ed760; }
           .sp-pg-source-dot.sp-src-everynoise { background: #8cb4ff; }
-          .sp-pg-source-dot.sp-src-lastfm { background: #ff6b6b; }
           .sp-pg-tooltip { position: fixed; background: #222222; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; padding: 8px 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.75); pointer-events: none; z-index: 10005; opacity: 0; visibility: hidden; transform: translateY(4px); transition: opacity 0.15s ease, transform 0.15s ease; display: flex; flex-direction: column; gap: 6px; }
           .sp-pg-tooltip.sp-visible { opacity: 1; visibility: visible; transform: translateY(0); }
           .sp-pg-tooltip-title { font-size: 10px; font-weight: 700; text-transform: uppercase; color: rgba(255, 255, 255, 0.4); letter-spacing: 0.5px; }
@@ -20381,7 +19440,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           .sp-pg-tooltip-source { display: flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 5px; font-size: 11px; font-weight: 600; white-space: nowrap; }
           .sp-pg-tooltip-source.sp-src-spotify { background: rgba(30, 215, 96, 0.15); color: #1ed760; }
           .sp-pg-tooltip-source.sp-src-everynoise { background: rgba(140, 180, 255, 0.15); color: #8cb4ff; }
-          .sp-pg-tooltip-source.sp-src-lastfm { background: rgba(255, 107, 107, 0.15); color: #ff6b6b; }
           .sp-pg-metric-group { position: relative; width: 40%; height: 20px; background: rgba(255, 255, 255, 0.02); border-radius: 6px; overflow: hidden; flex-shrink: 0; display: flex; align-items: center; justify-content: center; cursor: help; margin-left: auto; margin-right: 4px; transition: background 0.15s ease, filter 0.15s ease; }
           .sp-pg-metric-group:hover { background: rgba(255, 255, 255, 0.05); filter: brightness(1.15); }
           .sp-pg-bar-track { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: transparent; border-radius: 6px; overflow: hidden; pointer-events: none; }
@@ -21037,7 +20095,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       const renderContentHtml = (genreMap, animate = false) => {
           if (!genreMap || typeof genreMap.forEach !== "function") return '';
           const categoryMap = new Map();
-          const order = ['Spotify (Track)', 'Spotify (Artist)', 'Every Noise (Artist)', 'Last.fm (Track)', 'Last.fm (Artist)', 'Deezer (Album)', 'Other'];
+          const order = ['Spotify (Track)', 'Spotify (Artist)', 'Every Noise (Artist)',   'Deezer (Album)', 'Other'];
 
           order.forEach(c => categoryMap.set(c, []));
 
@@ -21053,8 +20111,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                       if ((m ? parseFloat(m[1]) : 100) >= minConf) return true;
                   } else if (s.startsWith("Spotify Artist") && confSources.spotify_artist) return true;
                   else if (s.startsWith("EveryNoise") && confSources.everynoise_artist) return true;
-                  else if (s.startsWith("Last.fm Track") && confSources.lastfm_track) return true;
-                  else if (s.startsWith("Last.fm Artist") && confSources.lastfm_artist) return true;
                   else if (s.startsWith("Deezer") && confSources.deezer) return true;
               }
               return false;
@@ -21071,9 +20127,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                       if (match) score = match[1];
                   }
                   else if (source.startsWith("Spotify Artist")) category = 'Spotify (Artist)';
-                  else if (source.startsWith("Last.fm Track")) category = 'Last.fm (Track)';
                   else if (source.startsWith("EveryNoise Artist")) category = 'Every Noise (Artist)';
-                  else if (source.startsWith("Last.fm Artist")) category = 'Last.fm (Artist)';
                   else if (source.startsWith("Deezer")) category = 'Deezer (Album)';
 
                   if (!categoryMap.has(category)) categoryMap.set(category, []);
@@ -21144,11 +20198,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                           tooltipParts.push(`Matched in ${consensusCount} sources`);
                       }
                       const isCategorySourceEnabled =
-                          (category === 'Spotify (Track)' && confSources.spotify_track) ||
+                          (((category === 'Spotify (Track)' && confSources.spotify_track) ||
                           (category === 'Spotify (Artist)' && confSources.spotify_artist) ||
-                          (category === 'Every Noise (Artist)' && confSources.everynoise_artist) ||
-                          (category === 'Last.fm (Track)' && confSources.lastfm_track) ||
-                          (category === 'Last.fm (Artist)' && confSources.lastfm_artist) ||
+                          (category === 'Every Noise (Artist)' && confSources.everynoise_artist))) ||
                           (category === 'Deezer (Album)' && confSources.deezer);
                       const isBelowConf = category === 'Spotify (Track)' && g.score && parseFloat(g.score) < minConf;
 
@@ -21281,7 +20333,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
             .sp-pg-source-tag { background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.85); padding: 2px 7px; border-radius: 6px; font-size: 10px; font-weight: 600; }
             .sp-pg-source-tag.sp-src-spotify { background: rgba(30,215,96,0.12); color: #1ed760; }
             .sp-pg-source-tag.sp-src-everynoise { background: rgba(100,149,237,0.15); color: #8cb4ff; }
-            .sp-pg-source-tag.sp-src-lastfm { background: rgba(227,27,35,0.15); color: #ff6b6b; }
             .sp-pg-samples-row { color: rgba(255,255,255,0.6); font-size: 11px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
             .sp-pg-explore-btn { align-self: flex-start; background: rgba(var(--sp-pg-accent, 155, 81, 224), 0.16); border: 1px solid rgba(var(--sp-pg-accent, 155, 81, 224), 0.35); color: rgb(var(--sp-pg-accent-light, 198, 145, 245)); padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 4px; transition: all 0.2s; margin-top: 2px; }
             .sp-pg-explore-btn:hover { background: rgba(var(--sp-pg-accent, 155, 81, 224), 0.26); border-color: rgb(var(--sp-pg-accent-light, 198, 145, 245)); color: #fff; }
@@ -21380,12 +20431,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                       else hasDisabledSource = true;
                   } else if (s.startsWith("EveryNoise")) {
                       if (confSources.everynoise_artist) isFromActiveSource = true;
-                      else hasDisabledSource = true;
-                  } else if (s.startsWith("Last.fm Track")) {
-                      if (confSources.lastfm_track) isFromActiveSource = true;
-                      else hasDisabledSource = true;
-                  } else if (s.startsWith("Last.fm Artist")) {
-                      if (confSources.lastfm_artist) isFromActiveSource = true;
                       else hasDisabledSource = true;
                   } else if (s.startsWith("Deezer")) {
                       if (confSources.deezer) isFromActiveSource = true;
@@ -21858,14 +20903,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   }
 
   function updateGenresContextMenu() {
-      const needsLfmReorder = showGenresContextMenu && !genresContextMenuItem && (lastFmContextMenuItem || lastFmArtistContextMenuItem);
-      const hadTrackLfm = !!lastFmContextMenuItem;
-      const hadArtistLfm = !!lastFmArtistContextMenuItem;
 
-      if (needsLfmReorder) {
-          if (hadTrackLfm) { lastFmContextMenuItem.deregister(); lastFmContextMenuItem = null; }
-          if (hadArtistLfm) { lastFmArtistContextMenuItem.deregister(); lastFmArtistContextMenuItem = null; }
-      }
 
       genresContextMenuItem = toggleContextMenuItem(
           showGenresContextMenu,
@@ -21923,10 +20961,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           genreTagIconSvg
       );
 
-      if (needsLfmReorder) {
-          if (hadTrackLfm) updateLastFmContextMenu();
-          if (hadArtistLfm) updateLastFmArtistContextMenu();
-      }
   }
 
 
@@ -22278,12 +21312,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
               const [localTrackCheck, localArtistCheck] = await Promise.all([
                   (async () => {
-                      let cachedLfmTrack = null;
-                      if (genreSourcesNpLastfm && trackCacheKey) {
-                          cachedLfmTrack = lastfmTrackTagsCache.get(trackCacheKey) ?? await idb.get('lastfmTrackTags', trackCacheKey, CACHE_EXPIRE_GENRES);
-                          if (Array.isArray(cachedLfmTrack)) lastfmTrackTagsCache.set(trackCacheKey, cachedLfmTrack);
-                          else cachedLfmTrack = null;
-                      }
+
                       let isrc = track.metadata?.isrc || track.external_ids?.isrc || null;
                       let releaseDateInDays = null;
                       const parseDays = (raw) => {
@@ -22292,7 +21321,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                           return isNaN(ms) ? null : Math.floor(ms / 86400000);
                       };
                       releaseDateInDays = parseDays(track.releaseDate || track.album?.release_date || track.metadata?.release_date);
-                      const needIsrc = Boolean(genreSourcesNpDeezer || (genreSourcesNpLastfm && trackCacheKey && !cachedLfmTrack));
+                      const needIsrc = Boolean((genreSourcesNpDeezer));
                       if (needIsrc && !isrc) {
                           try {
                               const metaMap = await fetchCoreMetadataBatch([track.uri]);
@@ -22311,11 +21340,11 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                           const dbDz = await idb.get('deezerGenres', isrc);
                           if (Array.isArray(dbDz)) cachedDeezer = dbDz;
                       }
-                      return { cachedLfmTrack, isrc, releaseDateInDays, cachedDeezer };
+                      return {  isrc, releaseDateInDays, cachedDeezer };
                   })(),
                   (async () => {
                       const allIds = [...new Set<ClientData>(artistsToFetch.map(a => a.id))];
-                      let cachedLfmArtist = null;
+
                       await Promise.all([
                           (genreSourcesNpSpotify && allIds.length > 0) ? (async () => {
                               const missingMem = allIds.filter(id => !artistGenreCache.has(id));
@@ -22335,26 +21364,14 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                               const inFlight = allIds.filter(id => !everyNoiseCache.has(id) && pendingEveryNoiseFetches.has(id));
                               if (inFlight.length > 0) await Promise.allSettled(inFlight.map(id => pendingEveryNoiseFetches.get(id)));
                           })() : Promise.resolve(),
-                          (genreSourcesNpLastfm && artistName) ? (async () => {
-                              const normKey = artistName.toLowerCase();
-                              if (!lastfmArtistTagsCache.has(artistName) && pendingLfmArtistFetches.has(normKey)) {
-                                  try { await pendingLfmArtistFetches.get(normKey); } catch (_) {}
-                              }
-                              const found = lastfmArtistTagsCache.get(artistName) ?? await idb.get('lastfmArtistTags', artistName, CACHE_EXPIRE_GENRES);
-                              if (Array.isArray(found)) {
-                                  lastfmArtistTagsCache.set(artistName, found);
-                                  cachedLfmArtist = found;
-                              }
-                          })() : Promise.resolve()
+                          Promise.resolve()
                       ]);
                       const missingSpIds = genreSourcesNpSpotify ? allIds.filter(id => !artistGenreCache.has(id)) : [];
                       const missingEnIds = genreSourcesNpEveryNoise ? allIds.filter(id => !everyNoiseCache.has(id)) : [];
-                      return { cachedLfmArtist, missingSpIds, missingEnIds };
+                      return {  missingSpIds, missingEnIds };
                   })()
               ]);
 
-              let { cachedLfmTrack, isrc, releaseDateInDays, cachedDeezer } = localTrackCheck;
-              let { cachedLfmArtist, missingSpIds, missingEnIds } = localArtistCheck;
 
               if (genreSourcesNpSpotify) {
                   artistsToFetch.forEach(artist => {
@@ -22371,10 +21388,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                   });
               }
 
-              const needLfmArtistTurso = Boolean(genreSourcesNpLastfm && artistName && !cachedLfmArtist && primaryArtistId);
-              const tursoArtistIds = [...new Set([...missingSpIds, ...missingEnIds, ...(needLfmArtistTurso ? [primaryArtistId] : [])])];
+              const { isrc, releaseDateInDays, cachedDeezer } = localTrackCheck;
+              const { missingSpIds, missingEnIds } = localArtistCheck;
+              const tursoArtistIds = [...new Set([...missingSpIds, ...missingEnIds])];
               const needTrackTurso = Boolean(
-                  (genreSourcesNpLastfm && trackCacheKey && !cachedLfmTrack) ||
                   (genreSourcesNpDeezer && isrc && !cachedDeezer)
               );
 
@@ -22392,7 +21409,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                   const syncPromise = syncReadFromTurso({
                       artistIds: tursoArtistIds,
                       includeEveryNoise: missingEnIds.length > 0,
-                      includeLastfm: needLfmArtistTurso,
+
                       includeSpotify: missingSpIds.length > 0,
                       trackIsrcs: isrc ? [isrc] : [],
                       trackIds: isrc ? [] : [trackId]
@@ -22414,7 +21431,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                   if (tursoArtistIds.length > 0) {
                       tursoArtistPromise = getArtistGenresFromTurso(tursoArtistIds, {
                           includeEveryNoise: missingEnIds.length > 0,
-                          includeLastfm: needLfmArtistTurso,
+
                           includeSpotify: missingSpIds.length > 0
                       }).catch(() => null);
                   }
@@ -22485,7 +21502,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                                   const rawGenres = (sortedIds.length === 1 && Array.isArray(data)) ? data : (data?.[artist.id] || []);
                                   everyNoiseCache.set(artist.id, rawGenres);
                                   idbGw.push({ key: artist.id, val: rawGenres });
-                                  queueSingleArtistTursoWrite('everynoise', artist.id, rawGenres);
+                                  queueSingleArtistTursoWrite(artist.id, rawGenres);
                                   const valid = filterEveryNoiseDisplay(rawGenres);
                                   if (valid.length > 0) addGenres(valid, `EveryNoise Artist (${artist.name})`);
                               });
@@ -22497,101 +21514,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                   promises.push(enTask.finally(() => missingEnIds.forEach(id => pendingEveryNoiseFetches.delete(id))));
               }
 
-              let freshLfmArtistTags;
-              let freshLfmTrackTags;
               let freshDeezerGenres;
               let resolvedTursoTrackRow = null;
 
-              if (genreSourcesNpLastfm && artistName && trackName) {
-                  promises.push((async () => {
-                      const [tursoArtistMap, tursoTrackRow] = await Promise.all([tursoArtistPromise, tursoTrackPromise]);
-                      resolvedTursoTrackRow = tursoTrackRow;
-
-                      if (!cachedLfmArtist && primaryArtistId) {
-                          const fromArtistTable = tursoArtistMap?.get(primaryArtistId);
-                          if (fromArtistTable && Array.isArray(fromArtistTable.lastfm_genres)) {
-                              const synth = synthesizeLastfmSplitTags(fromArtistTable.lastfm_genres);
-                              lastfmArtistTagsCache.set(artistName, synth);
-                              idb.set('lastfmArtistTags', artistName, synth);
-                              cachedLfmArtist = synth;
-                          } else if (Array.isArray(tursoTrackRow?.lastfm_artist_genres) && tursoTrackRow.lastfm_artist_genres.length > 0) {
-                              const synth = synthesizeLastfmSplitTags(tursoTrackRow.lastfm_artist_genres);
-                              lastfmArtistTagsCache.set(artistName, synth);
-                              idb.set('lastfmArtistTags', artistName, synth);
-                              cachedLfmArtist = synth;
-                              queueSingleArtistTursoWrite('lastfm', primaryArtistId, synth);
-                          }
-                      }
-
-                      const fetchArtistTask = cachedLfmArtist ? Promise.resolve(cachedLfmArtist) : (async () => {
-                          try {
-                              const params = new URLSearchParams({ method: 'artist.getInfo', artist: artistName, format: 'json' });
-                              const res = await fetchLfmWithGateway(params, { priority: LFM_PRIORITY.HIGH });
-                              if (res.ok) {
-                                  const data = await res.json();
-                                  if (data?.error && data.error !== 6) return [];
-                                  const rawTags = Array.isArray(data?.artist?.tags?.tag)
-                                      ? data.artist.tags.tag.map(t => t.name.toLowerCase()).filter(g => !/^\d+$/.test(g))
-                                      : [];
-                                  lastfmArtistRawTagsCache.set(artistName, rawTags);
-                                  const synthTags = synthesizeLastfmSplitTags(rawTags);
-                                  lastfmArtistTagsCache.set(artistName, synthTags);
-                                  idb.set('lastfmArtistTags', artistName, synthTags);
-                                  freshLfmArtistTags = synthTags.filter(g => !containsYear(g) && !artistNamesLower.some(n => g.includes(n)));
-                                  if (primaryArtistId) queueSingleArtistTursoWrite('lastfm', primaryArtistId, synthTags);
-                                  return synthTags;
-                              }
-                          } catch (e) { console.warn("LFM Artist fetch failed", e); }
-                          return [];
-                      })();
-
-                      const tursoTrackTags = !cachedLfmTrack && Array.isArray(tursoTrackRow?.lastfm_track_genres) && tursoTrackRow.lastfm_track_genres.length > 0
-                          ? tursoTrackRow.lastfm_track_genres
-                          : null;
-
-                      const fetchTrackTask = cachedLfmTrack
-                          ? Promise.resolve({ fromCache: true, tags: cachedLfmTrack })
-                          : (tursoTrackTags
-                              ? Promise.resolve({ fromCache: false, tags: tursoTrackTags })
-                              : (async () => {
-                                  try {
-                                      const params = new URLSearchParams({ method: 'track.getInfo', artist: artistName, track: trackName, format: 'json' });
-                                      const res = await fetchLfmWithGateway(params, { priority: LFM_PRIORITY.HIGH });
-                                      if (res.ok) {
-                                          const data = await res.json();
-                                          if (data?.error && data.error !== 6) return { fromCache: true, tags: [] };
-                                          const rawTags = Array.isArray(data?.track?.toptags?.tag)
-                                              ? data.track.toptags.tag.map(t => t.name.toLowerCase()).filter(g => !/^\d+$/.test(g))
-                                              : [];
-                                          freshLfmTrackTags = rawTags.filter(g => !containsYear(g) && !artistNamesLower.some(n => g.includes(n)));
-                                          return { fromCache: false, tags: rawTags };
-                                      }
-                                  } catch (e) {}
-                                  return { fromCache: true, tags: [] };
-                              })());
-
-                      const [artistTagsResult, trackTagsObj] = await Promise.all([fetchArtistTask, fetchTrackTask]);
-                      const rawArtistCtx = lastfmArtistRawTagsCache.get(artistName) || artistTagsResult || [];
-                      const synthArtistTags = synthesizeLastfmSplitTags(artistTagsResult || [], trackTagsObj?.tags || []);
-                      if (cachedLfmArtist) {
-                          lastfmArtistTagsCache.set(artistName, synthArtistTags);
-                      }
-                      const finalArtistTags = synthArtistTags.filter(tag => !isCountryOnly(tag) && isWhitelistedGenre(tag, genreMap));
-                      if (finalArtistTags.length > 0) {
-                          addGenres(finalArtistTags, 'Last.fm Artist');
-                      }
-
-                      const synthTrackTags = synthesizeLastfmSplitTags(trackTagsObj?.tags || [], [...rawArtistCtx, ...finalArtistTags]);
-                      const finalTrackTags = synthTrackTags.filter(tag => !isCountryOnly(tag) && isWhitelistedGenre(tag, genreMap));
-                      if (!trackTagsObj?.fromCache) {
-                          lastfmTrackTagsCache.set(trackCacheKey, finalTrackTags);
-                          idb.set('lastfmTrackTags', trackCacheKey, finalTrackTags);
-                      }
-                      if (finalTrackTags.length > 0) {
-                          addGenres(finalTrackTags, 'Last.fm Track');
-                      }
-                  })());
-              }
 
               if (genreSourcesNpDeezer && isrc) {
                   promises.push((async () => {
@@ -22618,10 +21543,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
               await Promise.all(promises);
 
-              if (isrc && (freshLfmTrackTags !== undefined || freshLfmArtistTags !== undefined || freshDeezerGenres !== undefined)) {
+              if (isrc && (freshDeezerGenres !== undefined)) {
                   const hasNewVal = !resolvedTursoTrackRow
-                      || (freshLfmTrackTags?.length > 0 && !resolvedTursoTrackRow.lastfm_track_genres?.length)
-                      || (freshLfmArtistTags?.length > 0 && !resolvedTursoTrackRow.lastfm_artist_genres?.length)
                       || (freshDeezerGenres?.length > 0 && !resolvedTursoTrackRow.deezer_genres?.length);
                   if (hasNewVal) {
                       tursoPrefetchedTrackCache.delete(isrc);
@@ -22630,8 +21553,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                           track_uri: track.uri,
                           isrc,
                           spotify_artist_genres: null,
-                          lastfm_track_genres: freshLfmTrackTags ?? null,
-                          lastfm_artist_genres: freshLfmArtistTags ?? null,
+
                           deezer_genres: freshDeezerGenres ?? null,
                           apple_music_genres: null,
                           release_date: releaseDateInDays
@@ -22659,10 +21581,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       const confSources: GenreSources = shouldPrefetchBlacklist ? (genreBlacklistConfig?.sources || {}) : {};
       const wantSp = Boolean((shouldPrefetchDisplayGenres && genreSourcesNpSpotify) || (shouldPrefetchBlacklist && confSources.spotify_artist));
       const wantEn = Boolean((shouldPrefetchDisplayGenres && genreSourcesNpEveryNoise) || (shouldPrefetchBlacklist && confSources.everynoise_artist));
-      const wantLfmA = Boolean((shouldPrefetchDisplayGenres && genreSourcesNpLastfm) || (shouldPrefetchBlacklist && confSources.lastfm_artist));
-      const wantLfmT = Boolean((shouldPrefetchDisplayGenres && genreSourcesNpLastfm) || (shouldPrefetchBlacklist && confSources.lastfm_track));
+
       const wantDz = Boolean((shouldPrefetchDisplayGenres && genreSourcesNpDeezer) || (shouldPrefetchBlacklist && confSources.deezer));
-      if (!wantSp && !wantEn && !wantLfmA && !wantLfmT && !wantDz) return;
+      if (((!wantSp && !wantEn)) && !wantDz) return;
 
       const batchTracks = upcomingTracks
           .slice(0, 20)
@@ -22701,37 +21622,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       });
 
       const allArtistIds = Array.from(artistIdSet);
-      const lfmNames = wantLfmA ? Array.from(primaryArtistByName.keys()) : [];
-      const urisMissingIsrc = (wantLfmT || wantDz) ? parsedTracks.filter(t => !t.isrc).map(t => t.uri) : [];
-      const lfmKeys = wantLfmT ? parsedTracks.filter(t => t.artistName && t.name).map(t => `${t.artistName}|${t.name}`) : [];
 
-      const [metaMap, cachedLfmTrackMap] = await Promise.all([
-          urisMissingIsrc.length > 0 ? fetchCoreMetadataBatch(urisMissingIsrc).catch(() => new Map()) : Promise.resolve(new Map()),
-          lfmKeys.length > 0 ? idb.getMany('lastfmTrackTags', lfmKeys.filter(k => !lastfmTrackTagsCache.has(k)), CACHE_EXPIRE_GENRES).catch(() => new Map()) : Promise.resolve(new Map()),
-          (wantSp && allArtistIds.length > 0) ? (async () => {
-              const missing = allArtistIds.filter(id => !artistGenreCache.has(id));
-              if (missing.length > 0) {
-                  const cached = await idb.getMany('artistGenres', missing, CACHE_EXPIRE_GENRES);
-                  cached.forEach((val, key) => { if (Array.isArray(val)) artistGenreCache.set(key, val); });
-              }
-          })() : Promise.resolve(),
-          (wantEn && allArtistIds.length > 0) ? (async () => {
-              const missing = allArtistIds.filter(id => !everyNoiseCache.has(id));
-              if (missing.length > 0) {
-                  const cached = await idb.getMany('everyNoiseArtistTags', missing, CACHE_EXPIRE_EVERYNOISE);
-                  cached.forEach((val, key) => { if (Array.isArray(val)) everyNoiseCache.set(key, val); });
-              }
-          })() : Promise.resolve(),
-          (wantLfmA && lfmNames.length > 0) ? (async () => {
-              const missing = lfmNames.filter(n => !lastfmArtistTagsCache.has(n));
-              if (missing.length > 0) {
-                  const cached = await idb.getMany('lastfmArtistTags', missing, CACHE_EXPIRE_GENRES);
-                  cached.forEach((val, key) => { if (Array.isArray(val)) lastfmArtistTagsCache.set(key, val); });
-              }
-          })() : Promise.resolve()
-      ]);
+      const urisMissingIsrc = wantDz ? parsedTracks.filter(t => !t.isrc).map(t => t.uri) : [];
 
-      cachedLfmTrackMap.forEach((val, key) => { if (Array.isArray(val)) lastfmTrackTagsCache.set(key, val); });
+      const metaMap = urisMissingIsrc.length ? await fetchCoreMetadataBatch(urisMissingIsrc).catch(() => new Map()) : new Map();
       parsedTracks.forEach(t => { if (!t.isrc) t.isrc = metaMap.get(t.uri)?.isrc || null; });
 
       const isrcsForDz = wantDz ? [...new Set<ClientData>(parsedTracks.map(t => t.isrc).filter(Boolean))] : [];
@@ -22739,20 +21633,18 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
       const missingSpIds = wantSp ? allArtistIds.filter(id => !artistGenreCache.has(id) && !pendingSpotifyArtistFetches.has(id)) : [];
       const missingEnIds = wantEn ? allArtistIds.filter(id => !everyNoiseCache.has(id) && !pendingEveryNoiseFetches.has(id)) : [];
-      const missingLfmNames = wantLfmA ? lfmNames.filter(n => !lastfmArtistTagsCache.has(n) && !pendingLfmArtistFetches.has(n.toLowerCase())) : [];
-      const missingLfmIds = missingLfmNames.map(n => primaryArtistByName.get(n)).filter(Boolean);
-      const unionIds = [...new Set([...missingSpIds, ...missingEnIds, ...missingLfmIds])];
+
+      const unionIds = [...new Set([...missingSpIds, ...missingEnIds])];
 
       const isrcsToQuery = [];
       const trackIdsToQuery = [];
       const trackByIsrc = new Map();
       const trackByUri = new Map();
-      if (wantLfmT || wantDz) {
+      if (wantDz) {
           parsedTracks.forEach(t => {
-              const lfmKey = t.artistName && t.name ? `${t.artistName}|${t.name}` : null;
-              const needLfm = Boolean(wantLfmT && lfmKey && !lastfmTrackTagsCache.has(lfmKey));
+
               const needDz = Boolean(wantDz && t.isrc && !Array.isArray(cachedDzMap.get(t.isrc)));
-              if (!needLfm && !needDz) return;
+              if (!needDz) return;
               if (t.isrc) {
                   if (!tursoPrefetchedTrackCache.has(t.isrc)) {
                       isrcsToQuery.push(t.isrc);
@@ -22772,7 +21664,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           const syncRes = await syncReadFromTurso({
               artistIds: unionIds,
               includeEveryNoise: missingEnIds.length > 0,
-              includeLastfm: missingLfmIds.length > 0,
+
               includeSpotify: missingSpIds.length > 0,
               trackIsrcs: isrcsToQuery,
               trackIds: trackIdsToQuery
@@ -22780,7 +21672,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
           const idbSp = [];
           const idbEn = [];
-          const idbLfmA = [];
+
           const idbDz = [];
 
           if (unionIds.length > 0) {
@@ -22801,15 +21693,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                           idbEn.push({ key: id, val: val.genres });
                       }
                   });
-                  missingLfmNames.forEach(name => {
-                      const aId = primaryArtistByName.get(name);
-                      const val = aId ? tursoMap.get(aId) : null;
-                      if (val && Array.isArray(val.lastfm_genres)) {
-                          const synth = synthesizeLastfmSplitTags(val.lastfm_genres);
-                          lastfmArtistTagsCache.set(name, synth);
-                          idbLfmA.push({ key: name, val: synth });
-                      }
-                  });
+
               }
           }
 
@@ -22822,12 +21706,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
               if (wantDz && trackMeta?.isrc && Array.isArray(row.deezer_genres) && row.deezer_genres.length > 0 && !Array.isArray(cachedDzMap.get(trackMeta.isrc))) {
                   idbDz.push({ key: trackMeta.isrc, val: row.deezer_genres });
               }
-              if (wantLfmA && trackMeta?.artistName && !lastfmArtistTagsCache.has(trackMeta.artistName) && Array.isArray(row.lastfm_artist_genres) && row.lastfm_artist_genres.length > 0) {
-                  const synth = synthesizeLastfmSplitTags(row.lastfm_artist_genres);
-                  lastfmArtistTagsCache.set(trackMeta.artistName, synth);
-                  idbLfmA.push({ key: trackMeta.artistName, val: synth });
-                  if (trackMeta.primaryArtistId) queueSingleArtistTursoWrite('lastfm', trackMeta.primaryArtistId, synth);
-              }
+
           };
 
           if (isrcsToQuery.length > 0) {
@@ -22848,7 +21727,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           await Promise.all([
               idbSp.length > 0 && idb.setMany ? idb.setMany('artistGenres', idbSp) : Promise.resolve(),
               idbEn.length > 0 && idb.setMany ? idb.setMany('everyNoiseArtistTags', idbEn) : Promise.resolve(),
-              idbLfmA.length > 0 && idb.setMany ? idb.setMany('lastfmArtistTags', idbLfmA) : Promise.resolve(),
               idbDz.length > 0 && idb.setMany ? idb.setMany('deezerGenres', idbDz) : Promise.resolve()
           ]);
       }
@@ -22955,15 +21833,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
               if (typesNeeded.has('popularity')) {
                   fetchInternalTrackMetadata(trackId).catch(() => {});
               }
-              if (typesNeeded.has('scrobbles')) {
-                  getTrackDetailsWithScrobbles(mockTrackObj, true, false, false, LFM_PRIORITY.LOW).catch(() => {});
-              }
-              if (typesNeeded.has('personalScrobbles')) {
-                  getTrackDetailsWithPersonalScrobbles(mockTrackObj, true, false, false, LFM_PRIORITY.LOW).catch(() => {});
-              }
-              if (typesNeeded.has('lastScrobbled')) {
-                  getTrackDetailsWithLastScrobbled(mockTrackObj, true, LFM_PRIORITY.LOW).catch(() => {});
-              }
+
 
               const audioFeatureTypes = ['tempo', 'energy', 'danceability', 'valence', 'key'];
               if ([...typesNeeded].some(t => audioFeatureTypes.includes(t))) {
@@ -23280,23 +22150,17 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
             const uniqueSourceTypes = new Set<ClientData>();
             item.sources.forEach(source => {
                 if (source.startsWith('Spotify Track')) uniqueSourceTypes.add('Spotify Track');
-                else if (source.startsWith('Last.fm Track')) uniqueSourceTypes.add('Last.fm Track');
                 else if (source.startsWith('Deezer')) uniqueSourceTypes.add('Deezer');
-                else if (source.startsWith('Last.fm Artist')) uniqueSourceTypes.add('Last.fm Artist');
                 else if (source.startsWith('Spotify Artist')) uniqueSourceTypes.add('Spotify Artist');
                 else if (source.startsWith('EveryNoise Artist')) uniqueSourceTypes.add('EveryNoise Artist');
                 else uniqueSourceTypes.add(source);
             });
 
-            if (uniqueSourceTypes.has('Last.fm Track')) score += 50;
             if (uniqueSourceTypes.has('Deezer')) score += 45;
             if (uniqueSourceTypes.has('EveryNoise Artist')) score += 30;
-            if (uniqueSourceTypes.has('Last.fm Artist')) score += 25;
+
             if (uniqueSourceTypes.has('Spotify Artist')) score += 20;
 
-            if (uniqueSourceTypes.has('EveryNoise Artist') && uniqueSourceTypes.has('Last.fm Artist')) {
-                score += 25;
-            }
 
             if (uniqueSourceTypes.size > 1) {
                 score += ((uniqueSourceTypes.size - 1) * 35);
@@ -23480,17 +22344,15 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
                   const hasSpotify = (srcs) => srcs.some(s => s.startsWith('Spotify Artist'));
                   const hasEveryNoise = (srcs) => srcs.some(s => s.startsWith('EveryNoise Artist'));
-                  const hasLastFm = (srcs) => srcs.some(s => s.startsWith('Last.fm Artist'));
+
 
                   const aSp = hasSpotify(aSources);
                   const bSp = hasSpotify(bSources);
                   const aEn = hasEveryNoise(aSources);
                   const bEn = hasEveryNoise(bSources);
-                  const aLfm = hasLastFm(aSources);
-                  const bLfm = hasLastFm(bSources);
 
-                  const aBoth = aEn && aLfm;
-                  const bBoth = bEn && bLfm;
+                  const aBoth = false;
+                  const bBoth = false;
                   if (aBoth && !bBoth) return -1;
                   if (!aBoth && bBoth) return 1;
 
@@ -23508,8 +22370,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                   if (aEn && !bEn) return -1;
                   if (!aEn && bEn) return 1;
 
-                  if (aLfm && !bLfm) return -1;
-                  if (!aLfm && bLfm) return 1;
 
                   return 0;
               });
@@ -23585,7 +22445,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
               const nameLabel = domArtistName || "This Artist";
               const filterApGenres = (list) => (Array.isArray(list) ? list : []).filter(g => !isCountryOnly(g) && isWhitelistedGenre(g, genreMap) && !MOOD_DESCRIPTORS_SET.has(normalizeGenre(g)));
 
-              let cachedLfm = null;
               await Promise.all([
                   genreSourcesApSpotify ? (async () => {
                       if (!artistGenreCache.has(artistId) && pendingSpotifyArtistFetches.has(artistId)) {
@@ -23611,30 +22470,14 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                           if (valid.length > 0) addGenres(valid, `EveryNoise Artist (${nameLabel})`);
                       }
                   })() : Promise.resolve(),
-                  (genreSourcesApLastfm && domArtistName) ? (async () => {
-                      if (lastfmArtistTagsCache.has(domArtistName)) {
-                          cachedLfm = lastfmArtistTagsCache.get(domArtistName);
-                      } else {
-                          const dbCached = await idb.get('lastfmArtistTags', domArtistName, CACHE_EXPIRE_GENRES);
-                          if (Array.isArray(dbCached)) {
-                              const synthCached = synthesizeLastfmSplitTags(dbCached, lastfmArtistRawTagsCache.get(domArtistName));
-                              lastfmArtistTagsCache.set(domArtistName, synthCached);
-                              cachedLfm = synthCached;
-                          }
-                      }
-                      if (Array.isArray(cachedLfm)) {
-                          const valid = filterApGenres(synthesizeLastfmSplitTags(cachedLfm, lastfmArtistRawTagsCache.get(domArtistName)));
-                          if (valid.length > 0) addGenres(valid, 'Last.fm Artist');
-                      }
-                  })() : Promise.resolve()
+                  Promise.resolve()
               ]);
 
               const needSp = Boolean(genreSourcesApSpotify && !artistGenreCache.has(artistId));
               const needEn = Boolean(genreSourcesApEveryNoise && !everyNoiseCache.has(artistId));
-              const needLfm = Boolean(genreSourcesApLastfm && domArtistName && !Array.isArray(cachedLfm));
 
-              const tursoArtistMap = (needSp || needEn || needLfm)
-                  ? await getArtistGenresFromTurso([artistId], { includeEveryNoise: needEn, includeLastfm: needLfm, includeSpotify: needSp }).catch(() => null)
+              const tursoArtistMap = ((needSp || needEn))
+                  ? await getArtistGenresFromTurso([artistId], { includeEveryNoise: needEn,  includeSpotify: needSp }).catch(() => null)
                   : null;
               const tursoRow = tursoArtistMap?.get(artistId) || null;
 
@@ -23663,7 +22506,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                                   const rawGenres = Array.isArray(data) ? data : (data?.[artistId] || []);
                                   everyNoiseCache.set(artistId, rawGenres);
                                   idb.set('everyNoiseArtistTags', artistId, rawGenres);
-                                  queueSingleArtistTursoWrite('everynoise', artistId, rawGenres);
+                                  queueSingleArtistTursoWrite(artistId, rawGenres);
                                   const validGenres = filterApGenres(rawGenres);
                                   if (validGenres.length > 0) addGenres(validGenres, `EveryNoise Artist (${nameLabel})`);
                               } catch (_) {
@@ -23678,56 +22521,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                   }
               }
 
-              if (needLfm) {
-                  if (tursoRow && Array.isArray(tursoRow.lastfm_genres)) {
-                      const synthTags = synthesizeLastfmSplitTags(tursoRow.lastfm_genres);
-                      lastfmArtistTagsCache.set(domArtistName, synthTags);
-                      idb.set('lastfmArtistTags', domArtistName, synthTags);
-                      const validTags = filterApGenres(synthTags);
-                      if (validTags.length > 0) addGenres(validTags, 'Last.fm Artist');
-                  } else {
-                      promises.push((async () => {
-                          try {
-                              let canonicalArtistName = domArtistName;
-                              const topTracksItems = gqlRes?.data?.artistUnion?.discography?.topTracks?.items;
-                              if (topTracksItems?.length > 0) {
-                                  const tracks = topTracksItems.map(item => item.track);
-                                  const simpleTracks = tracks.filter(t => {
-                                      const lower = t.name.toLowerCase();
-                                      return !lower.includes('(') && !lower.includes('-') && !lower.includes('[') && !lower.includes('remix') && !lower.includes('live');
-                                  }).sort((a, b) => a.name.length - b.name.length);
-                                  const trackToUse = simpleTracks.length > 0 ? simpleTracks[0] : tracks[0];
-                                  const trackParams = new URLSearchParams({
-                                      method: 'track.getInfo', artist: domArtistName, track: trackToUse.name, format: 'json', autocorrect: '1'
-                                  });
-                                  const trackRes = await fetchLfmWithGateway(trackParams, { priority: LFM_PRIORITY.HIGH });
-                                  if (trackRes.ok) {
-                                      const trackData = await trackRes.json();
-                                      if (!trackData?.error && trackData?.track?.artist?.name) canonicalArtistName = trackData.track.artist.name;
-                                  }
-                              }
-
-                              const artistParams = new URLSearchParams({ method: 'artist.getInfo', artist: canonicalArtistName, format: 'json' });
-                              const artistRes = await fetchLfmWithGateway(artistParams, { priority: LFM_PRIORITY.HIGH });
-                              if (artistRes.ok) {
-                                  const data = await artistRes.json();
-                                  if (!data?.error || data.error === 6) {
-                                      const rawTags = Array.isArray(data?.artist?.tags?.tag)
-                                          ? data.artist.tags.tag.map(t => t.name.toLowerCase()).filter(g => !/^\d+$/.test(g))
-                                          : [];
-                                      lastfmArtistRawTagsCache.set(domArtistName, rawTags);
-                                      const synthTags = synthesizeLastfmSplitTags(rawTags);
-                                      lastfmArtistTagsCache.set(domArtistName, synthTags);
-                                      idb.set('lastfmArtistTags', domArtistName, synthTags);
-                                      queueSingleArtistTursoWrite('lastfm', artistId, synthTags);
-                                      const validTags = filterApGenres(synthTags);
-                                      if (validTags.length > 0) addGenres(validTags, 'Last.fm Artist');
-                                  }
-                              }
-                          } catch (e) {}
-                      })());
-                  }
-              }
 
               await Promise.all(promises);
 
@@ -23757,9 +22550,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           case 'trueReleaseDate': val = dataObj.trueReleaseDate; break;
           case 'playCount': val = dataObj.playCount; break;
           case 'popularity': val = dataObj.popularity; break;
-          case 'scrobbles': val = dataObj.scrobbles; break;
-          case 'personalScrobbles': val = dataObj.personalScrobbles; break;
-          case 'lastScrobbled': val = dataObj.lastScrobbled; break;
+
           case 'tempo': val = dataObj.tempo; break;
           case 'energy': val = dataObj.energy; break;
           case 'danceability': val = dataObj.danceability; break;
@@ -23775,9 +22566,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           case 'releaseDate': return formatReleaseDate(val, format);
           case 'trueReleaseDate': return formatReleaseDate(val, format);
           case 'popularity': return formatPopularity(val, format);
-          case 'scrobbles': return formatScrobbles(val, format);
-          case 'personalScrobbles': return formatPersonalScrobbles(val, format);
-          case 'lastScrobbled': return formatLastScrobbled(val, format);
+
           case 'addedAt': return formatSpotifyDateAdded(val);
           case 'tempo': return formatTempo(val, format);
           case 'key': return formatKey(val.key, val.mode, format, val.camelot);
@@ -23943,23 +22732,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                 promises.push(fetchPop());
             }
 
-            if (typesNeeded.has('scrobbles') || typesNeeded.has('personalScrobbles') || typesNeeded.has('lastScrobbled')) {
-                const trackInfo = {
-                    name: trackName,
-                    artistName: primaryArtistName,
-                    artists: track.artists || [],
-                    uri: track.uri
-                };
-                if (typesNeeded.has('scrobbles')) {
-                    promises.push(getTrackDetailsWithScrobbles(trackInfo, true, false, false, LFM_PRIORITY.HIGH).then(d => dataContext.scrobbles = d));
-                }
-                if (typesNeeded.has('personalScrobbles')) {
-                    promises.push(getTrackDetailsWithPersonalScrobbles(trackInfo, true, false, false, LFM_PRIORITY.HIGH).then(d => dataContext.personalScrobbles = d));
-                }
-                if (typesNeeded.has('lastScrobbled')) {
-                    promises.push(getTrackDetailsWithLastScrobbled(trackInfo, true, LFM_PRIORITY.HIGH).then(d => dataContext.lastScrobbled = d));
-                }
-            }
 
             const audioTypes = ['tempo', 'energy', 'danceability', 'valence', 'key'];
             if ([...typesNeeded].some(t => audioTypes.includes(t))) {
@@ -24166,18 +22938,11 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                                     showNotification("Album not found.", true);
                                 }
                             });
-                        } else if (['scrobbles', 'personalScrobbles', 'lastScrobbled'].includes(item.type)) {
-                            itemContainer.title = "Right-click for Last.fm details";
+                        } else if ([  ].includes(item.type)) {
                             itemContainer.addEventListener('contextmenu', (e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
-                                showLastFmDetailsModal({
-                                    name: trackName,
-                                    artistName: primaryArtistName,
-                                    artists: track.artists || [],
-                                    albumName: track.album?.name || track.metadata?.album_title || "",
-                                    uri: track.uri
-                                });
+
                             });
                         }
 
@@ -24335,10 +23100,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           "releaseDate",
           "trueReleaseDate",
           "artistReleaseDate",
-          "scrobbles",
-          "personalScrobbles",
-          "personalScrobblesRange",
-          "lastScrobbled",
+
           "shuffle",
           "averageColor",
           "deduplicateOnly",
@@ -24380,10 +23142,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           releaseDate: { fullName: "release date", shortName: "ReleaseDate" },
           trueReleaseDate: { fullName: "true release date", shortName: "True Date" },
           artistReleaseDate: { fullName: "artist & release date", shortName: "Artist & Date" },
-          scrobbles: { fullName: "Last.fm global scrobbles", shortName: "Scrobbles" },
-          personalScrobbles: { fullName: "Last.fm personal scrobbles", shortName: "My Scrobbles" },
-          personalScrobblesRange: { fullName: "Last.fm personal scrobbles (Range)", shortName: "My Scrobbles" },
-          lastScrobbled: { fullName: "your last scrobbled date", shortName: "Last Scrobbled" },
+
           shuffle: { fullName: useEnergyWaveShuffle ? "random order with Vibe & Flow" : "random order", shortName: "Shuffle" },
           averageColor: { fullName: "album color", shortName: "Color" },
           deduplicateOnly: { fullName: "removing duplicates", shortName: "Deduplicated" },
@@ -27154,44 +25913,16 @@ shadowRoot.innerHTML = `
         tracks = convertedTracks;
         mainButton.innerText = "Loading...";
 
-        const lfmKeysToCheck = [...new Set<ClientData>(tracks.map(t => getLfmInfo(t)?.key).filter(Boolean))];
-
-        const cachedPersScrobbles = await idb.getMany('personalScrobbles', lfmKeysToCheck, CACHE_EXPIRE_PERSONAL_SCROBBLES);
-        const cachedGlobScrobbles = await idb.getMany('scrobbles', lfmKeysToCheck, CACHE_EXPIRE_GLOBAL_SCROBBLES);
-
-        let missingPersCount = 0;
-        let missingGlobCount = 0;
-
-        tracks.forEach(t => {
-            const lfmInfo = getLfmInfo(t);
-            if (lfmInfo) {
-                const pers = cachedPersScrobbles.get(lfmInfo.key);
-                if (pers === undefined || pers === null || pers.pendingUpdate) missingPersCount++;
-
-                const glob = cachedGlobScrobbles.get(lfmInfo.key);
-                if (glob === undefined || glob === null) missingGlobCount++;
-            } else {
-                missingPersCount++;
-                missingGlobCount++;
-            }
-        });
-
-        const hasLfmUser = !!loadLastFmUsername();
         const fetchPop = true;
-        const fetchPers = hasLfmUser && (cfFetchLastFm || missingPersCount <= 2000);
-        const fetchGlob = fetchPers || cfFetchLastFm || missingGlobCount <= 2000;
-
         const wCore = 20;
         const wType = !isArtistPage ? 5 : 0;
         const wPlays = 20;
         const wPop = 10;
         const wDates = 10;
         const wAudio = 15;
-        const wPers = fetchPers ? 15 : 0;
-        const wGlob = fetchGlob ? 10 : 0;
-        const totalWeight = wCore + wType + wPlays + wPop + wDates + wAudio + wPers + wGlob || 1;
+        const totalWeight = wCore + wType + wPlays + wPop + wDates + wAudio || 1;
         let currentWeights = {
-            core: 0, type: 0, plays: 0, pop: 0, dates: 0, audio: 0, pers: 0, glob: 0
+            core: 0, type: 0, plays: 0, pop: 0, dates: 0, audio: 0
         };
 
         const updateFetchProgress = (key, weight, p) => {
@@ -27229,42 +25960,23 @@ shadowRoot.innerHTML = `
         const statsPromise = getBatchTrackStats(statsTrackIds, (p) => updateFetchProgress('audio', wAudio, p))
             .then(res => { updateFetchProgress('audio', wAudio, 100); return res; });
 
-        let persPromise = Promise.resolve([]);
-        if (fetchPers) {
-            persPromise = handleScrobblesSorting(tracks, 'personalScrobbles', (p) => updateFetchProgress('pers', wPers, p))
-                .then(res => { updateFetchProgress('pers', wPers, 100); return res; });
-        }
-
-        let globPromise = Promise.resolve([]);
-        if (fetchGlob) {
-            globPromise = persPromise.then(() =>
-                handleScrobblesSorting(tracks, 'scrobbles', (p) => updateFetchProgress('glob', wGlob, p))
-            ).then(res => { updateFetchProgress('glob', wGlob, 100); return res; });
-        }
-
         const [
             refreshedTracks,
             tracksWithPlays,
             tracksWithPop,
             tracksWithDates,
-            allStats,
-            persTracks,
-            globTracks
+            allStats
         ] = await Promise.all([
             refreshedTracksPromise,
             playsPromise,
             popPromise,
             datesPromise,
-            statsPromise,
-            persPromise,
-            globPromise
+            statsPromise
         ]);
 
         const playCountMap = new Map(tracksWithPlays.map(t => [t.uri, t]));
         const popMap = new Map(tracksWithPop.map(t => [t.uri, { popularity: t.popularity, explicit: t.explicit, albumName: t.albumName }]));
         const datesMap = new Map(tracksWithDates.map(t => [t.uri, t]));
-        const persMap = new Map(persTracks.map(t => [t.uri, t.personalScrobbles]));
-        const globMap = new Map(globTracks.map(t => [t.uri, t.scrobbles]));
         const refreshedMap = new Map(refreshedTracks.map(t => [t.uri, t]));
 
         const tracksWithFeatures = tracks.map(originalTrack => {
@@ -27308,8 +26020,7 @@ shadowRoot.innerHTML = `
 
             finalTrack.popularity = popTrack.popularity ?? null;
             finalTrack.features = trackId ? (allStats[trackId] || {}) : {};
-            finalTrack.personalScrobbles = persMap.get(uri) ?? null;
-            finalTrack.scrobbles = globMap.get(uri) ?? null;
+
 
             return finalTrack;
         });
@@ -27317,7 +26028,7 @@ shadowRoot.innerHTML = `
         mainButton.innerText = "Opening...";
         await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 15)));
 
-        await showCustomFilterModal(tracksWithFeatures, currentUri, { fetchPop, fetchPers, fetchGlob });
+        await showCustomFilterModal(tracksWithFeatures, currentUri, { fetchPop });
 
     } catch (error) {
         console.error("Error in custom filter:", error);
@@ -30280,7 +28991,7 @@ shadowRoot.innerHTML = `
                 const convertedTrack: SortTrack & Record<string, ClientData> = {
                     uri: spotifyTrack.uri, uid: res.originalTrack.uid, name: spotifyTrack.name,
                     is_playable: spotifyTrack.is_playable,
-                    explicit: spotifyTrack.explicit || false,
+                    explicit: (spotifyTrack.explicit),
                     artists: spotifyTrack.artists,
                     albumUri: spotifyTrack.album.uri, albumName: spotifyTrack.album.name,
                     artistUris: spotifyTrack.artists.map(a => a.uri),
@@ -30294,7 +29005,7 @@ shadowRoot.innerHTML = `
                     track: {
                         album: { id: spotifyTrack.album.id, name: spotifyTrack.album.name },
                         name: spotifyTrack.name, duration_ms: spotifyTrack.duration_ms, id: spotifyTrack.id,
-                        explicit: spotifyTrack.explicit || false,
+                        explicit: (spotifyTrack.explicit),
                         artists: spotifyTrack.artists,
                         trackNumber: spotifyTrack.trackNumber || 0,
                         discNumber: spotifyTrack.discNumber || 1
@@ -31109,7 +29820,7 @@ shadowRoot.innerHTML = `
 
       const cfColumnOptions = {
           'releaseDate': { getHtml: () => getDateFormatDropdownHtml(cfReleaseDateFormat), datasetKey: 'format', updateVar: v => cfReleaseDateFormat = v },
-          'personalScrobbles': { getHtml: () => getMyScrobblesDropdownHtml(cfMyScrobblesDisplayMode), datasetKey: 'mode', updateVar: v => cfMyScrobblesDisplayMode = v },
+
           'features.key': { getHtml: () => getKeyDropdownHtml(cfKeyDisplayMode), datasetKey: 'mode', updateVar: v => cfKeyDisplayMode = v }
       };
 
@@ -31397,15 +30108,14 @@ shadowRoot.innerHTML = `
       });
   }
 
-  async function showCustomFilterModal(tracks, currentUri, fetchOptions: { fetchPop?: boolean; fetchPers?: boolean; fetchGlob?: boolean } = {}) {
+  async function showCustomFilterModal(tracks, currentUri, fetchOptions: { fetchPop?: boolean } = {}) {
+    const { fetchPop = true } = fetchOptions;
     const existing = document.getElementById("custom-filter-overlay");
     if (existing) {
         existing._cleanup?.();
         existing.remove();
     }
 
-    const hasLfmUser = !!loadLastFmUsername();
-    const { fetchPop = true, fetchPers = hasLfmUser && cfFetchLastFm, fetchGlob = cfFetchLastFm } = fetchOptions;
     const abortController = new AbortController();
 
     const { sourceName } = await fetchSourceNameAndArtist(currentUri);
@@ -31463,8 +30173,7 @@ shadowRoot.innerHTML = `
 
     let activeRanges = {};
     let activeNeedsDeferredPop = false;
-    let activeNeedsDeferredPersScrobble = false;
-    let activeNeedsDeferredGlobScrobble = false;
+
 
     let followedDataLoaded = false;
     let followedArtistIds = new Set<ClientData>();
@@ -31508,6 +30217,8 @@ shadowRoot.innerHTML = `
     if (!currentColumnLayout || !Array.isArray(currentColumnLayout)) {
         currentColumnLayout = JSON.parse(JSON.stringify(CF_DEFAULT_COLUMN_LAYOUT));
     } else {
+        const supportedIds = new Set(CF_DEFAULT_COLUMN_LAYOUT.map(c => c.id));
+        currentColumnLayout = currentColumnLayout.filter(c => supportedIds.has(c?.id));
         const existingIds = new Set(currentColumnLayout.map(c => c.id));
         CF_DEFAULT_COLUMN_LAYOUT.forEach(defCol => {
             if (!existingIds.has(defCol.id)) {
@@ -31524,8 +30235,7 @@ shadowRoot.innerHTML = `
     function getHeadersHtml(layout) {
         return layout.filter(col => col.visible).map(col => {
             if (col.id === "popularity" && !fetchPop) return '';
-            if (col.id === "scrobbles" && !fetchGlob) return '';
-            if (col.id === "personalScrobbles" && !fetchPers) return '';
+
 
             if (col.id === "index") return `<th class="sticky-col index-col" data-sort-key="index">#</th>`;
             if (col.id === "titleArtist") return `
@@ -31534,7 +30244,7 @@ shadowRoot.innerHTML = `
             `;
             if (col.id === "actions") return `<th class="sticky-col actions-col">Filter</th>`;
             if (col.id === "albumTypeFormatted") return `<th data-sort-key="${col.id}">Type</th>`;
-            if (col.id === "personalScrobbles") return `<th data-sort-key="${col.id}">${cfMyScrobblesDisplayMode === 'sign' ? "Listened" : "My Scrobbles"}</th>`;
+
 
             return `<th data-sort-key="${col.id}">${col.label}</th>`;
         }).join('');
@@ -31551,7 +30261,7 @@ shadowRoot.innerHTML = `
     let cfLikedMode = 'all';
     let cfExplicitMode = 'all';
     let cfFollowedMode = 'all';
-    let cfScrobbleMode = 'all';
+
     let cfLiveMode = 'all';
     let cfRemixMode = 'all';
     let cfAcousticMode = 'all';
@@ -31604,7 +30314,7 @@ shadowRoot.innerHTML = `
         const displayedTracksCount = tracks.filter(track => !track.isRemoved).length;
         const totalDuration = calculateTotalDuration(tracks);
         const displayedDuration = calculateTotalDuration(tracks.filter(track => !track.isRemoved));
-        const hasDeferred = activeNeedsDeferredPop || activeNeedsDeferredPersScrobble || activeNeedsDeferredGlobScrobble;
+        const hasDeferred = ((activeNeedsDeferredPop));
 
         const statsContainer = modalContainer.querySelector<HTMLElement>(".playlist-stats-container");
         if (statsContainer) {
@@ -31719,8 +30429,7 @@ shadowRoot.innerHTML = `
 
             currentColumnLayout.filter(col => col.visible).forEach(col => {
                 if (col.id === "popularity" && !fetchPop) return;
-                if (col.id === "scrobbles" && !fetchGlob) return;
-                if (col.id === "personalScrobbles" && !fetchPers) return;
+
 
                 if (col.id === "index") {
                     row += `<td class="sticky-col index-col">${displayedIndex + 1}</td>`;
@@ -31753,15 +30462,6 @@ shadowRoot.innerHTML = `
                     row += `<td class="center-text" data-col="playCount">${pcVal === null ? "N/A" : (pcVal === 0 ? "&lt;1,000" : Number(pcVal).toLocaleString())}</td>`;
                 } else if (col.id === "popularity") {
                     row += `<td class="center-text" data-col="popularity">${track.popularity !== null ? track.popularity : "N/A"}</td>`;
-                } else if (col.id === "scrobbles") {
-                    row += `<td class="center-text" data-col="scrobbles">${track.scrobbles !== null && track.scrobbles !== undefined && track.scrobbles !== -1 ? Number(track.scrobbles).toLocaleString() : "N/A"}</td>`;
-                } else if (col.id === "personalScrobbles") {
-                    let pVal = track.personalScrobbles;
-                    let pStr = "N/A";
-                    if (pVal !== null && pVal !== undefined && pVal !== -1) {
-                        pStr = cfMyScrobblesDisplayMode === 'sign' ? (pVal > 0 ? '\u2705' : '0') : Number(pVal).toLocaleString();
-                    }
-                    row += `<td class="center-text" data-col="personalScrobbles">${pStr}</td>`;
                 } else if (col.id === "likedStr") {
                     row += `<td class="center-text" data-col="likedStr">${track.likedStr}</td>`;
                 } else if (col.id === "trashedStr") {
@@ -31901,7 +30601,7 @@ shadowRoot.innerHTML = `
                 if (val === "N/A" || val === null || val === undefined) return null;
                 const n = Number(val);
                 if (!Number.isFinite(n)) return null;
-                if ((sortKey === 'scrobbles' || sortKey === 'personalScrobbles') && n < 0) return null;
+
                 if (sortKey === 'features.tempo' && n <= 0) return null;
                 return n;
             };
@@ -31988,8 +30688,7 @@ shadowRoot.innerHTML = `
 
     function calculateMinMax(tracks, filterType) {
         if (filterType === 'popularity' && !fetchPop) return { min: 0, max: 100, visualMin: 0, visualMax: 100, isLog: false };
-        if (filterType === 'globalScrobbles' && !fetchGlob) return { min: 0, max: 1000000000, visualMin: 0, visualMax: 1000000000, isLog: true };
-        if (filterType === 'personalScrobbles' && !fetchPers) return { min: 0, max: 1000000, visualMin: 0, visualMax: 1000000, isLog: true };
+
         if (tracks.length === 0) return { min: 0, max: 0, visualMin: 0, visualMax: 0, isLog: false };
 
         let values = [];
@@ -32022,8 +30721,6 @@ shadowRoot.innerHTML = `
                 let val = 0;
                 if (filterType === 'playCount') val = (parseInt(track.playCount) || 0);
                 else if (filterType === 'popularity') val = (track.popularity || 0);
-                else if (filterType === 'globalScrobbles') val = Math.max(0, track.scrobbles || 0);
-                else if (filterType === 'personalScrobbles') val = Math.max(0, track.personalScrobbles || 0);
                 else if (filterType.startsWith('features.')) {
                     const feat = filterType.split('.')[1];
                     val = track.features?.[feat] ?? 0;
@@ -32039,7 +30736,7 @@ shadowRoot.innerHTML = `
         let visualMin = min;
         let visualMax = max;
 
-        const isLog = ['playCount', 'globalScrobbles', 'personalScrobbles'].includes(filterType);
+        const isLog = ['playCount',  ].includes(filterType);
 
         if (!isLog && ['durationMs', 'releaseDate', 'addedAt'].includes(filterType) && values.length > 10) {
             values.sort((a, b) => a - b);
@@ -32065,7 +30762,7 @@ shadowRoot.innerHTML = `
             return `${year}-${month}-${day}`;
         } else if (filterType === 'durationMs') {
             return formatDuration(number);
-        } else if (filterType === 'playCount' || filterType === 'globalScrobbles' || filterType === 'personalScrobbles') {
+        } else if (((filterType === 'playCount'))) {
             if (number >= 1000000000) {
                 return (isMin ? Math.floor(number / 10000000) / 100 : Math.ceil(number / 10000000) / 100) + "B";
             } else if (number >= 1000000) {
@@ -32129,8 +30826,6 @@ shadowRoot.innerHTML = `
         if (cfFollowedMode === 'require') badges.push({ text: 'Only Followed', clear: () => { cfFollowedMode = 'all'; setSegmentedValue('cf-followed-control', 'all'); debouncedUpdateTrackFilters(); } });
         else if (cfFollowedMode === 'exclude') badges.push({ text: 'Exclude Followed', clear: () => { cfFollowedMode = 'all'; setSegmentedValue('cf-followed-control', 'all'); debouncedUpdateTrackFilters(); } });
 
-        if (cfScrobbleMode === 'require') badges.push({ text: 'Only Played', clear: () => { cfScrobbleMode = 'all'; setSegmentedValue('cf-scrobble-control', 'all'); debouncedUpdateTrackFilters(); } });
-        else if (cfScrobbleMode === 'exclude') badges.push({ text: 'Exclude Played', clear: () => { cfScrobbleMode = 'all'; setSegmentedValue('cf-scrobble-control', 'all'); debouncedUpdateTrackFilters(); } });
 
         if (cfLiveMode === 'require') badges.push({ text: 'Only Live', clear: () => { cfLiveMode = 'all'; setSegmentedValue('cf-live-control', 'all'); debouncedUpdateTrackFilters(); } });
         else if (cfLiveMode === 'exclude') badges.push({ text: 'Exclude Live', clear: () => { cfLiveMode = 'all'; setSegmentedValue('cf-live-control', 'all'); debouncedUpdateTrackFilters(); } });
@@ -32307,7 +31002,7 @@ shadowRoot.innerHTML = `
         localStorage.setItem(STORAGE_KEY_MATCH_WHOLE_WORD, matchWholeWord);
 
         clearTimeout(calculationTimeout);
-        if (cfRemoveDuplicates || cfOnePerArtist || cfScrobbleMode !== 'all' || cfLikedMode !== 'all' || cfFollowedMode !== 'all' || cfRemoveTrashed) {
+        if (cfRemoveDuplicates || cfOnePerArtist || cfLikedMode !== 'all' || cfFollowedMode !== 'all' || cfRemoveTrashed) {
             calculationTimeout = setTimeout(() => {
                 if (isUpdatingFiltersAsync) {
                     updatePlaylistStats(true);
@@ -32361,8 +31056,7 @@ shadowRoot.innerHTML = `
 
         const nowMs = Date.now();
         let needsDeferredPop = false;
-        let needsDeferredPersScrobble = false;
-        let needsDeferredGlobScrobble = false;
+
 
         tracks.forEach((track) => {
             track.isRemovedByRange = false;
@@ -32375,14 +31069,7 @@ shadowRoot.innerHTML = `
                         needsDeferredPop = true;
                         continue;
                     }
-                    if (type === 'globalScrobbles' && !fetchGlob) {
-                        needsDeferredGlobScrobble = true;
-                        continue;
-                    }
-                    if (type === 'personalScrobbles' && !fetchPers) {
-                        needsDeferredPersScrobble = true;
-                        continue;
-                    }
+
 
                     let trackValue = 0;
                     let hasValue = true;
@@ -32405,10 +31092,6 @@ shadowRoot.innerHTML = `
                         trackValue = parseInt(track.playCount, 10) || 0;
                     } else if (type === 'popularity') {
                         trackValue = track.popularity || 0;
-                    } else if (type === 'globalScrobbles') {
-                        trackValue = Math.max(0, track.scrobbles || 0);
-                    } else if (type === 'personalScrobbles') {
-                        trackValue = Math.max(0, track.personalScrobbles || 0);
                     } else if (type.startsWith("features.")) {
                         const feat = type.split('.')[1];
                         trackValue = track.features?.[feat] ?? 0;
@@ -32542,36 +31225,6 @@ shadowRoot.innerHTML = `
 
         let survivingTracks = tracks.filter(t => !t.isRemovedByRange && !t.isRemovedByKeyword && !t.isRemovedByStatus);
 
-        if (cfScrobbleMode !== 'all' && survivingTracks.length > 0) {
-            if (!fetchPers) {
-                needsDeferredPersScrobble = true;
-            } else {
-                const username = loadLastFmUsername();
-                if (username) {
-                    const validUris = new Set<ClientData>();
-                    survivingTracks.forEach(t => {
-                        const scrobbles = t.personalScrobbles || 0;
-                        if (cfScrobbleMode === 'require' && scrobbles > 0) validUris.add(t.uri);
-                        if (cfScrobbleMode === 'exclude' && scrobbles === 0) validUris.add(t.uri);
-                    });
-                    tracks.forEach(t => {
-                        if (!t.isRemovedByStatus && !t.isRemovedByRange && !t.isRemovedByKeyword && !validUris.has(t.uri)) {
-                            t.isRemovedByStatus = true;
-                        }
-                    });
-                    survivingTracks = survivingTracks.filter(t => validUris.has(t.uri));
-                } else {
-                    showNotification("Please set your Last.fm username in settings to filter by scrobbles.", true);
-                    cfScrobbleMode = 'all';
-                    const scrobbleControl = modalContainer.querySelector<HTMLElement>('#cf-scrobble-control');
-                    if (scrobbleControl) {
-                        scrobbleControl.querySelectorAll<HTMLElement>('.segment-btn').forEach(b => b.classList.remove('active'));
-                        scrobbleControl.querySelector<HTMLElement>('[data-value="all"]').classList.add('active');
-                    }
-                }
-            }
-        }
-
         if ((cfRemoveDuplicates || cfOnePerArtist) && survivingTracks.length > 0) {
             if (!fetchPop) {
                 needsDeferredPop = true;
@@ -32611,8 +31264,7 @@ shadowRoot.innerHTML = `
         }
 
         activeNeedsDeferredPop = needsDeferredPop;
-        activeNeedsDeferredPersScrobble = needsDeferredPersScrobble;
-        activeNeedsDeferredGlobScrobble = needsDeferredGlobScrobble;
+
 
         tracks.forEach(track => {
             const shouldRemove = track.isRemovedByRange || track.isRemovedByKeyword || track.isRemovedByStatus;
@@ -32653,10 +31305,6 @@ shadowRoot.innerHTML = `
                     trackValue = parseInt(t.playCount, 10) || 0;
                 } else if (type === 'popularity') {
                     trackValue = t.popularity || 0;
-                } else if (type === 'globalScrobbles') {
-                    trackValue = Math.max(0, t.scrobbles || 0);
-                } else if (type === 'personalScrobbles') {
-                    trackValue = Math.max(0, t.personalScrobbles || 0);
                 } else if (type.startsWith("features.")) {
                     const feat = type.split('.')[1];
                     trackValue = t.features?.[feat] ?? 0;
@@ -32706,8 +31354,8 @@ shadowRoot.innerHTML = `
             block.dataset.rawMax = String(scaleParams.max);
 
             const isZeroRange = (scaleParams.min === scaleParams.max && type !== 'durationMs');
-            const missingLastFm = type === 'personalScrobbles' && !hasLfmUser;
-            const shouldDisable = isZeroRange || missingLastFm;
+
+            const shouldDisable = (isZeroRange);
 
             if (shouldDisable) {
                 block.dataset.disabled = "true";
@@ -33039,8 +31687,7 @@ shadowRoot.innerHTML = `
         { group: 'General', id: 'durationMs', label: 'Duration', type: 'text', tooltip: 'Format: MM:SS or raw milliseconds' },
         { group: 'General', id: 'releaseDate', label: 'Release Date', type: 'date', tooltip: 'Slider snaps to years. Use calendar or type YYYY-MM-DD for exact dates.' },
         { group: 'General', id: 'addedAt', label: 'Date Added', type: 'date', tooltip: 'Format: YYYY-MM-DD.' },
-        { group: 'Last.fm', id: 'personalScrobbles', label: 'Personal Scrobbles', type: 'text', tooltip: hasLfmUser ? 'Data from Last.fm. Tracks not found in their database are treated as 0.' : 'Requires Last.fm username to be set in BoxsMix settings.' },
-        { group: 'Last.fm', id: 'globalScrobbles', label: 'Global Scrobbles', type: 'text', tooltip: 'Data from Last.fm. Tracks not found in their database are treated as 0.' },
+
         { group: 'Audio Features', id: 'features.tempo', label: 'Tempo (BPM)', type: 'number' },
         { group: 'Audio Features', id: 'features.energy', label: 'Energy', type: 'number' },
         { group: 'Audio Features', id: 'features.danceability', label: 'Danceability', type: 'number' },
@@ -33092,8 +31739,7 @@ shadowRoot.innerHTML = `
     const rangeFiltersHtml = rangeFiltersConfig.map(cfg => {
         let isDeferred = false;
         if (cfg.id === 'popularity' && !fetchPop) isDeferred = true;
-        if (cfg.id === 'globalScrobbles' && !fetchGlob) isDeferred = true;
-        if (cfg.id === 'personalScrobbles' && !fetchPers) isDeferred = true;
+
 
         let sliderHtml = '';
         if (!isDeferred) {
@@ -33202,8 +31848,6 @@ shadowRoot.innerHTML = `
       .tracklist-table th[data-sort-key="playCount"], .tracklist-table td[data-col="playCount"] { width: 120px; text-align: center; }
       .tracklist-table th[data-sort-key="popularity"], .tracklist-table td[data-col="popularity"] { width: 90px; text-align: center; }
       .tracklist-table th[data-sort-key="albumTypeFormatted"], .tracklist-table td[data-col="albumTypeFormatted"] { width: 90px; text-align: center; }
-      .tracklist-table th[data-sort-key="scrobbles"], .tracklist-table td[data-col="scrobbles"] { width: 110px; text-align: center; }
-      .tracklist-table th[data-sort-key="personalScrobbles"], .tracklist-table td[data-col="personalScrobbles"] { width: 110px; text-align: center; }
       .tracklist-table th[data-sort-key="likedStr"], .tracklist-table td[data-col="likedStr"] { width: 60px; text-align: center; }
       .tracklist-table th[data-sort-key="trashedStr"], .tracklist-table td[data-col="trashedStr"] { width: 80px; text-align: center; }
       .tracklist-table th[data-sort-key="addedAt"], .tracklist-table td[data-col="addedAt"] { width: 110px; text-align: center; }
@@ -33457,7 +32101,6 @@ shadowRoot.innerHTML = `
     </style>
 \x20\x20\x20\x20
     <div class="top-right-controls">
-        <button id="cfSettingsBtn" class="top-icon-btn" title="Filter Settings">${settingsIconSvg}</button>
         <button id="closeCustomFilterModalBtn" class="top-icon-btn" title="Close">${closeIconSmall2Svg}</button>
     </div>
 
@@ -33646,17 +32289,6 @@ shadowRoot.innerHTML = `
                                         <button class="segment-btn" data-value="exclude">Exclude Explicit</button>
                                         <button class="segment-btn" data-value="require">Only Explicit</button>
                                     </div>
-                                </div>
-                            </div>
-                            <div class="setting-row" style="display: flex; flex-direction: column; gap: 6px; align-items: flex-start; padding: 0;">
-                                <span style="color: #c1c1c1; font-size: 13px; display: flex; align-items: center;">
-                                    <span style="${!hasLfmUser ? 'opacity: 0.5;' : ''}">Scrobble History</span>
-                                    <span class="tooltip-container" style="display: inline-flex; align-items: center; margin-left: 4px;">${infoIconSvg.replace('margin-bottom: 4px;', 'margin-bottom: -2px;')}<span class="custom-tooltip">${hasLfmUser ? 'Filter tracks based on your Last.fm listening history.' : 'Requires a Last.fm username to be set in BoxsMix settings.'}</span></span>
-                                </span>
-                                <div class="segmented-control" id="cf-scrobble-control" style="${!hasLfmUser ? 'opacity: 0.5; pointer-events: none;' : ''}">
-                                    <button class="segment-btn active" data-value="all">Any</button>
-                                    <button class="segment-btn" data-value="exclude">Exclude Played</button>
-                                    <button class="segment-btn" data-value="require">Only Played</button>
                                 </div>
                             </div>
                         </div>
@@ -33899,14 +32531,6 @@ shadowRoot.innerHTML = `
         });
     }
 
-    modalContainer.querySelector<HTMLButtonElement>('#cfSettingsBtn').addEventListener('click', () => {
-        showCustomFilterSettingsModal(async (results) => {
-            cfFetchLastFm = results.lastfm;
-            saveSettings();
-            showNotification("Settings saved. Close and reopen the Custom Filter to apply changes.", "warning");
-        });
-    });
-
     tableBody = modalContainer.querySelector(".tracklist-table tbody");
     let activeRow = null;
     setupTableEventListeners(tableBody, originalTracks, abortController.signal);
@@ -34038,7 +32662,6 @@ shadowRoot.innerHTML = `
     setSegmented('cf-liked-control', val => cfLikedMode = val);
     setSegmented('cf-explicit-control', val => cfExplicitMode = val);
     setSegmented('cf-followed-control', val => cfFollowedMode = val);
-    setSegmented('cf-scrobble-control', val => cfScrobbleMode = val);
 
     setSegmented('cf-live-control', val => cfLiveMode = val);
     setSegmented('cf-remix-control', val => cfRemixMode = val);
@@ -34272,8 +32895,6 @@ shadowRoot.innerHTML = `
         cfFollowedMode = 'all';
         setSegmentedValue('cf-followed-control', 'all');
 
-        cfScrobbleMode = 'all';
-        setSegmentedValue('cf-scrobble-control', 'all');
 
         cfLiveMode = 'all';
         setSegmentedValue('cf-live-control', 'all');
@@ -34319,8 +32940,6 @@ shadowRoot.innerHTML = `
         cfFollowedMode = 'all';
         setSegmentedValue('cf-followed-control', 'all');
 
-        cfScrobbleMode = 'all';
-        setSegmentedValue('cf-scrobble-control', 'all');
 
         cfLiveMode = 'all';
         setSegmentedValue('cf-live-control', 'all');
@@ -34645,52 +33264,35 @@ shadowRoot.innerHTML = `
                 selectedSortType === 'filterOnePerArtist' ||
                 selectedSortType === 'deduplicateOnly'
             );
-            const needsPersScrob = hasLfmUser && (!fetchPers) && (
-                activeNeedsDeferredPersScrobble ||
-                selectedSortType === 'personalScrobbles'
-            );
-            const needsGlobScrob = (!fetchGlob) && (
-                activeNeedsDeferredGlobScrobble ||
-                selectedSortType === 'scrobbles'
-            );
 
-            if (needsPop || needsPersScrob || needsGlobScrob) {
+            if (needsPop) {
                 mainButton.innerHTML = "Fetching...";
 
                 const fetchPromises = [];
-                let popTracks, persTracks, globTracks;
+                let popTracks;
 
                 if (needsPop) {
                     fetchPromises.push(fetchPopularityForMultipleTracks(filteredTracks, null, 1, new Set<ClientData>()).then(res => popTracks = res));
                 }
-                if (needsPersScrob) {
-                    fetchPromises.push(handleScrobblesSorting(filteredTracks, 'personalScrobbles', () => {}).then(res => persTracks = res));
-                }
-                if (needsGlobScrob) {
-                    fetchPromises.push(handleScrobblesSorting(filteredTracks, 'scrobbles', () => {}).then(res => globTracks = res));
-                }
+
 
                 await Promise.all(fetchPromises);
 
                 const popMap = (needsPop && popTracks) ? new Map(popTracks.map(pt => [pt.uri, pt.popularity])) : null;
-                const persMap = (needsPersScrob && persTracks) ? new Map(persTracks.map(pt => [pt.uri, pt.personalScrobbles])) : null;
-                const globMap = (needsGlobScrob && globTracks) ? new Map(globTracks.map(pt => [pt.uri, pt.scrobbles])) : null;
+
 
                 filteredTracks.forEach(t => {
                     if (popMap && popMap.has(t.uri)) t.popularity = popMap.get(t.uri);
-                    if (persMap && persMap.has(t.uri)) t.personalScrobbles = persMap.get(t.uri);
-                    if (globMap && globMap.has(t.uri)) t.scrobbles = globMap.get(t.uri);
+
                 });
             }
 
-            if (activeNeedsDeferredPop || activeNeedsDeferredPersScrobble || activeNeedsDeferredGlobScrobble) {
+            if (activeNeedsDeferredPop) {
                 if (rangeFilterToggle.checked) {
                     filteredTracks = filteredTracks.filter(t => {
                         for (const [type, limits] of Object.entries<ClientData>(activeRanges)) {
                             let trackValue = 0;
                             if (type === 'popularity') trackValue = t.popularity || 0;
-                            else if (type === 'globalScrobbles') trackValue = Math.max(0, t.scrobbles || 0);
-                            else if (type === 'personalScrobbles') trackValue = Math.max(0, t.personalScrobbles || 0);
                             else continue;
 
                             if (trackValue < limits.min || trackValue > limits.max) return false;
@@ -34699,8 +33301,6 @@ shadowRoot.innerHTML = `
                     });
                 }
 
-                if (cfScrobbleMode === 'require') filteredTracks = filteredTracks.filter(t => (t.personalScrobbles || 0) > 0);
-                if (cfScrobbleMode === 'exclude') filteredTracks = filteredTracks.filter(t => (t.personalScrobbles || 0) === 0);
 
                 if (cfRemoveDuplicates || cfOnePerArtist) {
                     const { unique } = await deduplicateTracks(filteredTracks, true, false, () => {}, cfOnePerArtist ? 'filterOnePerArtist' : 'deduplicateOnly');
@@ -35051,7 +33651,7 @@ shadowRoot.innerHTML = `
     let filteredTracks = combinedTracks;
 
     const likedFilterMode = filters.likedFilter || (filters.excludeLiked ? 'exclude' : 'all');
-    const scrobbleFilterMode = filters.scrobbleFilter || filters.scrobblesFilter || (filters.excludeListened ? 'exclude' : 'all');
+
 
     if (likedFilterMode !== 'all') {
         if (!isHeadless) mainButton.innerText = "Filtering Liked...";
@@ -35085,70 +33685,6 @@ shadowRoot.innerHTML = `
         });
     }
 
-    const hasNotScrobbledWithin = filters.notScrobbledWithinDays !== undefined && filters.notScrobbledWithinDays !== null && filters.notScrobbledWithinDays !== '';
-    const hasScrobbledWithin = filters.scrobbledWithinDays !== undefined && filters.scrobbledWithinDays !== null && filters.scrobbledWithinDays !== '';
-
-    if (hasNotScrobbledWithin || hasScrobbledWithin) {
-        if (!isHeadless) mainButton.innerText = "Filtering Last Scrobbled...";
-        const lastFmUsername = loadLastFmUsername();
-        if (lastFmUsername) {
-            const getCutoffSec = (daysVal) => {
-                const days = parseInt(daysVal, 10);
-                if (isNaN(days) || days < 0) return null;
-                if (days === 0) {
-                    const startOfToday = new Date();
-                    startOfToday.setHours(0, 0, 0, 0);
-                    return Math.floor(startOfToday.getTime() / 1000);
-                }
-                return Math.floor((Date.now() - (days * 86400000)) / 1000);
-            };
-
-            const excludeCutoffSec = hasNotScrobbledWithin ? getCutoffSec(filters.notScrobbledWithinDays) : null;
-            const includeCutoffSec = hasScrobbledWithin ? getCutoffSec(filters.scrobbledWithinDays) : null;
-
-            if (excludeCutoffSec !== null || includeCutoffSec !== null) {
-                const { excludeKeys, includeKeys } = await fetchLfmScrobbledWindows(
-                    lastFmUsername,
-                    excludeCutoffSec,
-                    includeCutoffSec,
-                    (p) => { if (!isHeadless) mainButton.innerText = `LFM Window ${p}%`; }
-                );
-
-                filteredTracks = filteredTracks.filter(t => {
-                    if (excludeKeys && isTrackInLfmWindow(t, excludeKeys)) return false;
-                    if (includeKeys && !isTrackInLfmWindow(t, includeKeys)) return false;
-                    return true;
-                });
-            }
-        } else {
-            console.warn("[BoxsMix Dynamic Filter] Cannot filter by last scrobbled. Last.fm username not set.");
-            if (!isHeadless) showNotification("Last.fm username not set, skipping last scrobbled filter.", 'warning');
-        }
-    }
-
-    const isOnlyPlayedSatisfiedByWindow = scrobbleFilterMode === 'require' && hasScrobbledWithin && !isNaN(parseInt(filters.scrobbledWithinDays, 10)) && parseInt(filters.scrobbledWithinDays, 10) >= 0 && !filters.minScrobbles && !filters.maxScrobbles && Boolean(loadLastFmUsername());
-
-    if ((scrobbleFilterMode !== 'all' && !isOnlyPlayedSatisfiedByWindow) || filters.minScrobbles || filters.maxScrobbles) {
-        if (!isHeadless) mainButton.innerText = "Filtering History...";
-        const lastFmUsername = loadLastFmUsername();
-        if (lastFmUsername) {
-            const tracksWithScrobbles = await handleScrobblesSorting(
-                filteredTracks, 'personalScrobbles', (p) => { if (!isHeadless) mainButton.innerText = `History ${p}%`; }
-            );
-
-            filteredTracks = tracksWithScrobbles.filter(t => {
-                const playCount = t.personalScrobbles || 0;
-                if (scrobbleFilterMode === 'exclude' && playCount > 0) return false;
-                if (scrobbleFilterMode === 'require' && playCount === 0) return false;
-                if (filters.minScrobbles && playCount < parseInt(filters.minScrobbles)) return false;
-                if (filters.maxScrobbles && playCount > parseInt(filters.maxScrobbles)) return false;
-                return true;
-            });
-        } else {
-            console.warn("[BoxsMix Dynamic Filter] Cannot filter by history. Last.fm username not set.");
-            if (!isHeadless) showNotification("Last.fm username not set, skipping history filter.", 'warning');
-        }
-    }
 
     if (filters.minPlayCount || (filters.maxPlayCount !== undefined && filters.maxPlayCount !== null && filters.maxPlayCount !== '')) {
         if (!isHeadless) mainButton.innerText = "Filtering Plays...";
@@ -35158,18 +33694,6 @@ shadowRoot.innerHTML = `
             if (isNaN(playCount)) return true;
             if (filters.minPlayCount && playCount < parseInt(filters.minPlayCount)) return false;
             if (filters.maxPlayCount && playCount > parseInt(filters.maxPlayCount)) return false;
-            return true;
-        });
-    }
-
-    if (filters.minGlobalScrobbles || (filters.maxGlobalScrobbles !== undefined && filters.maxGlobalScrobbles !== null && filters.maxGlobalScrobbles !== '')) {
-        if (!isHeadless) mainButton.innerText = "Filtering Gl. Scrobbles...";
-        const tracksWithGlobalScrobbles = await handleScrobblesSorting(filteredTracks, 'scrobbles', (p) => { if (!isHeadless) mainButton.innerText = `Gl. Scrobbles ${p}%`; });
-        filteredTracks = tracksWithGlobalScrobbles.filter(t => {
-            const scrobbles = parseInt(t.scrobbles, 10);
-            if (isNaN(scrobbles) || scrobbles === -1) return true;
-            if (filters.minGlobalScrobbles && scrobbles < parseInt(filters.minGlobalScrobbles)) return false;
-            if (filters.maxGlobalScrobbles && scrobbles > parseInt(filters.maxGlobalScrobbles)) return false;
             return true;
         });
     }
@@ -35527,45 +34051,7 @@ shadowRoot.innerHTML = `
         case "artistReleaseDate":
             sortedTracks = applyStandardSort(uniqueTracks, sortType, isAscending);
             break;
-        case "scrobbles":
-        case "personalScrobbles": {
-            const tracksWithScrobbles = await handleScrobblesSorting(uniqueTracks, sortType, () => {});
-            const validNonNeg = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0) ? v : null;
-            if (sortType === 'personalScrobbles') {
-                sortedTracks = tracksWithScrobbles.sort((a, b) => {
-                    const cmp = compareNullableNumeric(validNonNeg(a.personalScrobbles), validNonNeg(b.personalScrobbles), isAscending);
-                    if (cmp !== 0) return cmp;
-                    const globCmp = compareNullableNumeric(validNonNeg(a.scrobbles), validNonNeg(b.scrobbles), isAscending);
-                    if (globCmp !== 0) return globCmp;
-                    return (a._origIndex ?? 0) - (b._origIndex ?? 0);
-                });
-            } else {
-                sortedTracks = tracksWithScrobbles.sort((a, b) => {
-                    const cmp = compareNullableNumeric(validNonNeg(a.scrobbles), validNonNeg(b.scrobbles), isAscending);
-                    if (cmp !== 0) return cmp;
-                    return (a._origIndex ?? 0) - (b._origIndex ?? 0);
-                });
-            }
-            break;
-        }
-        case "lastScrobbled": {
-            const scrobblesMap = await fetchRecentScrobblesMap((p) => { if (!isHeadless) mainButton.innerText = `Last Scrobbled ${p}%`; });
-            const tracksWithTs = uniqueTracks.map((track, idx) => {
-                const lfmInfo = getLfmInfo(track);
-                const ts = lfmInfo ? (scrobblesMap.get(lfmInfo.key) || 0) : 0;
-                return { ...track, _origIndex: track._origIndex ?? idx, _lastScrobbledTs: ts };
-            });
-            const scrobbled = tracksWithTs.filter(t => t._lastScrobbledTs > 0);
-            const unscrobbled = tracksWithTs.filter(t => t._lastScrobbledTs === 0);
-            scrobbled.sort((a, b) => {
-                if (a._lastScrobbledTs !== b._lastScrobbledTs) {
-                    return isAscending ? a._lastScrobbledTs - b._lastScrobbledTs : b._lastScrobbledTs - a._lastScrobbledTs;
-                }
-                return a._origIndex - b._origIndex;
-            });
-            sortedTracks = [...scrobbled, ...unscrobbled];
-            break;
-        }
+
         case 'tempo':
         case 'energy':
         case 'danceability':
@@ -35668,7 +34154,7 @@ shadowRoot.innerHTML = `
     }
 
     if (sortedTracks) {
-        const metricSorts = ["playCount", "popularity", "artistMonthlyListeners", "releaseDate", "trueReleaseDate", "artistReleaseDate", "scrobbles", "personalScrobbles", "personalScrobblesRange", "lastScrobbled", "averageColor", "energyWave", "tempo", "energy", "danceability", "valence", "acousticness", "instrumentalness", "key", "tasteMatch"];
+        const metricSorts = ["playCount", "popularity", "artistMonthlyListeners", "releaseDate", "trueReleaseDate", "artistReleaseDate",     "averageColor", "energyWave", "tempo", "energy", "danceability", "valence", "acousticness", "instrumentalness", "key", "tasteMatch"];
         if (metricSorts.includes(sortType)) {
             const matched = sortedTracks.filter(t => !t._isUnmatchedLocal);
             const unmatched = sortedTracks.filter(t => t._isUnmatchedLocal);
@@ -36175,7 +34661,7 @@ shadowRoot.innerHTML = `
                         coverUrl: imageUrl,
                         type: 'album',
                         totalTracks: item.trackCount ?? item.tracks?.totalCount,
-                        isPinned: item.pinned || false
+                        isPinned: (item.pinned)
                     });
                 });
             } catch (e) {
@@ -37278,7 +35764,7 @@ shadowRoot.innerHTML = `
         const selectedSet = new Set(selectedGenres);
         const excludedSet = new Set(excludedGenres);
 
-        let matchAllGenres = safeFilters.matchAllGenres || false;
+        let matchAllGenres = (safeFilters.matchAllGenres);
         let groupGenres = safeFilters.groupGenres !== undefined ? safeFilters.groupGenres : true;
         let filterNoise = safeFilters.filterNoise !== undefined ? safeFilters.filterNoise : true;
         let rawDetectedGenres = safeFilters.detectedGenres ? [...safeFilters.detectedGenres] : [];
@@ -37298,8 +35784,8 @@ shadowRoot.innerHTML = `
 
         const resolveSavedList = (list, useGrouping = groupGenres) => {
             if (!list || list.length === 0) return [];
-            const onlySpTrack = gfSources.spotify_track && !gfSources.spotify_artist && !gfSources.lastfm_track && !gfSources.lastfm_artist && !gfSources.everynoise_artist && !gfSources.deezer;
-            const defaultSrc = onlySpTrack ? 'spotify_track' : 'lastfm_artist';
+            const onlySpTrack = ((gfSources.spotify_track && !gfSources.spotify_artist)) && !gfSources.everynoise_artist && !gfSources.deezer;
+            const defaultSrc = onlySpTrack ? 'spotify_track' : 'deezer';
             const out = new Set<ClientData>();
             for (let i = 0; i < list.length; i++) {
                 const item = list[i];
@@ -37638,7 +36124,7 @@ shadowRoot.innerHTML = `
             const isMapped = !!VARIANT_TO_MAIN_GENRE_MAP[normalizedKey] ||
                              !!VARIANT_TO_MAIN_COUNTRY_MAP[normalizedKey] ||
                              isWhitelistedGenre(genreName, genrePlaylistsCache) ||
-                             salvageAndValidateLastfmTag(genreName, genrePlaylistsCache).length > 0;
+                             normalizeGenreTags(genreName, genrePlaylistsCache).length > 0;
             isMappedCache.set(genreName, isMapped);
             return isMapped;
         };
@@ -37657,7 +36143,6 @@ shadowRoot.innerHTML = `
             if (rawGenresMap) {
                 rawGenresMap.forEach(data => {
                     if (!data) return;
-                    hydrateCachedGenreRecord(data);
                     if (gfSources.spotify_track && data.spotify_track_genres) data.spotify_track_genres.forEach(g => add(g, 'spotify_track'));
                     if (gfSources.spotify_artist && data.spotify_artist_genres) data.spotify_artist_genres.forEach(g => add(g, 'spotify'));
                     if (gfSources.everynoise_artist && data.everynoise_artist_genres) data.everynoise_artist_genres.forEach(g => add(g, 'everynoise'));
@@ -37665,11 +36150,10 @@ shadowRoot.innerHTML = `
                         if (data.deezer_genres) data.deezer_genres.forEach(g => add(g, 'deezer'));
                         if (data.apple_music_genres) data.apple_music_genres.forEach(g => add(g, 'apple_music'));
                     }
-                    if (gfSources.lastfm_track && data.lastfm_track_genres) data.lastfm_track_genres.forEach(g => add(g, 'lastfm_track'));
-                    if (gfSources.lastfm_artist && data.lastfm_artist_genres) data.lastfm_artist_genres.forEach(g => add(g, 'lastfm_artist'));
+
                 });
             } else {
-                rawDetectedGenres.forEach(g => add(g, 'lastfm_artist'));
+                rawDetectedGenres.forEach(g => add(g, 'deezer'));
             }
             return out;
         };
@@ -37687,11 +36171,9 @@ shadowRoot.innerHTML = `
             };
             rawGenresMap.forEach(data => {
                 if (!data) return;
-                hydrateCachedGenreRecord(data);
                 if (gfSources.spotify_track && data.spotify_track_genres) data.spotify_track_genres.forEach(countRaw);
                 if (gfSources.spotify_artist && data.spotify_artist_genres) data.spotify_artist_genres.forEach(countRaw);
-                if (gfSources.lastfm_track && data.lastfm_track_genres) data.lastfm_track_genres.forEach(countRaw);
-                if (gfSources.lastfm_artist && data.lastfm_artist_genres) data.lastfm_artist_genres.forEach(countRaw);
+
                 if (gfSources.everynoise_artist && data.everynoise_artist_genres) data.everynoise_artist_genres.forEach(countRaw);
                 if (gfSources.deezer) {
                     if (data.deezer_genres) data.deezer_genres.forEach(countRaw);
@@ -37933,7 +36415,7 @@ shadowRoot.innerHTML = `
                         Filter Noise Tags
                         <span class="tooltip-container">
                             ${infoIconSvg}
-                            <span class="custom-tooltip">Filters out random Last.fm user tags and mood descriptors, keeping only valid genres.</span>
+                            <span class="custom-tooltip">Filters out noise and mood descriptors, keeping only valid genres.</span>
                         </span>
                     </label>
                 </div>
@@ -38235,8 +36717,8 @@ shadowRoot.innerHTML = `
             }
             if (filterNoise) {
                 const validPool = new Set([...detectedGenres, ...ungroupedDetectedGenres, ...getCatalogGenresList(), ...getFilterCatalogSubgenresPool(genrePlaylistsCache)]);
-                selectedGenres = selectedGenres.filter(g => validPool.has(g) || resolveGenreForFilter(g, 'lastfm_artist', groupGenres, true, genrePlaylistsCache).length > 0);
-                excludedGenres = excludedGenres.filter(g => validPool.has(g) || resolveGenreForFilter(g, 'lastfm_artist', groupGenres, true, genrePlaylistsCache).length > 0);
+                selectedGenres = selectedGenres.filter(g => validPool.has(g) || resolveGenreForFilter(g, 'deezer', groupGenres, true, genrePlaylistsCache).length > 0);
+                excludedGenres = excludedGenres.filter(g => validPool.has(g) || resolveGenreForFilter(g, 'deezer', groupGenres, true, genrePlaylistsCache).length > 0);
                 updateMountedStates();
                 updateStats();
             }
@@ -38305,8 +36787,7 @@ shadowRoot.innerHTML = `
         const abortController = new AbortController();
         const rangeConfigs = [
             { base: 'PlayCount', id: 'playcount', label: 'Plays' },
-            { base: 'GlobalScrobbles', id: 'global-scrobbles', label: 'Global Scrobbles' },
-            { base: 'Scrobbles', id: 'scrobbles', label: 'Scrobbles' },
+
             { base: 'Duration', id: 'duration', label: 'Duration', suffix: 's' },
             { base: 'Year', id: 'year', label: 'Date' },
             { base: 'AddedDate', id: 'addedAt', label: 'Added Date' },
@@ -38316,14 +36797,13 @@ shadowRoot.innerHTML = `
             { base: 'Danceability', id: 'danceability', label: 'Dance', suffix: '%' },
             { base: 'Valence', id: 'valence', label: 'Valence', suffix: '%' }
         ];
-        const lastFmUsername = loadLastFmUsername();
-        const isExcludeListenedDisabled = !lastFmUsername;
+
         let titleAlbumKeywords = new Set<ClientData>();
         let artistKeywords = new Set<ClientData>();
         let keepMatchingMode, filterTitle, filterAlbum, filterArtist, matchWholeWord;
 
         let likedFilterMode = currentFilters.likedFilter || (currentFilters.excludeLiked ? 'exclude' : 'all');
-        let scrobbleFilterMode = currentFilters.scrobbleFilter || currentFilters.scrobblesFilter || (currentFilters.excludeListened ? 'exclude' : 'all');
+
         let followedFilterMode = currentFilters.followedFilter || 'all';
 
         const existingFilterOverlay = document.getElementById("filter-overlay");
@@ -38504,20 +36984,6 @@ shadowRoot.innerHTML = `
                               <button class="segment-btn ${followedFilterMode === 'require' ? 'active' : ''}" data-value="require">Only Followed</button>
                           </div>
                       </div>
-                      <div class="setting-row ${isExcludeListenedDisabled ? 'disabled' : ''}">
-                          <span class="description">
-                              Scrobble History
-                              <span class="tooltip-container">
-                                  ${infoIconSvg}
-                                  <span class="custom-tooltip">Requires Last.fm. ${isExcludeListenedDisabled ? '(Set Last.fm username in settings)' : ''}</span>
-                              </span>
-                          </span>
-                          <div class="segmented-control" id="scrobble-filter-control">
-                              <button class="segment-btn ${scrobbleFilterMode === 'all' ? 'active' : ''}" data-value="all">Any</button>
-                              <button class="segment-btn ${scrobbleFilterMode === 'exclude' ? 'active' : ''}" data-value="exclude">Exclude Played</button>
-                              <button class="segment-btn ${scrobbleFilterMode === 'require' ? 'active' : ''}" data-value="require">Only Played</button>
-                          </div>
-                      </div>
                   </div>
 
                   <div class="settings-wrapper">
@@ -38592,55 +37058,8 @@ shadowRoot.innerHTML = `
                           </div>
                       </div>
 \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-                      <div class="setting-row">
-                          <span class="description">Global Scrobbles</span>
-                          <div class="range-input-group">
-                              <input type="number" id="filter-min-global-scrobbles" class="range-input" placeholder="Min" step="1000"> -\x20
-                              <input type="number" id="filter-max-global-scrobbles" class="range-input" placeholder="Max" step="1000">
-                          </div>
-                      </div>
 \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-                      <div class="setting-row ${isExcludeListenedDisabled ? 'disabled' : ''}">
-                          <span class="description">
-                              Personal Scrobbles
-                              ${isExcludeListenedDisabled ? `
-                              <span class="tooltip-container">
-                                  ${infoIconSvg}
-                                  <span class="custom-tooltip">Requires Last.fm username to be set in BoxsMix settings.</span>
-                              </span>
-                              ` : ''}
-                          </span>
-                          <div class="range-input-group">
-                              <input type="number" id="filter-min-scrobbles" class="range-input" placeholder="Min" ${isExcludeListenedDisabled ? 'disabled' : ''}> -\x20
-                              <input type="number" id="filter-max-scrobbles" class="range-input" placeholder="Max" ${isExcludeListenedDisabled ? 'disabled' : ''}>
-                          </div>
-                      </div>
 
-                      <div class="setting-row ${isExcludeListenedDisabled ? 'disabled' : ''}">
-                          <span class="description">
-                              Not scrobbled in last X days
-                              <span class="tooltip-container">
-                                  ${infoIconSvg}
-                                  <span class="custom-tooltip">Leaves out tracks you've played in the last X days (keeps older and unplayed tracks). Enter 0 to exclude tracks played today.${isExcludeListenedDisabled ? ' (Set Last.fm username in settings)' : ''}</span>
-                              </span>
-                          </span>
-                          <div class="range-input-group" style="justify-content: flex-end;">
-                              <input type="number" id="filter-not-scrobbled-within" class="range-input" placeholder="Days" min="0" ${isExcludeListenedDisabled ? 'disabled' : ''}>
-                          </div>
-                      </div>
-
-                      <div class="setting-row ${isExcludeListenedDisabled ? 'disabled' : ''}">
-                          <span class="description">
-                              Scrobbled in last X days
-                              <span class="tooltip-container">
-                                  ${infoIconSvg}
-                                  <span class="custom-tooltip">Only keeps tracks you've played in the last X days. Can be combined with the option above (e.g. played in last 60 days, but not in last 7 days). Enter 0 for today.${isExcludeListenedDisabled ? ' (Set Last.fm username in settings)' : ''}</span>
-                              </span>
-                          </span>
-                          <div class="range-input-group" style="justify-content: flex-end;">
-                              <input type="number" id="filter-scrobbled-within" class="range-input" placeholder="Days" min="0" ${isExcludeListenedDisabled ? 'disabled' : ''}>
-                          </div>
-                      </div>
 \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
                       <div class="setting-row">
                           <span class="description">Track Duration (Seconds)</span>
@@ -38915,8 +37334,7 @@ shadowRoot.innerHTML = `
                         const getVal = (id) => modalContainer.querySelector<HTMLSelectElement>(`#${id}`)?.value || '';
                         const state = {
                             likedFilter: likedFilterMode,
-                            scrobbleFilter: scrobbleFilterMode,
-                            scrobblesFilter: scrobbleFilterMode,
+
                             followedFilter: followedFilterMode,
                             keywordFilterEnabled: modalContainer.querySelector<HTMLInputElement>('#keywordFilterToggle').checked,
                             keepMatchingMode,
@@ -38928,8 +37346,7 @@ shadowRoot.innerHTML = `
                             artistKeywords: Array.from(artistKeywords),
                             releasedWithinDays: getVal('filter-released-within'),
                             addedWithinDays: getVal('filter-added-within'),
-                            notScrobbledWithinDays: getVal('filter-not-scrobbled-within'),
-                            scrobbledWithinDays: getVal('filter-scrobbled-within'),
+
                         };
                         rangeConfigs.forEach(cfg => {
                             state[`min${cfg.base}`] = getVal(`filter-min-${cfg.id}`);
@@ -39000,11 +37417,10 @@ shadowRoot.innerHTML = `
                     const state = savedPresets[presetName];
 
                     likedFilterMode = state.likedFilter || 'all';
-                    scrobbleFilterMode = state.scrobbleFilter || state.scrobblesFilter || 'all';
+
                     followedFilterMode = state.followedFilter || 'all';
 
                     setSegmentedControl('liked-filter-control', likedFilterMode);
-                    setSegmentedControl('scrobble-filter-control', scrobbleFilterMode);
                     setSegmentedControl('followed-filter-control', followedFilterMode);
 
                     const setVal = (id, val) => { const el = modalContainer.querySelector<HTMLInputElement>(`#${id}`); if (el) el.value = val || ''; };
@@ -39014,12 +37430,10 @@ shadowRoot.innerHTML = `
                     });
                     setVal('filter-released-within', state.releasedWithinDays);
                     setVal('filter-added-within', state.addedWithinDays);
-                    setVal('filter-not-scrobbled-within', state.notScrobbledWithinDays);
-                    setVal('filter-scrobbled-within', state.scrobbledWithinDays);
 
                     const kwToggle = modalContainer.querySelector<HTMLInputElement>('#keywordFilterToggle');
                     if (kwToggle) {
-                        kwToggle.checked = state.keywordFilterEnabled || false;
+                        kwToggle.checked = (state.keywordFilterEnabled);
                         const keywordFilterWrapper = modalContainer.querySelectorAll<HTMLElement>('.settings-wrapper')[1];
                         if (keywordFilterWrapper) keywordFilterWrapper.classList.toggle('disabled', !kwToggle.checked);
                     }
@@ -39118,8 +37532,6 @@ shadowRoot.innerHTML = `
             if (followedFilterMode === 'require') badges.push({ text: 'Only Followed', clear: () => { followedFilterMode = 'all'; setSegmentedControl('followed-filter-control', 'all'); } });
             else if (followedFilterMode === 'exclude') badges.push({ text: 'Exclude Followed', clear: () => { followedFilterMode = 'all'; setSegmentedControl('followed-filter-control', 'all'); } });
 
-            if (scrobbleFilterMode === 'require') badges.push({ text: 'Only Played', clear: () => { scrobbleFilterMode = 'all'; setSegmentedControl('scrobble-filter-control', 'all'); } });
-            else if (scrobbleFilterMode === 'exclude') badges.push({ text: 'Exclude Played', clear: () => { scrobbleFilterMode = 'all'; setSegmentedControl('scrobble-filter-control', 'all'); } });
 
             const getVal = (id) => modalContainer.querySelector<HTMLSelectElement>(`#${id}`).value;
             const setVal = (id, val) => { const el = modalContainer.querySelector<HTMLInputElement>(`#${id}`); if (el) el.value = val; };
@@ -39149,17 +37561,6 @@ shadowRoot.innerHTML = `
                 badges.push({ text, clear: () => setVal('filter-added-within', '') });
             }
 
-            const notScrobbledDaysWithin = getVal('filter-not-scrobbled-within');
-            if (notScrobbledDaysWithin) {
-                const text = notScrobbledDaysWithin === "0" ? "Not Scrobbled Today" : `Not scrobbled in last ${notScrobbledDaysWithin} day(s)`;
-                badges.push({ text, clear: () => setVal('filter-not-scrobbled-within', '') });
-            }
-
-            const scrobbledDaysWithin = getVal('filter-scrobbled-within');
-            if (scrobbledDaysWithin) {
-                const text = scrobbledDaysWithin === "0" ? "Scrobbled Today" : `Scrobbled in last ${scrobbledDaysWithin} day(s)`;
-                badges.push({ text, clear: () => setVal('filter-scrobbled-within', '') });
-            }
 
             const keywordFilterEnabled = modalContainer.querySelector<HTMLInputElement>('#keywordFilterToggle').checked;
             if (keywordFilterEnabled) {
@@ -39221,7 +37622,6 @@ shadowRoot.innerHTML = `
         };
 
         setupSegmentedControl('liked-filter-control', (val) => { likedFilterMode = val; });
-        setupSegmentedControl('scrobble-filter-control', (val) => { scrobbleFilterMode = val; });
         setupSegmentedControl('followed-filter-control', (val) => { followedFilterMode = val; });
 
         rangeConfigs.forEach(cfg => {
@@ -39234,12 +37634,8 @@ shadowRoot.innerHTML = `
         if (relWithinEl) relWithinEl.value = currentFilters.releasedWithinDays ?? '';
         const addWithinEl = modalContainer.querySelector<HTMLInputElement>('#filter-added-within');
         if (addWithinEl) addWithinEl.value = currentFilters.addedWithinDays ?? '';
-        const notScrobbledWithinEl = modalContainer.querySelector<HTMLInputElement>('#filter-not-scrobbled-within');
-        if (notScrobbledWithinEl) notScrobbledWithinEl.value = currentFilters.notScrobbledWithinDays ?? '';
-        const scrobbledWithinEl = modalContainer.querySelector<HTMLInputElement>('#filter-scrobbled-within');
-        if (scrobbledWithinEl) scrobbledWithinEl.value = currentFilters.scrobbledWithinDays ?? '';
 
-        keywordFilterToggle.checked = currentFilters.keywordFilterEnabled || false;
+        keywordFilterToggle.checked = (currentFilters.keywordFilterEnabled);
         keywordFilterWrapper.classList.toggle('disabled', !keywordFilterToggle.checked);
 
         keepMatchingMode = currentFilters.keepMatchingMode ?? false;
@@ -39350,7 +37746,7 @@ shadowRoot.innerHTML = `
         };
 
         const rangeKeys = [
-            'playcount', 'global-scrobbles', 'scrobbles', 'duration',
+            'playcount',   'duration',
             'year', 'popularity', 'tempo', 'energy', 'danceability', 'valence', 'addedAt'
         ];
         rangeKeys.forEach(key => enforceRangeLogic(`filter-min-${key}`, `filter-max-${key}`));
@@ -39360,28 +37756,6 @@ shadowRoot.innerHTML = `
         setupDatePicker(modalContainer, 'filter-min-addedAt', 'min-added-date-picker', 'min-added-date-btn');
         setupDatePicker(modalContainer, 'filter-max-addedAt', 'max-added-date-picker', 'max-added-date-btn');
 
-        if (notScrobbledWithinEl && scrobbledWithinEl) {
-            const validateScrobbleWindow = (e) => {
-                if (e.target.value !== '') {
-                    const intVal = Math.floor(parseFloat(e.target.value));
-                    e.target.value = (!isNaN(intVal) && intVal >= 0) ? intVal : '';
-                }
-                const notVal = parseInt(notScrobbledWithinEl.value, 10);
-                const incVal = parseInt(scrobbledWithinEl.value, 10);
-                if (!isNaN(notVal) && !isNaN(incVal) && notVal >= incVal) {
-                    if (e.target === notScrobbledWithinEl) {
-                        scrobbledWithinEl.value = String(notVal + 1);
-                    } else if (incVal > 0) {
-                        notScrobbledWithinEl.value = String(incVal - 1);
-                    } else {
-                        notScrobbledWithinEl.value = '';
-                    }
-                }
-                updateSummary();
-            };
-            notScrobbledWithinEl.addEventListener('change', validateScrobbleWindow);
-            scrobbledWithinEl.addEventListener('change', validateScrobbleWindow);
-        }
 
         updateSummary();
 
@@ -39396,7 +37770,7 @@ shadowRoot.innerHTML = `
 
             const newFilters = {
                 likedFilter: likedFilterMode,
-                scrobbleFilter: scrobbleFilterMode,
+
                 followedFilter: followedFilterMode,
                 keywordFilterEnabled: modalContainer.querySelector<HTMLInputElement>('#keywordFilterToggle').checked,
                 keepMatchingMode,
@@ -39408,8 +37782,7 @@ shadowRoot.innerHTML = `
                 artistKeywords: Array.from(artistKeywords),
                 releasedWithinDays: getVal('filter-released-within'),
                 addedWithinDays: getVal('filter-added-within'),
-                notScrobbledWithinDays: getVal('filter-not-scrobbled-within'),
-                scrobbledWithinDays: getVal('filter-scrobbled-within'),
+
             };
             rangeConfigs.forEach(cfg => {
                 newFilters[`min${cfg.base}`] = getVal(`filter-min-${cfg.id}`);
@@ -39969,7 +38342,7 @@ shadowRoot.innerHTML = `
         const sortByParent = buttonStyles.menuItems.find(i => i.sortType === 'sortByParent');
         const shuffleItem = buttonStyles.menuItems.find(i => i.sortType === 'shuffle');
 
-        const sortChildren = [...sortByParent.children].filter(child => child.sortType !== 'personalScrobblesRange');
+        const sortChildren = [...sortByParent.children];
         const releaseDateIndex = sortChildren.findIndex(item => item.sortType === 'releaseDate');
 
         if (releaseDateIndex !== -1) {
@@ -40834,7 +39207,7 @@ shadowRoot.innerHTML = `
                 if (currentSortType === 'artistReleaseDate') {
                     standardOpt.text = "Oldest to Newest";
                     reversedOpt.text = "Newest to Oldest";
-                } else if (currentSortType.includes('Date') || currentSortType === 'lastScrobbled') {
+                } else if ((currentSortType.includes('Date'))) {
                     standardOpt.text = "Newest to Oldest";
                     reversedOpt.text = "Oldest to Newest";
                 } else if (currentSortType === 'averageColor') {
@@ -41100,34 +39473,14 @@ shadowRoot.innerHTML = `
     });
   }
 
-  function showCustomFilterSettingsModal(onSave) {
-      const descriptionHtml = `
-          <div style="background-color: rgba(241, 94, 108, 0.1); border: 1px solid rgba(241, 94, 108, 0.3); border-radius: 8px; padding: 12px; margin-bottom: 5px;">
-              <p style="margin: 0; color: #ffbaba; font-size: 13px; line-height: 1.4;">
-                  <strong>Note:</strong> Enabling this will slow down how fast the Custom Filter modal opens for large playlists. Keep it disabled for faster loading.<br><br>
-                  <em>If a playlist has 2000 or fewer uncached tracks, Last.fm data will automatically be fetched upfront regardless of this setting to provide a better experience.</em>
-              </p>
-          </div>
-      `;
-
-      showSimpleInputModal({
-          title: "Upfront Data Fetching",
-          descriptionHtml: descriptionHtml,
-          saveButtonText: "Done",
-          toggleOptions: [
-              { id: "lastfm", label: "Fetch Last.fm Data Upfront", checked: cfFetchLastFm }
-          ],
-          onSave: (results, saveBtn, closeModal) => {
-              onSave(results);
-              closeModal();
-          }
-      });
-  }
-
   function getGenreFilterSources() {
       try {
           const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY_GENRE_FILTER_SOURCES) || 'null');
-          if (parsed && typeof parsed === 'object') return { ...DEFAULT_GENRE_FILTER_SOURCES, ...parsed };
+          if (parsed && typeof parsed === 'object') {
+              return Object.fromEntries(Object.entries(DEFAULT_GENRE_FILTER_SOURCES).map(
+                  ([source, fallback]) => [source, typeof parsed[source] === 'boolean' ? parsed[source] : fallback]
+              ));
+          }
       } catch (e) {}
       return { ...DEFAULT_GENRE_FILTER_SOURCES };
   }
@@ -41148,8 +39501,7 @@ shadowRoot.innerHTML = `
           toggleOptions: [
               { id: "spotify_track", label: "Spotify (Track Genres)", checked: !!currentSources.spotify_track },
               { id: "spotify_artist", label: "Spotify (Artist Tags)", checked: !!currentSources.spotify_artist },
-              { id: "lastfm_track", label: "Last.fm (Track Tags)", checked: !!currentSources.lastfm_track },
-              { id: "lastfm_artist", label: "Last.fm (Artist Tags)", checked: !!currentSources.lastfm_artist },
+
               { id: "everynoise_artist", label: "Every Noise (Artist Tags)", checked: !!currentSources.everynoise_artist },
               {
                   id: "deezer",
@@ -41175,8 +39527,6 @@ shadowRoot.innerHTML = `
         const groups = [
             { label: "Spotify (Track)", keys: ["spotify_track"] },
             { label: "Spotify (Artist)", keys: ["spotify_artist"] },
-            { label: "Last.fm (Track)", keys: ["lastfm_track"] },
-            { label: "Last.fm (Artist)", keys: ["lastfm_artist"] },
             { label: "Deezer (Album)", keys: ["deezer"] },
             { label: "EveryNoise (Artist)", keys: ["everynoise_artist"] }
         ];
@@ -41234,7 +39584,7 @@ shadowRoot.innerHTML = `
         const isMapped = !!VARIANT_TO_MAIN_GENRE_MAP[normalizedKey] ||
                          !!VARIANT_TO_MAIN_COUNTRY_MAP[normalizedKey] ||
                          isWhitelistedGenre(genreName, genrePlaylistsCache) ||
-                         salvageAndValidateLastfmTag(genreName, genrePlaylistsCache).length > 0;
+                         normalizeGenreTags(genreName, genrePlaylistsCache).length > 0;
         isMappedGenreCache.set(genreName, isMapped);
         return isMapped;
     };
@@ -41622,8 +39972,6 @@ shadowRoot.innerHTML = `
                             <option value="releaseDate">Release Date</option>
                             <option value="trueReleaseDate">True Release Date</option>
                             <option value="shuffle">Shuffle</option>
-                            <option value="scrobbles">Scrobbles</option>
-                            <option value="personalScrobbles">My Scrobbles</option>
                         </select>
                     </div>
                 </div>
@@ -41646,7 +39994,7 @@ shadowRoot.innerHTML = `
                             Filter Noise Tags
                             <span class="tooltip-container">
                                 ${infoIconSvg}
-                                <span class="custom-tooltip">Filters out random Last.fm user tags and mood descriptors, keeping only valid genres.</span>
+                                <span class="custom-tooltip">Filters out noise and mood descriptors, keeping only valid genres.</span>
                             </span>
                         </label>
                         <label class="switch">
@@ -42193,7 +40541,6 @@ shadowRoot.innerHTML = `
         tracks.forEach(track => {
             const rawData = rawGenreData.get(track.uri);
             if (!rawData) return;
-            hydrateCachedGenreRecord(rawData);
             if (gfSources.spotify_track && rawData.spotify_track_genres) rawData.spotify_track_genres.forEach(r => add(r, 'spotify_track'));
             if (gfSources.spotify_artist && rawData.spotify_artist_genres) rawData.spotify_artist_genres.forEach(r => add(r, 'spotify'));
             if (gfSources.everynoise_artist && rawData.everynoise_artist_genres) rawData.everynoise_artist_genres.forEach(r => add(r, 'everynoise'));
@@ -42201,8 +40548,7 @@ shadowRoot.innerHTML = `
                 if (rawData.deezer_genres) rawData.deezer_genres.forEach(r => add(r, 'deezer'));
                 if (rawData.apple_music_genres) rawData.apple_music_genres.forEach(r => add(r, 'apple_music'));
             }
-            if (gfSources.lastfm_track && rawData.lastfm_track_genres) rawData.lastfm_track_genres.forEach(r => add(r, 'lastfm_track'));
-            if (gfSources.lastfm_artist && rawData.lastfm_artist_genres) rawData.lastfm_artist_genres.forEach(r => add(r, 'lastfm_artist'));
+
         });
         return out;
     };
@@ -42487,38 +40833,7 @@ shadowRoot.innerHTML = `
 
                 mainButton.innerText = "100%";
 
-            } else if (sortType === "scrobbles" || sortType === "personalScrobbles") {
-                const tracksWithScrobbles = await handleScrobblesSorting(
-                    filteredTracks,
-                    sortType,
-                    (progress) => {
-                        mainButton.innerText = `${Math.floor(progress * 0.90)}%`;
-                    }
-                );
-
-                if (sortType === 'personalScrobbles') {
-                    const hasAnyScrobbles = tracksWithScrobbles.some(t => typeof t.personalScrobbles === 'number' && t.personalScrobbles > 0);
-                    if (!hasAnyScrobbles && tracksWithScrobbles.length > 0) {
-                        throw new Error("No personal scrobbles found for any tracks in this list.");
-                    }
-                }
-
-                sortedTracks = tracksWithScrobbles.sort((a, b) => {
-                    const valA = a[sortType] || 0;
-                    const valB = b[sortType] || 0;
-
-                    return sortOrderState[sortType]
-                        ? valA - valB
-                        : valB - valA;
-                });
-
-                const totalTracks = sortedTracks.length;
-                sortedTracks.forEach((_, index) => {
-                    const progress = 90 + Math.floor(((index + 1) / totalTracks) * 10);
-                    mainButton.innerText = `${progress}%`;
-                });
-                mainButton.innerText = "100%";
-            }
+            } else {}
 
             if (actionType === 'queue') {
                 await setQueueFromTracks(sortedTracks, sourceUri, sortType === 'shuffle' ? 'shuffle' : 'default');
@@ -42600,165 +40915,6 @@ shadowRoot.innerHTML = `
     }
   };
 
-  async function getLastfmGenres(artist, track, skipArtist = false, skipTrack = false) {
-    const cacheKey = `${artist}-${track}`;
-    let cached = lastfmCache.get(cacheKey);
-
-    if (cached && (skipArtist || cached._artist_fetched) && (skipTrack || cached._track_fetched)) {
-        return cached;
-    }
-
-    const baseTrackKey = `${(artist || '').toLowerCase().trim()}|${(track || '').toLowerCase().trim()}`;
-    const fullInFlightKey = `${baseTrackKey}|0|0`;
-    const inFlightTrackKey = `${baseTrackKey}|${skipArtist ? 1 : 0}|${skipTrack ? 1 : 0}`;
-
-    if (pendingLfmTrackGenresFetches.has(fullInFlightKey)) {
-        return await pendingLfmTrackGenresFetches.get(fullInFlightKey);
-    }
-    if (pendingLfmTrackGenresFetches.has(inFlightTrackKey)) {
-        return await pendingLfmTrackGenresFetches.get(inFlightTrackKey);
-    }
-
-    const fetchPromise = (async () => {
-        const currentCached = lastfmCache.get(cacheKey);
-        if (currentCached && (skipArtist || currentCached._artist_fetched) && (skipTrack || currentCached._track_fetched)) {
-            return currentCached;
-        }
-
-        const result = currentCached
-            ? { ...currentCached, track_genres: [...(currentCached.track_genres || [])], artist_genres: [...(currentCached.artist_genres || [])] }
-            : { track_genres: [], artist_genres: [], _artist_fetched: false, _track_fetched: false };
-
-        try {
-            const safeJson = async (response) => {
-                try {
-                    const text = await response.text();
-                    return text ? JSON.parse(text) : null;
-                } catch (e) {
-                    return null;
-                }
-            };
-
-            const promises = [];
-
-            if (!skipTrack && !result._track_fetched) {
-                promises.push((async () => {
-                    const params = new URLSearchParams({ method: 'track.getInfo', artist, track, format: 'json' });
-                    return fetchLfmWithGateway(params).then(async r => ({ type: 'track', res: r }));
-                })());
-            }
-
-            let cachedArtistTags = null;
-            if (!skipArtist && !result._artist_fetched) {
-                if (lastfmArtistTagsCache.has(artist)) {
-                    cachedArtistTags = lastfmArtistTagsCache.get(artist);
-                } else {
-                    const dbCached = await idb.get('lastfmArtistTags', artist, CACHE_EXPIRE_GENRES);
-                    if (dbCached !== null && dbCached !== undefined) {
-                        cachedArtistTags = dbCached;
-                        lastfmArtistTagsCache.set(artist, dbCached);
-                    } else {
-                        const artistNormKey = (artist || '').toLowerCase().trim();
-                        let sharedArtistPromise = pendingLfmArtistFetches.get(artistNormKey);
-                        if (!sharedArtistPromise) {
-                            sharedArtistPromise = (async () => {
-                                const params = new URLSearchParams({ method: 'artist.getInfo', artist, format: 'json' });
-                                const artistResponse = await fetchLfmWithGateway(params);
-                                if (!artistResponse.ok && artistResponse.status !== 404) {
-                                    throw new Error(`Last.fm artist network error: ${artistResponse.status}`);
-                                }
-                                let tags = [];
-                                if (artistResponse.ok) {
-                                    const artistData = await safeJson(artistResponse);
-                                    if (artistData && artistData.error && artistData.error !== 6) {
-                                        throw new Error(`Last.fm API error: ${artistData.message}`);
-                                    }
-                                    const rawTags = Array.isArray(artistData?.artist?.tags?.tag)
-                                        ? artistData.artist.tags.tag.map(tag => tag.name.toLowerCase()).filter(g => !/^\d+$/.test(g))
-                                        : [];
-                                    lastfmArtistRawTagsCache.set(artist, rawTags);
-                                    tags = synthesizeLastfmSplitTags(rawTags);
-                                    lastfmArtistTagsCache.set(artist, tags);
-                                    idb.set('lastfmArtistTags', artist, tags);
-                                }
-                                return tags;
-                            })();
-                            pendingLfmArtistFetches.set(artistNormKey, sharedArtistPromise);
-                            sharedArtistPromise.finally(() => {
-                                pendingLfmArtistFetches.delete(artistNormKey);
-                            }).catch(() => {});
-                        }
-                        promises.push(sharedArtistPromise.then(tags => ({ type: 'artist_resolved', tags })));
-                    }
-                }
-            }
-
-            const responses = await Promise.all(promises);
-
-            for (const item of responses) {
-                if (item.type === 'track') {
-                    const trackResponse = item.res;
-                    if (!trackResponse.ok && trackResponse.status !== 404) {
-                         throw new Error(`Last.fm track network error: ${trackResponse.status}`);
-                    }
-                    if (trackResponse.ok) {
-                        const trackData = await safeJson(trackResponse);
-                        if (trackData && trackData.error && trackData.error !== 6) {
-                            throw new Error(`Last.fm API error: ${trackData.message}`);
-                        } else if (trackData?.track?.toptags?.tag) {
-                            result.track_genres = trackData.track.toptags.tag
-                                .map(tag => tag.name.toLowerCase())
-                                .filter(g => !/^\d+$/.test(g));
-                        }
-                        result._track_fetched = true;
-                    }
-                } else if (item.type === 'artist_resolved') {
-                    result.artist_genres = synthesizeLastfmSplitTags(item.tags || [], lastfmArtistRawTagsCache.get(artist));
-                    result._artist_fetched = true;
-                }
-            }
-
-            if (cachedArtistTags !== null && cachedArtistTags !== undefined) {
-                result.artist_genres = synthesizeLastfmSplitTags(cachedArtistTags, lastfmArtistRawTagsCache.get(artist));
-                result._artist_fetched = true;
-            }
-
-            const latestCached = lastfmCache.get(cacheKey);
-            if (latestCached) {
-                if (!result._artist_fetched && latestCached._artist_fetched) {
-                    result.artist_genres = latestCached.artist_genres;
-                    result._artist_fetched = true;
-                }
-                if (!result._track_fetched && latestCached._track_fetched) {
-                    result.track_genres = latestCached.track_genres;
-                    result._track_fetched = true;
-                }
-            }
-
-            if (result.track_genres?.length > 0) {
-                const artistCtx = [...(lastfmArtistRawTagsCache.get(artist) || []), ...(result.artist_genres || [])];
-                result.track_genres = synthesizeLastfmSplitTags(result.track_genres, artistCtx);
-            }
-            if (result.artist_genres?.length > 0 && result.track_genres?.length > 0) {
-                result.artist_genres = synthesizeLastfmSplitTags(result.artist_genres, result.track_genres);
-            }
-
-            lastfmCache.set(cacheKey, result);
-            return result;
-
-        } catch (error) {
-            console.warn(`Last.fm fetch failed for ${artist} - ${track}:`, error.message);
-            return null;
-        }
-    })();
-
-    pendingLfmTrackGenresFetches.set(inFlightTrackKey, fetchPromise);
-    try {
-        return await fetchPromise;
-    } finally {
-        pendingLfmTrackGenresFetches.delete(inFlightTrackKey);
-    }
-  }
 
   async function getDeezerGenres(isrc, gatewayUrl = null) {
     const MAX_RETRIES = 3;
@@ -42870,8 +41026,7 @@ shadowRoot.innerHTML = `
         isrc: data.isrc,
         track_id: data.track_uri.split(':').pop(),
         spotify_artist_genres: Array.isArray(data.spotify_artist_genres) ? JSON.stringify(data.spotify_artist_genres) : null,
-        lastfm_track_genres: Array.isArray(data.lastfm_track_genres) ? JSON.stringify(data.lastfm_track_genres) : null,
-        lastfm_artist_genres: Array.isArray(data.lastfm_artist_genres) ? JSON.stringify(data.lastfm_artist_genres) : null,
+
         deezer_genres: Array.isArray(data.deezer_genres) ? JSON.stringify(data.deezer_genres) : null,
         apple_music_genres: Array.isArray(data.apple_music_genres) ? JSON.stringify(data.apple_music_genres) : null,
         release_date: data.release_date || null,
@@ -42917,11 +41072,11 @@ shadowRoot.innerHTML = `
     }
   }
 
-  async function getArtistGenresFromTurso(artistIds, { includeEveryNoise = true, includeLastfm = false, includeSpotify = false } = {}) {
+  async function getArtistGenresFromTurso(artistIds, { includeEveryNoise = true,  includeSpotify = false } = {}) {
     const results = new Map() as Map<string, ClientData> & { _queriedIds?: Set<string>; _flags?: Record<string, boolean> };
     results._queriedIds = new Set<ClientData>();
-    results._flags = { includeEveryNoise, includeLastfm, includeSpotify };
-    if (!artistIds || artistIds.length === 0 || (!includeEveryNoise && !includeLastfm && !includeSpotify)) return results;
+    results._flags = { includeEveryNoise,  includeSpotify };
+    if (!artistIds || artistIds.length === 0 || ((!includeEveryNoise) && !includeSpotify)) return results;
     const BATCH_SIZE = 400;
     const cleanIds = [...new Set<ClientData>(artistIds.map(id => id?.includes(':') ? id.split(':').pop() : id).filter(Boolean))];
     if (cleanIds.length === 0) return results;
@@ -42936,9 +41091,8 @@ shadowRoot.innerHTML = `
       while (idx < batches.length) {
         const batch = batches[idx++];
         try {
-          const payload: { ids: Array<string>; include_everynoise: boolean; include_lastfm?: boolean; include_spotify?: boolean } = { ids: batch, include_everynoise: includeEveryNoise };
-          if (includeLastfm) payload.include_lastfm = true;
-          if (includeSpotify) payload.include_spotify = true;
+
+          const payload = { ids: batch, include_everynoise: includeEveryNoise, include_spotify: includeSpotify };
           const response = await requestBackend(`${GENRE_CACHE_URL}/artists/read`, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain' },
@@ -42959,7 +41113,7 @@ shadowRoot.innerHTML = `
   }
 
   async function getArtistEveryNoiseFromTurso(artistIds) {
-    return getArtistGenresFromTurso(artistIds, { includeEveryNoise: true, includeLastfm: false, includeSpotify: false });
+    return getArtistGenresFromTurso(artistIds, { includeEveryNoise: true,  includeSpotify: false });
   }
 
   async function fetchSpotifyArtistGenresFromCache(artistIds, preFetchedTursoMap = null) {
@@ -42999,7 +41153,7 @@ shadowRoot.innerHTML = `
 
       if (stillMissing.length > 0) {
         const fetchPromise = (async () => {
-          const tursoResults = await getArtistGenresFromTurso(stillMissing, { includeEveryNoise: false, includeLastfm: false, includeSpotify: true });
+          const tursoResults = await getArtistGenresFromTurso(stillMissing, { includeEveryNoise: false,  includeSpotify: true });
           const fetchedIdbEntries = [];
           for (let i = 0; i < stillMissing.length; i++) {
             const id = stillMissing[i];
@@ -43052,33 +41206,11 @@ shadowRoot.innerHTML = `
     }
   }
 
-  async function saveArtistLastfmToTurso(artistDataList) {
-    if (!artistDataList || artistDataList.length === 0) return;
-    const BATCH_SIZE = 500;
-
-    for (let i = 0; i < artistDataList.length; i += BATCH_SIZE) {
-      const batch = artistDataList.slice(i, i + BATCH_SIZE).map(item => ({
-        artist_id: item.artist_id.includes(':') ? item.artist_id.split(':').pop() : item.artist_id,
-        genres: JSON.stringify(item.genres || []),
-        updated_at: Math.floor(Date.now() / 86400000)
-      }));
-
-      try {
-        await requestBackend(`${GENRE_CACHE_URL}/artists/lastfm`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain' },
-          body: JSON.stringify(batch)
-        });
-      } catch (e) {
-        console.warn("[BoxsMix] Failed to save artist Last.fm to Turso:", e);
-      }
-    }
-  }
 
   const singleTursoWriteBuffer = {
     tracks: new Map(),
     everynoise: new Map(),
-    lastfmArtists: new Map(),
+
     timer: null,
     lastFlushAt: 0,
     flushing: false,
@@ -43090,15 +41222,15 @@ shadowRoot.innerHTML = `
     MIN_GAP_MS: 5 * 60 * 1000
   };
 
-  async function syncReadFromTurso({ artistIds = [], includeEveryNoise = false, includeLastfm = false, includeSpotify = false, trackIsrcs = [], trackIds = [] } = {}) {
+  async function syncReadFromTurso({ artistIds = [], includeEveryNoise = false,  includeSpotify = false, trackIsrcs = [], trackIds = [] } = {}) {
     const cleanArtistIds = [...new Set((artistIds || []).map(id => id?.includes(':') ? id.split(':').pop() : id).filter(Boolean))];
     const cleanIsrcs = [...new Set((trackIsrcs || []).filter(Boolean))];
     const cleanTrackIds = [...new Set((trackIds || []).map(id => id?.includes(':') ? id.split(':').pop() : id).filter(Boolean))];
-    const wantArtists = cleanArtistIds.length > 0 && (includeEveryNoise || includeLastfm || includeSpotify);
+    const wantArtists = cleanArtistIds.length > 0 && ((includeEveryNoise) || includeSpotify);
 
     const artists = new Map() as Map<string, ClientData> & { _queriedIds?: Set<string>; _flags?: Record<string, boolean> };
     artists._queriedIds = new Set<ClientData>();
-    artists._flags = { includeEveryNoise, includeLastfm, includeSpotify };
+    artists._flags = { includeEveryNoise,  includeSpotify };
     const tracksByIsrc = new Map() as Map<string, ClientData> & { _queriedKeys?: Set<string> };
     tracksByIsrc._queriedKeys = new Set<ClientData>();
     const tracksById = new Map() as Map<string, ClientData> & { _queriedKeys?: Set<string> };
@@ -43116,7 +41248,7 @@ shadowRoot.innerHTML = `
           body: JSON.stringify({
             artist_ids: wantArtists ? cleanArtistIds : [],
             include_everynoise: includeEveryNoise,
-            include_lastfm: includeLastfm,
+
             include_spotify: includeSpotify,
             track_isrcs: cleanIsrcs,
             track_ids: cleanTrackIds
@@ -43148,7 +41280,7 @@ shadowRoot.innerHTML = `
     }
 
     const [fbArtists, fbIsrc, fbId] = await Promise.all([
-      wantArtists ? getArtistGenresFromTurso(cleanArtistIds, { includeEveryNoise, includeLastfm, includeSpotify }) : Promise.resolve(artists),
+      wantArtists ? getArtistGenresFromTurso(cleanArtistIds, { includeEveryNoise,  includeSpotify }) : Promise.resolve(artists),
       cleanIsrcs.length > 0 ? getGenresFromTurso(cleanIsrcs, 'isrcs') : Promise.resolve(tracksByIsrc),
       cleanTrackIds.length > 0 ? getGenresFromTurso(cleanTrackIds, 'ids') : Promise.resolve(tracksById)
     ]);
@@ -43164,12 +41296,11 @@ shadowRoot.innerHTML = `
 
     const tracks = Array.from(singleTursoWriteBuffer.tracks.values());
     const everynoise = Array.from(singleTursoWriteBuffer.everynoise.values());
-    const lastfmArtists = Array.from(singleTursoWriteBuffer.lastfmArtists.values());
+
     singleTursoWriteBuffer.tracks.clear();
     singleTursoWriteBuffer.everynoise.clear();
-    singleTursoWriteBuffer.lastfmArtists.clear();
 
-    if (tracks.length === 0 && everynoise.length === 0 && lastfmArtists.length === 0) return;
+    if (tracks.length === 0 && everynoise.length === 0) return;
     singleTursoWriteBuffer.lastFlushAt = Date.now();
 
     const today = Math.floor(Date.now() / 86400000);
@@ -43177,19 +41308,18 @@ shadowRoot.innerHTML = `
       isrc: d.isrc,
       track_id: d.track_uri.split(':').pop(),
       spotify_artist_genres: Array.isArray(d.spotify_artist_genres) ? JSON.stringify(d.spotify_artist_genres) : null,
-      lastfm_track_genres: Array.isArray(d.lastfm_track_genres) ? JSON.stringify(d.lastfm_track_genres) : null,
-      lastfm_artist_genres: Array.isArray(d.lastfm_artist_genres) ? JSON.stringify(d.lastfm_artist_genres) : null,
+
       deezer_genres: Array.isArray(d.deezer_genres) ? JSON.stringify(d.deezer_genres) : null,
       apple_music_genres: Array.isArray(d.apple_music_genres) ? JSON.stringify(d.apple_music_genres) : null,
       release_date: d.release_date || null,
       updated_at: today
     }));
     const enRows = everynoise.map(a => ({ artist_id: a.artist_id, genres: JSON.stringify(a.genres || []), updated_at: today }));
-    const lfmRows = lastfmArtists.map(a => ({ artist_id: a.artist_id, genres: JSON.stringify(a.genres || []), updated_at: today }));
+
 
     if (useKeepalive) {
       if (singleTursoWriteBuffer.syncSupported) {
-        const combinedBody = JSON.stringify({ tracks: trackRows, everynoise: enRows, lastfm_artists: lfmRows });
+        const combinedBody = JSON.stringify({ tracks: trackRows, everynoise: enRows,  });
         if (combinedBody.length <= 58000) {
           requestBackend(`${GENRE_CACHE_URL}/sync/write`, {
             method: 'POST',
@@ -43227,7 +41357,6 @@ shadowRoot.innerHTML = `
       };
       sendKeepalive('/genres', trackRows);
       sendKeepalive('/artists', enRows);
-      sendKeepalive('/artists/lastfm', lfmRows);
       return;
     }
 
@@ -43242,7 +41371,7 @@ shadowRoot.innerHTML = `
           const payload = {
             tracks: trackRows.slice(c * TRACK_CHUNK, (c + 1) * TRACK_CHUNK),
             everynoise: c === 0 ? enRows : [],
-            lastfm_artists: c === 0 ? lfmRows : []
+
           };
           const res = await requestBackend(`${GENRE_CACHE_URL}/sync/write`, {
             method: 'POST',
@@ -43260,12 +41389,12 @@ shadowRoot.innerHTML = `
         await Promise.allSettled([
           tracks.length ? saveGenresToTurso(tracks) : Promise.resolve(),
           everynoise.length ? saveArtistEveryNoiseToTurso(everynoise) : Promise.resolve(),
-          lastfmArtists.length ? saveArtistLastfmToTurso(lastfmArtists) : Promise.resolve()
+          Promise.resolve()
         ]);
       }
     } finally {
       singleTursoWriteBuffer.flushing = false;
-      if (singleTursoWriteBuffer.tracks.size > 0 || singleTursoWriteBuffer.everynoise.size > 0 || singleTursoWriteBuffer.lastfmArtists.size > 0) {
+      if (singleTursoWriteBuffer.tracks.size > 0 || singleTursoWriteBuffer.everynoise.size > 0) {
         scheduleSingleTursoFlush();
       }
     }
@@ -43278,8 +41407,7 @@ shadowRoot.innerHTML = `
     }
     const hitThreshold =
       singleTursoWriteBuffer.tracks.size >= singleTursoWriteBuffer.TRACK_THRESHOLD ||
-      singleTursoWriteBuffer.everynoise.size >= singleTursoWriteBuffer.ARTIST_THRESHOLD ||
-      singleTursoWriteBuffer.lastfmArtists.size >= singleTursoWriteBuffer.ARTIST_THRESHOLD;
+      singleTursoWriteBuffer.everynoise.size >= singleTursoWriteBuffer.ARTIST_THRESHOLD;
 
     if (hitThreshold) {
       const elapsed = Date.now() - singleTursoWriteBuffer.lastFlushAt;
@@ -43294,11 +41422,11 @@ shadowRoot.innerHTML = `
     }
   }
 
-  function queueSingleArtistTursoWrite(type, artistId, genres) {
+  function queueSingleArtistTursoWrite(artistId, genres) {
     if (!artistId || !Array.isArray(genres)) return;
     const id = artistId.includes(':') ? artistId.split(':').pop() : artistId;
     if (!id) return;
-    const map = type === 'everynoise' ? singleTursoWriteBuffer.everynoise : singleTursoWriteBuffer.lastfmArtists;
+    const map = singleTursoWriteBuffer.everynoise;
     const existing = map.get(id);
     if (existing && existing.genres.length > 0 && genres.length === 0) return;
     map.set(id, { artist_id: id, genres });
@@ -43313,8 +41441,7 @@ shadowRoot.innerHTML = `
       track_uri: entry.track_uri,
       isrc: entry.isrc,
       spotify_artist_genres: mergeArr(prev?.spotify_artist_genres, entry.spotify_artist_genres),
-      lastfm_track_genres: mergeArr(prev?.lastfm_track_genres, entry.lastfm_track_genres),
-      lastfm_artist_genres: mergeArr(prev?.lastfm_artist_genres, entry.lastfm_artist_genres),
+
       deezer_genres: mergeArr(prev?.deezer_genres, entry.deezer_genres),
       apple_music_genres: mergeArr(prev?.apple_music_genres, entry.apple_music_genres),
       release_date: entry.release_date || prev?.release_date || null
@@ -43432,134 +41559,6 @@ shadowRoot.innerHTML = `
     return everyNoiseCache;
   }
 
-  async function fetchLastfmArtistGenres(artistEntries, onProgress = null, preFetchedTursoMap = null) {
-    const deduped = new Map();
-    (artistEntries || []).forEach(entry => {
-      const name = entry?.name?.trim();
-      if (!name || name === 'Unknown Artist') return;
-      if (!deduped.has(name)) {
-        deduped.set(name, { name, id: entry.id || null, sampleTrackId: entry.sampleTrackId || null });
-      } else {
-        const cur = deduped.get(name);
-        if (!cur.id && entry.id) cur.id = entry.id;
-        if (!cur.sampleTrackId && entry.sampleTrackId) cur.sampleTrackId = entry.sampleTrackId;
-      }
-    });
-
-    const uniqueEntries = Array.from(deduped.values());
-    if (uniqueEntries.length === 0) {
-      onProgress?.(100);
-      return lastfmArtistTagsCache;
-    }
-
-    const missingInMem = uniqueEntries.filter(e => !lastfmArtistTagsCache.has(e.name));
-    if (missingInMem.length > 0) {
-      const cachedIdb = await idb.getMany('lastfmArtistTags', missingInMem.map(e => e.name), CACHE_EXPIRE_GENRES);
-      cachedIdb.forEach((val, key) => {
-        if (val !== null && val !== undefined) lastfmArtistTagsCache.set(key, val);
-      });
-    }
-
-    const inFlight = uniqueEntries.filter(e => !lastfmArtistTagsCache.has(e.name) && pendingLfmArtistFetches.has(e.name.toLowerCase()));
-    if (inFlight.length > 0) {
-      await Promise.allSettled(inFlight.map(e => pendingLfmArtistFetches.get(e.name.toLowerCase())));
-    }
-
-    const idbToSave = [];
-    const tursoLastfmToSave = [];
-
-    const missingAfterIdb = uniqueEntries.filter(e => !lastfmArtistTagsCache.has(e.name));
-    const withArtistId = missingAfterIdb.filter(e => e.id);
-    if (withArtistId.length > 0) {
-      const canUsePre = Boolean(preFetchedTursoMap?._flags?.includeLastfm && preFetchedTursoMap?._queriedIds);
-      const idsForTurso = canUsePre ? withArtistId.filter(e => !preFetchedTursoMap._queriedIds.has(e.id)).map(e => e.id) : withArtistId.map(e => e.id);
-      const fetchedTurso = idsForTurso.length > 0 ? await getArtistGenresFromTurso(idsForTurso, { includeEveryNoise: false, includeLastfm: true }) : null;
-      withArtistId.forEach(entry => {
-        const val = (canUsePre && preFetchedTursoMap._queriedIds.has(entry.id)) ? preFetchedTursoMap.get(entry.id) : fetchedTurso?.get(entry.id);
-        if (val && Array.isArray(val.lastfm_genres)) {
-          const tags = synthesizeLastfmSplitTags(val.lastfm_genres);
-          lastfmArtistTagsCache.set(entry.name, tags);
-          idbToSave.push({ key: entry.name, val: tags });
-        }
-      });
-    }
-
-    const missingAfterArtistTurso = uniqueEntries.filter(e => !lastfmArtistTagsCache.has(e.name));
-    const sampleTrackEntries = missingAfterArtistTurso.filter(e => e.sampleTrackId);
-    if (sampleTrackEntries.length > 0) {
-      const trackTursoMap = await getGenresFromTurso(sampleTrackEntries.map(e => e.sampleTrackId), 'ids');
-      sampleTrackEntries.forEach(entry => {
-        const row = trackTursoMap.get(`spotify:track:${entry.sampleTrackId}`);
-        if (row && Array.isArray(row.lastfm_artist_genres) && row.lastfm_artist_genres.length > 0) {
-          const tags = synthesizeLastfmSplitTags(row.lastfm_artist_genres);
-          lastfmArtistTagsCache.set(entry.name, tags);
-          idbToSave.push({ key: entry.name, val: tags });
-          if (entry.id) tursoLastfmToSave.push({ artist_id: entry.id, genres: tags });
-        }
-      });
-    }
-
-    const missingEverywhere = uniqueEntries.filter(e => !lastfmArtistTagsCache.has(e.name));
-    if (missingEverywhere.length > 0) {
-
-      const concurrency = getLfmWorkerConcurrency('normal');
-      let idx = 0;
-      let done = 0;
-
-      const fetchOne = async (entry) => {
-        const normKey = entry.name.toLowerCase();
-        let p = pendingLfmArtistFetches.get(normKey);
-        if (!p) {
-          p = (async () => {
-            const params = new URLSearchParams({ method: 'artist.getInfo', artist: entry.name, format: 'json' });
-            const res = await fetchLfmWithGateway(params);
-            if (!res.ok && res.status !== 404) throw new Error(`Last.fm artist network error: ${res.status}`);
-            let tags = [];
-            if (res.ok) {
-              const txt = await res.text();
-              const data = txt ? JSON.parse(txt) : null;
-              if (data && data.error && data.error !== 6) throw new Error(`Last.fm API error: ${data.message}`);
-              const rawTags = Array.isArray(data?.artist?.tags?.tag)
-                ? data.artist.tags.tag.map(tag => tag.name.toLowerCase()).filter(g => !/^\d+$/.test(g))
-                : [];
-              lastfmArtistRawTagsCache.set(entry.name, rawTags);
-              tags = synthesizeLastfmSplitTags(rawTags);
-              lastfmArtistTagsCache.set(entry.name, tags);
-              idbToSave.push({ key: entry.name, val: tags });
-              if (entry.id) tursoLastfmToSave.push({ artist_id: entry.id, genres: tags });
-            }
-            return tags;
-          })();
-          pendingLfmArtistFetches.set(normKey, p);
-          p.finally(() => pendingLfmArtistFetches.delete(normKey)).catch(() => {});
-        }
-        try {
-          await p;
-        } catch (_) {}
-      };
-
-      const worker = async () => {
-        while (idx < missingEverywhere.length) {
-          const entry = missingEverywhere[idx++];
-          await fetchOne(entry);
-          done++;
-          onProgress?.(Math.round((done / missingEverywhere.length) * 100));
-        }
-      };
-
-      await Promise.all(Array.from({ length: Math.min(concurrency, missingEverywhere.length) }, worker));
-    }
-
-    if (idbToSave.length > 0 && idb.setMany) {
-      await idb.setMany('lastfmArtistTags', idbToSave);
-    }
-    if (tursoLastfmToSave.length > 0) {
-      saveArtistLastfmToTurso(tursoLastfmToSave).catch(() => {});
-    }
-
-    onProgress?.(100);
-    return lastfmArtistTagsCache;
-  }
 
   async function fetchAllTrackGenres(tracks, updateProgressCallback = null, onGenresReadyCallback = null, requestedSources = null) {
     if (!tracks || tracks.length === 0) {
@@ -43573,15 +41572,14 @@ shadowRoot.innerHTML = `
       reqSources = getGenreFilterSources();
       if (!SPOTIFY_TRACK_GENRES_WORKING) {
         reqSources.spotify_artist = true;
-        reqSources.lastfm_track = true;
-        reqSources.lastfm_artist = true;
+
         reqSources.deezer = true;
         reqSources.everynoise_artist = true;
       }
     }
     reqSources.apple_music = reqSources.deezer;
 
-    const needsExternal = reqSources.lastfm_track || reqSources.deezer || reqSources.apple_music;
+    const needsExternal = (reqSources.deezer) || reqSources.apple_music;
     const needsTurso = needsExternal;
 
     const updateProgress = (msg) => {
@@ -43655,12 +41653,12 @@ shadowRoot.innerHTML = `
     const branchWeights = {
       en: reqSources.everynoise_artist ? 25 : 0,
       spArtist: reqSources.spotify_artist ? 15 : 0,
-      lfmArtist: reqSources.lastfm_artist ? 25 : 0,
+
       native: reqSources.spotify_track ? 35 : 0,
       ext: (needsTurso || needsExternal) ? 40 : 0
     };
-    const totalBranchWeight = (branchWeights.en + branchWeights.spArtist + branchWeights.lfmArtist + branchWeights.native + branchWeights.ext) || 1;
-    const branchProgress = { en: 0, spArtist: 0, lfmArtist: 0, native: 0, ext: 0 };
+    const totalBranchWeight = (branchWeights.en + branchWeights.spArtist + branchWeights.native + branchWeights.ext) || 1;
+    const branchProgress = { en: 0, spArtist: 0,  native: 0, ext: 0 };
     const activeBranches = Object.keys(branchWeights).filter(k => branchWeights[k] > 0);
     let lastReportedText = "";
     let soloStartTime = null;
@@ -43671,11 +41669,11 @@ shadowRoot.innerHTML = `
     const getSlowSourceLabel = (branchKey) => {
       if (branchKey === 'en') return "EveryNoise";
       if (branchKey === 'spArtist') return "Spotify Artist";
-      if (branchKey === 'lfmArtist') return "Last.fm Artist";
+
       if (branchKey === 'native') return "Spotify Track";
       if (branchKey === 'ext') {
         if (reqSources.deezer || reqSources.apple_music) return "Deezer";
-        if (reqSources.lastfm_track) return "Last.fm";
+
         return "External";
       }
       return "";
@@ -43684,7 +41682,6 @@ shadowRoot.innerHTML = `
     const calcOverall = () => (
       (branchProgress.en * branchWeights.en) +
       (branchProgress.spArtist * branchWeights.spArtist) +
-      (branchProgress.lfmArtist * branchWeights.lfmArtist) +
       (branchProgress.native * branchWeights.native) +
       (branchProgress.ext * branchWeights.ext)
     ) / totalBranchWeight;
@@ -43734,10 +41731,9 @@ shadowRoot.innerHTML = `
     updateProgress("Checking...");
 
     const runArtistBranches = async () => {
-      if (!reqSources.everynoise_artist && !reqSources.spotify_artist && !reqSources.lastfm_artist) {
+      if ((!reqSources.everynoise_artist && !reqSources.spotify_artist)) {
         notifyProgress('en', 100);
         notifyProgress('spArtist', 100);
-        notifyProgress('lfmArtist', 100);
         return;
       }
 
@@ -43750,21 +41746,13 @@ shadowRoot.innerHTML = `
           if (reqSources.everynoise_artist || reqSources.spotify_artist) {
             info.artistIds.forEach(id => allPlaylistArtistIdsSet.add(id));
           }
-          if (reqSources.lastfm_artist && info.primaryArtistName && info.primaryArtistName !== 'Unknown Artist' && info.primaryArtistName !== 'Various Artists') {
-            const cur = primaryArtistEntryMap.get(info.primaryArtistName);
-            if (!cur) {
-              primaryArtistEntryMap.set(info.primaryArtistName, { name: info.primaryArtistName, id: info.primaryArtistId, sampleTrackId: info.trackId });
-            } else {
-              if (!cur.id && info.primaryArtistId) cur.id = info.primaryArtistId;
-              if (!cur.sampleTrackId && info.trackId) cur.sampleTrackId = info.trackId;
-            }
-          }
+
         }
         const allPlaylistArtistIds = Array.from(allPlaylistArtistIdsSet);
         const primaryArtistEntries = Array.from(primaryArtistEntryMap.values());
 
         let preFetchedArtistTurso = null;
-        const enabledArtistCount = (reqSources.everynoise_artist ? 1 : 0) + (reqSources.spotify_artist ? 1 : 0) + (reqSources.lastfm_artist ? 1 : 0);
+        const enabledArtistCount = (reqSources.everynoise_artist ? 1 : 0) + (reqSources.spotify_artist ? 1 : 0) + (0);
         if (enabledArtistCount >= 2 && (allPlaylistArtistIds.length > 0 || primaryArtistEntries.length > 0)) {
           await Promise.all([
             (reqSources.everynoise_artist && allPlaylistArtistIds.length > 0) ? (async () => {
@@ -43781,22 +41769,16 @@ shadowRoot.innerHTML = `
                 cached.forEach((val, key) => { if (Array.isArray(val)) artistGenreCache.set(key, val); });
               }
             })() : Promise.resolve(),
-            (reqSources.lastfm_artist && primaryArtistEntries.length > 0) ? (async () => {
-              const missingMem = primaryArtistEntries.filter(e => !lastfmArtistTagsCache.has(e.name));
-              if (missingMem.length > 0) {
-                const cached = await idb.getMany('lastfmArtistTags', missingMem.map(e => e.name), CACHE_EXPIRE_GENRES);
-                cached.forEach((val, key) => { if (val !== null && val !== undefined) lastfmArtistTagsCache.set(key, val); });
-              }
-            })() : Promise.resolve()
+            Promise.resolve()
           ]);
           const missingEnIds = reqSources.everynoise_artist ? allPlaylistArtistIds.filter(id => !everyNoiseCache.has(id) && !pendingEveryNoiseFetches.has(id)) : [];
           const missingSpIds = reqSources.spotify_artist ? allPlaylistArtistIds.filter(id => !artistGenreCache.has(id) && !pendingSpotifyArtistFetches.has(id)) : [];
-          const missingLfmIds = reqSources.lastfm_artist ? primaryArtistEntries.filter(e => e.id && !lastfmArtistTagsCache.has(e.name) && !pendingLfmArtistFetches.has(e.name.toLowerCase())).map(e => e.id) : [];
-          const nonEmptyCount = (missingEnIds.length > 0 ? 1 : 0) + (missingSpIds.length > 0 ? 1 : 0) + (missingLfmIds.length > 0 ? 1 : 0);
+
+          const nonEmptyCount = (missingEnIds.length > 0 ? 1 : 0) + (missingSpIds.length > 0 ? 1 : 0);
           if (nonEmptyCount >= 2) {
             preFetchedArtistTurso = await getArtistGenresFromTurso(
-              [...new Set([...missingEnIds, ...missingSpIds, ...missingLfmIds])],
-              { includeEveryNoise: missingEnIds.length > 0, includeLastfm: missingLfmIds.length > 0, includeSpotify: missingSpIds.length > 0 }
+              [...new Set([...missingEnIds, ...missingSpIds])],
+              { includeEveryNoise: missingEnIds.length > 0,  includeSpotify: missingSpIds.length > 0 }
             );
           }
         }
@@ -43808,14 +41790,10 @@ shadowRoot.innerHTML = `
           reqSources.spotify_artist
             ? fetchSpotifyArtistGenresFromCache(allPlaylistArtistIds, preFetchedArtistTurso).catch(() => {}).finally(() => notifyProgress('spArtist', 100))
             : (notifyProgress('spArtist', 100), Promise.resolve()),
-          reqSources.lastfm_artist
-            ? fetchLastfmArtistGenres(primaryArtistEntries, (p) => notifyProgress('lfmArtist', p), preFetchedArtistTurso).catch(() => {}).finally(() => notifyProgress('lfmArtist', 100))
-            : (notifyProgress('lfmArtist', 100), Promise.resolve())
         ]);
       } catch (err) {
         notifyProgress('en', 100);
         notifyProgress('spArtist', 100);
-        notifyProgress('lfmArtist', 100);
       }
     };
 
@@ -43909,13 +41887,11 @@ shadowRoot.innerHTML = `
           if (daysSinceLastUpdate < refetchCooldown) return false;
           if (daysSinceRelease < 30) return true;
           const allGenresEmpty = (!cached.spotify_artist_genres?.length) &&
-                                 (!cached.lastfm_track_genres?.length && !cached.lastfm_artist_genres?.length) &&
                                  (!cached.deezer_genres?.length) &&
                                  (!cached.apple_music_genres?.length);
           if (allGenresEmpty && (daysSinceLastUpdate > 180 || daysSinceRelease < 70)) return true;
           let sourceCount = 0;
           if (cached.spotify_artist_genres?.length > 0) sourceCount++;
-          if (cached.lastfm_track_genres?.length > 0 || cached.lastfm_artist_genres?.length > 0) sourceCount++;
           if (cached.deezer_genres?.length > 0) sourceCount++;
           if (cached.apple_music_genres?.length > 0) sourceCount++;
           return sourceCount === 1 && daysSinceRelease < 40;
@@ -43923,7 +41899,7 @@ shadowRoot.innerHTML = `
 
         const isDataStale = (cached) => {
           if (!cached) return true;
-          if (reqSources.lastfm_track && !cached.lastfm_track_genres?.length && !cached._lfm_track_checked) return true;
+
           if (reqSources.deezer && !cached.deezer_genres?.length && !cached._deezer_checked) return true;
           return needsExternal ? isStaleByAge(cached) : false;
         };
@@ -43943,10 +41919,8 @@ shadowRoot.innerHTML = `
           if (urisNotInSession.length > 0 && needsTurso) {
             cachedGenresByUri = await getGenresFromTurso(urisNotInSession, 'ids');
             cachedGenresByUri.forEach(val => {
-              hydrateCachedGenreRecord(val);
               val._turso_checked = true;
-              val._lfm_track_checked = true;
-              val._lfm_artist_checked = true;
+
               val._deezer_checked = true;
               val._sp_artist_checked = true;
             });
@@ -44015,10 +41989,8 @@ shadowRoot.innerHTML = `
           const tursoResults = await getGenresFromTurso(isrcsNotInSession, 'isrcs');
           tursoResults.forEach((val, key) => {
             const flattenedVal = flattenAudioFeatures(val);
-            hydrateCachedGenreRecord(flattenedVal);
             flattenedVal._turso_checked = true;
-            flattenedVal._lfm_track_checked = true;
-            flattenedVal._lfm_artist_checked = true;
+
             flattenedVal._deezer_checked = true;
             flattenedVal._sp_artist_checked = true;
             cachedGenresByIsrc.set(key, flattenedVal);
@@ -44045,7 +42017,7 @@ shadowRoot.innerHTML = `
           if (Spicetify.URI.isLocal(trackUri)) {
             return {
               success: true, isrc: null, canSave: false,
-              data: { spotify_artist_genres: [], lastfm_track_genres: [], lastfm_artist_genres: [], deezer_genres: [], apple_music_genres: [], release_date: null, _turso_checked: true, _lfm_track_checked: reqSources.lastfm_track, _lfm_artist_checked: reqSources.lastfm_artist, _deezer_checked: reqSources.deezer, _sp_artist_checked: reqSources.spotify_artist }
+              data: { spotify_artist_genres: [],   deezer_genres: [], apple_music_genres: [], release_date: null, _turso_checked: true,   _deezer_checked: reqSources.deezer, _sp_artist_checked: reqSources.spotify_artist }
             };
           }
           const trackId = trackUri.split(':')[2];
@@ -44055,26 +42027,13 @@ shadowRoot.innerHTML = `
           if (!trackDetails || trackDetails.error || !trackDetails?.artists?.length) {
             return {
               success: true, isrc: null, canSave: false,
-              data: { spotify_artist_genres: [], lastfm_track_genres: [], lastfm_artist_genres: [], deezer_genres: [], apple_music_genres: [], release_date: null, _turso_checked: true, _lfm_track_checked: reqSources.lastfm_track, _lfm_artist_checked: reqSources.lastfm_artist, _deezer_checked: reqSources.deezer, _sp_artist_checked: reqSources.spotify_artist }
+              data: { spotify_artist_genres: [],   deezer_genres: [], apple_music_genres: [], release_date: null, _turso_checked: true,   _deezer_checked: reqSources.deezer, _sp_artist_checked: reqSources.spotify_artist }
             };
           }
 
           const isrc = trackDetails.external_ids?.isrc || null;
           const spotifyGenres = existingData?.spotify_artist_genres || [];
 
-          let lfmTrackGenres = existingData?.lastfm_track_genres || [];
-          const lfmArtistGenres = existingData?.lastfm_artist_genres || [];
-          const needsLfmTrack = reqSources.lastfm_track && !existingData?._lfm_track_checked;
-
-          if (needsLfmTrack) {
-            const lastfmGenresData = await getLastfmGenres(trackDetails.artists[0].name, trackDetails.name, true, false);
-            if (lastfmGenresData === null) {
-              isCompleteSuccess = false;
-            } else {
-              const artistNames = trackDetails.artists.map(a => a.name.toLowerCase());
-              lfmTrackGenres = lastfmGenresData.track_genres.filter(g => !containsYear(g) && !artistNames.some(name => g.includes(name)));
-            }
-          }
 
           let deezer_genres = existingData?.deezer_genres || [];
           if (reqSources.deezer && !existingData?._deezer_checked) {
@@ -44106,16 +42065,14 @@ shadowRoot.innerHTML = `
             data: {
               isrc,
               spotify_artist_genres: Array.isArray(spotifyGenres) ? spotifyGenres : [],
-              lastfm_track_genres: lfmTrackGenres,
-              lastfm_artist_genres: lfmArtistGenres,
+
               deezer_genres,
               apple_music_genres,
               release_date: releaseDateInDays,
               _turso_checked: true,
-              _lfm_track_checked: reqSources.lastfm_track || existingData?._lfm_track_checked || false,
-              _lfm_artist_checked: reqSources.lastfm_artist || existingData?._lfm_artist_checked || false,
-              _deezer_checked: reqSources.deezer || existingData?._deezer_checked || false,
-              _sp_artist_checked: reqSources.spotify_artist || existingData?._sp_artist_checked || false
+
+              _deezer_checked: (reqSources.deezer || existingData?._deezer_checked),
+              _sp_artist_checked: (reqSources.spotify_artist || existingData?._sp_artist_checked)
             }
           };
         };
@@ -44130,12 +42087,12 @@ shadowRoot.innerHTML = `
           const processItemResult = async (item, gatewayUrl = null) => {
             const existingData = cachedGenresByUri.get(item.uri) || cachedGenresByIsrc.get(item.isrc) || (sessionGenreCache.get(item.uri)?._turso_checked ? sessionGenreCache.get(item.uri) : null);
             let wasStale = false;
-            const origLfmTrack = existingData?._lfm_track_checked;
+
             const origDeezer = existingData?._deezer_checked;
 
             if (existingData && isStaleByAge(existingData)) {
               wasStale = true;
-              existingData._lfm_track_checked = false;
+
               existingData._deezer_checked = false;
             }
 
@@ -44168,9 +42125,9 @@ shadowRoot.innerHTML = `
 
             let tursoNeedsUpdate = needsTurso;
             if (tursoNeedsUpdate && existingData && !wasStale) {
-              const fLfmT = reqSources.lastfm_track && !origLfmTrack;
+
               const fDeezer = reqSources.deezer && !origDeezer;
-              if (!fLfmT && !fDeezer) tursoNeedsUpdate = false;
+              if (!fDeezer) tursoNeedsUpdate = false;
             }
 
             if (tursoNeedsUpdate && result.canSave !== false) {
@@ -44178,8 +42135,7 @@ shadowRoot.innerHTML = `
                 track_uri: item.uri,
                 isrc: item.isrc,
                 spotify_artist_genres: toSaveArr(result.data.spotify_artist_genres, false),
-                lastfm_track_genres: toSaveArr(result.data.lastfm_track_genres, reqSources.lastfm_track),
-                lastfm_artist_genres: toSaveArr(result.data.lastfm_artist_genres, false),
+
                 deezer_genres: toSaveArr(result.data.deezer_genres, reqSources.deezer),
                 apple_music_genres: toSaveArr(result.data.apple_music_genres, false),
                 release_date: result.data.release_date || null
@@ -44255,7 +42211,7 @@ shadowRoot.innerHTML = `
             }
           } else {
 
-            const totalConcurrency = getLfmWorkerConcurrency('normal');
+            const totalConcurrency = 3;
             let currentIndex = 0;
 
             const worker = async () => {
@@ -44341,13 +42297,6 @@ shadowRoot.innerHTML = `
         spArtistGenres = Array.from(spSet);
       }
 
-      let lfmArtistGenres = isLocal ? [] : (extData.lastfm_artist_genres || sessionPrev?.lastfm_artist_genres || []);
-      if (reqSources.lastfm_artist && !isLocal) {
-        const cachedLfmArtist = info.primaryArtistName ? lastfmArtistTagsCache.get(info.primaryArtistName) : null;
-        if (Array.isArray(cachedLfmArtist)) {
-          lfmArtistGenres = cachedLfmArtist.filter(g => !containsYear(g) && !info.artistNamesLower.some(n => g.includes(n)));
-        }
-      }
 
       let parsedReleaseDate = extData.release_date || sessionPrev?.release_date || null;
       if (!parsedReleaseDate && track.releaseDate) {
@@ -44358,8 +42307,7 @@ shadowRoot.innerHTML = `
       const trackRecord = {
         isrc: extData.isrc || sessionPrev?.isrc || track.track?.external_ids?.isrc || track.external_ids?.isrc || null,
         spotify_artist_genres: spArtistGenres,
-        lastfm_track_genres: extData.lastfm_track_genres || sessionPrev?.lastfm_track_genres || [],
-        lastfm_artist_genres: lfmArtistGenres,
+
         deezer_genres: extData.deezer_genres || sessionPrev?.deezer_genres || [],
         apple_music_genres: extData.apple_music_genres || sessionPrev?.apple_music_genres || [],
         everynoise_artist_genres: enGenres,
@@ -44367,13 +42315,11 @@ shadowRoot.innerHTML = `
         _spotify_track_genre_scores: nativeScores,
         release_date: parsedReleaseDate,
         _turso_checked: Boolean(extData._turso_checked || sessionPrev?._turso_checked),
-        _lfm_track_checked: extData._lfm_track_checked || sessionPrev?._lfm_track_checked || reqSources.lastfm_track || false,
-        _lfm_artist_checked: extData._lfm_artist_checked || sessionPrev?._lfm_artist_checked || reqSources.lastfm_artist || false,
-        _deezer_checked: extData._deezer_checked || sessionPrev?._deezer_checked || reqSources.deezer || false,
-        _sp_artist_checked: extData._sp_artist_checked || sessionPrev?._sp_artist_checked || reqSources.spotify_artist || false,
-        _everynoise_checked: reqSources.everynoise_artist || extData._everynoise_checked || sessionPrev?._everynoise_checked || false
+
+        _deezer_checked: (extData._deezer_checked || sessionPrev?._deezer_checked || reqSources.deezer),
+        _sp_artist_checked: (extData._sp_artist_checked || sessionPrev?._sp_artist_checked || reqSources.spotify_artist),
+        _everynoise_checked: (reqSources.everynoise_artist || extData._everynoise_checked || sessionPrev?._everynoise_checked)
       };
-      hydrateCachedGenreRecord(trackRecord);
 
       finalGenresMap.set(uri, trackRecord);
       sessionGenreCache.set(uri, trackRecord);
@@ -44381,9 +42327,9 @@ shadowRoot.innerHTML = `
 
       const combined = [];
       if (reqSources.spotify_track && nativeGenres?.length) combined.push(...nativeGenres.map(g => ({ name: g, source: 'spotify_track' })));
-      if (reqSources.lastfm_track) combined.push(...trackRecord.lastfm_track_genres.map(g => ({ name: g, source: 'lastfm_track' })));
+
       if (reqSources.spotify_artist) combined.push(...trackRecord.spotify_artist_genres.map(g => ({ name: g, source: 'spotify' })));
-      if (reqSources.lastfm_artist) combined.push(...trackRecord.lastfm_artist_genres.map(g => ({ name: g, source: 'lastfm_artist' })));
+
       if (reqSources.deezer) combined.push(...trackRecord.deezer_genres.map(g => ({ name: g, source: 'deezer' })));
       if (reqSources.apple_music) combined.push(...trackRecord.apple_music_genres.map(g => ({ name: g, source: 'apple_music' })));
       if (reqSources.everynoise_artist) combined.push(...enGenres.map(g => ({ name: g, source: 'everynoise' })));
@@ -44416,14 +42362,14 @@ shadowRoot.innerHTML = `
   }
 
   const GENRE_FILTER_CLEANUP_KEYWORDS = [
-    "spotify", "deezer", "last.fm", "lastfm",
+    "spotify", "deezer",
     "my top", "favorite", "fave", "playlist",
     "library", "seen live", "radio", "stream"
   ];
 
   const GENRE_FILTER_ALLOWED_MOOD_GENRES = new Set(["club", "epic", "rain", "ethereal"]);
 
-  const CURATED_LFM_MULTIWORD_MODIFIERS = [
+  const CURATED_GENRE_MULTIWORD_MODIFIERS = [
     "female fronted", "male fronted", "old school", "old skool", "new school",
     "new wave of", "lo fi", "hi fi", "avant garde",
     "early 50s", "early 60s", "early 70s", "early 80s", "early 90s", "early 00s",
@@ -44431,7 +42377,7 @@ shadowRoot.innerHTML = `
     "mid 60s", "mid 70s", "mid 80s", "mid 90s", "mid 00s"
   ];
 
-  const CURATED_LFM_MODIFIER_WORDS = new Set([
+  const CURATED_GENRE_MODIFIER_WORDS = new Set([
     "50s", "60s", "70s", "80s", "90s", "00s", "10s", "20s",
     "1950s", "1960s", "1970s", "1980s", "1990s", "2000s", "2010s", "2020s",
     "early", "late", "mid", "vintage", "retro", "classic", "modern", "contemporary",
@@ -44493,7 +42439,7 @@ shadowRoot.innerHTML = `
     map._hasEveryNoise = hasEveryNoise;
     canonicalSubgenreMap = map;
     if (wasUpgraded) {
-      salvagedLastfmTagCache.clear();
+      normalizedGenreTagsCache.clear();
       resolvedFilterGenreCache.clear();
     }
     return map;
@@ -44595,37 +42541,37 @@ shadowRoot.innerHTML = `
 
   function isCuratedModifierOrCountryWord(word) {
     if (!word) return false;
-    return CURATED_LFM_MODIFIER_WORDS.has(word) || isCountryOnly(word);
+    return CURATED_GENRE_MODIFIER_WORDS.has(word) || isCountryOnly(word);
   }
 
-  const CURATED_LFM_MULTIWORD_MODIFIER_SET = new Set(CURATED_LFM_MULTIWORD_MODIFIERS);
+  const CURATED_GENRE_MULTIWORD_MODIFIER_SET = new Set(CURATED_GENRE_MULTIWORD_MODIFIERS);
 
-  function getLfmModifierStepAt(words, idx, limitIdx) {
+  function getGenreModifierStepAt(words, idx, limitIdx) {
     if (idx + 2 <= limitIdx) {
       const tri = `${words[idx]} ${words[idx + 1]} ${words[idx + 2]}`;
-      if (CURATED_LFM_MULTIWORD_MODIFIER_SET.has(tri)) return 3;
+      if (CURATED_GENRE_MULTIWORD_MODIFIER_SET.has(tri)) return 3;
     }
     if (idx + 1 <= limitIdx) {
       const bi = `${words[idx]} ${words[idx + 1]}`;
-      if (CURATED_LFM_MULTIWORD_MODIFIER_SET.has(bi)) return 2;
+      if (CURATED_GENRE_MULTIWORD_MODIFIER_SET.has(bi)) return 2;
     }
     if (isCuratedModifierOrCountryWord(words[idx])) return 1;
     return 0;
   }
 
-  function areAllWordsLfmModifiers(words, fromIdx, toIdx) {
+  function areAllWordsGenreModifiers(words, fromIdx, toIdx) {
     let k = fromIdx;
     while (k <= toIdx) {
-      const step = getLfmModifierStepAt(words, k, toIdx);
+      const step = getGenreModifierStepAt(words, k, toIdx);
       if (step === 0) return false;
       k += step;
     }
     return true;
   }
 
-  const salvagedLastfmTagCache = new Map();
+  const normalizedGenreTagsCache = new Map();
 
-  function salvageAndValidateLastfmTag(rawTag, genreMap = genrePlaylistsCache) {
+  function normalizeGenreTags(rawTag, genreMap = genrePlaylistsCache) {
     const tagStr = typeof rawTag === 'string' ? rawTag : (rawTag?.name || '');
     const lower = tagStr.toLowerCase().trim();
     if (!lower || lower.length < 2 || /^\d+$/.test(lower)) return [];
@@ -44633,26 +42579,26 @@ shadowRoot.innerHTML = `
 
     const hasEveryNoise = Boolean(genreMap && genreMap.length > 0);
     const cacheKey = `${lower}\0${hasEveryNoise ? 1 : 0}`;
-    if (salvagedLastfmTagCache.has(cacheKey)) {
-      return salvagedLastfmTagCache.get(cacheKey);
+    if (normalizedGenreTagsCache.has(cacheKey)) {
+      return normalizedGenreTagsCache.get(cacheKey);
     }
 
     const norm = normalizeGenre(lower);
     if (isPureMoodDescriptorForFilter(lower) || isPureMoodDescriptorForFilter(norm)) {
-      salvagedLastfmTagCache.set(cacheKey, []);
+      normalizedGenreTagsCache.set(cacheKey, []);
       return [];
     }
 
     const normKey = getNormalizedGenreKey(norm);
     if (VARIANT_TO_MAIN_COUNTRY_MAP[normKey]) {
       const res = [lower];
-      salvagedLastfmTagCache.set(cacheKey, res);
+      normalizedGenreTagsCache.set(cacheKey, res);
       return res;
     }
 
     if (VARIANT_TO_MAIN_GENRE_MAP[normKey] || isWhitelistedGenre(lower, genreMap) || isWhitelistedGenre(norm, genreMap)) {
       const res = [toCanonicalSubgenreName(lower, genreMap)];
-      salvagedLastfmTagCache.set(cacheKey, res);
+      normalizedGenreTagsCache.set(cacheKey, res);
       return res;
     }
 
@@ -44662,7 +42608,7 @@ shadowRoot.innerHTML = `
         const collected = [];
         let allPartsValid = true;
         for (let i = 0; i < parts.length; i++) {
-          const partRes = salvageAndValidateLastfmTag(parts[i], genreMap);
+          const partRes = normalizeGenreTags(parts[i], genreMap);
           if (partRes.length === 0) {
             allPartsValid = false;
             break;
@@ -44671,7 +42617,7 @@ shadowRoot.innerHTML = `
         }
         if (allPartsValid && collected.length > 0) {
           const uniqueRes = [...new Set(collected)];
-          salvagedLastfmTagCache.set(cacheKey, uniqueRes);
+          normalizedGenreTagsCache.set(cacheKey, uniqueRes);
           return uniqueRes;
         }
       }
@@ -44682,15 +42628,15 @@ shadowRoot.innerHTML = `
       for (let span = words.length - 1; span >= 1; span--) {
         for (let start = 0; start <= words.length - span; start++) {
           const end = start + span - 1;
-          if (start > 0 && !areAllWordsLfmModifiers(words, 0, start - 1)) continue;
-          if (end < words.length - 1 && !areAllWordsLfmModifiers(words, end + 1, words.length - 1)) continue;
+          if (start > 0 && !areAllWordsGenreModifiers(words, 0, start - 1)) continue;
+          if (end < words.length - 1 && !areAllWordsGenreModifiers(words, end + 1, words.length - 1)) continue;
 
           const rawSlice = words.slice(start, end + 1).join(" ");
           const candidate = normalizeGenre(rawSlice);
           const candidateKey = getNormalizedGenreKey(candidate);
           if (candidate && !isPureMoodDescriptorForFilter(candidate) && (VARIANT_TO_MAIN_GENRE_MAP[candidateKey] || isWhitelistedGenre(candidate, genreMap))) {
             const res = [toCanonicalSubgenreName(rawSlice, genreMap)];
-            salvagedLastfmTagCache.set(cacheKey, res);
+            normalizedGenreTagsCache.set(cacheKey, res);
             return res;
           }
         }
@@ -44717,7 +42663,7 @@ shadowRoot.innerHTML = `
         if (matchedSpan > 0) {
           idx += matchedSpan;
         } else {
-          const modStep = getLfmModifierStepAt(words, idx, words.length - 1);
+          const modStep = getGenreModifierStepAt(words, idx, words.length - 1);
           if (modStep > 0) {
             idx += modStep;
           } else {
@@ -44729,12 +42675,12 @@ shadowRoot.innerHTML = `
 
       if (allTokensAccounted && matchedGenres.length > 0) {
         const uniqueRes = [...new Set(matchedGenres)];
-        salvagedLastfmTagCache.set(cacheKey, uniqueRes);
+        normalizedGenreTagsCache.set(cacheKey, uniqueRes);
         return uniqueRes;
       }
     }
 
-    salvagedLastfmTagCache.set(cacheKey, []);
+    normalizedGenreTagsCache.set(cacheKey, []);
     return [];
   }
 
@@ -44747,9 +42693,9 @@ shadowRoot.innerHTML = `
     if (!lowerName || /^\d+$/.test(lowerName)) return [];
 
     const isSpotifyTrack = source === 'spotify_track';
-    const isLastfm = source === 'lastfm_track' || source === 'lastfm_artist';
+
     const hasEveryNoise = Boolean(genreMap && genreMap.length > 0);
-    const cacheKey = `${lowerName}\0${isSpotifyTrack ? 'sp' : (isLastfm ? 'lfm' : 'o')}\0${groupGenres ? 1 : 0}\0${filterNoise ? 1 : 0}\0${hasEveryNoise ? 1 : 0}`;
+    const cacheKey = `${lowerName}\0${isSpotifyTrack ? 'sp' : ('o')}\0${groupGenres ? 1 : 0}\0${filterNoise ? 1 : 0}\0${hasEveryNoise ? 1 : 0}`;
 
     if (resolvedFilterGenreCache.has(cacheKey)) {
       return resolvedFilterGenreCache.get(cacheKey);
@@ -44766,17 +42712,7 @@ shadowRoot.innerHTML = `
     }
 
     let candidateTags;
-    if (isLastfm) {
-      const salvaged = (filterNoise || groupGenres) ? salvageAndValidateLastfmTag(lowerName, genreMap) : [];
-      if (salvaged.length > 0) {
-        candidateTags = salvaged;
-      } else if (filterNoise) {
-        resolvedFilterGenreCache.set(cacheKey, []);
-        return [];
-      } else {
-        candidateTags = [lowerName];
-      }
-    } else {
+    {
       const norm = normalizeGenre(lowerName);
       if (filterNoise && (isPureMoodDescriptorForFilter(lowerName) || isPureMoodDescriptorForFilter(norm))) {
         resolvedFilterGenreCache.set(cacheKey, []);
@@ -44821,7 +42757,6 @@ shadowRoot.innerHTML = `
 
   function buildTrackGenresForFilter(rawData, gfSources, groupGenres = true, filterNoise = true, genreMap = genrePlaylistsCache) {
     if (!rawData) return [];
-    hydrateCachedGenreRecord(rawData);
 
     const combined = [];
     if (gfSources.spotify_track && rawData.spotify_track_genres) {
@@ -44851,16 +42786,7 @@ shadowRoot.innerHTML = `
         combined.push({ name: rawData.spotify_artist_genres[i], source: 'spotify' });
       }
     }
-    if (gfSources.lastfm_track && rawData.lastfm_track_genres) {
-      for (let i = 0; i < rawData.lastfm_track_genres.length; i++) {
-        combined.push({ name: rawData.lastfm_track_genres[i], source: 'lastfm_track' });
-      }
-    }
-    if (gfSources.lastfm_artist && rawData.lastfm_artist_genres) {
-      for (let i = 0; i < rawData.lastfm_artist_genres.length; i++) {
-        combined.push({ name: rawData.lastfm_artist_genres[i], source: 'lastfm_artist' });
-      }
-    }
+
 
     if (combined.length === 0) return [];
 
@@ -44871,7 +42797,7 @@ shadowRoot.innerHTML = `
       for (let j = 0; j < resolvedNames.length; j++) {
         const finalName = resolvedNames[j];
         const existing = byName.get(finalName);
-        if (!existing || ((existing.source === 'lastfm_track' || existing.source === 'lastfm_artist') && source !== 'lastfm_track' && source !== 'lastfm_artist')) {
+        if ((!existing)) {
           byName.set(finalName, { name: finalName, source });
         }
       }
@@ -44990,7 +42916,7 @@ shadowRoot.innerHTML = `
     }
 
     const GENRE_CLEANUP_KEYWORDS = [
-      "spotify", "deezer", "last.fm", "lastfm",
+      "spotify", "deezer",
       "my top", "favorite", "fave", "playlist",
       "library", "seen live", "radio", "stream"
     ];
@@ -45399,7 +43325,7 @@ shadowRoot.innerHTML = `
             popularity: null,
             releaseDate: rawReleaseDate,
             addedAt: item.addedAt || null,
-            explicit: item.isExplicit || item.explicit || false,
+            explicit: (item.isExplicit || item.explicit),
             trackNumber: item.trackNumber || parseInt(item.album?.trackNumber, 10) || 0,
             discNumber: item.discNumber || parseInt(item.album?.discNumber, 10) || 1,
             isPlayable: isPlayable,
@@ -45412,7 +43338,7 @@ shadowRoot.innerHTML = `
               name: item.name,
               duration_ms: durationMs,
               id: Spicetify.URI.isLocal(item.uri) ? item.uri : item.uri.split(":")[2],
-              explicit: item.isExplicit || item.explicit || false,
+              explicit: (item.isExplicit || item.explicit),
               trackNumber: item.trackNumber || parseInt(item.album?.trackNumber, 10) || 0,
               discNumber: item.discNumber || parseInt(item.album?.discNumber, 10) || 1,
               isPlayable: isPlayable,
@@ -45509,7 +43435,7 @@ shadowRoot.innerHTML = `
             popularity: null,
             releaseDate: null,
             addedAt: item.addedAt || null,
-            explicit: item.isExplicit || item.explicit || false,
+            explicit: (item.isExplicit || item.explicit),
             trackNumber: item.trackNumber || item.album?.trackNumber || 0,
             discNumber: item.discNumber || item.album?.discNumber || 1,
             track: {
@@ -45520,7 +43446,7 @@ shadowRoot.innerHTML = `
                 name: item.name,
                 duration_ms: item.duration.milliseconds,
                 id: item.uri,
-                explicit: item.isExplicit || item.explicit || false,
+                explicit: (item.isExplicit || item.explicit),
                 trackNumber: item.trackNumber || item.album?.trackNumber || 0,
                 discNumber: item.discNumber || item.album?.discNumber || 1
             }
@@ -45551,7 +43477,7 @@ shadowRoot.innerHTML = `
     addedAt: track.addedAt,
     trackNumber: track.album?.trackNumber || track.trackNumber || 0,
     discNumber: track.discNumber || track.album?.discNumber || 1,
-    explicit: track.isExplicit || track.explicit || false,
+    explicit: (track.isExplicit || track.explicit),
     isPlayable: track.isPlayable ?? track.playable ?? track.playability?.playable ?? true,
     is_playable: track.isPlayable ?? track.playable ?? track.playability?.playable ?? true,
     track: {
@@ -45561,7 +43487,7 @@ shadowRoot.innerHTML = `
       name: track.name,
       duration_ms: track.duration.milliseconds,
       id: Spicetify.URI.isLocal(track.uri) ? track.uri : track.uri.split(":")[2],
-      explicit: track.isExplicit || track.explicit || false,
+      explicit: (track.isExplicit || track.explicit),
       trackNumber: track.album?.trackNumber || track.trackNumber || 0,
       discNumber: track.discNumber || track.album?.discNumber || 1,
       isPlayable: track.isPlayable ?? track.playable ?? track.playability?.playable ?? true,
@@ -45977,7 +43903,7 @@ shadowRoot.innerHTML = `
                 id: a.uri ? a.uri.split(':')[2] : null
             }));
 
-            const isExplicit = item.isExplicit || item.explicit || false;
+            const isExplicit = (item.isExplicit || item.explicit);
             const durationMs = item.duration?.milliseconds || 0;
 
             const finalAlbumName = item.album?.name || knownAlbumName || "Unknown Album";
@@ -46053,7 +43979,7 @@ shadowRoot.innerHTML = `
                 id: a.uri ? a.uri.split(':')[2] : null
             }));
             const rawPlaycount = t.playcount ? parseInt(t.playcount, 10) : 0;
-            const isExplicit = t.isExplicit || t.explicit || false;
+            const isExplicit = (t.isExplicit || t.explicit);
 
             return {
                 uri: t.uri,
@@ -47571,7 +45497,7 @@ shadowRoot.innerHTML = `
 
         let releaseDate = track.releaseDate;
         let albumName = track.albumName;
-        let explicit = track.explicit || track.track?.explicit || false;
+        let explicit = (track.explicit || track.track?.explicit);
 
         if (meta) {
             if (meta.album && meta.album.release_date) releaseDate = meta.album.release_date;
@@ -47677,480 +45603,6 @@ shadowRoot.innerHTML = `
     }
   }
 
-  async function _fetchLastFmBackslashTrackInfo(artistName, trackName, username = null, noRedirect = false, lfmPriority = LFM_PRIORITY.NORMAL) {
-    const trendPromise = fetchLastFmTrend(artistName, trackName, noRedirect, true);
-    const userScrobblePromise = username ? (async () => {
-      const scrobbleParams = new URLSearchParams({
-        method: 'user.getTrackScrobbles',
-        user: username,
-        artist: artistName,
-        track: trackName,
-        limit: '1',
-        format: 'json'
-      });
-      if (lastFmAutocorrect && !noRedirect) scrobbleParams.set('autocorrect', '1');
-      else if (noRedirect) scrobbleParams.set('autocorrect', '0');
-
-      const res = await fetchLfmWithGateway(scrobbleParams, { priority: lfmPriority });
-      const text = await res.text();
-      if (!text || text.trim() === '') throw new Error("Received empty response from Last.fm");
-      const data = JSON.parse(text);
-      if (data?.error === 17) return data;
-      if (!res.ok && (!data || data.error !== 6)) {
-        throw new Error(`Last.fm API request failed with status ${res.status}`);
-      }
-      return data;
-    })() : Promise.resolve(null);
-
-    const [trendData, userData] = await Promise.all([trendPromise, userScrobblePromise]);
-    if (userData?.error === 17) return userData;
-
-    const hasStats = typeof trendData?.playcount === 'number' || typeof trendData?.listeners === 'number';
-    if (!hasStats) return { error: 6, message: 'Track not found' };
-
-    const rawTracks = userData?.trackscrobbles?.track;
-    const sampleTrack = Array.isArray(rawTracks) ? rawTracks[0] : rawTracks;
-    const canonicalArtist = sampleTrack?.artist?.['#text'] || artistName;
-    const canonicalTrack = sampleTrack?.name || trackName;
-
-    const trackObj: LastFmFallbackTrack = {
-      name: canonicalTrack,
-      url: sampleTrack?.url || buildLastFmWebUrl(canonicalArtist, canonicalTrack, noRedirect),
-      listeners: String(trendData.listeners ?? 0),
-      playcount: String(trendData.playcount ?? 0),
-      artist: {
-        name: canonicalArtist,
-        url: buildLastFmWebUrl(canonicalArtist, null, noRedirect)
-      },
-      toptags: { tag: [] },
-      _fromBackslashFallback: true
-    };
-
-    if (username && userData?.trackscrobbles) {
-      const parsedTotal = parseInt(userData.trackscrobbles['@attr']?.total, 10);
-      trackObj.userplaycount = String(isNaN(parsedTotal) ? 0 : parsedTotal);
-    }
-    if (sampleTrack?.album?.['#text'] || Array.isArray(sampleTrack?.image)) {
-      trackObj.album = {
-        title: sampleTrack?.album?.['#text'] || '',
-        image: Array.isArray(sampleTrack?.image) ? sampleTrack.image : []
-      };
-    }
-    return { track: trackObj };
-  }
-
-  async function _fetchLastFmBackslashArtistInfo(artistName, noRedirect = false, lfmPriority = LFM_PRIORITY.NORMAL) {
-    if (!artistName) return null;
-    const params = new URLSearchParams({
-      method: 'artist.search',
-      artist: artistName,
-      limit: '10',
-      format: 'json'
-    });
-    const res = await fetchLfmWithGateway(params, { priority: lfmPriority });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const rawList = data?.results?.artistmatches?.artist;
-    const list = Array.isArray(rawList) ? rawList : (rawList ? [rawList] : []);
-    const targetNorm = artistName.trim().toLowerCase();
-    const match = list.find(a => (a?.name || '').trim().toLowerCase() === targetNorm);
-    if (!match) return null;
-    return {
-      name: match.name,
-      url: match.url || buildLastFmWebUrl(match.name, null, noRedirect),
-      stats: {
-        listeners: match.listeners || '0',
-        playcount: null
-      },
-      tags: { tag: [] },
-      image: Array.isArray(match.image) ? match.image : [],
-      _fromBackslashFallback: true
-    };
-  }
-
-  async function _fetchLastFmTrackInfoCore(artistName, trackName, username = null, useFallback = false, noRedirect = false, lfmPriority = LFM_PRIORITY.NORMAL) {
-    const inFlightKey = `${(artistName || '').toLowerCase().trim()}|${(trackName || '').toLowerCase().trim()}|${(username || '').toLowerCase().trim()}|${useFallback ? 1 : 0}|${noRedirect ? 1 : 0}`;
-    if (inFlightLfmTrackInfo.has(inFlightKey)) {
-      return await inFlightLfmTrackInfo.get(inFlightKey);
-    }
-
-    const requestPromise = (async () => {
-      const maxRetries = 2;
-      let delay = 1000;
-      const hasBackslash = Boolean(artistName?.includes('\\') || trackName?.includes('\\'));
-
-      for (let retries = 0; retries < maxRetries; retries++) {
-        try {
-          const params = new URLSearchParams({
-            method: 'track.getInfo',
-            artist: artistName,
-            track: trackName,
-            format: 'json'
-          });
-          if (username) params.set('username', username);
-          if (lastFmAutocorrect && !noRedirect) params.set('autocorrect', '1');
-          else if (noRedirect) params.set('autocorrect', '0');
-
-          let response = await fetchLfmWithGateway(params, { priority: lfmPriority });
-          let text = await response.text();
-          if (!text || text.trim() === '') throw new Error("Received empty response from Last.fm");
-
-          let data = JSON.parse(text);
-
-          if (data && data.error === 17) {
-              return data;
-          }
-
-          if (!response.ok && (!data || data.error !== 6)) {
-              throw new Error(`Last.fm API request failed with status ${response.status}`);
-          }
-
-          if (data.error === 6 && useFallback && !noRedirect && !hasBackslash) {
-            params.set('autocorrect', lastFmAutocorrect ? '0' : '1');
-            const responseRetry = await fetchLfmWithGateway(params, { priority: lfmPriority });
-            const textRetry = await responseRetry.text();
-            if (textRetry && textRetry.trim() !== '') {
-              const dataRetry = JSON.parse(textRetry);
-              if (!dataRetry.error) data = dataRetry;
-            }
-          }
-
-          if (data.error === 6 && hasBackslash) {
-            return await _fetchLastFmBackslashTrackInfo(artistName, trackName, username, noRedirect, lfmPriority);
-          }
-
-          return data;
-        } catch (error) {
-          if (error?.isLfmKeysExhausted || retries === maxRetries - 1) throw error;
-          await wait(delay);
-          delay *= 2;
-        }
-      }
-    })();
-
-    inFlightLfmTrackInfo.set(inFlightKey, requestPromise);
-    try {
-      return await requestPromise;
-    } finally {
-      inFlightLfmTrackInfo.delete(inFlightKey);
-    }
-  }
-
-  function getLfmInfo(track) {
-      if (!track) return null;
-      let trackId = null;
-      if (track.uri) {
-          trackId = Spicetify.URI.isLocal(track.uri) ? track.uri : track.uri.split(":")[2];
-      } else if (track.track && track.track.id) {
-          trackId = track.track.id;
-      } else if (track.id) {
-          trackId = track.id;
-      }
-
-      const overrides = getLfmOverrides();
-      const override = trackId ? overrides[trackId] : null;
-
-      let artistName = override ? override.artist : (getPrimaryArtistName(track) || track.metadata?.artist_name);
-      let trackName = override ? override.track : (track.name || track.songTitle || track.metadata?.title);
-
-      if (trackName) trackName = trackName.trim();
-
-      if (!artistName || !trackName) return null;
-      return {
-          artistName,
-          trackName,
-          key: `${artistName.toLowerCase()}|-|${trackName.toLowerCase()}`,
-          noRedirect: !!override?.noRedirect
-      };
-  }
-
-  async function getTrackDetailsWithScrobbles(track, useFallback = false, skipCacheWrite = false, skipCacheRead = false, lfmPriority = LFM_PRIORITY.NORMAL) {
-    const lfmInfo = getLfmInfo(track);
-    if (!lfmInfo) {
-      return { ...track, scrobbles: null, error: "Missing track title or artist name", errorLabel: "No Meta" };
-    }
-
-    const isLocal = Spicetify.URI.isLocal(track.uri);
-    if (!isLocal && !skipCacheRead) {
-        const cachedScrobbles = await idb.get('scrobbles', lfmInfo.key, CACHE_EXPIRE_GLOBAL_SCROBBLES);
-        if (cachedScrobbles !== null && cachedScrobbles !== undefined) {
-            return { ...track, scrobbles: cachedScrobbles };
-        }
-    }
-
-    const previousHighWater = !isLocal ? await idb.get('scrobbles', lfmInfo.key) : null;
-
-    try {
-      const username = loadLastFmUsername();
-      let data = await _fetchLastFmTrackInfoCore(lfmInfo.artistName, lfmInfo.trackName, username, useFallback, lfmInfo.noRedirect, lfmPriority);
-
-      if (data && data.error === 17 && username) {
-          data = await _fetchLastFmTrackInfoCore(lfmInfo.artistName, lfmInfo.trackName, null, useFallback, lfmInfo.noRedirect, lfmPriority);
-      }
-
-      if (data.error) {
-        if (data.error === 6) {
-          if (typeof previousHighWater === 'number' && previousHighWater >= 0) {
-              if (!isLocal && !skipCacheWrite) await setCachedScrobbles(lfmInfo.key, previousHighWater);
-              return { ...track, scrobbles: previousHighWater };
-          }
-          if (!isLocal && !skipCacheWrite) {
-              await setCachedScrobbles(lfmInfo.key, -1);
-              if (username && track.uri !== currentTrackUriForScrobbleCache) {
-                  await setCachedPersonalScrobbles(lfmInfo.key, -1, false);
-              }
-          }
-          return { ...track, scrobbles: -1, personalScrobbles: -1, error: "Track not found on Last.fm", errorLabel: "N/A" };
-        }
-        throw new Error(`Last.fm API error: ${data.message}`);
-      }
-
-      let scrobbles = 0;
-      const rawCount = data.track?.playcount;
-      if (rawCount !== undefined && rawCount !== null && rawCount !== '') {
-           const parsed = parseInt(rawCount, 10);
-           if (!isNaN(parsed)) scrobbles = parsed;
-      }
-      if (typeof previousHighWater === 'number' && previousHighWater > scrobbles) {
-          scrobbles = previousHighWater;
-      }
-
-      const resTrack = { ...track, scrobbles };
-      if (username && data.track?.userplaycount !== undefined) {
-          const userCount = parseInt(data.track.userplaycount, 10);
-          if (!isNaN(userCount)) resTrack.personalScrobbles = userCount;
-      }
-
-      if (!isLocal && !skipCacheWrite) {
-          resTrack.scrobbles = await setCachedScrobbles(lfmInfo.key, scrobbles);
-          if (resTrack.personalScrobbles !== undefined && track.uri !== currentTrackUriForScrobbleCache) {
-              await setCachedPersonalScrobbles(lfmInfo.key, resTrack.personalScrobbles, false);
-          }
-      }
-
-      return resTrack;
-    } catch (error) {
-      console.error(`Error fetching scrobbles for track ${track.name}:`, error);
-      if (typeof previousHighWater === 'number' && previousHighWater >= 0) {
-          return { ...track, scrobbles: previousHighWater };
-      }
-      return { ...track, scrobbles: null, error: "Failed to fetch from Last.fm after multiple attempts.", errorLabel: "Failed" };
-    }
-  }
-
-  async function getTrackDetailsWithPersonalScrobbles(track, useFallback = false, skipCacheWrite = false, skipCacheRead = false, lfmPriority = LFM_PRIORITY.NORMAL) {
-    const isLocal = Spicetify.URI.isLocal(track.uri);
-    if (isLocal && (!track.name || !track.artistName)) {
-        return { ...track, personalScrobbles: null, error: "Local file missing metadata.", errorLabel: "No Meta" };
-    }
-
-    const lfmInfo = getLfmInfo(track);
-    if (!lfmInfo) {
-        return { ...track, personalScrobbles: null, error: "Invalid track data.", errorLabel: "Invalid" };
-    }
-
-    const isCurrentTrack = track.uri === currentTrackUriForScrobbleCache;
-    let cachedData = null;
-
-    if (!isLocal && !skipCacheRead) {
-        cachedData = await getCachedPersonalScrobbles(lfmInfo.key);
-    }
-
-    const LFM_UPDATE_LAG_COOLDOWN = 3 * 60 * 1000;
-
-    if (cachedData && !isCurrentTrack) {
-        if (!cachedData.pendingUpdate) return { ...track, personalScrobbles: cachedData.count };
-        if ((Date.now() - cachedData.ts) < LFM_UPDATE_LAG_COOLDOWN) return { ...track, personalScrobbles: cachedData.count };
-    }
-
-    const username = loadLastFmUsername();
-    if (!username) {
-      return { ...track, personalScrobbles: null, error: "Last.fm username not set.", errorLabel: "No User" };
-    }
-
-    try {
-      const data = await _fetchLastFmTrackInfoCore(lfmInfo.artistName, lfmInfo.trackName, username, useFallback, lfmInfo.noRedirect, lfmPriority);
-
-      if (data.error) {
-        if (data.error === 17) {
-            return { ...track, personalScrobbles: -1, error: "Last.fm profile is private. Make your listening history public.", errorLabel: "Private" };
-        }
-        if (data.error === 6) {
-          if (!isLocal && !skipCacheWrite) {
-              await setCachedPersonalScrobbles(lfmInfo.key, -1, false);
-              await setCachedScrobbles(lfmInfo.key, -1);
-          }
-          return { ...track, personalScrobbles: -1, scrobbles: -1, error: "Track not found on Last.fm", errorLabel: "N/A" };
-        }
-        throw new Error(`Last.fm API error: ${data.message}`);
-      }
-
-      let newScrobbleCount = 0;
-      const rawCount = data.track?.userplaycount;
-      if (rawCount !== undefined && rawCount !== null && rawCount !== '') {
-           const parsed = parseInt(rawCount, 10);
-           if (!isNaN(parsed)) newScrobbleCount = parsed;
-      }
-
-      const resTrack = { ...track, personalScrobbles: newScrobbleCount };
-      if (data.track?.playcount !== undefined) {
-          const globalCount = parseInt(data.track.playcount, 10);
-          if (!isNaN(globalCount)) resTrack.scrobbles = globalCount;
-      }
-
-      if (!isLocal && !isCurrentTrack && !skipCacheWrite) {
-          const oldScrobbleCount = cachedData ? cachedData.count : -1;
-          if (newScrobbleCount > oldScrobbleCount) {
-              await setCachedPersonalScrobbles(lfmInfo.key, newScrobbleCount, false);
-          } else if (cachedData && cachedData.pendingUpdate) {
-              await setCachedPersonalScrobbles(lfmInfo.key, newScrobbleCount, true);
-          } else {
-              await setCachedPersonalScrobbles(lfmInfo.key, newScrobbleCount, false);
-          }
-
-          if (resTrack.scrobbles !== undefined) {
-              await setCachedScrobbles(lfmInfo.key, resTrack.scrobbles);
-          }
-      }
-
-      return resTrack;
-
-    } catch (error) {
-      console.error(`Error fetching personal scrobbles for track ${lfmInfo.trackName}:`, error);
-      return { ...track, personalScrobbles: null, error: "Failed to fetch after multiple attempts.", errorLabel: "Failed" };
-    }
-  }
-
-  async function getTrackDetailsWithLastScrobbled(track, useFallback = false, lfmPriority = LFM_PRIORITY.NORMAL) {
-    const isLocal = Spicetify.URI.isLocal(track.uri);
-    if (isLocal && (!track.name || !track.artistName)) {
-        return { ...track, lastScrobbled: null, error: "Local file missing metadata.", errorLabel: "No Meta" };
-    }
-
-    const lfmInfo = getLfmInfo(track);
-    if (!lfmInfo) {
-        return { ...track, lastScrobbled: null, error: "Invalid track data.", errorLabel: "Invalid" };
-    }
-
-    const cachedData = await idb.get('lastScrobbledDates', lfmInfo.key, CACHE_EXPIRE_PERSONAL_SCROBBLES);
-
-    if (cachedData !== null && cachedData !== undefined && !isLocal) {
-        setExtraColMem('lastScrobbled', lfmInfo.key, cachedData);
-        return { ...track, lastScrobbled: cachedData };
-    }
-
-    const username = loadLastFmUsername();
-    if (!username) {
-      return { ...track, lastScrobbled: null, error: "Last.fm username not set.", errorLabel: "No User" };
-    }
-
-    const inFlightKey = `${lfmInfo.key}|${username.toLowerCase().trim()}|${useFallback ? 1 : 0}|${lfmInfo.noRedirect ? 1 : 0}`;
-    if (inFlightLfmLastScrobbled.has(inFlightKey)) {
-      const shared = await inFlightLfmLastScrobbled.get(inFlightKey);
-      return { ...track, ...shared };
-    }
-
-    const fetchPromise = (async () => {
-      try {
-        const maxRetries = 2;
-        let delay = 1000;
-        let data = null;
-
-        for (let retries = 0; retries < maxRetries; retries++) {
-            try {
-                const params = new URLSearchParams({
-                    method: 'user.getTrackScrobbles',
-                    user: username,
-                    artist: lfmInfo.artistName,
-                    track: lfmInfo.trackName,
-                    limit: '1',
-                    format: 'json'
-                });
-                if (lastFmAutocorrect && !lfmInfo.noRedirect) params.set('autocorrect', '1');
-                else if (lfmInfo.noRedirect) params.set('autocorrect', '0');
-
-                let response = await fetchLfmWithGateway(params, { priority: lfmPriority });
-                let text = await response.text();
-                if (!text || text.trim() === '') throw new Error("Received empty response from Last.fm");
-
-                data = JSON.parse(text);
-
-                if (data && data.error === 17) {
-                    break;
-                }
-
-                if (!response.ok && (!data || data.error !== 6)) {
-                    throw new Error(`Last.fm API request failed with status ${response.status}`);
-                }
-
-                if (data.error === 6 && useFallback && !lfmInfo.noRedirect) {
-                    params.set('autocorrect', lastFmAutocorrect ? '0' : '1');
-                    const responseRetry = await fetchLfmWithGateway(params, { priority: lfmPriority });
-                    const textRetry = await responseRetry.text();
-                    if (textRetry && textRetry.trim() !== '') {
-                        const dataRetry = JSON.parse(textRetry);
-                        if (!dataRetry.error) data = dataRetry;
-                    }
-                }
-                break;
-            } catch (error) {
-                if (error?.isLfmKeysExhausted || retries === maxRetries - 1) throw error;
-                await wait(delay);
-                delay *= 2;
-            }
-        }
-
-        if (data && data.error) {
-          if (data.error === 17) {
-              return { lastScrobbled: -1, error: "Last.fm profile is private. Make your listening history public.", errorLabel: "Private" };
-          }
-          if (data.error === 6) {
-            if (!isLocal) {
-              await idb.set('lastScrobbledDates', lfmInfo.key, -1);
-              setExtraColMem('lastScrobbled', lfmInfo.key, -1);
-            }
-            return { lastScrobbled: -1, error: "Track not found on Last.fm", errorLabel: "N/A" };
-          }
-          throw new Error(`Last.fm API error: ${data.message}`);
-        }
-
-        let lastScrobbled = 0;
-        let isNowPlaying = false;
-        let tracksArr = data?.trackscrobbles?.track;
-        if (tracksArr) {
-            if (!Array.isArray(tracksArr)) tracksArr = [tracksArr];
-            if (tracksArr.length > 0) {
-                const mostRecent = tracksArr[0];
-                if (mostRecent.date && mostRecent.date.uts) {
-                    lastScrobbled = parseInt(mostRecent.date.uts, 10) * 1000;
-                } else if (mostRecent['@attr'] && mostRecent['@attr'].nowplaying === 'true') {
-                    lastScrobbled = Date.now();
-                    isNowPlaying = true;
-                }
-            }
-        }
-
-        if (!isLocal && !isNowPlaying) {
-            await idb.set('lastScrobbledDates', lfmInfo.key, lastScrobbled);
-            setExtraColMem('lastScrobbled', lfmInfo.key, lastScrobbled);
-        }
-
-        return { lastScrobbled };
-
-      } catch (error) {
-        console.error(`Error fetching last scrobbled for track ${lfmInfo.trackName}:`, error);
-        return { lastScrobbled: null, error: "Failed to fetch after multiple attempts.", errorLabel: "Failed" };
-      }
-    })();
-
-    inFlightLfmLastScrobbled.set(inFlightKey, fetchPromise);
-    try {
-      const res = await fetchPromise;
-      return { ...track, ...res };
-    } finally {
-      inFlightLfmLastScrobbled.delete(inFlightKey);
-    }
-  }
 
   const GROUPING_SORT_TYPES = new Set([
     'filterAlbums',
@@ -48171,10 +45623,7 @@ shadowRoot.innerHTML = `
     energyWave: ["Standard Wave (Rise → Dip)", "Inverted Wave (Dip → Rise)"],
     sortByLiked: ["Liked First", "Unliked First"],
     averageColor: ["Spectrum: Red → Violet", "Spectrum: Violet → Red"],
-    scrobbles: ["Most Scrobbles First", "Fewest Scrobbles First"],
-    personalScrobbles: ["Most Scrobbles First", "Fewest Scrobbles First"],
-    personalScrobblesRange: ["Most Scrobbles First", "Fewest Scrobbles First"],
-    lastScrobbled: ["Most Recent First", "Oldest First"],
+
     tempo: ["Fastest First (High → Low BPM)", "Slowest First (Low → High BPM)"],
     energy: ["Highest Energy First", "Lowest Energy First"],
     danceability: ["Most Danceable First", "Least Danceable First"],
@@ -48503,42 +45952,7 @@ shadowRoot.innerHTML = `
           { backgroundColor: "transparent", color: "white", text: "Liked Status", sortType: "sortByLiked", hasInnerButton: true },
           { backgroundColor: "transparent", color: "white", text: "Album Color", sortType: "averageColor", hasInnerButton: true },
           { type: "divider" },
-          {
-            type: "parent",
-            text: "Last.fm Stats",
-            sortType: "lfmStatsParent",
-            children: [
-              { backgroundColor: "transparent", color: "white", text: "Scrobbles", sortType: "scrobbles", hasInnerButton: true },
-              { backgroundColor: "transparent", color: "white", text: "My Scrobbles", sortType: "personalScrobbles", hasInnerButton: true },
-              { backgroundColor: "transparent", color: "white", text: "Scrobble Range", sortType: "personalScrobblesRange", hasInnerButton: true, onClick: async function(event) {
-                  event.stopPropagation();
-                  if (!loadLastFmUsername()) {
-                      showNotification("Please set your Last.fm username in settings first.", true);
-                      return;
-                  }
 
-                  menuButtons.forEach((btn) => {
-                      if (btn.tagName.toLowerCase() === 'button' && !(btn as HTMLButtonElement).disabled) {
-                          btn.style.backgroundColor = "transparent";
-                      }
-                  });
-                  closeAllMenus();
-
-                  const rangeConfig = await showScrobblesRangeModal();
-                  if (!rangeConfig) return;
-
-                  if (rangeConfig.type === 'all_time') {
-                      await handleSortAndCreatePlaylist("personalScrobbles", {
-                          rangeConfig,
-                          sortDirection: sortOrderState.personalScrobblesRange ? 'reversed' : 'standard'
-                      });
-                  } else {
-                      await handleSortAndCreatePlaylist("personalScrobblesRange", { rangeConfig });
-                  }
-              }},
-              { backgroundColor: "transparent", color: "white", text: "Last Scrobbled", sortType: "lastScrobbled", hasInnerButton: true },
-            ]
-          },
           {
             type: "parent",
             text: "Audio Features",
@@ -50984,20 +48398,20 @@ shadowRoot.innerHTML = `
         { id: "spotify_track", label: "Spotify (Track Genres)", checked: !!currentConfig.spotify_track },
         { id: "spotify_artist", label: "Spotify (Artist Tags)", checked: !!currentConfig.spotify_artist },
         { id: "everynoise_artist", label: "Every Noise (Artist Tags)", checked: !!currentConfig.everynoise_artist },
-        { id: "lastfm_artist", label: "Last.fm (Artist Tags)", checked: !!currentConfig.lastfm_artist }
+
       ],
       numberOption: {
         id: "artist_limit",
         label: "Max Artists for External Sources",
-        subtext: "Skip fetching Every Noise & Last.fm when a playlist has more unique artists than this. Set 0 for no limit.",
+        subtext: "Skip fetching Every Noise when a playlist has more unique artists than this. Set 0 for no limit.",
         value: currentConfig.artist_limit ?? 0,
         min: 0,
         step: 50,
         placeholder: "0",
-        disableWhenAllFalse: ["everynoise_artist", "lastfm_artist"]
+        disableWhenAllFalse: ["everynoise_artist", ]
       },
       onSave: (results, saveBtn, closeModal) => {
-        if (!results.spotify_track && !results.spotify_artist && !results.everynoise_artist && !results.lastfm_artist) {
+        if ((!results.spotify_track && !results.spotify_artist && !results.everynoise_artist)) {
           showNotification("Please keep at least one genre source enabled.", true);
           return;
         }
@@ -51052,7 +48466,7 @@ shadowRoot.innerHTML = `
     }).filter(Boolean);
     const spotifyTrackUris = tracks.map(t => t.uri).filter(uri => uri && uri.startsWith('spotify:track:'));
 
-    const DEFAULT_ANALYSIS_GENRE_CONFIG = { spotify_track: true, spotify_artist: true, everynoise_artist: true, lastfm_artist: true, artist_limit: 0 };
+    const DEFAULT_ANALYSIS_GENRE_CONFIG = { spotify_track: true, spotify_artist: true, everynoise_artist: true,  artist_limit: 0 };
     let analysisGenreConfig = { ...DEFAULT_ANALYSIS_GENRE_CONFIG };
     try {
         const storedCfg = localStorage.getItem(STORAGE_KEY_ANALYSIS_GENRE_SOURCES);
@@ -51063,10 +48477,10 @@ shadowRoot.innerHTML = `
                     spotify_track: parsed.spotify_track !== undefined ? !!parsed.spotify_track : true,
                     spotify_artist: parsed.spotify_artist !== undefined ? !!parsed.spotify_artist : true,
                     everynoise_artist: parsed.everynoise_artist !== undefined ? !!parsed.everynoise_artist : true,
-                    lastfm_artist: parsed.lastfm_artist !== undefined ? !!parsed.lastfm_artist : true,
+
                     artist_limit: Number.isFinite(Number(parsed.artist_limit)) && Number(parsed.artist_limit) > 0 ? Math.floor(Number(parsed.artist_limit)) : 0
                 };
-                if (!analysisGenreConfig.spotify_track && !analysisGenreConfig.spotify_artist && !analysisGenreConfig.everynoise_artist && !analysisGenreConfig.lastfm_artist) {
+                if ((!analysisGenreConfig.spotify_track && !analysisGenreConfig.spotify_artist && !analysisGenreConfig.everynoise_artist)) {
                     analysisGenreConfig.spotify_track = true;
                 }
             }
@@ -51123,27 +48537,27 @@ shadowRoot.innerHTML = `
     let spotifyTrackFetched = false;
     let spotifyArtistFetched = false;
     let everyNoiseFetched = false;
-    let lastfmArtistFetched = false;
-    let skippedByLimit = { everynoise_artist: false, lastfm_artist: false };
+
+    let skippedByLimit = { everynoise_artist: false,  };
     let isFetchingAnalysisGenres = false;
     let isAnalysisModalClosed = false;
     let genreLoadingText = "Loading genre sources...";
 
     const ensureAnalysisGenresFetched = async (targetConfig, { forceIgnoreLimit = false, onProgress = null } = {}) => {
-        skippedByLimit = { everynoise_artist: false, lastfm_artist: false };
+        skippedByLimit = { everynoise_artist: false,  };
 
         if (targetConfig.spotify_track && spotifyTrackUris.length === 0) spotifyTrackFetched = true;
         if (targetConfig.spotify_artist && allPlaylistArtistIds.length === 0) spotifyArtistFetched = true;
         if (targetConfig.everynoise_artist && allPlaylistArtistIds.length === 0) everyNoiseFetched = true;
-        if (targetConfig.lastfm_artist && primaryArtistEntries.length === 0) lastfmArtistFetched = true;
+
 
         let wantSpotify = !!targetConfig.spotify_track && !spotifyTrackFetched;
         let wantSpArtist = !!targetConfig.spotify_artist && !spotifyArtistFetched;
         let wantEn = !!targetConfig.everynoise_artist && !everyNoiseFetched;
-        let wantLfm = !!targetConfig.lastfm_artist && !lastfmArtistFetched;
+
 
         const overLimit = !forceIgnoreLimit && targetConfig.artist_limit > 0 && uniqueArtistCount > targetConfig.artist_limit;
-        if (overLimit && (wantEn || wantLfm)) {
+        if (overLimit && ((wantEn))) {
             await Promise.all([
                 wantEn ? (async () => {
                     const missingMem = allPlaylistArtistIds.filter(id => !everyNoiseCache.has(id));
@@ -51158,23 +48572,11 @@ shadowRoot.innerHTML = `
                     }
                     wantEn = false;
                 })() : Promise.resolve(),
-                wantLfm ? (async () => {
-                    const missingMem = primaryArtistEntries.filter(e => !lastfmArtistTagsCache.has(e.name));
-                    if (missingMem.length > 0) {
-                        const cached = await idb.getMany('lastfmArtistTags', missingMem.map(e => e.name), CACHE_EXPIRE_GENRES);
-                        cached.forEach((val, key) => { if (val !== null && val !== undefined) lastfmArtistTagsCache.set(key, val); });
-                    }
-                    if (primaryArtistEntries.every(e => lastfmArtistTagsCache.has(e.name))) {
-                        lastfmArtistFetched = true;
-                    } else {
-                        skippedByLimit.lastfm_artist = true;
-                    }
-                    wantLfm = false;
-                })() : Promise.resolve()
+                Promise.resolve()
             ]);
         }
 
-        const activeCount = (wantSpotify ? 1 : 0) + (wantSpArtist ? 1 : 0) + (wantEn ? 1 : 0) + (wantLfm ? 1 : 0);
+        const activeCount = (wantSpotify ? 1 : 0) + (wantSpArtist ? 1 : 0) + (wantEn ? 1 : 0) + (0);
         if (activeCount === 0) {
             onProgress?.(100);
             return;
@@ -51183,14 +48585,14 @@ shadowRoot.innerHTML = `
         let pSp = wantSpotify ? 0 : 100;
         let pSpArtist = wantSpArtist ? 0 : 100;
         let pEn = wantEn ? 0 : 100;
-        let pLfm = wantLfm ? 0 : 100;
+
         const report = () => {
-            const sum = (wantSpotify ? pSp : 0) + (wantSpArtist ? pSpArtist : 0) + (wantEn ? pEn : 0) + (wantLfm ? pLfm : 0);
+            const sum = (wantSpotify ? pSp : 0) + (wantSpArtist ? pSpArtist : 0) + (wantEn ? pEn : 0) + (0);
             onProgress?.(Math.min(100, Math.round(sum / activeCount)));
         };
 
         let preFetchedTursoMap = null;
-        const artistSourcesWanted = (wantEn ? 1 : 0) + (wantLfm ? 1 : 0) + (wantSpArtist ? 1 : 0);
+        const artistSourcesWanted = (wantEn ? 1 : 0) + (0) + (wantSpArtist ? 1 : 0);
         if (artistSourcesWanted >= 2) {
             await Promise.all([
                 wantEn ? (async () => {
@@ -51200,13 +48602,7 @@ shadowRoot.innerHTML = `
                         cached.forEach((val, key) => { if (val !== null && val !== undefined) everyNoiseCache.set(key, val); });
                     }
                 })() : Promise.resolve(),
-                wantLfm ? (async () => {
-                    const missingMem = primaryArtistEntries.filter(e => !lastfmArtistTagsCache.has(e.name));
-                    if (missingMem.length > 0) {
-                        const cached = await idb.getMany('lastfmArtistTags', missingMem.map(e => e.name), CACHE_EXPIRE_GENRES);
-                        cached.forEach((val, key) => { if (val !== null && val !== undefined) lastfmArtistTagsCache.set(key, val); });
-                    }
-                })() : Promise.resolve(),
+                Promise.resolve(),
                 wantSpArtist ? (async () => {
                     const missingMem = allPlaylistArtistIds.filter(id => !artistGenreCache.has(id));
                     if (missingMem.length > 0) {
@@ -51216,13 +48612,13 @@ shadowRoot.innerHTML = `
                 })() : Promise.resolve()
             ]);
             const missingEnIds = wantEn ? allPlaylistArtistIds.filter(id => !everyNoiseCache.has(id)) : [];
-            const missingLfmIds = wantLfm ? primaryArtistEntries.filter(e => !lastfmArtistTagsCache.has(e.name) && e.id).map(e => e.id) : [];
+
             const missingSpIds = wantSpArtist ? allPlaylistArtistIds.filter(id => !artistGenreCache.has(id)) : [];
-            const nonEmptyCount = (missingEnIds.length > 0 ? 1 : 0) + (missingLfmIds.length > 0 ? 1 : 0) + (missingSpIds.length > 0 ? 1 : 0);
+            const nonEmptyCount = (missingEnIds.length > 0 ? 1 : 0) + (missingSpIds.length > 0 ? 1 : 0);
             if (nonEmptyCount >= 2) {
                 preFetchedTursoMap = await getArtistGenresFromTurso(
-                    [...new Set([...missingEnIds, ...missingLfmIds, ...missingSpIds])],
-                    { includeEveryNoise: missingEnIds.length > 0, includeLastfm: missingLfmIds.length > 0, includeSpotify: missingSpIds.length > 0 }
+                    [...new Set([...missingEnIds, ...missingSpIds])],
+                    { includeEveryNoise: missingEnIds.length > 0,  includeSpotify: missingSpIds.length > 0 }
                 );
             }
         }
@@ -51252,14 +48648,7 @@ shadowRoot.innerHTML = `
                 report();
             })());
         }
-        if (wantLfm) {
-            tasks.push((async () => {
-                await fetchLastfmArtistGenres(primaryArtistEntries, (p) => { pLfm = p; report(); }, preFetchedTursoMap);
-                lastfmArtistFetched = true;
-                pLfm = 100;
-                report();
-            })());
-        }
+
 
         await Promise.all(tasks);
         onProgress?.(100);
@@ -51328,7 +48717,7 @@ shadowRoot.innerHTML = `
           const useSpotify = !!analysisGenreConfig.spotify_track && spotifyTrackFetched;
           const useSpArtist = !!analysisGenreConfig.spotify_artist && spotifyArtistFetched;
           const useEn = !!analysisGenreConfig.everynoise_artist && everyNoiseFetched && !skippedByLimit.everynoise_artist;
-          const useLfm = !!analysisGenreConfig.lastfm_artist && lastfmArtistFetched && !skippedByLimit.lastfm_artist;
+
 
           analysisTrackGenreRecords.forEach(rec => {
               const trackGenres = new Set<ClientData>();
@@ -51374,22 +48763,6 @@ shadowRoot.innerHTML = `
                   }
               }
 
-              if (useLfm && rec.primaryArtistName) {
-                  const lfmTags = lastfmArtistTagsCache.get(rec.primaryArtistName);
-                  if (Array.isArray(lfmTags) && lfmTags.length > 0) {
-                      for (const rawTag of lfmTags) {
-                          const raw = (typeof rawTag === 'string' ? rawTag : (rawTag?.name || '')).toLowerCase().trim();
-                          if (!raw || raw.length < 2 || /^\d+$/.test(raw) || containsYear(raw)) continue;
-                          if (rec.artistNamesLower.some(n => n.length >= 3 ? raw.includes(n) : raw === n)) continue;
-                          const salvaged = salvageAndValidateLastfmTag(raw, genreMap);
-                          for (const s of salvaged) {
-                              const norm = normalizeGenre(s);
-                              if (!norm || isCountryOnly(norm) || isPureMoodDescriptorForFilter(norm)) continue;
-                              trackGenres.add(norm);
-                          }
-                      }
-                  }
-              }
 
               if (trackGenres.size > 0) {
                   tracksWithGenres++;
@@ -52355,7 +49728,7 @@ shadowRoot.innerHTML = `
 
         const skippedNames = [];
         if (analysisGenreConfig.everynoise_artist && skippedByLimit.everynoise_artist) skippedNames.push("Every Noise");
-        if (analysisGenreConfig.lastfm_artist && skippedByLimit.lastfm_artist) skippedNames.push("Last.fm");
+
 
         const skipBannerHtml = skippedNames.length > 0
           ? `<div class="sp-genre-skip-banner"><span>${escapeHtml(skippedNames.join(" & "), "")} skipped (${uniqueArtistCount} artists &gt; ${analysisGenreConfig.artist_limit} limit)</span><button id="sp-analysis-load-skipped-btn" type="button">Load anyway</button></div>`
@@ -53463,11 +50836,11 @@ shadowRoot.innerHTML = `
           const needsSpotify = !!analysisGenreConfig.spotify_track && !spotifyTrackFetched && spotifyTrackUris.length > 0;
           const needsSpArtist = !!analysisGenreConfig.spotify_artist && !spotifyArtistFetched && allPlaylistArtistIds.length > 0;
           const needsEn = !!analysisGenreConfig.everynoise_artist && !everyNoiseFetched && allPlaylistArtistIds.length > 0;
-          const needsLfm = !!analysisGenreConfig.lastfm_artist && !lastfmArtistFetched && primaryArtistEntries.length > 0;
-          const needsFetch = needsSpotify || needsSpArtist || needsEn || needsLfm;
+
+          const needsFetch = (needsSpotify || needsSpArtist || needsEn);
 
           if (!needsFetch) {
-              skippedByLimit = { everynoise_artist: false, lastfm_artist: false };
+              skippedByLimit = { everynoise_artist: false,  };
               computeAnalysisGenreData();
               renderAnalysisGenresUI();
               return;
@@ -53992,7 +51365,7 @@ shadowRoot.innerHTML = `
   }
 
   async function getOrCreateDedicatedPlaylist(sortType, name, description, maxRetries = 5, initialDelay = 1000) {
-    const actualSortType = sortType.startsWith('tastemakerProfile_') ? 'tastemakerProfile' : sortType;
+    const actualSortType = sortType;
     const cover = DEDICATED_PLAYLIST_COVERS[actualSortType] || DEDICATED_PLAYLIST_COVERS.default;
     const dedicatedPlaylistBehavior = JSON.parse(localStorage.getItem(STORAGE_KEY_DEDICATED_PLAYLIST_BEHAVIOR) || '{}');
     const behavior = dedicatedPlaylistBehavior[actualSortType] || 'createOnce';
@@ -54011,11 +51384,6 @@ shadowRoot.innerHTML = `
         }
     }
 
-    if (sortType.startsWith('tastemakerProfile_')) {
-        const username = sortType.split('_')[1];
-        coverTitle = "Taste of";
-        coverSubtitle = username;
-    }
 
     let overrides = {};
     try { overrides = JSON.parse(localStorage.getItem(STORAGE_KEY_DEDICATED_OVERRIDES) || '{}'); } catch(e) {}
@@ -54353,7 +51721,7 @@ shadowRoot.innerHTML = `
                                 id: d.uri.split(':')[2],
                                 uri: d.uri,
                                 name: d.name,
-                                explicit: d.explicit || false,
+                                explicit: (d.explicit),
                                 artists: d.artists?.items?.map(a => ({
                                     name: a.profile?.name,
                                     uri: a.uri,
@@ -54469,7 +51837,7 @@ shadowRoot.innerHTML = `
           const trackId = t.uri.split(":")[2];
           const trackNumber = t.trackNumber || t.track_number || t.album?.trackNumber || 0;
           const discNumber = t.discNumber || t.disc_number || t.album?.discNumber || 1;
-          const explicit = t.isExplicit || t.explicit || false;
+          const explicit = (t.isExplicit || t.explicit);
           const isPlayable = t.is_playable !== false && t.isPlayable !== false;
           const playedAt = item.playedAt || item.timestamp || item.addedAt || null;
 
@@ -56292,7 +53660,7 @@ shadowRoot.innerHTML = `
                                         album: t.album ? { name: t.album.name, uri: t.album.uri } : null,
                                         artists: t.artists.map(a => ({ id: a.uri.split(":")[2], uri: a.uri, name: a.name })),
                                         duration_ms: t.duration.milliseconds,
-                                        explicit: t.isExplicit || t.explicit || false,
+                                        explicit: (t.isExplicit || t.explicit),
                                         is_playable: t.isPlayable !== false,
                                         _seedUri: uri
                                     });
@@ -59130,7 +56498,7 @@ shadowRoot.innerHTML = `
                             images: t.albumOfTrack.coverArt?.sources?.map(s => ({ url: s.url })) || []
                         },
                         duration_ms: t.duration.totalMilliseconds,
-                        explicit: t.explicit || false,
+                        explicit: (t.explicit),
                         is_playable: t.playability?.playable
                     };
                 });
@@ -59165,1038 +56533,6 @@ shadowRoot.innerHTML = `
     }));
   }
 
-  async function generateInfiniteVibe(options: { isHeadless?: boolean } = {}) {
-    const { isHeadless = false } = options;
-
-    if (!isHeadless) {
-        startProcessing();
-    }
-
-    const updateProgress = (msg) => {
-        if (!isHeadless) mainButton.innerText = msg;
-    };
-
-    try {
-        updateProgress("Seeds...");
-        const seeds = [];
-
-        const currentTrack = Spicetify.Player.data?.item;
-        if (currentTrack && currentTrack.uri.startsWith('spotify:track:') && !Spicetify.URI.isLocal(currentTrack.uri)) {
-            seeds.push({
-                name: currentTrack.name,
-                artist: currentTrack.artists[0].name,
-                source: 'anchor'
-            });
-        }
-
-        try {
-            const topTracks = await getTopItems('tracks', 'short_term', 30);
-            if (topTracks && topTracks.length > 0) {
-                const shuffledTop = shuffleArray(topTracks).slice(0, 10);
-                shuffledTop.forEach(t => seeds.push({
-                    name: t.name,
-                    artist: t.artists[0].name,
-                    source: 'obsession'
-                }));
-            }
-        } catch (e) {
-            console.warn("Failed to fetch recent obsessions for Infinite Vibe:", e);
-        }
-
-        const allLiked = await getLikedSongs();
-        if (allLiked.length > 0) {
-            const shuffledLiked = shuffleArray(allLiked).slice(0, 7);
-            shuffledLiked.forEach(t => seeds.push({
-                name: t.name,
-                artist: t.artistName || t.artists[0]?.name,
-                source: 'liked'
-            }));
-        }
-
-        if (seeds.length === 0) {
-            throw new Error("Could not generate seeds. Play a song or add liked songs.");
-        }
-
-        updateProgress("Echoes...");
-
-        const candidates = new Map();
-        let seedIdx = 0;
-
-        const seedWorker = async () => {
-            while (seedIdx < seeds.length) {
-                const index = seedIdx++;
-                const seed = seeds[index];
-                const params = new URLSearchParams({
-                    method: 'track.getsimilar',
-                    artist: seed.artist,
-                    track: seed.name,
-                    limit: '30',
-                    format: 'json'
-                });
-
-                try {
-                    const res = await fetchLfmWithGateway(params);
-                    if (res.ok) {
-                        const data = await res.json();
-                        if (data?.error) continue;
-                        const similarTracks = data.similartracks?.track || [];
-                        const seedArtistLower = seed.artist.toLowerCase().trim();
-
-                        similarTracks.forEach(simTrack => {
-                            const matchScore = parseFloat(simTrack.match);
-                            if (matchScore < 0.15) return;
-
-                            const sArtistName = simTrack.artist.name;
-                            const sArtistLower = sArtistName.toLowerCase().trim();
-
-                            if (sArtistLower.includes(seedArtistLower) || seedArtistLower.includes(sArtistLower)) {
-                                return;
-                            }
-
-                            const sName = simTrack.name;
-                            const key = `${sArtistLower}|${sName.toLowerCase().trim()}`;
-
-                            if (!candidates.has(key)) {
-                                candidates.set(key, {
-                                    score: 0,
-                                    sources: new Set<ClientData>(),
-                                    trackName: sName,
-                                    artistName: sArtistName
-                                });
-                            }
-
-                            const candidate = candidates.get(key);
-                            candidate.score += 1;
-                            candidate.sources.add(`seed-${index}`);
-                        });
-                    }
-                } catch (e) {
-                    console.warn(`Failed to get similar tracks for seed: ${seed.name}`, e);
-                }
-            }
-        };
-
-        await Promise.all(Array.from({ length: Math.min(seeds.length, getLfmWorkerConcurrency('normal')) }, seedWorker));
-
-        const scoredCandidates = [];
-        const seedKeys = new Set(seeds.map(s => `${s.artist.toLowerCase().trim()}|${s.name.toLowerCase().trim()}`));
-
-        candidates.forEach((cand, key) => {
-            if (seedKeys.has(key)) return;
-
-            if (cand.sources.size > 1) {
-                cand.score += 50;
-            }
-            scoredCandidates.push(cand);
-        });
-
-        scoredCandidates.sort((a, b) => b.score - a.score);
-        const topCandidates = scoredCandidates.slice(0, 100);
-
-        if (topCandidates.length === 0) {
-            throw new Error("No similar tracks found above threshold.");
-        }
-
-        updateProgress("Resolving...");
-
-        const mockLocalTracks = topCandidates.map(c => ({
-            uri: "spotify:local:::::",
-            name: c.trackName,
-            artistName: c.artistName
-        }));
-
-        const { convertedTracks: resolvedSpotifyTracks } = await convertLocalTracksToSpotify(
-            mockLocalTracks,
-            () => {},
-            'strict_remove'
-        );
-
-        updateProgress("Verifying...");
-        const availableTracks = [];
-        const availabilityChecks = await Promise.all(resolvedSpotifyTracks.map(t => isTrackAvailable(t)));
-        for (let i = 0; i < resolvedSpotifyTracks.length; i++) {
-            if (availabilityChecks[i]) availableTracks.push(resolvedSpotifyTracks[i]);
-        }
-
-        updateProgress("Filtering...");
-        const likedUris = new Set<ClientData>(allLiked.map(s => s.uri));
-        const likedIsrcs = await getLikedIsrcsSet(allLiked);
-
-        const candidatesForMeta = availableTracks.map(t => ({
-            uri: t.uri,
-            id: t.id || t.uri.split(':')[2],
-            track: t.track || t,
-            name: t.name,
-            is_playable: t.is_playable,
-            explicit: t.explicit,
-            artistName: t.artistName || (t.artists && t.artists[0]?.name) || "",
-            allArtists: t.allArtists || (t.artists && t.artists.map(a => a.name).join(", ")),
-            artists: t.artists
-        }));
-
-        const candidatesWithMeta = await refreshTrackAlbumInfo(candidatesForMeta, () => {});
-
-        const likedFilteredPool = candidatesWithMeta.filter(c => {
-            if (likedUris.has(c.uri)) return false;
-            const isrc = c.track?.external_ids?.isrc;
-            if (isrc && likedIsrcs.has(isrc)) return false;
-            return true;
-        });
-
-        const albumSeen = new Set<ClientData>();
-        const albumFilteredPool = [];
-
-        for (const track of likedFilteredPool) {
-            const albumId = track.albumId || track.track?.album?.id;
-            if (albumId && !albumSeen.has(albumId)) {
-                albumSeen.add(albumId);
-                albumFilteredPool.push(track);
-            } else if (!albumId) {
-                const albumName = track.albumName || track.track?.album?.name;
-                if (albumName && !albumSeen.has(albumName)) {
-                    albumSeen.add(albumName);
-                    albumFilteredPool.push(track);
-                } else if (!albumName) {
-                    albumFilteredPool.push(track);
-                }
-            }
-        }
-
-        updateProgress("History...");
-        let finalPoolTracks = albumFilteredPool;
-
-        if (loadLastFmUsername()) {
-             const poolWithScrobbles = await handleScrobblesSorting(
-                albumFilteredPool,
-                'personalScrobbles',
-                (p) => { if(!isHeadless) mainButton.innerText = `History ${p}%`; }
-            );
-
-            const unlistenedTracks = poolWithScrobbles.filter(t => !t.personalScrobbles || t.personalScrobbles === 0);
-
-            if (unlistenedTracks.length < 50) {
-                const listenedTracks = poolWithScrobbles.filter(t => t.personalScrobbles > 0);
-                const needed = 50 - unlistenedTracks.length;
-                const backfill = listenedTracks.slice(0, needed);
-                finalPoolTracks = [...unlistenedTracks, ...backfill];
-            } else {
-                finalPoolTracks = unlistenedTracks;
-            }
-        }
-
-        const top50 = finalPoolTracks.slice(0, 50);
-
-        if (top50.length === 0) {
-            throw new Error("No available tracks found after filtering.");
-        }
-
-        const trackIds = top50.map(t => t.uri.split(':')[2]);
-        const stats = await getBatchTrackStats(trackIds);
-
-        const tracksWithFeatures = top50.map(t => {
-            const id = t.uri.split(':')[2];
-            return { ...t, features: stats[id] };
-        });
-
-        let finalTracks;
-
-        const validForWave = tracksWithFeatures.filter(t => t.features && t.features.energy != null);
-        const others = tracksWithFeatures.filter(t => !t.features || t.features.energy == null);
-
-        const sorted = await energyWaveSort(validForWave);
-        finalTracks = [...sorted, ...others];
-
-        const trackUris = finalTracks.map(t => t.uri);
-
-        const playlistName = "Infinite Vibe";
-        const playlistDescription = "A continuous mood generated from recent obsessions and library deep cuts. Created by BoxsMix.";
-
-        updateProgress("Creating...");
-        const { playlist: newPlaylist, wasUpdated } = await getOrCreateDedicatedPlaylist('infiniteVibe', playlistName, playlistDescription);
-
-        updateProgress("Saving...");
-        if (wasUpdated) {
-            await replacePlaylistTracks(newPlaylist.id, trackUris);
-        } else {
-            await addTracksToPlaylist(newPlaylist.id, trackUris);
-        }
-
-        showNotification(`Playlist "${playlistName}" ${wasUpdated ? 'updated' : 'created'} with ${trackUris.length} tracks!`);
-        if (!isHeadless) await navigateToPlaylist(newPlaylist);
-
-    } catch (error) {
-        console.error("Error generating Infinite Vibe:", error);
-        showNotification(`Infinite Vibe failed: ${error.message}`, true);
-    } finally {
-        if (!isHeadless) {
-            resetButtons();
-        }
-    }
-  }
-
-  async function scrapeLastFmObsessions(username) {
-      try {
-          const getUrl = (p?) => `${LFM_SHOUTBOX_GATEWAY_URL}?type=obsessions&user=${encodeURIComponent(username)}${p ? `&page=${p}` : ''}`;
-
-          let response = null;
-          for (let attempt = 1; attempt <= 3; attempt++) {
-              response = await request(getUrl());
-              if (response.ok) break;
-              if (attempt < 3) await wait(1000);
-          }
-          if (!response || !response.ok) return [];
-
-          const html = await response.text();
-          const parser = new DOMParser();
-          const doc = parser.parseFromString(html, "text/html");
-
-          const parseObsessionsFromDoc = (d) => {
-              const items = d.querySelectorAll('.obsession-history-item');
-              return Array.from<ClientData>(items).map(item => {
-                  const trackName = item.querySelector('.obsession-history-item-heading')?.textContent?.trim();
-                  let artistName = item.querySelector('.obsession-history-item-artist span a')?.textContent?.trim() ||
-                                   item.querySelector('.obsession-history-item-artist')?.textContent?.trim();
-                  if (artistName) artistName = artistName.replace(/^by\s+/i, '').trim();
-
-                  if (trackName && artistName) {
-                      return { name: trackName, artist: { name: artistName } };
-                  }
-                  return null;
-              }).filter(Boolean);
-          };
-
-          let allTracks = parseObsessionsFromDoc(doc);
-
-          const paginationLinks = doc.querySelectorAll<HTMLAnchorElement>('.pagination-page a');
-          let totalPages = 1;
-          if (paginationLinks.length > 0) {
-              const lastPageText = paginationLinks[paginationLinks.length - 1].textContent.trim();
-              totalPages = parseInt(lastPageText) || 1;
-          }
-
-          if (totalPages > 1) {
-              const pagesToFetch = new Set<ClientData>();
-              const maxPagePool = Math.min(totalPages, 15);
-
-              while (pagesToFetch.size < 3 && pagesToFetch.size < maxPagePool - 1) {
-                  const p = Math.floor(Math.random() * (maxPagePool - 1)) + 2;
-                  pagesToFetch.add(p);
-              }
-
-              const pagePromises = Array.from(pagesToFetch).map(async (pageNum) => {
-                  try {
-                      const pRes = await request(getUrl(pageNum));
-                      if (pRes.ok) {
-                          const pHtml = await pRes.text();
-                          const pDoc = new DOMParser().parseFromString(pHtml, "text/html");
-                          return parseObsessionsFromDoc(pDoc);
-                      }
-                  } catch (e) { return []; }
-                  return [];
-              });
-
-              const extraTracks = await Promise.all(pagePromises);
-              extraTracks.forEach(tracks => allTracks.push(...tracks));
-          }
-
-          return allTracks;
-
-      } catch (e) {
-          console.warn(`[BoxsMix] Failed to scrape obsessions for ${username}`, e);
-          return [];
-      }
-  }
-
-  function showTastemakerInputModal(onConfirm) {
-    showSimpleInputModal({
-        title: "Tastemaker Profile",
-        descriptionHtml: "Enter the Last.fm username of the person whose taste you want to clone into a playlist.",
-        inputPlaceholder: "Last.fm Username",
-        saveButtonText: "Clone",
-        onSave: (username, saveBtn, closeModal) => {
-            if (!username) {
-                showNotification("Please enter a username.", true);
-                return;
-            }
-            closeModal();
-            onConfirm(username);
-        }
-    });
-  }
-
-  async function generateTastemakerProfile(targetUsername, options: { isHeadless?: boolean } = {}) {
-      const { isHeadless = false } = options;
-      if (!targetUsername) return;
-
-      if (!isHeadless) {
-          startProcessing();
-      }
-
-      const updateProgress = (msg) => {
-          if (!isHeadless) mainButton.innerText = msg;
-      };
-
-      try {
-          updateProgress("Fetching...");
-
-          const [lovedRes, topRes, rawObsessions] = await Promise.all([
-              fetchLfmWithGateway(new URLSearchParams({ method: 'user.getlovedtracks', user: targetUsername, limit: '400', format: 'json' })),
-              fetchLfmWithGateway(new URLSearchParams({ method: 'user.gettoptracks', user: targetUsername, period: 'overall', limit: '400', format: 'json' })),
-              scrapeLastFmObsessions(targetUsername)
-          ]);
-
-          const obsessions = rawObsessions.slice(0, 3);
-
-          const lovedData = lovedRes.ok ? await lovedRes.json() : {};
-          const lovedTracks = lovedData.lovedtracks?.track || [];
-
-          const topData = topRes.ok ? await topRes.json() : {};
-          const topTracks = topData.toptracks?.track || [];
-
-          const trackMap = new Map();
-          const getTrackKey = (artist, track) => `${artist.toLowerCase().trim()}|${track.toLowerCase().trim()}`;
-
-          lovedTracks.forEach(t => {
-              if (!t.name || !t.artist) return;
-              const artist = t.artist.name || t.artist['#text'];
-              if (!artist) return;
-              const key = getTrackKey(artist, t.name);
-              trackMap.set(key, { name: t.name, artist, isLoved: true, isObsession: false, playcount: 0 });
-          });
-
-          topTracks.forEach(t => {
-              if (!t.name || !t.artist) return;
-              const artist = t.artist.name || t.artist['#text'];
-              if (!artist) return;
-              const key = getTrackKey(artist, t.name);
-              const pc = parseInt(t.playcount, 10) || 0;
-
-              if (trackMap.has(key)) {
-                  trackMap.get(key).playcount = pc;
-              } else {
-                  trackMap.set(key, { name: t.name, artist, isLoved: false, isObsession: false, playcount: pc });
-              }
-          });
-
-          obsessions.forEach(t => {
-              const artist = t.artist.name || t.artist['#text'];
-              if (!artist) return;
-              const key = getTrackKey(artist, t.name);
-              if (trackMap.has(key)) {
-                  trackMap.get(key).isObsession = true;
-              } else {
-                  trackMap.set(key, { name: t.name, artist, isLoved: false, isObsession: true, playcount: 0 });
-              }
-          });
-
-          const candidates = [];
-          trackMap.forEach((data, key) => {
-              let score = 0;
-              let isValid = false;
-
-              if (data.isObsession) {
-                  score += 10000000;
-                  isValid = true;
-              }
-
-              if (data.playcount > 0) {
-                  score += data.playcount;
-                  isValid = true;
-              }
-
-              if (data.isLoved) {
-                  if (data.playcount > 0) {
-                      score = score * 1.1;
-                  } else {
-                      score += 1;
-                  }
-                  isValid = true;
-              }
-
-              if (isValid) {
-                  candidates.push({ ...data, score });
-              }
-          });
-
-          candidates.sort((a, b) => b.score - a.score);
-          const topCandidates = candidates.slice(0, 350);
-
-          if (topCandidates.length === 0) {
-              throw new Error(`Not enough valid listening data found for ${targetUsername}.`);
-          }
-
-          updateProgress("Resolving...");
-
-          const mockLocalTracks = topCandidates.map(c => ({
-              uri: "spotify:local:::::",
-              name: c.name,
-              artistName: c.artist
-          }));
-
-          const { convertedTracks } = await convertLocalTracksToSpotify(mockLocalTracks, updateProgress, 'strict_remove');
-
-          updateProgress("Filtering...");
-          const likedSongs = await getLikedSongs();
-          const likedUris = new Set<ClientData>(likedSongs.map(s => s.uri));
-          const likedIsrcs = await getLikedIsrcsSet(likedSongs);
-
-          const candidatesForMeta = convertedTracks.map(t => ({
-              uri: t.uri,
-              id: t.id || t.uri.split(':')[2],
-              track: t.track || t,
-              name: t.name,
-              is_playable: t.is_playable,
-              artistName: t.artistName || (t.artists && t.artists[0]?.name) || "",
-              allArtists: t.allArtists || (t.artists && t.artists.map(a => a.name).join(", ")),
-              artists: t.artists
-          }));
-
-          const candidatesWithMeta = await refreshTrackAlbumInfo(candidatesForMeta, () => {});
-
-          updateProgress("Verifying...");
-          const availableTracks = [];
-          const seenUris = new Set<ClientData>();
-          const spotifyArtistCounts = new Map();
-
-          const availabilityChecks = await Promise.all(candidatesWithMeta.map(c => isTrackAvailable(c)));
-
-          for (let i = 0; i < candidatesWithMeta.length; i++) {
-              const c = candidatesWithMeta[i];
-              if (seenUris.has(c.uri)) continue;
-
-              if (likedUris.has(c.uri)) continue;
-              const isrc = c.track?.external_ids?.isrc;
-              if (isrc && likedIsrcs.has(isrc)) continue;
-
-              if (!availabilityChecks[i]) continue;
-
-              const trackArtists = c.artists || c.track?.artists || [];
-              if (trackArtists.length === 0 && !c.artistName) continue;
-
-              const primaryArtist = trackArtists[0];
-              const primaryArtistId = primaryArtist
-                  ? (primaryArtist.id || (primaryArtist.uri ? primaryArtist.uri.split(':')[2] : null) || primaryArtist.name)
-                  : c.artistName;
-
-              if (!primaryArtistId) continue;
-
-              const isCollab = trackArtists.length > 1;
-
-              if (!spotifyArtistCounts.has(primaryArtistId)) {
-                  spotifyArtistCounts.set(primaryArtistId, { total: 0, collab: 0 });
-              }
-              const counts = spotifyArtistCounts.get(primaryArtistId);
-
-              let allowed = false;
-
-              if (counts.total < 2) {
-                  allowed = true;
-              }
-              else if (counts.total < 3 && isCollab && counts.collab === 0) {
-                  allowed = true;
-              }
-
-              if (!allowed) continue;
-
-              counts.total++;
-              if (isCollab) counts.collab++;
-
-              availableTracks.push(c);
-              seenUris.add(c.uri);
-
-              if (availableTracks.length >= 150) break;
-          }
-
-          if (availableTracks.length === 0) {
-              throw new Error("No new tracks found. You might already like all of this user's top songs!");
-          }
-
-          updateProgress("Sorting...");
-          const trackIds = availableTracks.map(t => t.id || t.uri.split(':')[2]);
-          const stats = await getBatchTrackStats(trackIds);
-
-          const tracksWithFeatures = availableTracks.map(t => {
-              const id = t.id || t.uri.split(':')[2];
-              return { ...t, features: stats[id] };
-          });
-
-          const validForWave = tracksWithFeatures.filter(t => t.features && t.features.energy != null);
-          const others = tracksWithFeatures.filter(t => !t.features || t.features.energy == null);
-
-          const sortedTracks = [];
-          const CHUNK_SIZE = 15;
-
-          for (let i = 0; i < validForWave.length; i += CHUNK_SIZE) {
-              const chunk = validForWave.slice(i, i + CHUNK_SIZE);
-              if (chunk.length < 3) {
-                  sortedTracks.push(...chunk);
-              } else {
-                  const previousTrack = sortedTracks.length > 0 ? sortedTracks[sortedTracks.length - 1] : null;
-                  const sortedChunk = await energyWaveSort(chunk, 'wave', { previousTrack });
-                  sortedTracks.push(...sortedChunk);
-              }
-          }
-
-          const finalTracks = [...sortedTracks, ...others];
-
-          const trackUris = finalTracks.map(t => t.uri);
-          const playlistName = `Taste of ${targetUsername}`;
-          const playlistDescription = `Exploring the musical taste of ${targetUsername}. Filtered to exclude your existing library. Created by BoxsMix.`;
-
-          updateProgress("Creating...");
-
-          const uniqueSortType = `tastemakerProfile_${targetUsername}`;
-          const { playlist: newPlaylist, wasUpdated } = await getOrCreateDedicatedPlaylist(uniqueSortType, playlistName, playlistDescription);
-
-          updateProgress("Saving...");
-          if (wasUpdated) {
-              await replacePlaylistTracks(newPlaylist.id, trackUris);
-          } else {
-              await addTracksToPlaylist(newPlaylist.id, trackUris);
-          }
-
-          showNotification(`Playlist "${playlistName}" ${wasUpdated ? 'updated' : 'created'} with ${trackUris.length} tracks!`);
-          if (!isHeadless) await navigateToPlaylist(newPlaylist);
-
-      } catch (error) {
-          console.error("Error generating Tastemaker Profile:", error);
-          showNotification(error.message, true);
-      } finally {
-          if (!isHeadless) resetButtons();
-      }
-  }
-
-  async function generateNeighborsMix(options: { isHeadless?: boolean } = {}) {
-    const { isHeadless = false } = options;
-
-    const username = loadLastFmUsername();
-    if (!username) {
-        if (!isHeadless) showNotification("Last.fm username not set. Please set it in Settings.", true);
-        return;
-    }
-
-    if (!isHeadless) {
-        startProcessing();
-    }
-
-    const updateProgress = (msg) => {
-        if (!isHeadless) mainButton.innerText = msg;
-    };
-
-    try {
-        updateProgress("Neighbors...");
-
-        const gatewayUrl = `${LFM_SHOUTBOX_GATEWAY_URL}?type=neighbours&user=${encodeURIComponent(username)}`;
-        let parsedNeighbors = [];
-        let scrapeErrorMsg = "";
-
-        for (let attempt = 1; attempt <= 3; attempt++) {
-            try {
-                const response = await requestBackend(gatewayUrl);
-                if (!response.ok) throw new Error(`HTTP ${response.status}`);
-
-                const htmlText = await response.text();
-                const doc = new DOMParser().parseFromString(htmlText, "text/html");
-                const itemNodes = doc.querySelectorAll<HTMLElement>('.user-list-item');
-
-                parsedNeighbors = Array.from(itemNodes).map(item => {
-                    const nameNode = item.querySelector<HTMLAnchorElement>('.user-list-name a');
-                    if (!nameNode) return null;
-                    const name = nameNode.textContent.trim();
-                    const sharedNodes = item.querySelectorAll<HTMLAnchorElement>('.user-list-shared-artists a');
-                    const sharedArtists = Array.from(sharedNodes).map(a => a.textContent.trim()).filter(Boolean);
-                    return { name, sharedArtists };
-                }).filter(Boolean);
-
-                scrapeErrorMsg = "";
-                break;
-            } catch (err) {
-                scrapeErrorMsg = err.message;
-                if (attempt < 3) await wait(1500);
-            }
-        }
-
-        if (scrapeErrorMsg && parsedNeighbors.length === 0) {
-            throw new Error(`Failed to scrape neighbors: ${scrapeErrorMsg}`);
-        }
-
-        if (parsedNeighbors.length === 0) {
-            throw new Error("No neighbors found. Last.fm might not have calculated them yet.");
-        }
-
-        const TARGET_NEIGHBORS = 20;
-        let activeNeighbors = [];
-
-        if (parsedNeighbors.length <= TARGET_NEIGHBORS) {
-            activeNeighbors = parsedNeighbors;
-        } else {
-            const pool = shuffleArray([...parsedNeighbors]);
-            const coveredArtists = new Set<ClientData>();
-            const remainingPool = [];
-
-            for (const neighbor of pool) {
-                if (activeNeighbors.length >= TARGET_NEIGHBORS) break;
-                const newCount = neighbor.sharedArtists.filter(a => !coveredArtists.has(a.toLowerCase())).length;
-                if (newCount > 0) {
-                    activeNeighbors.push(neighbor);
-                    neighbor.sharedArtists.forEach(a => coveredArtists.add(a.toLowerCase()));
-                } else {
-                    remainingPool.push(neighbor);
-                }
-            }
-
-            while (activeNeighbors.length < TARGET_NEIGHBORS && remainingPool.length > 0) {
-                activeNeighbors.push(remainingPool.shift());
-            }
-        }
-
-        updateProgress("Scanning...");
-
-        const rawCandidateMap = new Map();
-        let neighborIndex = 0;
-        let neighborCursor = 0;
-
-        const neighborWorker = async () => {
-            while (neighborCursor < activeNeighbors.length) {
-                const neighbor = activeNeighbors[neighborCursor++];
-                const name = neighbor.name;
-                try {
-                    const p1 = fetchLfmWithGateway(new URLSearchParams({ method: 'user.gettoptracks', user: name, period: '7day', limit: '30', format: 'json' }));
-                    const p2 = fetchLfmWithGateway(new URLSearchParams({ method: 'user.gettoptracks', user: name, period: '1month', limit: '25', format: 'json' }));
-                    const p3 = fetchLfmWithGateway(new URLSearchParams({ method: 'user.getlovedtracks', user: name, limit: '20', format: 'json' }));
-
-                    const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
-                    const d1 = r1.ok ? await r1.json().catch(() => ({})) : {};
-                    const d2 = r2.ok ? await r2.json().catch(() => ({})) : {};
-                    const d3 = r3.ok ? await r3.json().catch(() => ({})) : {};
-
-                    const tracks7day = Array.isArray(d1.toptracks?.track) ? d1.toptracks.track : (d1.toptracks?.track ? [d1.toptracks.track] : []);
-                    const tracks1month = Array.isArray(d2.toptracks?.track) ? d2.toptracks.track : (d2.toptracks?.track ? [d2.toptracks.track] : []);
-                    const tracksLoved = Array.isArray(d3.lovedtracks?.track) ? d3.lovedtracks.track : (d3.lovedtracks?.track ? [d3.lovedtracks.track] : []);
-
-                    const neighborArtistCounts = new Map();
-                    const neighborSeenTracks = new Set<ClientData>();
-
-                    const addNeighborTrack = (t, periodType) => {
-                        if (!t || !t.name) return;
-                        const artistName = (t.artist?.name || t.artist?.['#text'] || '').trim();
-                        const trackName = t.name.trim();
-                        if (!artistName || !trackName) return;
-
-                        const artistKey = artistName.toLowerCase();
-                        const key = `${artistKey}|${trackName.toLowerCase()}`;
-
-                        if (!neighborSeenTracks.has(key)) {
-                            const currentArtCount = neighborArtistCounts.get(artistKey) || 0;
-                            if (currentArtCount >= 2) return;
-                            neighborArtistCounts.set(artistKey, currentArtCount + 1);
-                            neighborSeenTracks.add(key);
-                        }
-
-                        const playCount = parseInt(t.playcount, 10) || 1;
-
-                        let velocityPoints = 10;
-                        if (periodType === '7day') {
-                            if (playCount >= 2) {
-                                const cappedPlays = Math.min(playCount, 8);
-                                velocityPoints = 25 + (cappedPlays * 4);
-                            } else {
-                                velocityPoints = 12;
-                            }
-                        } else if (periodType === '1month') {
-                            velocityPoints = playCount >= 4 ? 18 : 10;
-                        } else if (periodType === 'loved') {
-                            velocityPoints = 15;
-                        }
-
-                        if (!rawCandidateMap.has(key)) {
-                            rawCandidateMap.set(key, {
-                                artist: artistName,
-                                track: trackName,
-                                rawScore: 0,
-                                neighbors: new Set<ClientData>(),
-                                hasRepeat: false
-                            });
-                        }
-
-                        const entry = rawCandidateMap.get(key);
-                        entry.rawScore += velocityPoints;
-                        entry.neighbors.add(name);
-                        if (periodType === '7day' && playCount >= 2) entry.hasRepeat = true;
-                    };
-
-                    tracks7day.forEach(t => addNeighborTrack(t, '7day'));
-                    tracks1month.forEach(t => addNeighborTrack(t, '1month'));
-                    tracksLoved.forEach(t => addNeighborTrack(t, 'loved'));
-                } catch (err) {
-                    console.warn(`[BoxsMix] Skipped neighbor ${name} due to fetch error:`, err);
-                } finally {
-                    neighborIndex++;
-                    updateProgress(`Scan ${Math.round((neighborIndex / activeNeighbors.length) * 100)}%`);
-                }
-            }
-        };
-
-        const neighborWorkerCount = Math.min(activeNeighbors.length, Math.max(1, Math.ceil(getLfmWorkerConcurrency('normal') / 3)));
-        await Promise.all(Array.from({ length: neighborWorkerCount }, neighborWorker));
-
-        rawCandidateMap.forEach(entry => {
-            if (entry.neighbors.size > 1) {
-                entry.rawScore *= 1.35;
-            }
-            if (entry.hasRepeat) {
-                entry.rawScore *= 1.25;
-            }
-        });
-
-        const sortedRawCandidates = Array.from(rawCandidateMap.values())
-            .sort((a, b) => b.rawScore - a.rawScore);
-
-        const TARGET_CANDIDATE_COUNT = 300;
-        const stage1Candidates = [];
-        const globalHarvestArtistCounts = new Map();
-
-        for (const c of sortedRawCandidates) {
-            if (stage1Candidates.length >= TARGET_CANDIDATE_COUNT) break;
-            const aKey = c.artist.toLowerCase();
-            const count = globalHarvestArtistCounts.get(aKey) || 0;
-            if (count < 3) {
-                stage1Candidates.push(c);
-                globalHarvestArtistCounts.set(aKey, count + 1);
-            }
-        }
-
-        updateProgress("Resolving...");
-        const candidateMetaMap = new Map();
-        const mockLocalTracks = stage1Candidates.map((c, idx) => {
-            const uid = `nm_cand_${idx}`;
-            candidateMetaMap.set(uid, c);
-            candidateMetaMap.set(`${c.artist.toLowerCase()}|${c.track.toLowerCase()}`, c);
-            return {
-                uri: "spotify:local:::::",
-                uid: uid,
-                name: c.track,
-                artistName: c.artist
-            };
-        });
-
-        const { convertedTracks: resolvedSpotifyTracks } = await convertLocalTracksToSpotify(
-            mockLocalTracks,
-            () => {},
-            'strict_remove'
-        );
-
-        updateProgress("Verifying...");
-        const availabilityChecks = await Promise.all(resolvedSpotifyTracks.map(t => isTrackAvailable(t)));
-        const availableTracks = resolvedSpotifyTracks.filter((_, i) => availabilityChecks[i]);
-
-        const dedupedSpotifyTracks = [];
-        const seenSpotifyUris = new Map();
-
-        for (const track of availableTracks) {
-            const rawCand = candidateMetaMap.get(track.uid) || candidateMetaMap.get(`${(track.artists?.[0]?.name || track.artistName || "").toLowerCase()}|${(track.name || "").toLowerCase()}`);
-            track._rawCandidate = rawCand;
-
-            const cleanTitle = getCleanTitle(track.name || track.songTitle || "");
-            const primaryArt = (track.artists?.[0]?.name || track.artistName || "").toLowerCase().trim();
-            const titleArtKey = `${cleanTitle}|${primaryArt}`;
-
-            const existingTrack = seenSpotifyUris.get(track.uri) || seenSpotifyUris.get(titleArtKey);
-            if (existingTrack) {
-                if (existingTrack._rawCandidate && rawCand) {
-                    rawCand.neighbors.forEach(n => existingTrack._rawCandidate.neighbors.add(n));
-                    if (rawCand.hasRepeat) existingTrack._rawCandidate.hasRepeat = true;
-                }
-                continue;
-            }
-
-            seenSpotifyUris.set(track.uri, track);
-            seenSpotifyUris.set(titleArtKey, track);
-            dedupedSpotifyTracks.push(track);
-        }
-
-        if (dedupedSpotifyTracks.length === 0) {
-            throw new Error("No available tracks found on Spotify from neighbor listening.");
-        }
-
-        updateProgress("Enriching...");
-        const candidatesForMeta = dedupedSpotifyTracks.map(t => ({
-            uri: t.uri,
-            id: t.id || t.uri.split(':')[2],
-            track: t.track || t,
-            name: t.name,
-            is_playable: t.is_playable,
-            explicit: t.explicit,
-            artistName: t.artistName || (t.artists && t.artists[0]?.name) || "",
-            allArtists: t.allArtists || (t.artists && t.artists.map(a => a.name).join(", ")),
-            artists: t.artists,
-            _rawCandidate: t._rawCandidate
-        }));
-
-        const candidatesWithMeta = await refreshTrackAlbumInfo(candidatesForMeta, () => {});
-        const trackIds = candidatesWithMeta.map(t => t.id).filter(Boolean);
-        const trackUris = candidatesWithMeta.map(t => t.uri).filter(Boolean);
-
-        updateProgress("Features...");
-        const [allAudioStats, nativeGenresMap] = await Promise.all([
-            getBatchTrackStats(trackIds, (p) => updateProgress(`Audio ${Math.floor(p)}%`)),
-            fetchNativeSpotifyTrackGenresBatch(trackUris)
-        ]);
-
-        candidatesWithMeta.forEach(t => {
-            t.features = allAudioStats[t.id] || null;
-            const rawGenres = (nativeGenresMap.get(t.uri) || []).filter(g => g.score >= SPOTIFY_TRACK_GENRE_MIN_SCORE && !isCountryOnly(g.name));
-            const mappedGenres = mapAndNormalizeGenres(rawGenres.map(g => ({ name: g.name, source: 'spotify_track' })));
-            t.genres = mappedGenres.map(m => ({
-                name: normalizeGenre(m.name),
-                score: resolveMappedGenreScore(m.name, rawGenres, 0.5)
-            }));
-        });
-
-        updateProgress("Taste Match...");
-        const tracksWithAllData = candidatesWithMeta.filter(t => t.features && t.features.energy != null);
-        const tracksMissingAudio = candidatesWithMeta.filter(t => !t.features || t.features.energy == null);
-
-        const scoredTracks = await evaluateTasteMatch(tracksWithAllData, updateProgress);
-        const allScoredTracks = [...scoredTracks, ...tracksMissingAudio.map(t => ({ ...t, calibratedTasteMatch: 50.0 }))];
-
-        allScoredTracks.forEach(t => {
-            const rawCand = t._rawCandidate || {};
-            const tasteMatch = t.calibratedTasteMatch ?? 50.0;
-            const neighborCount = rawCand.neighbors?.size || 1;
-            const hasRepeat = rawCand.hasRepeat || false;
-
-            let velocityMultiplier = 1.0;
-            if (hasRepeat) velocityMultiplier += 0.25;
-
-            const pop = t.popularity ?? 50;
-            if (neighborCount > 1) {
-                if (pop < 45) {
-                    velocityMultiplier += 0.35;
-                } else if (pop <= 60) {
-                    velocityMultiplier += 0.15;
-                }
-            }
-
-            t.compositeScore = tasteMatch * velocityMultiplier;
-        });
-
-        updateProgress("Filtering...");
-        const likedSongs = await getLikedSongs();
-        const likedUris = new Set<ClientData>(likedSongs.map(s => s.uri));
-        const likedIsrcs = await getLikedIsrcsSet(likedSongs);
-
-        const HISTORY_KEY = 'dedicated_neighborsMix_history';
-        let recentHistoryUris = await idb.get('jobHistory', HISTORY_KEY) || [];
-        if (!Array.isArray(recentHistoryUris)) recentHistoryUris = [];
-        const historySet = new Set(recentHistoryUris);
-
-        const unlikedPool = allScoredTracks.filter(t => {
-            if (likedUris.has(t.uri)) return false;
-            const isrc = t.track?.external_ids?.isrc || t.isrc;
-            if (isrc && likedIsrcs.has(isrc)) return false;
-            return true;
-        });
-
-        updateProgress("History...");
-        const poolWithScrobbles = await handleScrobblesSorting(
-            unlikedPool,
-            'personalScrobbles',
-            (p) => { if (!isHeadless) mainButton.innerText = `History ${p}%`; }
-        );
-
-        const tier1Clean = [];
-        const tier2History = [];
-        const tier3Listened = [];
-
-        for (const track of poolWithScrobbles) {
-            const scrobbles = (typeof track.personalScrobbles === 'number' && track.personalScrobbles > 0) ? track.personalScrobbles : 0;
-            const inRecentRun = historySet.has(track.uri);
-
-            if (scrobbles === 0 && !inRecentRun) {
-                tier1Clean.push(track);
-            } else if (scrobbles === 0 && inRecentRun) {
-                tier2History.push(track);
-            } else {
-                tier3Listened.push(track);
-            }
-        }
-
-        tier1Clean.sort((a, b) => b.compositeScore - a.compositeScore);
-        tier2History.sort((a, b) => b.compositeScore - a.compositeScore);
-        tier3Listened.sort((a, b) => b.compositeScore - a.compositeScore);
-
-        const finalSelected = [];
-        const finalArtistCounts = new Map();
-        const TARGET_PLAYLIST_SIZE = 50;
-
-        const tryAddTrack = (track) => {
-            if (finalSelected.length >= TARGET_PLAYLIST_SIZE) return false;
-            const artKey = (track.artists?.[0]?.name || track.artistName || "").toLowerCase().trim();
-            const count = finalArtistCounts.get(artKey) || 0;
-            if (count >= 2) return false;
-
-            finalSelected.push(track);
-            finalArtistCounts.set(artKey, count + 1);
-            return true;
-        };
-
-        for (const t of tier1Clean) tryAddTrack(t);
-        if (finalSelected.length < TARGET_PLAYLIST_SIZE) {
-            for (const t of tier2History) tryAddTrack(t);
-        }
-        if (finalSelected.length < TARGET_PLAYLIST_SIZE) {
-            for (const t of tier3Listened) tryAddTrack(t);
-        }
-        if (finalSelected.length < TARGET_PLAYLIST_SIZE) {
-            const remainingAll = [...tier1Clean, ...tier2History, ...tier3Listened].filter(t => !finalSelected.some(s => s.uri === t.uri));
-            for (const t of remainingAll) {
-                if (finalSelected.length >= TARGET_PLAYLIST_SIZE) break;
-                finalSelected.push(t);
-            }
-        }
-
-        if (finalSelected.length === 0) {
-            throw new Error("No available tracks found after filtering.");
-        }
-
-        updateProgress("Sorting...");
-        const validForWave = finalSelected.filter(t => t.features && t.features.energy != null);
-        const others = finalSelected.filter(t => !t.features || t.features.energy == null);
-
-        const sorted = await energyWaveSort(validForWave);
-        const finalTracks = [...sorted, ...others].slice(0, TARGET_PLAYLIST_SIZE);
-
-        const newlyAddedUris = finalTracks.map(t => t.uri);
-        const updatedHistory = Array.from(new Set([...newlyAddedUris, ...recentHistoryUris])).slice(0, 200);
-        await idb.set('jobHistory', HISTORY_KEY, updatedHistory);
-
-        const finalUris = finalTracks.map(t => t.uri);
-        const playlistName = "Neighbors Mix";
-        const playlistDescription = "A balanced mix of current obsessions, trends, and favorites from your Last.fm neighbors. Filtered for discovery. Created by BoxsMix.";
-
-        updateProgress("Creating...");
-        const { playlist: newPlaylist, wasUpdated } = await getOrCreateDedicatedPlaylist('neighborsMix', playlistName, playlistDescription);
-
-        updateProgress("Saving...");
-        if (wasUpdated) {
-            await replacePlaylistTracks(newPlaylist.id, finalUris);
-        } else {
-            await addTracksToPlaylist(newPlaylist.id, finalUris);
-        }
-
-        showNotification(`Playlist "${playlistName}" ${wasUpdated ? 'updated' : 'created'} with ${finalUris.length} tracks!`);
-        if (!isHeadless) await navigateToPlaylist(newPlaylist);
-
-    } catch (error) {
-        console.error("Error generating Neighbors Mix:", error);
-        showNotification(`Neighbors Mix failed: ${error.message}`, true);
-    } finally {
-        if (!isHeadless) {
-            resetButtons();
-        }
-    }
-  }
 
   async function generateRandomGenrePlaylist(options: { isHeadless?: boolean } = {}) {
     const { isHeadless = false } = options;
@@ -60519,14 +56855,10 @@ shadowRoot.innerHTML = `
         topAllTime:      { time_range: 'long_term',   name: 'All-Time',        description: 'of all time' }
     };
 
-    const recommendationSortTypes = ['recommendRecentVibe', 'recommendAllTime', 'pureDiscovery', 'followedReleasesChronological', 'genreTreeExplorer', 'infiniteVibe', 'neighborsMix'];
+    const recommendationSortTypes = ['recommendRecentVibe', 'recommendAllTime', 'pureDiscovery', 'followedReleasesChronological', 'genreTreeExplorer',  ];
     if (recommendationSortTypes.includes(sortType)) {
         if (sortType === 'followedReleasesChronological') {
             await generateFollowedReleasesChronological(options);
-        } else if (sortType === 'neighborsMix') {
-            await generateNeighborsMix(options);
-        } else if (sortType === 'infiniteVibe') {
-            await generateInfiniteVibe(options);
         } else {
             await generateSpotifyRecommendations(sortType, options);
         }
@@ -61018,20 +57350,7 @@ shadowRoot.innerHTML = `
       let modifiedPlaylistOriginalPath = null;
       let missingDataCount = 0;
 
-      if (sortType === "lastScrobbled") {
-          try {
-              const result = await handleLastScrobbledSorting(
-                tracks, (progress) => { updateProgressText(`${progress}%`); }, isAscending
-              );
-              sortedTracks = result.sortedTracks;
-              removedTracks = result.removedTracks;
-              updateProgressText("100%");
-          } catch (error) {
-              if (!isHeadless && !progressCallback) resetButtons();
-              showNotification(error.message, true);
-              return;
-          }
-      } else {
+      {
         updateProgressText("0%");
 
         let tracksWithPopularity;
@@ -61694,74 +58013,11 @@ shadowRoot.innerHTML = `
 
             sortedTracks = [...tracksWithData.map(item => item.track), ...tracksWithoutData];
 
-        } else if (sortType === "scrobbles" || sortType === "personalScrobbles" || sortType === "personalScrobblesRange") {
-            try {
-                let tracksWithScrobbles;
-                if (sortType === "personalScrobblesRange") {
-                    tracksWithScrobbles = await handlePersonalScrobblesRangeSorting(
-                        tracksWithPopularity,
-                        options.rangeConfig || {},
-                        (msg) => { updateProgressText(msg); }
-                    );
-                } else {
-                    tracksWithScrobbles = await handleScrobblesSorting(
-                      tracksWithPopularity,
-                      sortType,
-                      (progress) => { updateProgressText(`${80 + Math.floor(progress * 0.20)}%`); }
-                    );
-                }
-
-                if ((sortType === 'personalScrobbles' || sortType === 'personalScrobblesRange') && options.rangeConfig && options.rangeConfig.excludeUnlistened) {
-                    tracksWithScrobbles = tracksWithScrobbles.filter(t => (t.personalScrobbles ?? 0) > 0);
-                }
-
-                const deduplicationResult = await deduplicateTracks(
-                    tracksWithScrobbles,
-                    sortType === "deduplicateOnly",
-                    isArtistPage,
-                    (progress) => { updateProgressText(`Dedup ${progress}%`); }
-                );
-                uniqueTracks = deduplicationResult.unique;
-                removedTracks = deduplicationResult.removed;
-
-                if (sortType === 'personalScrobbles' || sortType === 'personalScrobblesRange') {
-                    const hasAnyScrobbles = uniqueTracks.some(t => typeof t.personalScrobbles === 'number' && t.personalScrobbles > 0);
-                    if (!hasAnyScrobbles && uniqueTracks.length > 0) {
-                        throw new Error("No personal scrobbles found for any tracks in this list.");
-                    }
-
-                    let tracksToSort = uniqueTracks.map((track, index) => ({ ...track, originalIndex: track._origIndex ?? index }));
-
-                    const validNonNeg = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0) ? v : null;
-                    sortedTracks = tracksToSort.sort((a, b) => {
-                        const cmp = compareNullableNumeric(validNonNeg(a.personalScrobbles), validNonNeg(b.personalScrobbles), isAscending);
-                        if (cmp !== 0) return cmp;
-                        const globCmp = compareNullableNumeric(validNonNeg(a.scrobbles), validNonNeg(b.scrobbles), isAscending);
-                        if (globCmp !== 0) return globCmp;
-                        return a.originalIndex - b.originalIndex;
-                    });
-                } else {
-                    const tracksToSort = uniqueTracks.map((track, index) => ({ ...track, originalIndex: track._origIndex ?? index }));
-                    const validNonNeg = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0) ? v : null;
-
-                    sortedTracks = tracksToSort.sort((a, b) => {
-                        const cmp = compareNullableNumeric(validNonNeg(a.scrobbles), validNonNeg(b.scrobbles), isAscending);
-                        if (cmp !== 0) return cmp;
-                        return a.originalIndex - b.originalIndex;
-                    });
-                }
-                updateProgressText("100%");
-
-              } catch (error) {
-                if (!isHeadless && !progressCallback) resetButtons();
-                showNotification(error.message);
-                return;
-              }
-        }
+        } else {}
       }
 
       if (sortedTracks) {
-          const metricSorts = ["playCount", "popularity", "artistMonthlyListeners", "releaseDate", "trueReleaseDate", "artistReleaseDate", "scrobbles", "personalScrobbles", "personalScrobblesRange", "lastScrobbled", "averageColor", "energyWave", "tempo", "energy", "danceability", "valence", "acousticness", "instrumentalness", "key", "tasteMatch"];
+          const metricSorts = ["playCount", "popularity", "artistMonthlyListeners", "releaseDate", "trueReleaseDate", "artistReleaseDate",     "averageColor", "energyWave", "tempo", "energy", "danceability", "valence", "acousticness", "instrumentalness", "key", "tasteMatch"];
           if (metricSorts.includes(sortType)) {
               const matched = sortedTracks.filter(t => !t._isUnmatchedLocal);
               const unmatched = sortedTracks.filter(t => t._isUnmatchedLocal);
@@ -61842,12 +58098,6 @@ shadowRoot.innerHTML = `
         }
         let sortTypeInfo = getSortTypeInfo(sortType);
 
-        if (sortType === 'personalScrobblesRange' && options.rangeConfig && options.rangeConfig.label) {
-            sortTypeInfo = {
-                shortName: `My Scrobbles: ${options.rangeConfig.label}`,
-                fullName: `Last.fm personal scrobbles (${options.rangeConfig.label})`
-            };
-        }
 
         const filterOnlyTypes = [
             'deduplicateOnly', 'filterOnePerArtist', 'filterLiked', 'keepLiked', 'filterSingles', 'filterEPs',
@@ -64711,651 +60961,6 @@ shadowRoot.innerHTML = `
     return { unique: cleanedUniqueTracks, removed: finalRemovedTracks };
   }
 
-  async function handleScrobblesSorting(tracks, sortType, updateProgress, isCancelled = () => false) {
-    if (!tracks || tracks.length === 0) return [];
-    if (sortType !== 'scrobbles' && sortType !== 'personalScrobbles') {
-      throw new Error('Invalid sort type for scrobbles sorting');
-    }
-    const isPersonal = sortType === 'personalScrobbles';
-    if (isPersonal) {
-      const lastFmUsername = loadLastFmUsername();
-      if (!lastFmUsername) throw new Error('Last.fm username required for personal scrobbles sorting');
-    }
-
-    const tracksWithLfmKeys = tracks.map((track, idx) => {
-        const lfmInfo = getLfmInfo(track);
-        return {
-            ...track,
-            _origIndex: track._origIndex ?? idx,
-            _lfmKey: lfmInfo ? lfmInfo.key : null,
-            id: Spicetify.URI.isLocal(track.uri) ? track.uri : track.uri.split(":")[2]
-        };
-    });
-    const allLfmKeys = [...new Set<ClientData>(tracksWithLfmKeys.map(t => t._lfmKey).filter(Boolean))];
-
-    const storeName = isPersonal ? 'personalScrobbles' : 'scrobbles';
-    const expiryTime = isPersonal ? CACHE_EXPIRE_PERSONAL_SCROBBLES : CACHE_EXPIRE_GLOBAL_SCROBBLES;
-
-    let cachedMap;
-    let highWaterGlobalMap;
-    if (isPersonal) {
-        [cachedMap, highWaterGlobalMap] = await Promise.all([
-            idb.getMany(storeName, allLfmKeys, expiryTime),
-            idb.getMany('scrobbles', allLfmKeys)
-        ]);
-    } else {
-        cachedMap = await idb.getMany(storeName, allLfmKeys, expiryTime);
-        highWaterGlobalMap = new Map();
-    }
-    if (isCancelled()) return [];
-
-    const results = [];
-    const missingTracks = [];
-
-    tracksWithLfmKeys.forEach(track => {
-        const cached = track._lfmKey ? cachedMap.get(track._lfmKey) : null;
-        const cachedGlobal = track._lfmKey ? highWaterGlobalMap.get(track._lfmKey) : undefined;
-
-        let hasValidCache = false;
-        let val = null;
-
-        if (isPersonal) {
-            if (cached && !cached.pendingUpdate) {
-                val = cached.count;
-                hasValidCache = true;
-            }
-        } else {
-            if (cached !== undefined && cached !== null) {
-                val = cached;
-                hasValidCache = true;
-            }
-        }
-
-        if (hasValidCache) {
-            if (track._lfmKey) {
-                setExtraColMem(isPersonal ? 'personalScrobbles' : 'scrobbles', track._lfmKey, val);
-                if (isPersonal && typeof cachedGlobal === 'number') setExtraColMem('scrobbles', track._lfmKey, cachedGlobal);
-            }
-            const entry = { ...track, [sortType]: val };
-            if (isPersonal && typeof cachedGlobal === 'number') {
-                entry.scrobbles = cachedGlobal;
-            }
-            results.push(entry);
-        } else {
-            missingTracks.push({
-                ...track,
-                name: track.songTitle || track.name,
-                artistName: track.artistName || (track.artists && track.artists[0]?.name),
-                artists: track.artists || [{ name: track.artistName }]
-            });
-        }
-    });
-
-    if (missingTracks.length > 0) {
-        if (!isPersonal) {
-            const missingLfmKeys = [...new Set(missingTracks.map(t => t._lfmKey).filter(Boolean))];
-            if (missingLfmKeys.length > 0) {
-                highWaterGlobalMap = await idb.getMany('scrobbles', missingLfmKeys);
-                if (isCancelled()) return results;
-            }
-        }
-        const fetchFunction = isPersonal ? getTrackDetailsWithPersonalScrobbles : getTrackDetailsWithScrobbles;
-
-        if (isCancelled()) return results;
-        const totalConcurrency = getLfmWorkerConcurrency('normal');
-
-        let currentIndex = 0;
-        let processedCount = 0;
-        let lastReported = -1;
-        const batchKeyPromises = new Map();
-
-        const worker = async () => {
-            while (currentIndex < missingTracks.length && !isCancelled()) {
-                const track = missingTracks[currentIndex++];
-                if (!track) continue;
-
-                try {
-                    let result;
-                    if (track._lfmKey) {
-                        let keyPromise = batchKeyPromises.get(track._lfmKey);
-                        if (!keyPromise) {
-                            keyPromise = fetchFunction(track, false, true, true);
-                            batchKeyPromises.set(track._lfmKey, keyPromise);
-                        }
-                        const baseResult = await keyPromise;
-                        result = baseResult ? { ...baseResult, ...track, scrobbles: baseResult.scrobbles, personalScrobbles: baseResult.personalScrobbles, error: baseResult.error, errorLabel: baseResult.errorLabel } : null;
-                    } else {
-                        result = await fetchFunction(track, false, true, true);
-                    }
-                    if (result) {
-                        const prevHigh = track._lfmKey ? highWaterGlobalMap.get(track._lfmKey) : null;
-                        if (typeof prevHigh === 'number' && prevHigh >= 0 && (result.scrobbles === undefined || result.scrobbles === null || prevHigh > result.scrobbles)) {
-                            result.scrobbles = prevHigh;
-                        }
-                        results.push(result);
-                    }
-                } catch (error) {
-                    console.error(`Error fetching scrobbles for track ${track.name}:`, error);
-                } finally {
-                    processedCount++;
-                    const totalProgress = Math.round((processedCount / missingTracks.length) * 100);
-                    if (totalProgress !== lastReported) {
-                        lastReported = totalProgress;
-                        updateProgress(totalProgress);
-                    }
-                }
-            }
-        };
-
-        const activeWorkersCount = Math.min(totalConcurrency, missingTracks.length);
-        const workers = Array(activeWorkersCount).fill(null).map(() => worker());
-        await Promise.all(workers);
-
-        if (idb.setMany) {
-            const entriesToSave = [];
-            const altEntriesToSave = [];
-            const missingTrackIds = new Set(missingTracks.map(t => t.id));
-
-            results.forEach(res => {
-                 if (missingTrackIds.has(res.id)) {
-                     const lfmInfo = getLfmInfo(res);
-                     if (lfmInfo) {
-                         const prevHigh = highWaterGlobalMap.get(lfmInfo.key);
-                         const clampGlobal = (v) => (typeof prevHigh === 'number' && prevHigh > v) ? prevHigh : v;
-
-                         const mainVal = isPersonal ? res.personalScrobbles : res.scrobbles;
-                         if (mainVal !== null && mainVal !== undefined) {
-                             const savedMain = isPersonal ? { count: mainVal, pendingUpdate: false } : clampGlobal(mainVal);
-                             entriesToSave.push({ key: lfmInfo.key, val: savedMain });
-                             setExtraColMem(isPersonal ? 'personalScrobbles' : 'scrobbles', lfmInfo.key, isPersonal ? mainVal : savedMain);
-                         }
-
-                         const altVal = isPersonal ? res.scrobbles : res.personalScrobbles;
-                         if (altVal !== null && altVal !== undefined) {
-                             const savedAlt = isPersonal ? clampGlobal(altVal) : { count: altVal, pendingUpdate: false };
-                             altEntriesToSave.push({ key: lfmInfo.key, val: savedAlt });
-                             setExtraColMem(isPersonal ? 'scrobbles' : 'personalScrobbles', lfmInfo.key, isPersonal ? savedAlt : altVal);
-                         }
-                     }
-                 }
-            });
-
-            if (entriesToSave.length > 0) {
-                await idb.setMany(storeName, entriesToSave);
-            }
-            if (altEntriesToSave.length > 0) {
-                const altStoreName = isPersonal ? 'scrobbles' : 'personalScrobbles';
-                await idb.setMany(altStoreName, altEntriesToSave);
-            }
-        }
-    } else {
-        updateProgress(100);
-    }
-
-    results.sort((a, b) => (a._origIndex ?? 0) - (b._origIndex ?? 0));
-    return results;
-  }
-
-  async function handleLastScrobbledSorting(tracks, updateProgress, isAscending) {
-    const isAsc = isAscending !== undefined ? isAscending : !!sortOrderState.lastScrobbled;
-    const lastFmUsername = loadLastFmUsername();
-    if (!lastFmUsername) {
-      throw new Error('Last.fm username required for this sorting type');
-    }
-
-    if (!tracks || tracks.length === 0) return { sortedTracks: [], removedTracks: [] };
-
-    updateProgress(0);
-    const scrobblesMap = await fetchRecentScrobblesMap((progress) => {
-        updateProgress(Math.floor(progress * 0.90));
-    });
-
-    if (scrobblesMap.size === 0) {
-        console.warn("Could not fetch any recent scrobbles from Last.fm.");
-    }
-
-    updateProgress(95);
-    const tracksWithTimestamp = tracks.map(track => {
-        const lfmInfo = getLfmInfo(track);
-        const key = lfmInfo ? lfmInfo.key : "";
-        return {
-            ...track,
-            lastScrobbledTimestamp: scrobblesMap.get(key) || 0,
-        };
-    });
-
-    const uniqueTracksMap = new Map();
-    const removedTracks = [];
-    tracksWithTimestamp.forEach(track => {
-        const lfmInfo = getLfmInfo(track);
-        const key = lfmInfo ? lfmInfo.key : track.uri;
-        const existing = uniqueTracksMap.get(key);
-
-        if (!existing || track.lastScrobbledTimestamp > existing.lastScrobbledTimestamp) {
-            if (existing) {
-                removedTracks.push(existing);
-            }
-            uniqueTracksMap.set(key, track);
-        } else {
-            removedTracks.push(track);
-        }
-    });
-
-    const uniqueTracks = Array.from(uniqueTracksMap.values());
-
-    const scrobbledTracks = uniqueTracks.filter(track => track.lastScrobbledTimestamp > 0);
-    const unscrobbledTracks = uniqueTracks.filter(track => track.lastScrobbledTimestamp === 0);
-
-    const sortedScrobbledTracks = scrobbledTracks.sort((a, b) => {
-        if (isAsc) {
-            return a.lastScrobbledTimestamp - b.lastScrobbledTimestamp;
-        }
-        return b.lastScrobbledTimestamp - a.lastScrobbledTimestamp;
-    });
-
-    let sortedTracks = [...sortedScrobbledTracks, ...unscrobbledTracks];
-
-    updateProgress(100);
-    return { sortedTracks, removedTracks };
-  }
-
-  async function fetchRecentScrobblesMap(updateProgress, isCancelled = () => false) {
-    const username = loadLastFmUsername();
-    if (!username) {
-      throw new Error('Last.fm username is not set.');
-    }
-
-    const scrobblesMap = new Map();
-    const limit = 200;
-    const maxPages = 25;
-
-    updateProgress(0);
-
-    const fetchPage = async (pageNum) => {
-      const params = new URLSearchParams({
-        method: 'user.getrecenttracks',
-        user: username,
-        limit: limit.toString(),
-        page: pageNum.toString(),
-        format: 'json'
-      });
-      const response = await fetchLfmWithGateway(params);
-      const text = await response.text();
-      const data = text ? JSON.parse(text) : null;
-
-      if (data && data.error) {
-        if (data.error === 17) {
-          throw new Error("Last.fm profile is private. Please make your listening history public.");
-        }
-        throw new Error(data.message || "Last.fm API Error");
-      }
-
-      if (!response.ok) {
-        throw new Error(`Failed to fetch recent scrobbles from Last.fm (page ${pageNum})`);
-      }
-
-      return data;
-    };
-
-    const extractPageTracks = (data) => {
-      const rawTracks = data?.recenttracks?.track;
-      const tracks = Array.isArray(rawTracks) ? rawTracks : (rawTracks ? [rawTracks] : []);
-      for (const track of tracks) {
-        const isNowPlaying = track?.['@attr']?.nowplaying === 'true';
-        const tsMs = isNowPlaying ? Date.now() : (track?.date?.uts ? parseInt(track.date.uts, 10) * 1000 : 0);
-        if (!tsMs || isNaN(tsMs)) continue;
-        const artist = (track.artist?.['#text'] || track.artist?.name || '').toLowerCase().trim();
-        const name = (track.name || '').toLowerCase().trim();
-        if (!artist || !name) continue;
-        const key = `${artist}|-|${name}`;
-        if (!scrobblesMap.has(key)) {
-          scrobblesMap.set(key, tsMs);
-        }
-      }
-    };
-
-    if (isCancelled()) return scrobblesMap;
-    const firstPageData = await fetchPage(1);
-    extractPageTracks(firstPageData);
-    if (isCancelled()) return scrobblesMap;
-
-    const rawTotalPages = parseInt(firstPageData?.recenttracks?.['@attr']?.totalPages, 10) || 1;
-    const totalPages = Math.min(maxPages, rawTotalPages);
-
-    if (totalPages <= 1) {
-      updateProgress(100);
-      return scrobblesMap;
-    }
-
-    let completedPages = 1;
-    updateProgress(Math.floor((completedPages / totalPages) * 100));
-
-    const remainingPageNumbers = Array.from({ length: totalPages - 1 }, (_, i) => i + 2);
-    const concurrency = Math.min(remainingPageNumbers.length, getLfmWorkerConcurrency('normal'));
-    const pageResults = [];
-    let pageIdx = 0;
-
-    const workers = Array.from({ length: concurrency }, async () => {
-      while (pageIdx < remainingPageNumbers.length && !isCancelled()) {
-        const pageNum = remainingPageNumbers[pageIdx++];
-        try {
-          const data = await fetchPage(pageNum);
-          pageResults.push({ pageNum, data });
-        } catch (error) {
-          console.error(`Error fetching page ${pageNum} of recent scrobbles:`, error);
-          pageResults.push({ pageNum, data: null });
-        } finally {
-          completedPages++;
-          updateProgress(Math.floor((completedPages / totalPages) * 100));
-        }
-      }
-    });
-
-    await Promise.all(workers);
-
-    pageResults
-      .sort((a, b) => a.pageNum - b.pageNum)
-      .forEach(({ data }) => {
-        if (data) extractPageTracks(data);
-      });
-
-    updateProgress(100);
-    return scrobblesMap;
-  }
-
-  function addLfmIdentityKeysToSet(artistRaw, trackRaw, targetSet) {
-      const artist = (artistRaw || '').toLowerCase().trim();
-      const name = (trackRaw || '').toLowerCase().trim();
-      if (!artist || !name) return;
-
-      targetSet.add(`${artist}|-|${name}`);
-  }
-
-  function isTrackInLfmWindow(track, windowKeysSet) {
-      if (!track || !windowKeysSet || windowKeysSet.size === 0) return false;
-
-      const lfmInfo = getLfmInfo(track);
-      if (lfmInfo && windowKeysSet.has(lfmInfo.key)) {
-          return true;
-      }
-
-      if (track._originalLocalUri) {
-          const localOverride = getLfmOverrides()[track._originalLocalUri];
-          if (localOverride) {
-              const localKey = `${localOverride.artist.toLowerCase().trim()}|-|${localOverride.track.toLowerCase().trim()}`;
-              if (windowKeysSet.has(localKey)) return true;
-          }
-      }
-
-      const nativeArtist = (getPrimaryArtistName(track) || track.metadata?.artist_name || '').toLowerCase().trim();
-      const nativeTrack = (track.name || track.songTitle || track.metadata?.title || '').toLowerCase().trim();
-      if (nativeArtist && nativeTrack && windowKeysSet.has(`${nativeArtist}|-|${nativeTrack}`)) {
-          return true;
-      }
-
-      return false;
-  }
-
-  async function fetchLfmScrobbledWindows(username, excludeFromSec, includeFromSec, updateProgress: (progress: number) => void = () => {}) {
-      if (!username) throw new Error("Last.fm username is not set.");
-
-      const excludeKeys = excludeFromSec !== null ? new Set<ClientData>() : null;
-      const includeKeys = includeFromSec !== null ? new Set<ClientData>() : null;
-      if (!excludeKeys && !includeKeys) return { excludeKeys: null, includeKeys: null };
-
-      const outerFromSec = (excludeFromSec !== null && includeFromSec !== null)
-          ? Math.min(excludeFromSec, includeFromSec)
-          : (excludeFromSec ?? includeFromSec);
-
-      const limit = 200;
-      const maxRecentPages = 25;
-      const nowSec = Math.floor(Date.now() / 1000);
-
-      updateProgress(0);
-
-      const fetchRecentPage = async (pageNum, fromTs) => {
-          const params = new URLSearchParams({
-              method: 'user.getrecenttracks',
-              user: username,
-              from: Math.floor(fromTs).toString(),
-              limit: limit.toString(),
-              page: pageNum.toString(),
-              format: 'json'
-          });
-          const response = await fetchLfmWithGateway(params);
-          const text = await response.text();
-          let data = null;
-          if (text) {
-              try { data = JSON.parse(text); } catch (_) {}
-          }
-
-          if (data?.error) {
-              if (data.error === 17) {
-                  throw new Error("Last.fm profile is private. Please make your listening history public.");
-              }
-              throw new Error(data.message || "Last.fm API Error");
-          }
-
-          if (!response.ok || !data?.recenttracks) {
-              throw new Error(`Failed to fetch recent scrobbles from Last.fm (page ${pageNum})`);
-          }
-
-          return data;
-      };
-
-      const extractRecentTracks = (data) => {
-          const rawTracks = data?.recenttracks?.track;
-          const tracks = Array.isArray(rawTracks) ? rawTracks : (rawTracks ? [rawTracks] : []);
-          for (const track of tracks) {
-              const isNowPlaying = track?.['@attr']?.nowplaying === 'true';
-              const uts = isNowPlaying ? nowSec : parseInt(track?.date?.uts, 10);
-              if (!uts || isNaN(uts) || uts < outerFromSec) continue;
-              const artist = track.artist?.['#text'] || track.artist?.name || '';
-              const name = track.name || '';
-              if (excludeKeys && uts >= excludeFromSec) {
-                  addLfmIdentityKeysToSet(artist, name, excludeKeys);
-              }
-              if (includeKeys && uts >= includeFromSec) {
-                  addLfmIdentityKeysToSet(artist, name, includeKeys);
-              }
-          }
-      };
-
-      const firstPageData = await fetchRecentPage(1, outerFromSec);
-      extractRecentTracks(firstPageData);
-
-      const rawTotalPages = parseInt(firstPageData?.recenttracks?.['@attr']?.totalPages, 10) || 1;
-      if (rawTotalPages <= 1) {
-          updateProgress(100);
-          return { excludeKeys, includeKeys };
-      }
-
-      if (rawTotalPages <= maxRecentPages) {
-          let completedPages = 1;
-          updateProgress(Math.floor((completedPages / rawTotalPages) * 100));
-
-          const remainingPages = Array.from({ length: rawTotalPages - 1 }, (_, i) => i + 2);
-          const concurrency = Math.min(remainingPages.length, getLfmWorkerConcurrency('normal'));
-          let pageIdx = 0;
-
-          const workers = Array.from({ length: concurrency }, async () => {
-              while (pageIdx < remainingPages.length) {
-                  const pageNum = remainingPages[pageIdx++];
-                  const data = await fetchRecentPage(pageNum, outerFromSec);
-                  extractRecentTracks(data);
-                  completedPages++;
-                  updateProgress(Math.floor((completedPages / rawTotalPages) * 100));
-              }
-          });
-
-          await Promise.all(workers);
-          updateProgress(100);
-          return { excludeKeys, includeKeys };
-      }
-
-      const tailPagesToFetch = Math.min(3, rawTotalPages);
-      if (tailPagesToFetch > 1) {
-          const extraTailPages = Array.from({ length: tailPagesToFetch - 1 }, (_, i) => i + 2);
-          const extraData = await Promise.all(extraTailPages.map(p => fetchRecentPage(p, outerFromSec)));
-          extraData.forEach(extractRecentTracks);
-      }
-
-      updateProgress(30);
-
-      const populateFromRangeChart = async (fromSec, targetSet) => {
-          const rangeMap = await fetchLfmScrobblesInRange(username, fromSec, nowSec, true);
-          for (const [key, count] of rangeMap.entries()) {
-              if (count > 0) {
-                  const sepIdx = key.indexOf('|-|');
-                  if (sepIdx !== -1) {
-                      addLfmIdentityKeysToSet(key.slice(0, sepIdx), key.slice(sepIdx + 3), targetSet);
-                  } else {
-                      targetSet.add(key);
-                  }
-              }
-          }
-      };
-
-      const rangePromises = [];
-      if (excludeKeys) {
-          const exPage1 = excludeFromSec === outerFromSec ? firstPageData : await fetchRecentPage(1, excludeFromSec);
-          const exTotalPages = parseInt(exPage1?.recenttracks?.['@attr']?.totalPages, 10) || 1;
-          if (exTotalPages <= maxRecentPages) {
-              if (excludeFromSec !== outerFromSec) extractRecentTracks(exPage1);
-              const rem = Array.from({ length: exTotalPages - 1 }, (_, i) => i + 2);
-              rangePromises.push((async () => {
-                  let rIdx = 0;
-                  const exConc = Math.min(rem.length, getLfmWorkerConcurrency('normal'));
-                  await Promise.all(Array.from({ length: exConc }, async () => {
-                      while (rIdx < rem.length) {
-                          const p = rem[rIdx++];
-                          const d = await fetchRecentPage(p, excludeFromSec);
-                          extractRecentTracks(d);
-                      }
-                  }));
-              })());
-          } else {
-              rangePromises.push(populateFromRangeChart(excludeFromSec, excludeKeys));
-          }
-      }
-
-      if (includeKeys) {
-          rangePromises.push(populateFromRangeChart(includeFromSec, includeKeys));
-      }
-
-      await Promise.all(rangePromises);
-      updateProgress(100);
-      return { excludeKeys, includeKeys };
-  }
-
-  async function fetchLfmScrobblesInRange(username, fromTs, toTs, strict = false) {
-      const params = new URLSearchParams({
-          method: 'user.getweeklytrackchart',
-          user: username,
-          from: Math.floor(fromTs).toString(),
-          to: Math.floor(toTs).toString(),
-          format: 'json'
-      });
-
-      let response;
-      try {
-          response = await fetchLfmWithGateway(params);
-      } catch (e) {
-          if (strict) throw e;
-          console.warn(`LFM fetch failed for range ${fromTs}-${toTs}`, e);
-          return new Map();
-      }
-
-      let data = null;
-      try { data = await response.json(); } catch (e) {
-          if (strict) throw new Error("Invalid response from Last.fm range chart.");
-          return new Map();
-      }
-
-      if (data?.error) {
-          if (strict) {
-              if (data.error === 17) {
-                  throw new Error("Last.fm profile is private. Please make your listening history public.");
-              }
-              throw new Error(data.message || "Last.fm API Error");
-          }
-          console.warn(`LFM API Error: ${data.message}`);
-          return new Map();
-      }
-
-      if (!response.ok) {
-          if (strict) throw new Error(`Last.fm range request failed with status ${response.status}`);
-          return new Map();
-      }
-
-      const tracks = data.weeklytrackchart?.track || [];
-      const trackArray = Array.isArray(tracks) ? tracks : [tracks];
-
-      if (trackArray.length >= 1000 && (toTs - fromTs) > 86400) {
-          const midTs = Math.floor((fromTs + toTs) / 2);
-          const [leftMap, rightMap] = await Promise.all([
-              fetchLfmScrobblesInRange(username, fromTs, midTs, strict),
-              fetchLfmScrobblesInRange(username, midTs + 1, toTs, strict)
-          ]);
-
-          const merged = new Map(leftMap);
-          for (const [key, count] of rightMap.entries()) {
-              merged.set(key, (merged.get(key) || 0) + count);
-          }
-          return merged;
-      }
-
-      const map = new Map();
-      trackArray.forEach(t => {
-          const artist = t.artist["#text"]?.toLowerCase().trim();
-          const track = t.name?.toLowerCase().trim();
-          if (artist && track) {
-              const key = `${artist}|-|${track}`;
-              map.set(key, parseInt(t.playcount, 10) || 0);
-          }
-      });
-
-      return map;
-  }
-
-  async function handlePersonalScrobblesRangeSorting(tracks, rangeConfig, updateProgress) {
-      const username = loadLastFmUsername();
-      if (!username) throw new Error('Last.fm username required for personal scrobbles sorting');
-      if (!tracks || tracks.length === 0) return [];
-      if (!rangeConfig || !rangeConfig.from || !rangeConfig.to) return tracks.map(t => ({...t, personalScrobbles: 0}));
-
-      updateProgress("LFM Range...");
-
-      const fromTs = Math.floor(rangeConfig.from / 1000);
-      const toTs = Math.floor(rangeConfig.to / 1000);
-
-      const lfmMap = await fetchLfmScrobblesInRange(username, fromTs, toTs);
-
-      updateProgress("Matching...");
-
-      const lfmInfos = tracks.map(t => getLfmInfo(t));
-      const allLfmKeys = [...new Set<ClientData>(lfmInfos.map(info => info?.key).filter(Boolean))];
-      const cachedGlobalMap = allLfmKeys.length > 0 ? await idb.getMany('scrobbles', allLfmKeys) : new Map();
-
-      const results = tracks.map((track, idx) => {
-          const trackId = Spicetify.URI.isLocal(track.uri) ? track.uri : (track.uri ? track.uri.split(":")[2] : (track.track ? track.track.id : null));
-          let playCount = 0;
-          const lfmInfo = lfmInfos[idx];
-          let globalScrobbles = track.scrobbles;
-
-          if (lfmInfo) {
-              playCount = lfmMap.get(lfmInfo.key) || 0;
-              if (globalScrobbles === undefined && cachedGlobalMap.has(lfmInfo.key)) {
-                  globalScrobbles = cachedGlobalMap.get(lfmInfo.key);
-              }
-          }
-
-          return { ...track, _origIndex: track._origIndex ?? idx, personalScrobbles: playCount, scrobbles: globalScrobbles, id: trackId };
-      });
-
-      updateProgress("100%");
-      return results;
-  }
 
   function resetButtons() {
     setButtonProcessing(false);
@@ -65934,52 +61539,6 @@ shadowRoot.innerHTML = `
     return results;
   }
 
-  let previousTrackForScrobbleCache = null;
-
-  function initializeSongChangeWatcher() {
-    if (!Spicetify || !Spicetify.Player) {
-        setTimeout(initializeSongChangeWatcher, 100);
-        return;
-    }
-
-    const handleSongChange = (item) => {
-        if (!item || !item.uri) return;
-        const uri = item.uri;
-        if (!localStorage.getItem("boxsmix-lastfm-username")) return;
-
-        if (previousTrackForScrobbleCache && previousTrackForScrobbleCache.uri !== uri) {
-            const prevLfmInfo = getLfmInfo(previousTrackForScrobbleCache);
-            if (prevLfmInfo) {
-                flagCachedPersonalScrobbleForUpdate(prevLfmInfo.key);
-                extraColMemCache.lastScrobbled.delete(prevLfmInfo.key);
-                idb.del('lastScrobbledDates', prevLfmInfo.key);
-            }
-        }
-
-        currentTrackUriForScrobbleCache = uri;
-        previousTrackForScrobbleCache = item;
-
-        const lfmInfo = getLfmInfo(item);
-        if (lfmInfo) {
-            extraColMemCache.personalScrobbles.delete(lfmInfo.key);
-            extraColMemCache.lastScrobbled.delete(lfmInfo.key);
-            idb.del('personalScrobbles', lfmInfo.key);
-            idb.del('lastScrobbledDates', lfmInfo.key);
-        }
-    };
-
-    const currentTrack = Spicetify.Player.data?.item;
-    if (currentTrack) {
-        handleSongChange(currentTrack);
-    }
-
-    Spicetify.Player.addEventListener("songchange", (event) => {
-        const newTrack = event?.data?.item;
-        if (newTrack) {
-            handleSongChange(newTrack);
-        }
-    });
-  }
 
   function getTrackDataObject(trackElement) {
     const findItem = (obj, maxDepth = 10, visited = new Set<ClientData>()) => {
@@ -66139,1899 +61698,6 @@ shadowRoot.innerHTML = `
     return true;
   }
 
-  let lfmOverridesCache = null;
-
-  function getLfmOverrides() {
-      if (lfmOverridesCache) return lfmOverridesCache;
-      try {
-          lfmOverridesCache = JSON.parse(localStorage.getItem(STORAGE_KEY_LFM_OVERRIDES) || '{}');
-          return lfmOverridesCache;
-      } catch(e) {
-          return {};
-      }
-  }
-
-  function setLfmOverride(trackId, artist, track, originalTitle, noRedirect = false) {
-      const overrides = getLfmOverrides();
-      overrides[trackId] = { artist, track, ts: Date.now(), originalTitle, noRedirect: !!noRedirect };
-      localStorage.setItem(STORAGE_KEY_LFM_OVERRIDES, JSON.stringify(overrides));
-      lfmOverridesCache = overrides;
-      lfmDetailsCache.clear();
-  }
-
-  function removeLfmOverride(trackId) {
-      const overrides = getLfmOverrides();
-      delete overrides[trackId];
-      localStorage.setItem(STORAGE_KEY_LFM_OVERRIDES, JSON.stringify(overrides));
-      lfmOverridesCache = overrides;
-      lfmDetailsCache.clear();
-  }
-
-  function parseSpotifyTrackId(input) {
-      if (!input) return null;
-      const trimmed = input.trim();
-      const uriMatch = trimmed.match(/spotify:track:([a-zA-Z0-9]{22})/);
-      if (uriMatch) return uriMatch[1];
-      const urlMatch = trimmed.match(/track\/([a-zA-Z0-9]{22})/);
-      if (urlMatch) return urlMatch[1];
-      const rawMatch = trimmed.match(/^[a-zA-Z0-9]{22}/);
-      return rawMatch ? rawMatch[0] : null;
-  }
-
-  function encodeLfmWebSegment(str) {
-      return encodeURIComponent(str || '').replace(/%2B/gi, '%252B').replace(/%20/g, '+');
-  }
-
-  function buildLastFmWebUrl(artist, track = null, noRedirect = false) {
-      const prefix = noRedirect ? '+noredirect/' : '';
-      const artistSeg = encodeLfmWebSegment(artist);
-      return track
-          ? `https://www.last.fm/music/${prefix}${artistSeg}/_/${encodeLfmWebSegment(track)}`
-          : `https://www.last.fm/music/${prefix}${artistSeg}`;
-  }
-
-  function parseLastFmUrl(url) {
-      try {
-          let raw = (url || '').trim();
-          if (!raw) return null;
-          if (!/^https?:\/\//i.test(raw)) raw = 'https://' + raw;
-          const urlObj = new URL(raw);
-          if (!urlObj.hostname.includes("last.fm")) return null;
-          const pathParts = urlObj.pathname.split('/').filter(Boolean);
-          const musicIdx = pathParts.findIndex(p => p.toLowerCase() === 'music');
-          if (musicIdx === -1) return null;
-          let subParts = pathParts.slice(musicIdx + 1);
-          let noRedirect = false;
-          if (subParts.length > 0 && decodeURIComponent(subParts[0]).trim().toLowerCase() === '+noredirect') {
-              noRedirect = true;
-              subParts = subParts.slice(1);
-          }
-          if (subParts.length < 2) return null;
-          const LFM_SYSTEM_SLUGS = new Set(['+shoutbox', '+wiki', '+images', '+tags', '+albums', '+tracks', '+listeners', '+similar', '+noredirect', '+charts', '+partial']);
-          const isSystemSlug = (part) => LFM_SYSTEM_SLUGS.has(decodeURIComponent(part).trim().toLowerCase());
-          const decodePart = (part) => decodeURIComponent(part.replace(/\+/g, ' ').replace(/%252B/gi, '%2B')).trim();
-          if (isSystemSlug(subParts[0])) return null;
-          const artist = decodePart(subParts[0]);
-          let trackRaw = null;
-          if (subParts[1] === '_') {
-              if (subParts.length >= 3) trackRaw = subParts[2];
-          } else if (subParts.length >= 3 && !isSystemSlug(subParts[2])) {
-              trackRaw = subParts[2];
-          } else if (subParts.length === 2 && !isSystemSlug(subParts[1])) {
-              trackRaw = subParts[1];
-          }
-          if (!trackRaw || isSystemSlug(trackRaw)) return null;
-          const track = decodePart(trackRaw);
-          if (artist && track) {
-              return { artist, track, noRedirect };
-          }
-      } catch(e) { return null; }
-      return null;
-  }
-
-  function refreshLfmDisplay(targetTrackId = null) {
-      lfmDetailsCache.clear();
-      shoutboxCache.clear();
-      clearExtraColMem(['scrobbles', 'personalScrobbles', 'lastScrobbled']);
-
-      cleanupNowPlayingData();
-      if (typeof displayNowPlayingData === 'function') {
-          displayNowPlayingData(true);
-      }
-
-      if (targetTrackId) {
-          document.querySelectorAll<HTMLElement>('.main-trackList-trackListRow, [role="row"]').forEach(row => {
-              const uri = row.dataset.spTrackUri || getTracklistTrackUri(row);
-              if (uri && (uri === targetTrackId || uri.includes(targetTrackId))) {
-                  row.classList.remove('boxsmix-processing');
-                  row.removeAttribute('data-sp-fetch-failed');
-                  row.querySelectorAll<HTMLElement>('.sp-extra-col-val, .boxsmix-data, .boxsmix-second-data').forEach(resetExtraColumnCell);
-              }
-          });
-      } else {
-          document.querySelectorAll<HTMLElement>('.sp-extra-col-val, .boxsmix-data, .boxsmix-second-data').forEach(resetExtraColumnCell);
-          document.querySelectorAll<HTMLElement>('.main-trackList-trackListRow, [role="row"]').forEach(row => {
-              row.classList.remove('boxsmix-processing');
-              row.removeAttribute('data-sp-fetch-failed');
-          });
-      }
-
-      if (typeof onPageChange === 'function') {
-          onPageChange();
-      } else {
-          if (typeof updateTracklist === 'function') updateTracklist();
-          if (typeof updateAlbumTracklist === 'function') updateAlbumTracklist();
-          if (typeof updateArtistTracklist === 'function') updateArtistTracklist();
-      }
-  }
-
-  function showLastFmOverrideModal(trackId, originalTitle, refreshModalCallback) {
-      const existing = getLfmOverrides()[trackId];
-      const defaultVal = existing ? buildLastFmWebUrl(existing.artist, existing.track, existing.noRedirect) : "";
-
-      showSimpleInputModal({
-          title: "Fix Last.fm Match",
-          descriptionHtml: "Paste the correct Last.fm track URL (e.g., <i>https://www.last.fm/music/Artist/_/Track</i>) or leave empty to clear the existing override.",
-          inputValue: defaultVal,
-          inputPlaceholder: "https://www.last.fm/music/...",
-                    onSave: async (val, saveBtn, closeModal) => {
-              if (!val) {
-                  const existingOverride = getLfmOverrides()[trackId];
-                  if (existingOverride) {
-                      const lfmKey = `${existingOverride.artist.toLowerCase()}|-|${existingOverride.track.toLowerCase()}`;
-                      await idb.del('scrobbles', lfmKey);
-                      await idb.del('personalScrobbles', lfmKey);
-                      await idb.del('lastScrobbledDates', lfmKey);
-                      await idb.del('lfmTrends', `${existingOverride.artist}|${existingOverride.track}|1`);
-                      await idb.del('lfmTrends', `${existingOverride.artist}|${existingOverride.track}|0`);
-                  }
-                  const meta = await idb.get('trackMetadata', trackId);
-                  let nativeArtist = meta?.artists?.[0]?.name || meta?.artistName;
-                  let nativeTrack = meta?.name || originalTitle;
-                  if (!nativeArtist) {
-                      const row = document.querySelector<HTMLElement>(`.main-trackList-trackListRow[data-sp-track-uri*="${trackId}"], [role="row"][data-sp-track-uri*="${trackId}"]`);
-                      if (row) {
-                          const props = getTrackDataObject(row);
-                          if (props) {
-                              nativeArtist = props.artists?.[0]?.name || props.artistName;
-                              if (!nativeTrack || nativeTrack === "Unknown Track") nativeTrack = props.name;
-                          }
-                      }
-                  }
-                  if (nativeArtist && nativeTrack) {
-                      const nativeKey = `${nativeArtist.toLowerCase()}|-|${nativeTrack.toLowerCase()}`;
-                      await idb.del('scrobbles', nativeKey);
-                      await idb.del('personalScrobbles', nativeKey);
-                      await idb.del('lastScrobbledDates', nativeKey);
-                  }
-                  removeLfmOverride(trackId);
-                  refreshLfmDisplay(trackId);
-                  showNotification("Last.fm override cleared.");
-                  closeModal();
-                  if (refreshModalCallback) refreshModalCallback();
-                  return;
-              }
-
-              const parsed = parseLastFmUrl(val);
-              if (parsed) {
-                  const existingOverride = getLfmOverrides()[trackId];
-                  if (existingOverride) {
-                      const oldKey = `${existingOverride.artist.toLowerCase()}|-|${existingOverride.track.toLowerCase()}`;
-                      await idb.del('scrobbles', oldKey);
-                      await idb.del('personalScrobbles', oldKey);
-                      await idb.del('lastScrobbledDates', oldKey);
-                      await idb.del('lfmTrends', `${existingOverride.artist}|${existingOverride.track}|1`);
-                      await idb.del('lfmTrends', `${existingOverride.artist}|${existingOverride.track}|0`);
-                  }
-                  setLfmOverride(trackId, parsed.artist, parsed.track, originalTitle, parsed.noRedirect);
-                  const lfmKey = `${parsed.artist.toLowerCase()}|-|${parsed.track.toLowerCase()}`;
-                  await idb.del('scrobbles', lfmKey);
-                  await idb.del('personalScrobbles', lfmKey);
-                  await idb.del('lastScrobbledDates', lfmKey);
-                  await idb.del('lfmTrends', `${parsed.artist}|${parsed.track}|1`);
-                  await idb.del('lfmTrends', `${parsed.artist}|${parsed.track}|0`);
-
-                  refreshLfmDisplay(trackId);
-                  showNotification("Last.fm link saved! Scrobble counts will update.");
-                  closeModal();
-                  if (refreshModalCallback) refreshModalCallback();
-              } else {
-                  showNotification("Invalid Last.fm track URL.", true);
-              }
-          }
-      });
-  }
-
-  function showLfmOverridesManagerModal() {
-      const existingOverlay = document.getElementById("boxsmix-lfm-overrides-overlay");
-      if (existingOverlay) {
-          existingOverlay._cleanup?.();
-          existingOverlay.remove();
-      }
-
-      const overlay = document.createElement("div");
-      overlay.id = "boxsmix-lfm-overrides-overlay";
-      overlay.className = "boxsmix-font-scope";
-      overlay.style.cssText = "position: fixed; top: 0; left: 0; width: 100%; height: 100%; background-color: rgba(0, 0, 0, 0.7); z-index: 3000; display: flex; justify-content: center; align-items: center; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); opacity: 0; transition: opacity 0.2s ease;";
-
-      const modal = document.createElement("div");
-      modal.className = "boxsmix-lfm-overrides-modal boxsmix-modal-container boxsmix-font-scope";
-      modal.style.cssText = "box-sizing: border-box !important; position: relative !important; width: min(600px, 92vw) !important; max-width: 600px !important; min-width: min(320px, 92vw) !important; min-height: 0 !important; max-height: 80vh !important; flex-shrink: 0 !important; background-color: #181818 !important; color: var(--spice-text, #ffffff); border: 1px solid #282828; border-radius: 20px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 16px 48px rgba(0,0,0,0.5);";
-
-      const shadowRoot = modal.attachShadow({ mode: 'open' });
-      modal.querySelector = (sel) => shadowRoot.querySelector(sel);
-      modal.querySelectorAll = (sel) => shadowRoot.querySelectorAll(sel);
-
-      shadowRoot.innerHTML = `
-          <style>
-              :host { font-family: 'SpotifyMixUI', sans-serif !important; color: #fff; display: flex; flex-direction: column; width: 100%; }
-              *, *::before, *::after { box-sizing: border-box; font-family: 'SpotifyMixUI', sans-serif !important; }
-              .lfm-ov-list { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 24px; scrollbar-width: thin; scrollbar-color: #535353 transparent; }
-              .lfm-ov-list::-webkit-scrollbar { width: 8px; }
-              .lfm-ov-list::-webkit-scrollbar-thumb { background-color: #535353; border-radius: 4px; }
-              .lfm-ov-item { display: flex; justify-content: space-between; align-items: center; background: #242424; padding: 12px 16px; border-radius: 8px; margin-bottom: 8px; border: 1px solid #333; }
-              .lfm-ov-item:hover { border-color: #444; }
-              .lfm-ov-info { display: flex; flex-direction: column; overflow: hidden; padding-right: 15px; }
-              .lfm-ov-title { color: #fff; font-weight: bold; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px; }
-              .lfm-ov-target { color: #1ed760; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-              .lfm-ov-del-btn { background: transparent; border: none; color: #888; cursor: pointer; padding: 6px; border-radius: 4px; transition: all 0.2s; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-              .lfm-ov-del-btn:hover { background: rgba(241, 94, 108, 0.1); color: #f15e6c; }
-              .lfm-ov-btn { padding: 8px 18px; border-radius: 20px; font-weight: bold; font-size: 13px; cursor: pointer; border: none; transition: background 0.2s; white-space: nowrap; flex-shrink: 0; }
-          </style>
-          <div style="padding: 24px 24px 16px; border-bottom: 1px solid #282828; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; flex-shrink: 0;">
-              <h2 style="margin:0; color:white; font-size:20px; font-weight:700;">Track Overrides Manager</h2>
-              <div style="display: flex; gap: 8px; flex-wrap: wrap; flex-shrink: 0;">
-                  <button id="lfm-ov-import" class="lfm-ov-btn" style="background: transparent; border: 1px solid #666; color: white;">Import JSON</button>
-                  <button id="lfm-ov-export" class="lfm-ov-btn" style="background: transparent; border: 1px solid #666; color: white;">Export JSON</button>
-              </div>
-          </div>
-          <div class="lfm-ov-list" id="lfm-ov-container"></div>
-          <div style="padding: 16px 24px; border-top: 1px solid #282828; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; flex-shrink: 0;">
-              <button id="lfm-ov-clear" class="lfm-ov-btn" style="background: rgba(241,94,108,0.15); color: #f15e6c;">Clear All</button>
-              <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-                  <button id="lfm-ov-add" class="lfm-ov-btn" style="background: #1ed760; color: black; font-weight: 700;">+ Add Override</button>
-                  <button id="lfm-ov-close" class="lfm-ov-btn" style="background: #333; color: white;">Done</button>
-              </div>
-          </div>
-      `;
-      document.body.appendChild(overlay);
-      overlay.appendChild(modal);
-
-      requestAnimationFrame(() => {
-          overlay.style.opacity = "1";
-      });
-
-      const renderList = () => {
-          const container = modal.querySelector<HTMLElement>("#lfm-ov-container");
-          const overrides = getLfmOverrides();
-          const keys = Object.keys(overrides);
-
-          if (keys.length === 0) {
-              container.innerHTML = '<div style="text-align: center; padding: 40px; color: #888; font-style: italic;">No manual track overrides saved.<br><br><span style="font-size: 13px; font-style: normal; opacity: 0.8;">To add an override, click <b>+ Add Override</b> below or open a track\'s <b>Last.fm Details</b>.</span></div>';
-              return;
-          }
-
-          container.innerHTML = keys.map(id => {
-              const data = overrides[id];
-              const safeTitle = escapeHtml(data.originalTitle || id);
-              const safeArtist = escapeHtml(data.artist);
-              const safeTrack = escapeHtml(data.track);
-              const noRedirectBadge = data.noRedirect ? ' <span style="font-size: 11px; opacity: 0.7; font-weight: normal;">(+noredirect)</span>' : '';
-              return `
-                  <div class="lfm-ov-item">
-                      <div class="lfm-ov-info">
-                          <span class="lfm-ov-title" title="${safeTitle}">${safeTitle}</span>
-                          <span class="lfm-ov-target" title="${safeArtist} - ${safeTrack}">&#x21B3; ${safeArtist} - ${safeTrack}${noRedirectBadge}</span>
-                      </div>
-                      <div style="display: flex; gap: 4px; flex-shrink: 0;">
-                          <button class="lfm-ov-del-btn lfm-ov-edit-btn" data-id="${id}" title="Edit Override">${penIconSvg}</button>
-                          <button class="lfm-ov-del-btn" data-id="${id}" title="Remove Override">${trashIconSVG}</button>
-                      </div>
-                  </div>
-              `;
-          }).join('');
-
-          container.querySelectorAll<HTMLElement>('.lfm-ov-edit-btn').forEach(btn => {
-              btn.onclick = () => {
-                  const id = btn.dataset.id;
-                  const data = overrides[id];
-                  showLastFmOverrideModal(id, data.originalTitle || "Unknown Track", () => {
-                      renderList();
-                  });
-              };
-          });
-
-          container.querySelectorAll<HTMLElement>('.lfm-ov-del-btn:not(.lfm-ov-edit-btn)').forEach(btn => {
-              btn.onclick = async () => {
-                  const id = btn.dataset.id;
-                  const data = overrides[id];
-                  if (data) {
-                      const lfmKey = `${data.artist.toLowerCase()}|-|${data.track.toLowerCase()}`;
-                      await idb.del('scrobbles', lfmKey);
-                      await idb.del('personalScrobbles', lfmKey);
-                      await idb.del('lastScrobbledDates', lfmKey);
-                      await idb.del('lfmTrends', `${data.artist}|${data.track}|1`);
-                      await idb.del('lfmTrends', `${data.artist}|${data.track}|0`);
-                  }
-                  const meta = await idb.get('trackMetadata', id);
-                  const nativeArtist = meta?.artists?.[0]?.name || meta?.artistName;
-                  const nativeTrack = meta?.name || data?.originalTitle;
-                  if (nativeArtist && nativeTrack) {
-                      const nativeKey = `${nativeArtist.toLowerCase()}|-|${nativeTrack.toLowerCase()}`;
-                      await idb.del('scrobbles', nativeKey);
-                      await idb.del('personalScrobbles', nativeKey);
-                      await idb.del('lastScrobbledDates', nativeKey);
-                  }
-                  removeLfmOverride(id);
-                  renderList();
-                  refreshLfmDisplay(id);
-              };
-          });
-      };
-
-      renderList();
-
-      modal.querySelector<HTMLButtonElement>("#lfm-ov-add").onclick = () => {
-          showSimpleInputModal({
-              title: "Add Track Override",
-              descriptionHtml: "Link a Spotify track to a specific Last.fm track page URL.",
-              inputLabel: "Spotify Track (URL, URI, or ID)",
-              inputPlaceholder: "URL, URI, or ID",
-              secondaryInputLabel: "Target Last.fm Track URL",
-              secondaryInputPlaceholder: "Last.fm URL",
-              saveButtonText: "Add Override",
-              onSave: async (results, saveBtn, closeModal) => {
-                  const trackId = parseSpotifyTrackId(results.primary);
-                  if (!trackId) {
-                      showNotification("Invalid Spotify track (URL, URI, or ID).", true);
-                      return;
-                  }
-
-                  const parsed = parseLastFmUrl(results.secondary);
-                  if (!parsed) {
-                      showNotification("Invalid Last.fm track URL.", true);
-                      return;
-                  }
-
-                  saveBtn.disabled = true;
-                  saveBtn.textContent = "Saving...";
-
-                  let originalTitle = null;
-                  try {
-                      const cached = await idb.get('trackMetadata', trackId);
-                      if (cached?.name) {
-                          originalTitle = cached.name;
-                      } else {
-                          const meta = await fetchInternalTrackMetadata(trackId);
-                          if (meta?.name) {
-                              originalTitle = meta.name;
-                              await idb.set('trackMetadata', trackId, formatTrackCacheData(meta));
-                          }
-                      }
-                  } catch (e) {}
-
-                  if (!originalTitle) {
-                      saveBtn.disabled = false;
-                      saveBtn.textContent = "Add Override";
-                      showNotification("Spotify track not found.", true);
-                      return;
-                  }
-
-                  const existingOverride = getLfmOverrides()[trackId];
-                  if (existingOverride) {
-                      const oldKey = `${existingOverride.artist.toLowerCase()}|-|${existingOverride.track.toLowerCase()}`;
-                      await idb.del('scrobbles', oldKey);
-                      await idb.del('personalScrobbles', oldKey);
-                      await idb.del('lastScrobbledDates', oldKey);
-                      await idb.del('lfmTrends', `${existingOverride.artist}|${existingOverride.track}|1`);
-                      await idb.del('lfmTrends', `${existingOverride.artist}|${existingOverride.track}|0`);
-                  }
-
-                  setLfmOverride(trackId, parsed.artist, parsed.track, originalTitle, parsed.noRedirect);
-                  const lfmKey = `${parsed.artist.toLowerCase()}|-|${parsed.track.toLowerCase()}`;
-                  await idb.del('scrobbles', lfmKey);
-                  await idb.del('personalScrobbles', lfmKey);
-                  await idb.del('lastScrobbledDates', lfmKey);
-                  await idb.del('lfmTrends', `${parsed.artist}|${parsed.track}|1`);
-                  await idb.del('lfmTrends', `${parsed.artist}|${parsed.track}|0`);
-
-                  refreshLfmDisplay(trackId);
-                  showNotification(`Added override for "${originalTitle}"`);
-                  closeModal();
-                  renderList();
-              }
-          });
-      };
-
-      modal.querySelector<HTMLButtonElement>("#lfm-ov-clear").onclick = async () => {
-          const confirmed = await showConfirmationModal({
-              title: "Clear All Overrides?",
-              description: "Are you sure you want to permanently delete all your manual Last.fm track overrides?",
-              confirmText: "Clear All",
-              cancelText: "Cancel"
-          });
-          if (confirmed === 'confirm') {
-              const currentOverrides = getLfmOverrides();
-              const keys = Object.keys(currentOverrides);
-              localStorage.removeItem(STORAGE_KEY_LFM_OVERRIDES);
-              lfmOverridesCache = null;
-              lfmDetailsCache.clear();
-              shoutboxCache.clear();
-              for (const id of keys) {
-                  const data = currentOverrides[id];
-                  if (data) {
-                      const lfmKey = `${data.artist.toLowerCase()}|-|${data.track.toLowerCase()}`;
-                      await idb.del('scrobbles', lfmKey);
-                      await idb.del('personalScrobbles', lfmKey);
-                      await idb.del('lastScrobbledDates', lfmKey);
-                      await idb.del('lfmTrends', `${data.artist}|${data.track}|1`);
-                      await idb.del('lfmTrends', `${data.artist}|${data.track}|0`);
-                  }
-              }
-              renderList();
-              refreshLfmDisplay();
-              showNotification("All overrides cleared.");
-          }
-      };
-
-      modal.querySelector<HTMLButtonElement>("#lfm-ov-import").onclick = () => {
-          const input = document.createElement("input");
-          input.type = "file";
-          input.accept = ".json";
-          input.onchange = e => {
-              const file = (e.target as HTMLInputElement).files[0];
-              if (!file) return;
-              const reader = new FileReader();
-              reader.onload = async (event) => {
-                  try {
-                      const data = JSON.parse(event.target.result as string);
-                      if (!data || typeof data !== 'object' || Array.isArray(data)) {
-                          throw new Error("Invalid overrides format");
-                      }
-                      const validEntries = {};
-                      for (const id of Object.keys(data)) {
-                          const ov = data[id];
-                          if (ov && typeof ov === 'object' && typeof ov.artist === 'string' && ov.artist.trim() && typeof ov.track === 'string' && ov.track.trim()) {
-                              validEntries[id] = ov;
-                          }
-                      }
-                      if (Object.keys(validEntries).length === 0) {
-                          showNotification("No valid overrides found in JSON file.", true);
-                          return;
-                      }
-                      const current = getLfmOverrides();
-                      Object.assign(current, validEntries);
-                      localStorage.setItem(STORAGE_KEY_LFM_OVERRIDES, JSON.stringify(current));
-                      lfmOverridesCache = current;
-                      lfmDetailsCache.clear();
-                      shoutboxCache.clear();
-                      for (const id of Object.keys(validEntries)) {
-                          const ov = validEntries[id];
-                          const lfmKey = `${ov.artist.toLowerCase()}|-|${ov.track.toLowerCase()}`;
-                          await idb.del('scrobbles', lfmKey);
-                          await idb.del('personalScrobbles', lfmKey);
-                          await idb.del('lastScrobbledDates', lfmKey);
-                          await idb.del('lfmTrends', `${ov.artist}|${ov.track}|1`);
-                          await idb.del('lfmTrends', `${ov.artist}|${ov.track}|0`);
-                      }
-                      renderList();
-                      refreshLfmDisplay();
-                      showNotification("Overrides imported successfully.");
-                  } catch (err) {
-                      showNotification("Invalid JSON file.", true);
-                  }
-              };
-              reader.readAsText(file);
-          };
-          input.click();
-      };
-
-      modal.querySelector<HTMLButtonElement>("#lfm-ov-export").onclick = async () => {
-          const data = getLfmOverrides();
-          if (Object.keys(data).length === 0) return showNotification("No overrides to export.", true);
-          await exportJsonFile(data, 'boxsmix_lfm_overrides.json', "Overrides exported successfully!");
-      };
-
-      let isClosing = false;
-      const onKeyDown = (e) => {
-          if (e.key === "Escape") {
-              if (document.getElementById("boxsmix-confirmation-overlay") || document.getElementById("boxsmix-simple-input-overlay") || document.querySelector(".boxsmix-simple-input-modal")) return;
-              e.preventDefault();
-              e.stopPropagation();
-              close();
-          }
-      };
-      document.addEventListener("keydown", onKeyDown, true);
-      overlay._cleanup = () => document.removeEventListener("keydown", onKeyDown, true);
-
-      const close = () => {
-          if (isClosing) return;
-          isClosing = true;
-          overlay._cleanup?.();
-          overlay.style.pointerEvents = "none";
-          overlay.style.opacity = "0";
-          setTimeout(() => overlay.remove(), 200);
-      };
-      modal.querySelector<HTMLButtonElement>("#lfm-ov-close").onclick = close;
-      overlay.onclick = (e) => { if (e.target === overlay) close(); };
-  }
-
-  async function fetchLastFmShoutbox(artistRaw, trackRaw, targetPage = 1, sortMode = 'popular', noRedirect = false) {
-      const cacheKey = `${artistRaw}|${trackRaw}|${targetPage}|${sortMode}|${noRedirect ? '1' : '0'}`;
-      if (shoutboxCache.has(cacheKey)) {
-          const cached = shoutboxCache.get(cacheKey);
-          if (Date.now() - cached.ts < CACHE_EXPIRE_SHOUTBOX) {
-              return { ...cached.data, fromCache: true };
-          } else {
-              shoutboxCache.delete(cacheKey);
-          }
-      }
-
-      const params = new URLSearchParams({
-          artist: artistRaw,
-          track: trackRaw,
-          page: String(targetPage),
-          sort: sortMode
-      });
-      if (noRedirect) params.set('noredirect', '1');
-
-      try {
-          const queryString = params.toString().replace(/\+/g, '%20').replace(/%2B/ig, '%252B');
-          const response = await requestBackend(`${LFM_SHOUTBOX_GATEWAY_URL}?${queryString}`);
-
-          if (response.status === 401 || response.status === 403) {
-              return { page: targetPage, hasNextPage: false, comments: [], error: "session_expired", fromCache: false };
-          }
-
-          if (!response.ok) {
-              return { page: targetPage, hasNextPage: false, comments: [], fromCache: false };
-          }
-
-          const html = await response.text();
-
-          if (html === "SESSION_EXPIRED") {
-              return { page: targetPage, hasNextPage: false, comments: [], error: "session_expired", fromCache: false };
-          }
-
-          const doc = new DOMParser().parseFromString(html, "text/html");
-          const rootList = doc.querySelector<HTMLElement>('.shoutbox > ul.shout-list, .shouts-container > ul.shout-list, ul.shout-list');
-
-          if (!rootList) {
-              return { page: targetPage, hasNextPage: false, comments: [], fromCache: false };
-          }
-
-          function parseCommentNode(li) {
-              if (!li || li.className.includes('ad') || li.className.includes('sponsor')) return null;
-
-              const container = li.querySelector(':scope > .shout-container') || li;
-
-              const usernameEl = container.querySelector('.shout-user a, [class*="user"] a');
-              if (!usernameEl) return null;
-
-              const username = usernameEl.textContent.trim();
-              const avatar = container.querySelector('.shout-user-avatar img')?.getAttribute('src') || null;
-              const body = container.querySelector('.shout-body')?.textContent.trim() || '';
-
-              const timeEl = container.querySelector('.shout-timestamp time');
-              const dateIso = timeEl?.getAttribute('datetime') || null;
-              const dateText = timeEl?.textContent.trim() || null;
-
-              let likes = 0;
-              const voteBtn = container.querySelector('.vote-button-wrapper.initially-visible .vote-button');
-
-              if (voteBtn) {
-                  const clone = voteBtn.cloneNode(true);
-                  const srOnly = clone.querySelector('.sr-only');
-                  if (srOnly) srOnly.remove();
-
-                  const digits = clone.textContent.replace(/[^\d]/g, '');
-                  if (digits) {
-                      likes = parseInt(digits, 10);
-                  }
-              }
-
-              const replyLinkEl = container.querySelector('.shout-action-reply, a[href*="+shoutbox/"]');
-              const replyUrl = replyLinkEl ? replyLinkEl.getAttribute('href') : null;
-
-              const replies = [];
-              const repliesList = li.querySelector(':scope > ul.shout-list, :scope > .shout-list');
-
-              if (repliesList) {
-                  const replyItems = repliesList.querySelectorAll(':scope > li.shout-list-item');
-                  replyItems.forEach(replyLi => {
-                      const parsedReply = parseCommentNode(replyLi);
-                      if (parsedReply) replies.push(parsedReply);
-                  });
-              }
-
-              return {
-                  username,
-                  avatar,
-                  dateIso,
-                  dateText,
-                  body,
-                  likes,
-                  replies,
-                  replyUrl
-              };
-          }
-
-          const commentsData = [];
-          const topLevelItems = rootList.querySelectorAll<HTMLElement>(':scope > li.shout-list-item');
-
-          topLevelItems.forEach(li => {
-              const parsed = parseCommentNode(li);
-              if (parsed) commentsData.push(parsed);
-          });
-
-          const hasNextPage = !!doc.querySelector<HTMLElement>('.pagination-next, [data-pagination-next-link], [rel="next"]');
-
-          const result = {
-              page: targetPage,
-              hasNextPage,
-              comments: commentsData
-          };
-
-          shoutboxCache.set(cacheKey, { ts: Date.now(), data: result });
-
-          return { ...result, fromCache: false };
-
-      } catch (error) {
-          return { page: targetPage, hasNextPage: false, comments: [], fromCache: false };
-      }
-  }
-
-  async function fetchLastFmExtendedInfo(artist, track, username, trackId) {
-      const cacheKey = `${artist}|${track}|${username}|${trackId}`;
-      if (lfmDetailsCache.has(cacheKey)) {
-          const cached = lfmDetailsCache.get(cacheKey);
-          if (Date.now() - cached.ts < CACHE_EXPIRE_LFM_DETAILS) {
-              return cached.data;
-          } else {
-              lfmDetailsCache.delete(cacheKey);
-          }
-      }
-
-      const results = {
-          track: null,
-          artist: null,
-          user: null
-      };
-
-      let lfmArtist = artist;
-      let lfmTrack = track;
-      let isNoRedirect = false;
-
-      if (trackId && track) {
-          const overrides = getLfmOverrides();
-          if (overrides[trackId]) {
-              lfmArtist = overrides[trackId].artist;
-              lfmTrack = overrides[trackId].track;
-              isNoRedirect = !!overrides[trackId].noRedirect;
-          }
-      }
-
-      const promises = [];
-
-      if (lfmTrack) {
-          const trackParams = new URLSearchParams({
-              method: 'track.getInfo',
-              artist: lfmArtist,
-              track: lfmTrack,
-              format: 'json',
-              autocorrect: (lastFmAutocorrect && !isNoRedirect) ? '1' : '0'
-          });
-          if (username) trackParams.append('username', username);
-
-          promises.push(fetchLfmWithGateway(trackParams, { priority: LFM_PRIORITY.HIGH }).then(async res => {
-              if (res.ok) {
-                  const data = await res.json();
-                  results.track = data.track;
-              }
-          }));
-      }
-
-      const artistParams = new URLSearchParams({
-          method: 'artist.getInfo',
-          artist: lfmArtist,
-          format: 'json',
-          autocorrect: (lastFmAutocorrect && !isNoRedirect) ? '1' : '0'
-      });
-      if (username) artistParams.append('username', username);
-
-      promises.push(fetchLfmWithGateway(artistParams, { priority: LFM_PRIORITY.HIGH }).then(async res => {
-          if (res.ok) {
-              const data = await res.json();
-              results.artist = data.artist;
-          }
-      }));
-
-      await Promise.all(promises);
-
-      const fallbackPromises = [];
-      if (lfmTrack && !results.track && (lfmArtist?.includes('\\') || lfmTrack?.includes('\\'))) {
-          fallbackPromises.push((async () => {
-              let fb = await _fetchLastFmBackslashTrackInfo(lfmArtist, lfmTrack, username, isNoRedirect, LFM_PRIORITY.HIGH);
-              if (fb?.error === 17 && username) {
-                  fb = await _fetchLastFmBackslashTrackInfo(lfmArtist, lfmTrack, null, isNoRedirect, LFM_PRIORITY.HIGH);
-              }
-              if (fb?.track) results.track = fb.track;
-          })().catch(() => {}));
-      }
-      if (!results.artist && lfmArtist?.includes('\\')) {
-          fallbackPromises.push(_fetchLastFmBackslashArtistInfo(lfmArtist, isNoRedirect, LFM_PRIORITY.HIGH).then(fbArtist => {
-              if (fbArtist) results.artist = fbArtist;
-          }).catch(() => {}));
-      }
-      if (fallbackPromises.length > 0) await Promise.all(fallbackPromises);
-
-      lfmDetailsCache.set(cacheKey, { ts: Date.now(), data: results });
-      return results;
-  }
-
-  async function fetchLastFmTrend(artist, track, noRedirect = false, throwOnNetworkError = false) {
-      const isTrack = Boolean(track);
-      const cacheKey = `${artist}|${track}|${noRedirect ? '1' : '0'}`;
-      const ttl = isTrack ? 5 * 60 * 1000 : 12 * 60 * 60 * 1000;
-      const cached = await idb.get('lfmTrends', cacheKey, ttl);
-      if (cached) {
-          if (!isTrack || (!Array.isArray(cached) && typeof cached === 'object')) {
-              return cached;
-          }
-      }
-
-      let reqPromise = inFlightLfmTrends.get(cacheKey);
-      if (!reqPromise) {
-          reqPromise = (async () => {
-              const params = new URLSearchParams({
-                  artist: artist,
-                  track: track,
-                  type: 'trend'
-              });
-              if (noRedirect) params.set('noredirect', '1');
-
-              try {
-                  const queryString = params.toString().replace(/\+/g, '%20').replace(/%2B/ig, '%252B');
-                  const response = await requestBackend(`${LFM_SHOUTBOX_GATEWAY_URL}?${queryString}`);
-                  if (!response.ok) return { ok: false, error: new Error(`Last.fm trend request failed with status ${response.status}`), data: null };
-                  const data = await response.json();
-                  if (Array.isArray(data)) {
-                      if (data.length > 0) {
-                          await idb.set('lfmTrends', cacheKey, data);
-                          return { ok: true, data };
-                      }
-                  } else if (data && typeof data === 'object') {
-                      const hasTrend = Array.isArray(data.trend) && data.trend.length > 0;
-                      const hasStats = typeof data.listeners === 'number' || typeof data.playcount === 'number';
-                      if (hasTrend || hasStats) {
-                          await idb.set('lfmTrends', cacheKey, data);
-                          return { ok: true, data };
-                      }
-                  }
-                  return { ok: true, data: null };
-              } catch (e) {
-                  return { ok: false, error: e, data: null };
-              }
-          })();
-          inFlightLfmTrends.set(cacheKey, reqPromise);
-          reqPromise.finally(() => inFlightLfmTrends.delete(cacheKey));
-      }
-
-      const outcome = await reqPromise;
-      if (!outcome.ok) {
-          if (throwOnNetworkError) throw outcome.error;
-          console.warn("Failed to fetch Last.fm trend:", outcome.error);
-          return null;
-      }
-      return outcome.data;
-  }
-
-  function syncTrackScrobblesToUi(lfmKey, trackUri, scrobbleCount) {
-      if (scrobbleCount === null || scrobbleCount === undefined || scrobbleCount < 0) return;
-      if (lfmKey) setExtraColMem('scrobbles', lfmKey, scrobbleCount);
-      const ctx = getExtraColumnContextForPage();
-      const targetCols = ctx ? getActiveExtraColumns(ctx).filter(c => c.type === 'scrobbles') : [];
-
-      if (targetCols.length > 0) {
-          document.querySelectorAll<HTMLElement>('.main-trackList-trackListRow, [role="row"]').forEach(row => {
-              const rowUri = row.dataset.spTrackUri || getTracklistTrackUri(row);
-              let isMatch = Boolean(trackUri && rowUri === trackUri);
-              if (!isMatch && lfmKey) {
-                  const props = getTrackDataObject(row);
-                  if (props && getLfmInfo(props)?.key === lfmKey) isMatch = true;
-              }
-              if (isMatch) {
-                  targetCols.forEach(col => {
-                      const cell = row.querySelector<HTMLElement>(`[data-sp-col-val="${col.id}"]`);
-                      if (cell) updateDisplay(cell, scrobbleCount, 'scrobbles', col.format);
-                  });
-              }
-          });
-      }
-
-      const npTrack = Spicetify.Player?.data?.item;
-      if (npTrack) {
-          const isNpMatch = (trackUri && npTrack.uri === trackUri) || (lfmKey && getLfmInfo(npTrack)?.key === lfmKey);
-          if (isNpMatch && typeof displayNowPlayingData === 'function') {
-              const hasNpScrobbles = (nowPlayingConfig.title?.enabled && nowPlayingConfig.title.items?.some(i => i.type === 'scrobbles')) ||
-                                     (nowPlayingConfig.artist?.enabled && nowPlayingConfig.artist.items?.some(i => i.type === 'scrobbles'));
-              if (hasNpScrobbles) displayNowPlayingData(true);
-          }
-      }
-  }
-
-  function renderTrendChart(container, data, dominantColor = '#1ed760') {
-      container.innerHTML = `
-          <div style="display: flex; flex-direction: column; position: relative;">
-              <div class="tag-section-header" style="margin-bottom: clamp(2px, 0.6cqh, 5px);">Listening Trend</div>
-              <div class="lfm-trend-box" style="width: 100%; height: var(--lfm-trend-h, 100px); position: relative; border-radius: 4px; overflow: visible;"></div>
-          </div>
-      `;
-
-      const chartBox = container.querySelector('.lfm-trend-box');
-      const width = chartBox?.clientWidth || container.clientWidth || 592;
-      const height = chartBox?.clientHeight || 100;
-      const padding = { top: 5, right: 0, bottom: 15, left: 0 };
-
-      let fillPath = '';
-      let linePath = '';
-      let strokeLength = 0;
-      let bandsHtml = '';
-      let labelsHtml = '';
-      let points = [];
-      const hasData = data && data.length >= 2;
-
-      let renderData = data;
-      if (!hasData) {
-          renderData = [];
-          const today = new Date();
-
-          const endDate = new Date(today);
-          endDate.setDate(endDate.getDate() - 2);
-
-          const startDate = new Date(today);
-          startDate.setMonth(startDate.getMonth() - 6);
-
-          const diffDays = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
-
-          for (let i = diffDays; i >= 0; i--) {
-              const d = new Date(endDate);
-              d.setDate(d.getDate() - i);
-              renderData.push({ date: d.toISOString().split('T')[0], listeners: 0 });
-          }
-      }
-
-      const maxVal = Math.max(...renderData.map(d => d.listeners));
-
-      const getX = (i) => padding.left + (i / (renderData.length - 1)) * (width - padding.left - padding.right);
-      const getY = (val) => padding.top + (height - padding.top - padding.bottom) * (1 - (val / (maxVal || 1)));
-
-      points = renderData.map((d, i) => ({
-          x: getX(i),
-          y: getY(d.listeners),
-          date: d.date,
-          listeners: d.listeners
-      }));
-
-      if (hasData) {
-          let pathLength = 0;
-          points.forEach((p, i) => {
-              if (i === 0) {
-                  linePath += `M ${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
-                  fillPath += `M ${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
-              } else {
-                  linePath += ` L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
-                  fillPath += ` L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
-                  const prev = points[i - 1];
-                  pathLength += Math.sqrt(Math.pow(p.x - prev.x, 2) + Math.pow(p.y - prev.y, 2));
-              }
-          });
-          fillPath += ` L ${width - padding.right} ${height - padding.bottom} L ${padding.left} ${height - padding.bottom} Z`;
-          strokeLength = Math.ceil(pathLength);
-      }
-
-      let currentMonth = '';
-      const monthStarts = [];
-
-      renderData.forEach((d, i) => {
-          const date = new Date(d.date + 'T12:00:00Z');
-          const month = date.toLocaleString('default', { month: 'short' });
-          if (month !== currentMonth) {
-              currentMonth = month;
-              monthStarts.push({ i, month });
-          }
-      });
-
-      for (let k = 0; k < monthStarts.length; k++) {
-          const startIdx = monthStarts[k].i;
-          const endIdx = monthStarts[k+1] ? monthStarts[k+1].i : renderData.length - 1;
-          const xStart = getX(startIdx);
-          const xEnd = getX(endIdx);
-
-          if (k % 2 === 1) {
-              bandsHtml += `<rect x="${xStart}" y="${padding.top}" width="${xEnd - xStart}" height="${height - padding.bottom - padding.top}" fill="rgba(255,255,255,0.03)" />`;
-          }
-
-          if (endIdx - startIdx > (renderData.length * 0.05)) {
-              const xCenter = xStart + (xEnd - xStart) / 2;
-              labelsHtml += `<text x="${xCenter}" y="${height - 2}" fill="rgba(255,255,255,0.4)" font-size="9" text-anchor="middle" font-weight="500" font-family="'SpotifyMixUI', sans-serif">${monthStarts[k].month}</text>`;
-          }
-      }
-
-      const svgHtml = `
-          <style>
-              ${hasData ? `
-              @keyframes drawTrendLine_${strokeLength} {
-                  from { stroke-dashoffset: ${strokeLength}; }
-                  to { stroke-dashoffset: 0; }
-              }
-              @keyframes fadeTrendFill {
-                  from { opacity: 0; }
-                  to { opacity: 1; }
-              }
-              .trend-line-anim {
-                  stroke-dasharray: ${strokeLength};
-                  stroke-dashoffset: ${strokeLength};
-                  animation: drawTrendLine_${strokeLength} 1.2s cubic-bezier(0.25, 0.8, 0.25, 1) forwards;
-              }
-              .trend-fill-anim {
-                  opacity: 0;
-                  animation: fadeTrendFill 0.8s ease-out 0.3s forwards;
-              }
-              ` : ''}
-          </style>
-          <svg id="trend-svg" viewBox="0 0 ${width} ${height}" width="100%" height="100%" style="overflow: visible; display: block; position: relative; z-index: 1;">
-              <defs>
-                  <linearGradient id="trendGradient" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stop-color="${dominantColor}" stop-opacity="0.4" />
-                      <stop offset="100%" stop-color="${dominantColor}" stop-opacity="0.0" />
-                  </linearGradient>
-              </defs>
-              ${bandsHtml}
-              ${labelsHtml}
-              ${hasData ? `
-              <path d="${fillPath}" fill="url(#trendGradient)" class="trend-fill-anim" pointer-events="none" />
-              <path d="${linePath}" fill="none" stroke="${dominantColor}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" class="trend-line-anim" pointer-events="none" />
-              ` : ''}
-              <circle id="trend-hover-point" r="3" fill="#181818" stroke="${dominantColor}" stroke-width="2" style="display: none; pointer-events: none; transition: cx 0.05s, cy 0.05s;" />
-              <rect id="trend-interactive-area" x="0" y="0" width="${width}" height="${height}" fill="transparent" style="${hasData ? 'cursor: crosshair;' : ''}" />
-          </svg>
-      `;
-
-      chartBox.innerHTML = `
-          ${svgHtml}
-          <div id="trend-tooltip" style="display: none; position: absolute; left: 0; top: 0; background: white; color: #121212; padding: 5px 10px; border-radius: 4px; font-size: 11px; font-weight: 500; box-shadow: 0 4px 12px rgba(0,0,0,0.3); pointer-events: none; z-index: 10; white-space: nowrap;"></div>
-      `;
-
-      if (hasData) {
-          const interactiveArea = chartBox.querySelector('#trend-interactive-area');
-          const hoverPoint = chartBox.querySelector('#trend-hover-point');
-          const tooltip = chartBox.querySelector('#trend-tooltip');
-
-          const dateFormatter = new Intl.DateTimeFormat('en-GB', {
-              weekday: 'long', day: 'numeric', month: 'short', year: 'numeric'
-          });
-
-          interactiveArea.addEventListener('mousemove', (e) => {
-              const rect = interactiveArea.getBoundingClientRect();
-              const boxRect = chartBox.getBoundingClientRect();
-              const svgMouseX = (e.clientX - rect.left) * (width / (rect.width || 1));
-
-              let closest = points[0];
-              let minDiff = Infinity;
-              for (let i = 0; i < points.length; i++) {
-                  const diff = Math.abs(points[i].x - svgMouseX);
-                  if (diff < minDiff) {
-                      minDiff = diff;
-                      closest = points[i];
-                  }
-              }
-
-              hoverPoint.setAttribute('cx', closest.x);
-              hoverPoint.setAttribute('cy', closest.y);
-              hoverPoint.style.display = 'block';
-
-              let formattedDate = closest.date;
-              try {
-                  const dateObj = new Date(closest.date + 'T12:00:00Z');
-                  formattedDate = dateFormatter.format(dateObj).replace(',', '');
-              } catch(err) {}
-
-              const wasHidden = tooltip.style.display === 'none';
-              tooltip.innerHTML = `<span style="color: #777;">${formattedDate}:</span> <span style="font-weight: 700; color: #121212; margin-left: 2px;">${Number(closest.listeners).toLocaleString()}</span>`;
-              tooltip.style.transition = wasHidden ? 'none' : 'left 0.05s, top 0.05s';
-              tooltip.style.display = 'block';
-
-              const px = (rect.left - boxRect.left) + (closest.x / (width || 1)) * rect.width;
-              const py = (rect.top - boxRect.top) + (closest.y / (height || 1)) * rect.height;
-              const ttW = tooltip.offsetWidth;
-              const ttH = tooltip.offsetHeight;
-              const gap = 10;
-              const labelReserve = 16;
-
-              const left = Math.max(0, Math.min(Math.max(0, boxRect.width - ttW), px - ttW / 2));
-              const aboveY = py - ttH - gap;
-              const belowY = py + gap;
-              let top;
-              if (aboveY >= 0) {
-                  top = aboveY;
-              } else if (belowY + ttH <= boxRect.height - labelReserve) {
-                  top = belowY;
-              } else if (belowY + ttH <= boxRect.height) {
-                  top = belowY;
-              } else {
-                  top = Math.max(-18, aboveY);
-              }
-
-              tooltip.style.left = `${Math.round(left)}px`;
-              tooltip.style.top = `${Math.round(top)}px`;
-          });
-
-          interactiveArea.addEventListener('mouseleave', () => {
-              hoverPoint.style.display = 'none';
-              tooltip.style.display = 'none';
-          });
-      }
-  }
-
-  function showLastFmDetailsModal(trackInfo, contextType = 'track') {
-      const existing = document.getElementById("boxsmix-lfm-details-overlay");
-      if (existing) {
-          existing._cleanup?.();
-          existing.remove();
-      }
-
-      const username = loadLastFmUsername();
-      const isCommentsCollapsedInitial = localStorage.getItem(STORAGE_KEY_LFM_COMMENTS_COLLAPSED) === 'true';
-      const isArtistContext = contextType === 'artist';
-
-      const overlay = document.createElement("div");
-      overlay.id = "boxsmix-lfm-details-overlay";
-      overlay.style.cssText = `
-        position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-        background-color: rgba(0, 0, 0, 0.7) !important; z-index: 2002;
-        display: flex; justify-content: center; align-items: center;
-        backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-        opacity: 0; transition: opacity 0.2s ease;
-      `;
-
-      const modalContainer = document.createElement("div");
-      modalContainer.className = "boxsmix-lfm-details-modal boxsmix-modal-container boxsmix-font-scope";
-
-      const shadowRoot = modalContainer.attachShadow({ mode: 'open' });
-      modalContainer.querySelector = (sel) => shadowRoot.querySelector(sel);
-      modalContainer.querySelectorAll = (sel) => shadowRoot.querySelectorAll(sel);
-      Object.defineProperty(modalContainer, 'innerHTML', {
-          set: (html) => { shadowRoot.innerHTML = html; },
-          get: () => shadowRoot.innerHTML,
-          configurable: true
-      });
-
-      const loadingState = document.createElement("div");
-      loadingState.id = "lfm-loading-state";
-      loadingState.style.cssText = "display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 15px;";
-      loadingState.innerHTML = `
-          <div class="loader"></div>
-          <span style="color: rgba(255,255,255,0.7) !important; font-size: 14px; font-weight: 500; letter-spacing: 0.5px;">Fetching Last.fm Data...</span>
-      `;
-
-      document.body.appendChild(overlay);
-      overlay.appendChild(loadingState);
-
-      requestAnimationFrame(() => {
-          overlay.style.opacity = "1";
-      });
-
-      let isClosed = false;
-      const onKeyDown = (e) => {
-          if (e.key === "Escape") {
-              if (document.getElementById("boxsmix-confirmation-overlay") || document.getElementById("boxsmix-simple-input-overlay") || document.querySelector(".boxsmix-simple-input-modal")) return;
-              e.preventDefault();
-              e.stopPropagation();
-              closeModal();
-          }
-      };
-      document.addEventListener("keydown", onKeyDown, true);
-      overlay._cleanup = () => {
-          isClosed = true;
-          document.removeEventListener("keydown", onKeyDown, true);
-      };
-
-      const closeModal = () => {
-          if (isClosed) return;
-          isClosed = true;
-          document.removeEventListener("keydown", onKeyDown, true);
-          overlay.style.pointerEvents = "none";
-          overlay.style.opacity = "0";
-          setTimeout(() => overlay.remove(), 200);
-      };
-      overlay.addEventListener('click', (e) => { if (e.target === overlay) closeModal(); });
-
-      const artistName = trackInfo.artistName || (trackInfo.artists && trackInfo.artists[0]?.name) || "";
-      const trackName = isArtistContext ? "" : (trackInfo.name || trackInfo.songTitle || "");
-      const trackUri = trackInfo.uri || "";
-      const trackId = trackUri.split(":")[2] || null;
-      const entityUriForColor = isArtistContext ? trackUri : (trackInfo.albumUri || trackInfo.album?.uri || trackInfo.track?.album?.uri || trackUri);
-
-      let lfmArtist = artistName;
-      let lfmTrack = trackName;
-      let isNoRedirect = false;
-      if (trackId && !isArtistContext) {
-          const overrides = getLfmOverrides();
-          if (overrides[trackId]) {
-              lfmArtist = overrides[trackId].artist;
-              lfmTrack = overrides[trackId].track;
-              isNoRedirect = !!overrides[trackId].noRedirect;
-          }
-      }
-
-      const lfmPromise = fetchLastFmExtendedInfo(artistName, trackName, username, trackId);
-      const trendPromise = fetchLastFmTrend(lfmArtist, isArtistContext ? "" : lfmTrack, isNoRedirect).catch(() => null);
-      const lfmTrackKey = !isArtistContext && lfmArtist && lfmTrack ? `${lfmArtist.toLowerCase().trim()}|-|${lfmTrack.toLowerCase().trim()}` : null;
-
-      let currentSortMode = 'popular';
-
-      let initialCommentsPromise = null;
-      if (!isCommentsCollapsedInitial) {
-          initialCommentsPromise = fetchLastFmShoutbox(lfmArtist, lfmTrack, 1, currentSortMode, isNoRedirect);
-      }
-
-      let spotifyImagePromise = Promise.resolve(null);
-      if (trackUri) {
-          const cachedCover = getCachedSpotifyImage(trackUri, 300);
-          if (cachedCover) {
-              spotifyImagePromise = Promise.resolve(cachedCover);
-          } else if (isArtistContext && trackUri.startsWith("spotify:artist:")) {
-              const artistId = trackUri.split(":")[2];
-              spotifyImagePromise = getArtistImageUrl(artistId).then(url => {
-                  if (url) spotifyImageCache.set(trackUri, { ts: Date.now(), data: url });
-                  return url;
-              }).catch(() => null);
-          } else if (!isArtistContext && trackUri.startsWith("spotify:track:")) {
-              spotifyImagePromise = fetchTrackCoverUrl(trackUri, 300);
-          }
-      }
-
-      Promise.all([lfmPromise, spotifyImagePromise]).then(async ([data, spotifyCover]) => {
-          if (isClosed || !overlay.isConnected) return;
-          const tData = data.track;
-          const aData = data.artist;
-
-          const triggerFixMatch = () => {
-              const displayTitle = trackInfo.songTitle || trackInfo.name || "Unknown Track";
-              showLastFmOverrideModal(trackId, displayTitle, () => {
-                  closeModal();
-                  showLastFmDetailsModal(trackInfo, contextType);
-              });
-          };
-
-          if (!isArtistContext && !tData) {
-              loadingState.remove();
-              modalContainer.style.cssText = `
-                  box-sizing: border-box !important; position: relative !important;
-                  z-index: 2003; width: min(640px, 92vw) !important; max-width: 640px !important;
-                  min-width: min(320px, 92vw) !important; min-height: 0 !important; max-height: 90vh !important; flex-shrink: 0 !important;
-                  background-color: #181818 !important; color: var(--spice-text, #ffffff);
-                  border: 1px solid #282828 !important; border-radius: 30px !important; height: 300px;
-                  box-shadow: 0 10px 60px rgba(0,0,0,0.8) !important; display: flex; flex-direction: column; overflow: hidden;
-              `;
-              modalContainer.innerHTML = `
-                  <div style="padding: 50px; text-align: center; color: #fff !important; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%;">
-                      <h3 style="margin-bottom: 20px; color: #fff !important;">Track not found on Last.fm</h3>
-                      ${trackId ? `<button id="lfm-fix-match-btn" class="main-buttons-button main-button-secondary" style="margin-bottom: 20px; background-color: transparent !important; color: #1ed760 !important; border: 1px solid #1ed760; font-weight: bold; border-radius: 20px; padding: 8px 20px;">Fix Match (Override Link)</button>` : ''}
-                      <button id="lfm-close-btn" class="main-buttons-button main-button-secondary" style="background-color: #333 !important; color: white !important;">Close</button>
-                  </div>
-              `;
-              overlay.appendChild(modalContainer);
-              const btn = modalContainer.querySelector<HTMLButtonElement>('#lfm-close-btn');
-              if (btn) btn.onclick = closeModal;
-              const fixBtn = modalContainer.querySelector<HTMLButtonElement>('#lfm-fix-match-btn');
-              if (fixBtn) fixBtn.onclick = triggerFixMatch;
-              return;
-          }
-
-          if (isArtistContext && !aData) {
-              loadingState.remove();
-              modalContainer.style.cssText = `
-                  box-sizing: border-box !important; position: relative !important;
-                  z-index: 2003; width: min(640px, 92vw) !important; max-width: 640px !important;
-                  min-width: min(320px, 92vw) !important; min-height: 0 !important; max-height: 90vh !important; flex-shrink: 0 !important;
-                  background-color: #181818 !important; color: var(--spice-text, #ffffff);
-                  border: 1px solid #282828 !important; border-radius: 30px !important; height: 300px;
-                  box-shadow: 0 10px 60px rgba(0,0,0,0.8) !important; display: flex; flex-direction: column; overflow: hidden;
-              `;
-              modalContainer.innerHTML = `
-                  <div style="padding: 50px; text-align: center; color: #fff !important; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%;">
-                      <h3 style="margin-bottom: 20px; color: #fff !important;">Artist not found on Last.fm</h3>
-                      <button id="lfm-close-btn" class="main-buttons-button main-button-secondary" style="background-color: #333 !important; color: white !important;">Close</button>
-                  </div>
-              `;
-              overlay.appendChild(modalContainer);
-              const btn = modalContainer.querySelector<HTMLButtonElement>('#lfm-close-btn');
-              if (btn) btn.onclick = closeModal;
-              return;
-          }
-
-          let albumImage = "https://lastfm.freetls.fastly.net/i/u/300x300/2a96cbd8b46e442fc41c2b86b821562f.png";
-          const defaultLfmStar = "2a96cbd8b46e442fc41c2b86b821562f.png";
-
-          const lfmImages = isArtistContext ? aData?.image : tData?.album?.image;
-          const lfmExtractedImage = lfmImages?.find(i => i.size === 'extralarge')?.['#text']
-                                 || lfmImages?.find(i => i.size === 'large')?.['#text'];
-
-          const hasValidSpotifyCover = spotifyCover && spotifyCover !== FALLBACK_COVER_URI;
-          if (isArtistContext) {
-              if (lfmExtractedImage && !lfmExtractedImage.includes(defaultLfmStar)) {
-                  albumImage = lfmExtractedImage;
-              } else if (hasValidSpotifyCover) {
-                  albumImage = spotifyCover;
-              }
-          } else {
-              if (hasValidSpotifyCover) {
-                  albumImage = spotifyCover;
-              } else if (lfmExtractedImage) {
-                  albumImage = lfmExtractedImage;
-              }
-          }
-
-          const [r, g, b] = await getDominantColor(albumImage, entityUriForColor);
-          if (isClosed || !overlay.isConnected) return;
-          const brightness = (r * 299 + g * 587 + b * 114) / 1000;
-          const fabTextColor = brightness > 140 ? '#000000' : '#ffffff';
-
-          let cR = r, cG = g, cB = b;
-          let bgR = Math.round(r * 0.1);
-          let bgG = Math.round(g * 0.1);
-          let bgB = Math.round(b * 0.1);
-
-          if (brightness < 80) {
-              cR = Math.min(255, r + 60);
-              cG = Math.min(255, g + 60);
-              cB = Math.min(255, b + 60);
-
-              bgR = Math.round(cR * 0.15);
-              bgG = Math.round(cG * 0.15);
-              bgB = Math.round(cB * 0.15);
-          }
-
-          if (bgR < 18 && bgG < 18 && bgB < 18) {
-              bgR = 18; bgG = 18; bgB = 18;
-          }
-
-          const lineR = Math.min(255, bgR + 35);
-          const lineG = Math.min(255, bgG + 35);
-          const lineB = Math.min(255, bgB + 35);
-          const threadLineColor = `rgb(${lineR}, ${lineG}, ${lineB})`;
-
-          modalContainer.style.setProperty('background-color', `rgb(${bgR}, ${bgG}, ${bgB})`, 'important');
-          modalContainer.style.setProperty('border-color', 'rgba(255,255,255,0.1)', 'important');
-          modalContainer.style.setProperty('box-shadow', '0 10px 60px rgba(0,0,0,0.8)', 'important');
-
-          const trackUrl = isArtistContext
-              ? (aData.url || buildLastFmWebUrl(lfmArtist, null, isNoRedirect))
-              : (isNoRedirect ? buildLastFmWebUrl(lfmArtist, lfmTrack, true) : (tData.url || buildLastFmWebUrl(lfmArtist, lfmTrack, false)));
-
-          const naStatHtml = `<span style="color:rgba(255,255,255,0.5) !important; font-size: 18px;">N/A</span>`;
-          let statsHtml = '';
-          let fastTrendResolved = false;
-          if (isArtistContext) {
-              const totalListeners = aData?.stats?.listeners || 0;
-              const artistTotal = aData?.stats?.playcount;
-              const hasArtistTotal = artistTotal !== null && artistTotal !== undefined && artistTotal !== '';
-              const userArtistCount = aData?.stats?.userplaycount;
-              const showUserArtistNa = !username || (aData?._fromBackslashFallback && (userArtistCount === undefined || userArtistCount === null || userArtistCount === ''));
-              statsHtml = `
-                  <div class="lfm-stat-box">
-                      <div class="lfm-stat-header">${listenersIcon} <span class="lfm-stat-label">Total Listeners</span></div>
-                      <div class="lfm-stat-value">${Number(totalListeners).toLocaleString()}</div>
-                  </div>
-                  <div class="lfm-stat-box">
-                      <div class="lfm-stat-header">${barsIcon} <span class="lfm-stat-label">Total Artist Scrobbles</span></div>
-                      <div class="lfm-stat-value">${hasArtistTotal ? Number(artistTotal).toLocaleString() : naStatHtml}</div>
-                  </div>
-                  <div class="lfm-stat-box" style="grid-column: 1 / -1;">
-                      <div class="lfm-stat-header">${myPlaysIcon} <span class="lfm-stat-label">Your Artist Scrobbles</span></div>
-                      <div class="lfm-stat-value">
-                          ${!showUserArtistNa ? Number(userArtistCount || 0).toLocaleString() : naStatHtml}
-                      </div>
-                      ${!username ? `<div style="font-size: 12px; color: #fff !important; cursor: pointer !important; text-decoration: underline !important; opacity: 0.8;" id="set-user-btn">Set Last.fm Username</div>` : ''}
-                  </div>
-              `;
-          } else {
-              const fastTrendResult = await Promise.race([trendPromise, new Promise<null>(r => setTimeout(() => r(null), 600))]);
-              fastTrendResolved = Boolean(fastTrendResult);
-              const cachedHighScrobbles = lfmTrackKey ? await idb.get('scrobbles', lfmTrackKey) : null;
-              const userPlaycount = tData.userplaycount;
-              const showUserTrackNa = !username || (tData._fromBackslashFallback && (userPlaycount === undefined || userPlaycount === null || userPlaycount === ''));
-              const totalListeners = Math.max(Number(tData.listeners || 0), Number(fastTrendResult?.listeners || 0));
-              let totalScrobbles = Math.max(Number(tData.playcount || 0), Number(fastTrendResult?.playcount || 0), typeof cachedHighScrobbles === 'number' ? cachedHighScrobbles : 0);
-              if (lfmTrackKey && totalScrobbles >= 0) {
-                  totalScrobbles = await setCachedScrobbles(lfmTrackKey, totalScrobbles);
-                  syncTrackScrobblesToUi(lfmTrackKey, trackUri, totalScrobbles);
-              }
-              tData.listeners = totalListeners;
-              tData.playcount = totalScrobbles;
-              const artistTotal = aData?.stats?.playcount;
-              const hasArtistTotal = artistTotal !== null && artistTotal !== undefined && artistTotal !== '';
-              const userArtistCount = aData?.stats?.userplaycount;
-              statsHtml = `
-                  <div class="lfm-stat-box">
-                      <div class="lfm-stat-header">${listenersIcon} <span class="lfm-stat-label">Total Listeners</span></div>
-                      <div class="lfm-stat-value" id="lfm-stat-listeners">${Number(totalListeners).toLocaleString()}</div>
-                  </div>
-                  <div class="lfm-stat-box">
-                      <div class="lfm-stat-header">${barsIcon} <span class="lfm-stat-label">Total Track Scrobbles</span></div>
-                      <div class="lfm-stat-value" id="lfm-stat-scrobbles">${Number(totalScrobbles).toLocaleString()}</div>
-                  </div>
-                  <div class="lfm-stat-box">
-                      <div class="lfm-stat-header">${myPlaysIcon} <span class="lfm-stat-label">Your Track Scrobbles</span></div>
-                      <div class="lfm-stat-value">
-                          ${!showUserTrackNa ? Number(userPlaycount || 0).toLocaleString() : naStatHtml}
-                      </div>
-                      ${!username ? `<div style="font-size: 12px; color: #fff !important; cursor: pointer !important; text-decoration: underline !important; opacity: 0.8;" id="set-user-btn">Set Last.fm Username</div>` : ''}
-                  </div>
-                  <div class="lfm-stat-box">
-                      <div class="lfm-stat-header">${barsIcon} <span class="lfm-stat-label">Total Artist Scrobbles</span></div>
-                      <div class="lfm-stat-value">
-                          ${hasArtistTotal ? Number(artistTotal).toLocaleString() : naStatHtml}
-                          ${(username && userArtistCount !== undefined) ? `<span style="font-size: 12px; color: rgba(255,255,255,0.5); font-weight: 500; margin-left: 6px; vertical-align: middle;">(You: ${Number(userArtistCount).toLocaleString()})</span>` : ''}
-                      </div>
-                  </div>
-              `;
-          }
-
-          const filterTags = (tags) => (tags || []).filter(t => {
-              const n = t.name.toLowerCase();
-              return !['seen live', 'albums i own'].includes(n) && !/^\d+$/.test(n);
-          });
-
-          const trackTags = isArtistContext ? [] : filterTags(tData.toptags?.tag).slice(0, 5);
-          const artistTags = filterTags(aData?.tags?.tag).slice(0, 5);
-
-          const estTagLines = (tags) => tags.length ? Math.max(1, Math.ceil(tags.reduce((s, t) => s + t.name.length * 7.5 + 28, 0) / 592)) : 0;
-          const extraTagLines = Math.max(0, estTagLines(trackTags) - 1) + Math.max(0, estTagLines(artistTags) - 1);
-          let targetHeightNum = 760;
-          if (isArtistContext) {
-              targetHeightNum = artistTags.length > 0 ? 700 : 680;
-          } else if (trackTags.length > 0 && artistTags.length > 0) {
-              targetHeightNum = 760;
-          } else if (trackTags.length > 0 || artistTags.length > 0) {
-              targetHeightNum = 700;
-          } else {
-              targetHeightNum = 680;
-          }
-          targetHeightNum += extraTagLines * 34;
-          const targetHeight = `${targetHeightNum}px`;
-          const cq = (minPx, maxPx) => `clamp(${minPx}px, ${((maxPx / targetHeightNum) * 100).toFixed(2)}cqh, ${maxPx}px)`;
-
-          if (isClosed || !overlay.isConnected) return;
-          loadingState.remove();
-
-          modalContainer.style.cssText = `
-              box-sizing: border-box !important;
-              position: relative !important;
-              z-index: 2003;
-              width: ${isCommentsCollapsedInitial ? 'min(640px, 92vw)' : 'min(1040px, 95vw)'} !important;
-              max-width: ${isCommentsCollapsedInitial ? '640px' : '1040px'} !important;
-              min-width: min(340px, 95vw) !important;
-              min-height: 0 !important;
-              max-height: 90vh !important;
-              flex-shrink: 0 !important;
-              background-color: transparent !important;
-              background-image: none !important;
-              color: var(--spice-text, #ffffff);
-              border: 1px solid transparent !important;
-              border-radius: 30px !important;
-              box-shadow: 0 10px 60px rgba(0,0,0,0) !important;
-              display: flex;
-              flex-direction: column;
-              overflow: hidden;
-              height: ${targetHeight};
-              transition: width 0.35s cubic-bezier(0.25, 0.8, 0.25, 1), max-width 0.35s cubic-bezier(0.25, 0.8, 0.25, 1), background-color 0.6s ease, border-color 0.6s ease, box-shadow 0.6s ease;
-              will-change: width, max-width, background-color, border-color, box-shadow;
-          `;
-
-          overlay.appendChild(modalContainer);
-
-          let tagsHtml = '';
-          if (trackTags.length > 0) {
-              tagsHtml += `
-                  <div>
-                      <div class="tag-section-header">Track Tags</div>
-                      <div class="lfm-tags">${trackTags.map(t => `<span class="lfm-tag">${escapeHtml(t.name, "")}</span>`).join('')}</div>
-                  </div>
-              `;
-          }
-          if (artistTags.length > 0) {
-              tagsHtml += `
-                  <div>
-                      <div class="tag-section-header">Artist Tags</div>
-                      <div class="lfm-tags">${artistTags.map(t => `<span class="lfm-tag">${escapeHtml(t.name, "")}</span>`).join('')}</div>
-                  </div>
-              `;
-          }
-          if (trackTags.length === 0 && artistTags.length === 0) {
-              tagsHtml = `
-                  <div>
-                      <div class="tag-section-header">Tags</div>
-                      <div style="color: rgba(255,255,255,0.4); font-size: 13px; font-style: italic; margin-left: 4px;">No tags found.</div>
-                  </div>
-              `;
-          }
-
-          const titleStr = isArtistContext ? aData.name : tData.name;
-          const artistStr = isArtistContext ? "Artist" : tData.artist.name;
-          const coverStyle = isArtistContext ? 'border-radius: 50%;' : '';
-          const activeOverride = (trackId && !isArtistContext) ? getLfmOverrides()[trackId] : null;
-
-          let currentPage = 1;
-          let hasNextPage = true;
-          let isLoadingComments = false;
-          let commentsData = [];
-
-          modalContainer.innerHTML = `
-            <style>
-              :host { font-family: 'SpotifyMixUI', sans-serif !important; color: #fff; }
-              *, *::before, *::after { box-sizing: border-box; font-family: 'SpotifyMixUI', sans-serif !important; }
-              .loader { border: 3px solid rgba(255,255,255,0.1); border-radius: 50%; border-top: 3px solid #1ed760; width: 30px; height: 30px; animation: spin 1s linear infinite; }
-              @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
-              @keyframes fadeInLfmModal { 0% { opacity: 0; } 100% { opacity: 1; } }
-              .lfm-fade-in-wrapper { animation: fadeInLfmModal 0.2s ease forwards; height: 100%; width: 100%; display: flex; flex-direction: row; position: relative; }
-              .lfm-modal-layout { display: flex; flex-direction: row; width: 1040px; height: 100%; flex: 1; min-height: 0; }
-              .lfm-main-panel { width: 640px; flex-shrink: 0; display: flex; flex-direction: column; height: 100%; background-color: rgb(${bgR}, ${bgG}, ${bgB}); position: relative; z-index: 1; overflow: hidden; container-type: size; }
-              .lfm-main-panel::before, .lfm-main-panel::after { content: ''; position: absolute; top: -24px; left: -24px; right: -24px; bottom: -24px; background-image: linear-gradient(to bottom, rgba(${cR}, ${cG}, ${cB}, 0.65) -35%, rgba(${bgR}, ${bgG}, ${bgB}, 0.9) 45%, rgb(${bgR}, ${bgG}, ${bgB}) 100%), url('${albumImage}'); background-size: cover; background-position: top center; background-repeat: no-repeat; }
-              .lfm-main-panel::before { z-index: -2; }
-              .lfm-main-panel::after { filter: blur(12px); z-index: -1; transform: scale(1.01); }
-              .lfm-header { display: flex; padding: ${cq(14, 30)} 24px ${cq(10, 24)}; background: transparent !important; gap: ${cq(14, 24)}; align-items: flex-start; flex-shrink: 0; border: none !important; }
-              .lfm-cover { width: ${cq(72, 140)}; height: ${cq(72, 140)}; box-shadow: 0 8px 24px rgba(0,0,0,0.1); border-radius: ${cq(10, 15)}; object-fit: cover; flex-shrink: 0; }
-              .lfm-info { display: flex; flex-direction: column; justify-content: center; gap: ${cq(2, 4)}; overflow: hidden; height: ${cq(72, 140)}; padding-right: 10px; }
-              .lfm-title { display: flex; align-items: center; font-size: ${cq(18, 26)}; font-weight: 800; color: white !important; line-height: 1.2; margin-bottom: 2px; }
-              .lfm-title-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 2px 10px rgba(0,0,0,0.2); padding-bottom: 6px; margin-bottom: -6px; padding-right: 8px; }
-              .lfm-artist { font-size: ${cq(13, 18)}; font-weight: 500; color: rgba(255,255,255,0.85) !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 5px rgba(0,0,0,0.2); padding-bottom: 6px; margin-bottom: -6px; padding-right: 8px; }
-              .lfm-body { padding: 0 24px ${cq(10, 24)}; display: flex; flex-direction: column; gap: ${cq(8, 20)}; background-color: transparent !important; flex: 1; min-height: 0; overflow: hidden; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.15) transparent; --lfm-trend-h: ${cq(62, 100)}; }
-              .lfm-body::-webkit-scrollbar { width: 8px; }
-              .lfm-body::-webkit-scrollbar-track { background: transparent; }
-              .lfm-body::-webkit-scrollbar-thumb { background-color: rgba(255,255,255,0.15); border-radius: 4px; }
-              .lfm-stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: ${cq(6, 12)}; }
-              .lfm-stat-box { background: rgba(255, 255, 255, 0.05) !important; border-radius: 12px !important; padding: ${cq(6, 12)} ${cq(12, 16)} !important; display: flex; flex-direction: column; justify-content: center; gap: ${cq(2, 4)}; border: 1px solid rgba(255,255,255,0.08) !important; transition: all 0.2s; min-height: ${cq(46, 72)}; min-width: 0; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
-              .lfm-stat-box:hover { background: rgba(255, 255, 255, 0.08) !important; border-color: rgba(255, 255, 255, 0.15) !important; }
-              .lfm-stat-header { display: flex; align-items: center; gap: 8px; margin-bottom: ${cq(0, 2)}; color: #ccc; }
-              .lfm-stat-label { font-size: ${cq(9, 10)}; color: rgba(255,255,255,0.7) !important; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; }
-              .lfm-stat-value { font-size: ${cq(15, 20)}; font-weight: 700; color: white !important; letter-spacing: -0.5px; }
-              .lfm-stat-sub { font-size: 11px; color: rgba(255,255,255,0.6) !important; margin-top: -2px; }
-              .lfm-tags-container { display: flex; flex-direction: column; gap: ${cq(6, 14)}; margin-top: ${cq(0, 6)}; }
-              .tag-section-header { font-size: ${cq(9, 11)}; color: rgba(255,255,255,0.5) !important; text-transform: uppercase; font-weight: 700; margin-left: 4px; margin-bottom: ${cq(3, 5)}; }
-              .lfm-tags { display: flex; flex-wrap: wrap; gap: ${cq(4, 6)}; }
-              .lfm-tag { background: rgba(255,255,255,0.08) !important; color: #fff !important; padding: ${cq(2, 4)} ${cq(8, 10)} !important; border-radius: 16px !important; font-size: ${cq(11, 13)} !important; font-weight: 500 !important; border: 1px solid rgba(255,255,255,0.05) !important; transition: all 0.2s; }
-              .lfm-tag:hover { background-color: rgba(255,255,255,0.15) !important; border-color: rgba(255,255,255,0.2) !important; }
-              #lfm-trend-container { margin-top: auto; padding-top: ${cq(2, 10)}; width: 100%; flex-shrink: 0; }
-              .lfm-footer { padding: ${cq(10, 20)} 24px; border-top: 1px solid rgba(255,255,255,0.08) !important; display: flex; justify-content: space-between; align-items: center; background: transparent !important; flex-shrink: 0; }
-              .lfm-btn { background-color: rgb(${cR}, ${cG}, ${cB}) !important; color: ${fabTextColor} !important; border: 1px solid rgba(255,255,255,0.1) !important; padding: ${cq(7, 10)} ${cq(16, 24)} !important; border-radius: 24px !important; font-weight: 700 !important; font-size: ${cq(12, 14)} !important; cursor: pointer !important; text-decoration: none !important; display: flex; align-items: center; gap: 8px; transition: transform 0.2s, filter 0.2s; box-shadow: 0 4px 10px rgba(0,0,0,0.3); }
-              .lfm-btn:hover { filter: brightness(1.2); transform: scale(1.03); }
-              .lfm-comments-panel { width: 400px; flex-shrink: 0; border-left: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; height: 100%; background-color: rgb(${bgR}, ${bgG}, ${bgB}); background-image: linear-gradient(180deg, rgba(${cR}, ${cG}, ${cB}, 0.22) 0%, rgba(${cR}, ${cG}, ${cB}, 0.09) 35%, rgba(${cR}, ${cG}, ${cB}, 0.02) 70%, rgb(${bgR}, ${bgG}, ${bgB}) 100%); transition: opacity 0.3s; opacity: 1; }
-              .lfm-comments-panel.collapsed { opacity: 0; pointer-events: none; }
-              .lfm-comments-header { padding: 30px 24px 34px; border-bottom: 1px solid rgba(255,255,255,0.08); flex-shrink: 0; background-color: transparent; position: relative; }
-              .lfm-comments-body { flex: 1; overflow-y: auto; padding: 20px; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.15) transparent; min-height: 0; }
-              .lfm-comments-body::-webkit-scrollbar { width: 6px; }
-              .lfm-comments-body::-webkit-scrollbar-thumb { background-color: rgba(255,255,255,0.15); border-radius: 3px; }
-              .lfm-fab-add-comment { position: absolute; bottom: 24px; right: 24px; width: 46px; height: 46px; background-color: rgb(${cR}, ${cG}, ${cB}) !important; color: ${fabTextColor} !important; border: 1px solid rgba(255,255,255,0.1) !important; border-radius: 50%; display: flex; justify-content: center; align-items: center; box-shadow: 0 4px 10px rgba(0,0,0,0.3); transition: transform 0.2s, filter 0.2s; z-index: 10; text-decoration: none; }
-              .lfm-fab-add-comment:hover { transform: scale(1.03); filter: brightness(1.2); color: ${fabTextColor} !important; }
-              .lfm-fab-add-comment svg { stroke: currentColor !important; color: ${fabTextColor} !important; }
-              .lfm-comment-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 20px; }
-              .comment-item { display: flex; flex-direction: column; position: relative; }
-              .comment-content { display: flex; gap: 10px; align-items: stretch; position: relative; z-index: 2; }
-              .avatar-col { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; position: relative; }
-              .parent-drop-line { position: absolute; bottom: 0; width: 0; border-left: 2px solid ${threadLineColor}; z-index: 1; }
-              .comment-thread-replies { list-style: none; margin: 0; padding-top: 12px; padding-bottom: 0; padding-right: 0; display: flex; flex-direction: column; gap: 16px; }
-              .replies-level-0 { padding-left: 42px; }
-              .replies-level-deep { padding-left: 38px; }
-              .reply-item { position: relative; display: flex; flex-direction: column; }
-              .reply-item::before { content: ''; position: absolute; top: -16px; left: -27px; width: 27px; height: 28px; border-left: 2px solid ${threadLineColor}; border-bottom: 2px solid ${threadLineColor}; border-bottom-left-radius: 16px; z-index: 1; }
-              .reply-item:not(:last-child)::after { content: ''; position: absolute; top: 0px; left: -27px; bottom: -16px; border-left: 2px solid ${threadLineColor}; z-index: 1; }
-              .top-right-controls { position: absolute; top: 20px; right: 20px; display: flex; gap: 8px; z-index: 10; }
-              .top-icon-btn { background: rgba(0,0,0,0.3) !important; border: 1px solid rgba(255,255,255,0.1) !important; border-radius: 50% !important; width: 32px !important; height: 32px !important; color: white !important; cursor: pointer !important; display: flex; align-items: center; justify-content: center; transition: background 0.2s; backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
-              .top-icon-btn:hover { background: rgba(${cR}, ${cG}, ${cB}, 0.6) !important; border-color: rgba(255,255,255,0.3) !important; }
-              .top-icon-btn svg { width: 17px !important; height: 17px !important; }
-              #lfm-comments-sort-select { transition: color 0.2s; }
-              #lfm-comments-sort-select:hover { color: #fff !important; }
-              #lfm-comments-sort-select option { background: rgb(${bgR}, ${bgG}, ${bgB}); color: #fff; }
-              @keyframes slideDownShout { 0% { opacity: 0; transform: translateY(-15px); } 100% { opacity: 1; transform: translateY(0); }}
-              .comment-item.fresh, .reply-item.fresh { animation: slideDownShout 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;}
-              @container (max-height: 460px) { .lfm-body { overflow-y: auto; } }
-              @media (max-width: 960px) {
-                .lfm-modal-layout { width: 100%; }
-                .lfm-main-panel { flex: 1 1 58%; width: auto; min-width: 0; }
-                .lfm-comments-panel { flex: 1 1 42%; width: auto; min-width: 0; }
-                .lfm-comments-panel.collapsed { display: none; }
-              }
-              @media (max-width: 640px) {
-                .lfm-modal-layout { flex-direction: column; overflow-y: auto; overflow-x: hidden; }
-                .lfm-main-panel { flex: 0 0 auto; width: 100%; height: auto; overflow: visible; container-type: normal; }
-                .lfm-body { overflow-y: visible; --lfm-trend-h: 96px; }
-                .lfm-comments-panel { flex: 0 0 auto; width: 100%; height: 340px; border-left: none; border-top: 1px solid rgba(255,255,255,0.08); }
-                .lfm-header { padding: 24px 18px 16px; gap: 16px; }
-                .lfm-cover { width: 96px; height: 96px; }
-                .lfm-info { height: auto; min-width: 0; }
-              }
-            </style>
-
-            <div class="lfm-fade-in-wrapper">
-                <div class="top-right-controls">
-                    <button class="top-icon-btn" id="lfm-comments-toggle-btn" title="Toggle Comments">
-                        ${liveChatIconSVG}
-                    </button>
-                    <button class="top-icon-btn" id="lfm-close-x" title="Close">
-                        ${closeIconSmall2Svg}
-                    </button>
-                </div>
-
-                <div class="lfm-modal-layout">
-                    <div class="lfm-main-panel">
-                    <div class="lfm-header">
-                        <img src="${albumImage}" class="lfm-cover" style="${coverStyle}">
-                        <div class="lfm-info">
-                            <div class="lfm-title" title="${escapeHtml(titleStr, "")}">
-                                <span class="lfm-title-text">${escapeHtml(titleStr, "")}</span>
-                                ${(trackId && !isArtistContext) ? `<div style="display:inline-flex; align-items:center; gap:6px; margin-left:8px; flex-shrink:0; transform:translateY(2px);"><button id="lfm-fix-match-btn-header" title="${activeOverride ? `Custom match active: ${escapeHtml(activeOverride.artist)} - ${escapeHtml(activeOverride.track)}` : 'Fix Match (Override Link)'}" style="background:none; border:none; cursor:pointer; color:${activeOverride ? '#1ed760' : 'rgba(255,255,255,0.6)'}; padding:0; display:flex; align-items:center; justify-content:center; transition: color 0.2s;">${penIconSvg}</button>${activeOverride ? `<span id="lfm-override-badge" title="Custom match active: ${escapeHtml(activeOverride.artist)} - ${escapeHtml(activeOverride.track)}" style="font-size: 9px; font-weight: 700; text-transform: uppercase; background: rgba(30, 215, 96, 0.2); color: #1ed760; padding: 2px 6px; border-radius: 4px; letter-spacing: 0.5px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; line-height: 1;">OVERRIDE</span>` : ''}</div>` : ''}
-                            </div>
-                            <div class="lfm-artist">${escapeHtml(artistStr, "")}</div>
-                        </div>
-                    </div>
-
-                    <div class="lfm-body">
-                        <div class="lfm-stats-grid">
-                            ${statsHtml}
-                        </div>
-                        <div class="lfm-tags-container">
-                            ${tagsHtml}
-                        </div>
-                        <div id="lfm-trend-container">
-                            <div style="display: flex; flex-direction: column; position: relative;">
-                                <div class="tag-section-header">Listening Trend</div>
-                                <div style="width: 100%; height: var(--lfm-trend-h, 100px); display: flex; align-items: center; justify-content: center;">
-                                    <div class="loader" style="opacity: 0.3;"></div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="lfm-footer" style="justify-content: flex-start;">
-                        <a href="${trackUrl}" target="_blank" class="lfm-btn">
-                            View on Last.fm\x20
-                            ${externalLinkIconSvg}
-                        </a>
-                    </div>
-                </div>
-                <div class="lfm-comments-panel ${isCommentsCollapsedInitial ? 'collapsed' : ''}">
-                    <div class="lfm-comments-header">
-                        <h2 style="font-size: 18px; color: white; margin: 0; font-weight: 700;">Shoutbox</h2>
-                        <select id="lfm-comments-sort-select" style="position: absolute; bottom: 10px; left: 20px; background: transparent; color: rgba(255,255,255,0.6); border: none; outline: none; font-size: 10px; cursor: pointer; text-transform: uppercase; font-weight: 600; padding: 0;">
-                            <option value="popular">Recently Popular</option>
-                            <option value="newest">Newest</option>
-                        </select>
-                    </div>
-                    <div class="lfm-comments-body">
-                        <ul class="lfm-comment-list"></ul>
-                        <div class="lfm-comments-loader" style="display:none; padding:20px; justify-content:center;"><div class="loader"></div></div>
-                    </div>
-                    <a href="${trackUrl}/+shoutbox" target="_blank" class="lfm-fab-add-comment" title="Add a Shout">
-                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                    </a>
-                </div>
-            </div>
-            </div>
-          `;
-
-          const trendContainer = modalContainer.querySelector<HTMLElement>('#lfm-trend-container');
-          if (trendContainer) {
-              renderTrendChart(trendContainer, null, `rgb(${cR}, ${cG}, ${cB})`);
-
-              trendPromise.then(async (trendResult) => {
-                  if (!isArtistContext && !fastTrendResolved && trendResult && !Array.isArray(trendResult)) {
-                      const mergedListeners = Math.max(Number(tData.listeners || 0), Number(trendResult.listeners || 0));
-                      let mergedScrobbles = Math.max(Number(tData.playcount || 0), Number(trendResult.playcount || 0));
-                      if (lfmTrackKey && mergedScrobbles >= 0) {
-                          mergedScrobbles = await setCachedScrobbles(lfmTrackKey, mergedScrobbles);
-                          syncTrackScrobblesToUi(lfmTrackKey, trackUri, mergedScrobbles);
-                      }
-                      if (mergedListeners > Number(tData.listeners || 0)) {
-                          tData.listeners = mergedListeners;
-                          const listenersEl = modalContainer.querySelector<HTMLElement>('#lfm-stat-listeners');
-                          if (listenersEl) listenersEl.textContent = mergedListeners.toLocaleString();
-                      }
-                      if (mergedScrobbles > Number(tData.playcount || 0)) {
-                          tData.playcount = mergedScrobbles;
-                          const scrobblesEl = modalContainer.querySelector<HTMLElement>('#lfm-stat-scrobbles');
-                          if (scrobblesEl) scrobblesEl.textContent = mergedScrobbles.toLocaleString();
-                      }
-                  }
-
-                  const trendPoints = Array.isArray(trendResult) ? trendResult : trendResult?.trend;
-                  if (trendContainer.isConnected) {
-                      if (trendPoints && trendPoints.length >= 2) {
-                          renderTrendChart(trendContainer, trendPoints, `rgb(${cR}, ${cG}, ${cB})`);
-                      } else {
-                          trendContainer.innerHTML = '';
-                      }
-                  }
-              }).catch(() => {
-                  if (trendContainer.isConnected) trendContainer.innerHTML = '';
-              });
-          }
-
-          const closeBtn = modalContainer.querySelector<HTMLButtonElement>('#lfm-close-x');
-          if (closeBtn) closeBtn.onclick = closeModal;
-
-          const fixBtnHeader = modalContainer.querySelector<HTMLButtonElement>('#lfm-fix-match-btn-header');
-          if (fixBtnHeader) {
-              fixBtnHeader.onclick = triggerFixMatch;
-              fixBtnHeader.onmouseover = () => fixBtnHeader.style.color = '#fff';
-              fixBtnHeader.onmouseout = () => fixBtnHeader.style.color = activeOverride ? '#1ed760' : 'rgba(255,255,255,0.6)';
-          }
-
-          const overrideBadge = modalContainer.querySelector<HTMLElement>('#lfm-override-badge');
-          if (overrideBadge) {
-              overrideBadge.onclick = triggerFixMatch;
-          }
-
-          const setUserBtn = modalContainer.querySelector<HTMLElement>('#set-user-btn');
-          if (setUserBtn) {
-              setUserBtn.onclick = () => {
-                  closeModal();
-                  showLastFmUsernameModal();
-              };
-          }
-
-          const toggleBtn = modalContainer.querySelector<HTMLButtonElement>('#lfm-comments-toggle-btn');
-          const commentsPanel = modalContainer.querySelector<HTMLElement>('.lfm-comments-panel');
-          const commentsBody = modalContainer.querySelector<HTMLElement>('.lfm-comments-body');
-          const commentList = modalContainer.querySelector<HTMLElement>('.lfm-comment-list');
-          const commentsLoader = modalContainer.querySelector<HTMLElement>('.lfm-comments-loader');
-          const sortSelect = modalContainer.querySelector<HTMLSelectElement>('#lfm-comments-sort-select');
-
-          const formatShoutDate = (dateText) => {
-              if (!dateText) return '';
-              const commaSplit = dateText.split(',');
-              if (commaSplit.length > 1) return commaSplit[0].trim();
-              return dateText.replace(/\s?\d{1,2}:\d{2}[ap]m/i, '').trim();
-          };
-
-          const buildCommentsHtml = (commentsArray, level = 0, isFresh = false) => {
-              let html = '';
-              const animationClass = isFresh ? ' fresh' : '';
-              commentsArray.forEach(c => {
-                  const dateStr = formatShoutDate(c.dateText);
-                  const avatarStr = c.avatar || 'https://lastfm.freetls.fastly.net/i/u/avatar70s/818148bf682d429dc215c1705eb27b98.png';
-                  const isReply = level > 0;
-                  const avatarSize = isReply ? 24 : 32;
-                  const dropLineLeft = isReply ? 11 : 15;
-                  const hasReplies = c.replies && c.replies.length > 0;
-                  const repliesClass = level === 0 ? 'replies-level-0' : 'replies-level-deep';
-                  const userUrl = `https://www.last.fm/user/${encodeURIComponent(c.username)}`;
-
-                  let replyHtml = '';
-                  if (c.replyUrl) {
-                      const fullReplyUrl = c.replyUrl.startsWith('http') ? c.replyUrl : `https://www.last.fm${c.replyUrl}`;
-                      const safeReplyUrl = isNoRedirect && !fullReplyUrl.includes('/+noredirect/') ? fullReplyUrl.replace('/music/', '/music/+noredirect/') : fullReplyUrl;
-                      replyHtml = `
-                          <a href="${safeReplyUrl}" target="_blank" style="color: rgba(255,255,255,0.4); display: flex; align-items: center; transition: color 0.2s;" onmouseover="this.style.color='white'" onmouseout="this.style.color='rgba(255,255,255,0.4)'" title="Reply on Last.fm">
-                              ${replyIconSvg}
-                          </a>
-                      `;
-                  }
-
-                  html += `
-                      <li class="${isReply ? 'reply-item' : 'comment-item'}${animationClass}">
-                          <div class="comment-content">
-                              <div class="avatar-col" style="width: ${avatarSize}px;">
-                                  <a href="${userUrl}" target="_blank" style="display: flex; position: relative; z-index: 2;">
-                                      <img src="${avatarStr}" style="width: ${avatarSize}px; height: ${avatarSize}px; border-radius: 50%; object-fit: cover; background: #282828;">
-                                  </a>
-                                  ${hasReplies ? `<div class="parent-drop-line" style="top: ${avatarSize}px; left: ${dropLineLeft}px;"></div>` : ''}
-                              </div>
-                              <div style="display: flex; flex-direction: column; flex: 1; min-width: 0; padding-bottom: 2px;">
-                                  <div style="display: flex; align-items: baseline; gap: 8px;">
-                                      <a href="${userUrl}" target="_blank" style="color: white; font-weight: 600; font-size: 13px; word-break: break-all; text-decoration: none;">${escapeHtml(c.username, "User")}</a>
-                                      <span style="color: rgba(255,255,255,0.5); font-size: 11px; white-space: nowrap;">${escapeHtml(dateStr, "")}</span>
-                                  </div>
-                                  <div style="color: rgba(255,255,255,0.85); font-size: 13px; line-height: 1.4; margin-top: 2px; word-break: break-word;">
-                                      ${escapeHtml(c.body, "")}
-                                  </div>
-                                  <div style="display: flex; align-items: center; gap: 9px; margin-top: 6px;">
-                                      ${replyHtml}
-                                      <div style="display: flex; align-items: center; gap: 4px; color: rgba(255,255,255,0.5);">
-                                          ${thumbsUpIconSvg}
-                                          <span style="font-size: 12px; font-weight: 500;">${c.likes || 0}</span>
-                                      </div>
-                                  </div>
-                              </div>
-                          </div>
-                          ${hasReplies ? `<ul class="comment-thread-replies ${repliesClass}">${buildCommentsHtml(c.replies, level + 1, isFresh)}</ul>` : ''}
-                      </li>
-                  `;
-              });
-              return html;
-          };
-
-          let commentsRequestId = 0;
-          const loadComments = async () => {
-              if (isLoadingComments || !hasNextPage || isClosed || !overlay.isConnected) return;
-              const reqId = ++commentsRequestId;
-              isLoadingComments = true;
-              commentsLoader.style.display = 'flex';
-
-              let result;
-              if (currentPage === 1 && initialCommentsPromise && currentSortMode === 'popular') {
-                  result = await initialCommentsPromise;
-                  initialCommentsPromise = null;
-              } else {
-                  result = await fetchLastFmShoutbox(lfmArtist, isArtistContext ? "" : lfmTrack, currentPage, currentSortMode, isNoRedirect);
-              }
-
-              if (reqId !== commentsRequestId || isClosed || !overlay.isConnected) return;
-
-              if (result.error === "session_expired") {
-                  commentList.innerHTML = '<div style="color: rgba(255,255,255,0.6); text-align: center; padding: 20px; font-size: 13px; font-style: italic; line-height: 1.5;">Shoutbox connection expired.</div>';
-                  hasNextPage = false;
-                  commentsLoader.style.display = 'none';
-                  isLoadingComments = false;
-                  return;
-              }
-
-              commentsData.push(...result.comments);
-              hasNextPage = result.hasNextPage;
-              currentPage++;
-
-              const isFresh = !result.fromCache;
-
-              if (commentsData.length === 0 && currentPage === 2) {
-                  commentList.innerHTML = '<div style="color: rgba(255,255,255,0.4); text-align: center; padding: 20px; font-size: 13px;">No shouts found.</div>';
-              } else if (result.comments.length > 0) {
-                  commentList.insertAdjacentHTML('beforeend', buildCommentsHtml(result.comments, 0, isFresh));
-              }
-
-              commentsLoader.style.display = 'none';
-              isLoadingComments = false;
-          };
-
-          if (sortSelect) {
-              const updateSelectWidth = () => {
-                  sortSelect.style.width = sortSelect.value === 'newest' ? '62px' : '119px';
-              };
-              updateSelectWidth();
-
-              sortSelect.addEventListener('change', (e) => {
-                  updateSelectWidth();
-                  commentsRequestId++;
-                  isLoadingComments = false;
-                  currentSortMode = (e.target as HTMLInputElement).value;
-                  currentPage = 1;
-                  hasNextPage = true;
-                  commentsData = [];
-                  commentList.innerHTML = '';
-                  initialCommentsPromise = null;
-                  loadComments();
-              });
-          }
-
-          toggleBtn.addEventListener('click', () => {
-              const currentlyCollapsed = localStorage.getItem(STORAGE_KEY_LFM_COMMENTS_COLLAPSED) === 'true';
-              const willBeCollapsed = !currentlyCollapsed;
-
-              localStorage.setItem(STORAGE_KEY_LFM_COMMENTS_COLLAPSED, willBeCollapsed);
-
-              if (willBeCollapsed) {
-                  modalContainer.style.width = 'min(640px, 92vw)';
-                  modalContainer.style.maxWidth = '640px';
-                  commentsPanel.classList.add('collapsed');
-              } else {
-                  modalContainer.style.width = 'min(1040px, 95vw)';
-                  modalContainer.style.maxWidth = '1040px';
-                  commentsPanel.classList.remove('collapsed');
-
-                  if (commentsData.length === 0 && hasNextPage) {
-                      loadComments();
-                  }
-              }
-          });
-
-          commentsBody.addEventListener('scroll', () => {
-              if (commentsBody.scrollHeight - commentsBody.scrollTop - commentsBody.clientHeight < 300) {
-                  loadComments();
-              }
-          });
-
-          if (!isCommentsCollapsedInitial) {
-              loadComments();
-          }
-
-      }).catch(err => {
-          console.error(err);
-          if (isClosed || !overlay.isConnected) return;
-          loadingState.remove();
-          modalContainer.style.cssText = `
-              box-sizing: border-box !important; position: relative !important;
-              z-index: 2003; width: min(640px, 92vw) !important; max-width: 640px !important;
-              min-width: min(320px, 92vw) !important; min-height: 0 !important; max-height: 90vh !important; flex-shrink: 0 !important;
-              background-color: #181818 !important; color: var(--spice-text, #ffffff);
-              border: 1px solid #282828 !important; border-radius: 30px !important; height: 300px;
-              box-shadow: 0 10px 60px rgba(0,0,0,0.8) !important; display: flex; flex-direction: column; overflow: hidden;
-          `;
-          modalContainer.innerHTML = `
-            <div style="padding: 40px; text-align: center; color: #fff !important; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%;">
-                <h3 style="margin-bottom: 20px; color: #fff !important;">Failed to load data</h3>
-                <p style="color:#b3b3b3 !important; font-size: 14px; margin-bottom: 20px;">Please check your connection and try again.</p>
-                <button id="lfm-close-err-btn" class="main-buttons-button main-button-secondary" style="background-color: #333 !important; color: white !important;">Close</button>
-            </div>`;
-          overlay.appendChild(modalContainer);
-          const closeBtn = modalContainer.querySelector<HTMLButtonElement>('#lfm-close-err-btn');
-          if(closeBtn) closeBtn.onclick = closeModal;
-      });
-  }
-
-  function updateLastFmContextMenu() {
-      lastFmContextMenuItem = toggleContextMenuItem(
-          showLastFmContextMenu,
-          lastFmContextMenuItem,
-          "Last.fm Details",
-          async (uris) => {
-              const uri = uris[0];
-              let track = null;
-              if (Spicetify.URI.isLocal(uri)) {
-                  const parts = uri.split(':');
-                  if (parts.length >= 6) {
-                      track = {
-                          name: decodeURIComponent(parts[4].replace(/\+/g, ' ')),
-                          artists: [{ name: decodeURIComponent(parts[2].replace(/\+/g, ' ')) }],
-                          album: { name: decodeURIComponent(parts[3].replace(/\+/g, ' ')) }
-                      };
-                      track.artistName = track.artists[0].name;
-                      track.albumName = track.album.name;
-                  }
-              } else {
-                  const id = uri.split(':')[2];
-                  track = await fetchInternalTrackMetadata(id);
-                  if (track) {
-                      track.artistName = track.artists[0]?.name;
-                      track.albumName = track.album?.name;
-                  }
-              }
-              if (track) showLastFmDetailsModal(track);
-              else showNotification("Could not fetch track details", true);
-          },
-          (uris) => {
-              if (!uris || uris.length !== 1) return false;
-              try { return uris[0].startsWith("spotify:track:") || Spicetify.URI.isLocal(uris[0]); } catch(e) { return false; }
-          },
-          "lastfm",
-          lastFmIconSvg
-      );
-  }
-
-  function updateLastFmArtistContextMenu() {
-      lastFmArtistContextMenuItem = toggleContextMenuItem(
-          showLastFmArtistContextMenu,
-          lastFmArtistContextMenuItem,
-          "Last.fm Details",
-          async (uris) => {
-              const uri = uris[0];
-              const { sourceName } = await fetchSourceNameAndArtist(uri);
-              const artistInfo = {
-                  uri: uri,
-                  name: "",
-                  artistName: sourceName,
-                  artists: [{ name: sourceName, uri: uri }]
-              };
-              showLastFmDetailsModal(artistInfo, 'artist');
-          },
-          (uris) => {
-              if (!uris || uris.length !== 1) return false;
-              try { return uris[0].startsWith("spotify:artist:"); } catch(e) { return false; }
-          },
-          "lastfm",
-          lastFmIconSvg
-      );
-  }
 
   function updateArtistDiscographyContextMenu() {
       artistDiscographyContextMenuItem = toggleContextMenuItem(
@@ -68346,9 +62012,8 @@ shadowRoot.innerHTML = `
       }
       if (uniqueItems.length === 0) return valuesMap;
 
-      const isLfmCol = colType === 'scrobbles' || colType === 'personalScrobbles' || colType === 'lastScrobbled';
       const eligibleItems = uniqueItems.filter(item =>
-          item.uri.startsWith('spotify:track:') || (isLfmCol && URI.isLocal(item.uri))
+          (item.uri.startsWith('spotify:track:'))
       );
       if (eligibleItems.length === 0) return valuesMap;
 
@@ -68432,91 +62097,6 @@ shadowRoot.innerHTML = `
               if (!t) continue;
               const ts = parseViewSortReleaseDateMs(t.trueReleaseDate || t.releaseDate);
               if (!isNaN(ts)) valuesMap.set(t.uri, { ts, albumName: t.trueAlbumName || t.albumName || '', discNumber: t.trueDiscNumber || t.discNumber || 1, trackNumber: t.trueTrackNumber || t.trackNumber || 0 });
-          }
-      } else if (colType === 'scrobbles' || colType === 'personalScrobbles') {
-          const tracks = eligibleItems.map(buildViewSortTrackObj);
-          const enriched = await handleScrobblesSorting(tracks, colType, () => {}, isCancelled);
-          if (isCancelled()) return null;
-          for (const t of enriched) {
-              const v = t?.[colType];
-              if (typeof v === 'number' && !isNaN(v) && v >= 0) valuesMap.set(t.uri, v);
-          }
-      } else if (colType === 'lastScrobbled') {
-          const tracks = eligibleItems.map(buildViewSortTrackObj);
-          const trackEntries = tracks.map(t => ({ track: t, lfmInfo: getLfmInfo(t), isLocal: URI.isLocal(t.uri) }));
-          const lfmKeys = [...new Set(trackEntries.map(e => e.lfmInfo?.key).filter(Boolean))];
-          const cachedMap = lfmKeys.length > 0
-              ? await idb.getMany('lastScrobbledDates', lfmKeys, CACHE_EXPIRE_PERSONAL_SCROBBLES)
-              : new Map();
-          if (isCancelled()) return null;
-          const needsRecent = trackEntries.some(e => e.lfmInfo?.key && (e.isLocal || !cachedMap.has(e.lfmInfo.key)));
-          let recentMap = new Map();
-          if (needsRecent) {
-              const username = loadLastFmUsername();
-              const now = Date.now();
-              if (
-                  viewSortRecentScrobblesCache.map &&
-                  viewSortRecentScrobblesCache.username === username &&
-                  (now - viewSortRecentScrobblesCache.ts) < 2 * 60 * 1000
-              ) {
-                  recentMap = viewSortRecentScrobblesCache.map;
-              } else {
-
-                  if (isCancelled()) return null;
-                  recentMap = await fetchRecentScrobblesMap(() => {}, isCancelled).catch(() => new Map());
-                  if (isCancelled()) return null;
-                  if (recentMap.size > 0) {
-                      viewSortRecentScrobblesCache = { username, map: recentMap, ts: Date.now() };
-                  }
-              }
-          }
-          const toCache = [];
-          const missingEntries = [];
-          const seenMissingKeys = new Set<ClientData>();
-          for (const entry of trackEntries) {
-              const key = entry.lfmInfo?.key;
-              if (!key) continue;
-              const recentTs = recentMap.get(key) || 0;
-              const cachedTs = (!entry.isLocal && cachedMap.has(key)) ? cachedMap.get(key) : null;
-              if (recentTs > 0 && (!cachedTs || recentTs > cachedTs)) {
-                  valuesMap.set(entry.track.uri, recentTs);
-                  if (!entry.isLocal) {
-                      toCache.push({ key, val: recentTs });
-                      setExtraColMem('lastScrobbled', key, recentTs);
-                  }
-              } else if (typeof cachedTs === 'number' && cachedTs > 0) {
-                  valuesMap.set(entry.track.uri, cachedTs);
-                  if (!entry.isLocal) setExtraColMem('lastScrobbled', key, cachedTs);
-              } else if (cachedTs === null || cachedTs === undefined) {
-                  if (!seenMissingKeys.has(key)) {
-                      seenMissingKeys.add(key);
-                      missingEntries.push(entry);
-                  }
-              }
-          }
-          if (toCache.length > 0 && idb.setMany) idb.setMany('lastScrobbledDates', toCache).catch(() => {});
-          if (missingEntries.length > 0 && missingEntries.length <= 60 && !isCancelled()) {
-
-              if (isCancelled()) return null;
-              const keyResultMap = new Map();
-              const conc = Math.min(missingEntries.length, getLfmWorkerConcurrency('gentle'));
-              let idx = 0;
-              await Promise.all(Array.from({ length: conc }, async () => {
-                  while (idx < missingEntries.length && !isCancelled()) {
-                      const entry = missingEntries[idx++];
-                      try {
-                          const r = await getTrackDetailsWithLastScrobbled(entry.track, true);
-                          if (typeof r?.lastScrobbled === 'number' && r.lastScrobbled > 0) {
-                              keyResultMap.set(entry.lfmInfo.key, r.lastScrobbled);
-                          }
-                      } catch (_) {}
-                  }
-              }));
-              if (isCancelled()) return null;
-              for (const entry of trackEntries) {
-                  const ts = entry.lfmInfo?.key ? keyResultMap.get(entry.lfmInfo.key) : null;
-                  if (ts > 0 && !valuesMap.has(entry.track.uri)) valuesMap.set(entry.track.uri, ts);
-              }
           }
       } else if (colType === 'tempo' || colType === 'key') {
           const ids = eligibleItems.map(i => i.uri.split(':')[2]).filter(Boolean);
@@ -68794,29 +62374,25 @@ shadowRoot.innerHTML = `
       }
   }
 
-  async function runPlaylistExtraColWarmup(uri, colTypes, hasLfmUser, isStale) {
+  async function runPlaylistExtraColWarmup(uri, colTypes, isStale) {
       const needPC = colTypes.has('playCount');
       const needPop = colTypes.has('popularity');
       const needRD = colTypes.has('releaseDate');
       const needTRD = colTypes.has('trueReleaseDate');
       const needTK = colTypes.has('tempo') || colTypes.has('key');
       const needFullAudio = colTypes.has('energy') || colTypes.has('danceability') || colTypes.has('valence') || colTypes.has('djInfo');
-      const needScrobbles = colTypes.has('scrobbles');
-      const needPersonal = hasLfmUser && colTypes.has('personalScrobbles');
-      const needLastScrobbled = hasLfmUser && colTypes.has('lastScrobbled');
-      const needAnyLfm = needScrobbles || needPersonal || needLastScrobbled;
+
 
       let rawItems = getCachedRawPlaylistItems(uri);
       if (!rawItems) {
-          const res = await getRawPlaylistContentsMinimal(uri, needAnyLfm ? 'tracks' : 'uid');
+          const res = await getRawPlaylistContentsMinimal(uri, 'uid');
           rawItems = Array.isArray(res?.items) ? res.items : [];
       }
       if (isStale() || !rawItems.length) return null;
 
       const trackIds = [];
       const seenIds = new Set<ClientData>();
-      const lfmEntries = [];
-      const seenLfmKeys = new Set<ClientData>();
+
 
       for (const item of rawItems) {
           const u = item?.uri;
@@ -68828,14 +62404,7 @@ shadowRoot.innerHTML = `
                   trackIds.push(id);
               }
           }
-          if (needAnyLfm && (u.startsWith('spotify:track:') || URI.isLocal(u))) {
-              const trackObj = buildViewSortTrackObj(item);
-              const lfmInfo = getLfmInfo(trackObj);
-              if (lfmInfo?.key && !seenLfmKeys.has(lfmInfo.key)) {
-                  seenLfmKeys.add(lfmInfo.key);
-                  lfmEntries.push({ key: lfmInfo.key, track: trackObj, isLocal: URI.isLocal(u) });
-              }
-          }
+
       }
       if (isStale()) return null;
 
@@ -68849,9 +62418,7 @@ shadowRoot.innerHTML = `
           if (full && !full._missing) return false;
           return getExtraColMem('tempoKey', id, CACHE_EXPIRE_AI_DATA) === undefined;
       }) : [];
-      const missMemScrobbles = needScrobbles ? lfmEntries.filter(e => getExtraColMem('scrobbles', e.key, CACHE_EXPIRE_GLOBAL_SCROBBLES) === undefined) : [];
-      const missMemPersonal = needPersonal ? lfmEntries.filter(e => getExtraColMem('personalScrobbles', e.key, CACHE_EXPIRE_PERSONAL_SCROBBLES) === undefined) : [];
-      const missMemLast = needLastScrobbled ? lfmEntries.filter(e => !e.isLocal && getExtraColMem('lastScrobbled', e.key, CACHE_EXPIRE_PERSONAL_SCROBBLES) === undefined) : [];
+
 
       const idbTasks = [];
       let warmedCount = 0;
@@ -68922,56 +62489,30 @@ shadowRoot.innerHTML = `
               }
           }));
       }
-      if (missMemScrobbles.length) {
-          idbTasks.push(idb.getMany('scrobbles', missMemScrobbles.map(e => e.key), CACHE_EXPIRE_GLOBAL_SCROBBLES).then(map => {
-              if (isStale()) return;
-              for (const [k, val] of map.entries()) {
-                  if (val !== undefined && val !== null) { setExtraColMem('scrobbles', k, val); warmedCount++; }
-              }
-          }));
-      }
-      if (missMemPersonal.length) {
-          idbTasks.push(idb.getMany('personalScrobbles', missMemPersonal.map(e => e.key), CACHE_EXPIRE_PERSONAL_SCROBBLES).then(map => {
-              if (isStale()) return;
-              for (const [k, d] of map.entries()) {
-                  if (d && !d.pendingUpdate && d.count !== undefined && d.count !== null) { setExtraColMem('personalScrobbles', k, d.count); warmedCount++; }
-              }
-          }));
-      }
-      if (missMemLast.length) {
-          idbTasks.push(idb.getMany('lastScrobbledDates', missMemLast.map(e => e.key), CACHE_EXPIRE_PERSONAL_SCROBBLES).then(map => {
-              if (isStale()) return;
-              for (const [k, val] of map.entries()) {
-                  if (val !== undefined && val !== null) { setExtraColMem('lastScrobbled', k, val); warmedCount++; }
-              }
-          }));
-      }
 
       if (idbTasks.length) await Promise.all(idbTasks);
       if (isStale()) return null;
       if (warmedCount > 0) repaintUnprocessedPlaylistRows();
 
-      return { totalTracks: rawItems.length, trackIds, lfmEntries, existingMetaMap };
+      return { totalTracks: rawItems.length, trackIds,  existingMetaMap };
   }
 
-  async function runPlaylistExtraColPrefetch(uri, colSig, colTypes, hasLfmUser, warmupData, isStale) {
+  async function runPlaylistExtraColPrefetch(uri, colSig, colTypes, warmupData, isStale) {
       const FAST_MAX = 10000;
       const SLOW_MAX = 200;
-      const { totalTracks, trackIds, lfmEntries, existingMetaMap } = warmupData;
+      const { totalTracks, trackIds, existingMetaMap } = warmupData;
+
 
       const needPC = colTypes.has('playCount');
       const needPop = colTypes.has('popularity');
       const needRD = colTypes.has('releaseDate');
       const needTK = colTypes.has('tempo') || colTypes.has('key');
       const needFullAudio = colTypes.has('energy') || colTypes.has('danceability') || colTypes.has('valence') || colTypes.has('djInfo');
-      const needScrobbles = colTypes.has('scrobbles');
-      const needPersonal = hasLfmUser && colTypes.has('personalScrobbles');
-      const needLastScrobbled = hasLfmUser && colTypes.has('lastScrobbled');
+
 
       const fastAllowed = trackIds.length > 0 && trackIds.length <= FAST_MAX;
       const slowAllowed = totalTracks > 0 && totalTracks <= SLOW_MAX;
-      const lfmPrefetchMax = Math.min(SLOW_MAX, 50);
-      const lfmSlowAllowed = totalTracks > 0 && totalTracks <= lfmPrefetchMax;
+
 
       const missPC = (fastAllowed && needPC) ? trackIds.filter(id => { const v = getExtraColMem('playCounts', id, CACHE_EXPIRE_PLAYCOUNTS); return v === undefined || v === null; }) : [];
       const missCoreSet = new Set<ClientData>();
@@ -68989,17 +62530,8 @@ shadowRoot.innerHTML = `
       }) : [];
 
       const missFullAudio = (slowAllowed && needFullAudio) ? trackIds.filter(id => getExtraColMem('aiStats', id, CACHE_EXPIRE_AI_DATA) === undefined) : [];
-      const missLfmTrackInfo = [];
-      if (lfmSlowAllowed && (needScrobbles || needPersonal)) {
-          for (const entry of lfmEntries) {
-              const needG = needScrobbles && getExtraColMem('scrobbles', entry.key, CACHE_EXPIRE_GLOBAL_SCROBBLES) === undefined;
-              const needP = needPersonal && getExtraColMem('personalScrobbles', entry.key, CACHE_EXPIRE_PERSONAL_SCROBBLES) === undefined;
-              if (needG || needP) missLfmTrackInfo.push({ ...entry, needG, needP });
-          }
-      }
-      const missLfmLast = (lfmSlowAllowed && needLastScrobbled) ? lfmEntries.filter(e => !e.isLocal && getExtraColMem('lastScrobbled', e.key, CACHE_EXPIRE_PERSONAL_SCROBBLES) === undefined) : [];
 
-      const hasNetworkWork = missPC.length || missCore.length || missTK.length || missFullAudio.length || missLfmTrackInfo.length || missLfmLast.length;
+      const hasNetworkWork = ((missPC.length || missCore.length || missTK.length || missFullAudio.length));
       if (!hasNetworkWork) {
           if (playlistExtraColPrefetchState.completed.size >= 100) playlistExtraColPrefetchState.completed.clear();
           playlistExtraColPrefetchState.completed.set(uri, { colSig, ts: Date.now() });
@@ -69070,68 +62602,6 @@ shadowRoot.innerHTML = `
           })());
       }
 
-      if (missLfmTrackInfo.length) {
-          tasks.push((async () => {
-
-              if (isStale()) return;
-              const conc = getLfmWorkerConcurrency('background');
-              const globalToSave = [];
-              const personalToSave = [];
-              const flushLfmIdb = () => {
-                  if (globalToSave.length && idb.setMany) idb.setMany('scrobbles', globalToSave.splice(0, globalToSave.length)).catch(() => {});
-                  if (personalToSave.length && idb.setMany) idb.setMany('personalScrobbles', personalToSave.splice(0, personalToSave.length)).catch(() => {});
-              };
-              let idx = 0;
-              const worker = async () => {
-                  while (idx < missLfmTrackInfo.length && !isStale()) {
-                      const entry = missLfmTrackInfo[idx++];
-                      const stillG = entry.needG && getExtraColMem('scrobbles', entry.key, CACHE_EXPIRE_GLOBAL_SCROBBLES) === undefined;
-                      const stillP = entry.needP && getExtraColMem('personalScrobbles', entry.key, CACHE_EXPIRE_PERSONAL_SCROBBLES) === undefined;
-                      if (!stillG && !stillP) continue;
-                      try {
-                          const r = stillP
-                              ? await getTrackDetailsWithPersonalScrobbles(entry.track, true, true, true, LFM_PRIORITY.LOW)
-                              : await getTrackDetailsWithScrobbles(entry.track, true, true, true, LFM_PRIORITY.LOW);
-                          if (typeof r?.scrobbles === 'number') {
-                              setExtraColMem('scrobbles', entry.key, r.scrobbles);
-                              if (!entry.isLocal) globalToSave.push({ key: entry.key, val: r.scrobbles });
-                          }
-                          if (typeof r?.personalScrobbles === 'number') {
-                              setExtraColMem('personalScrobbles', entry.key, r.personalScrobbles);
-                              if (!entry.isLocal) personalToSave.push({ key: entry.key, val: { count: r.personalScrobbles, pendingUpdate: false } });
-                          }
-                          if (globalToSave.length >= 50 || personalToSave.length >= 50) {
-                              flushLfmIdb();
-                              if (!isStale()) repaintUnprocessedPlaylistRows();
-                          }
-                      } catch (_) {}
-                  }
-              };
-              await Promise.all(Array.from({ length: Math.min(conc, missLfmTrackInfo.length) }, () => worker()));
-              flushLfmIdb();
-              if (!isStale()) repaintUnprocessedPlaylistRows();
-          })());
-      }
-
-      if (missLfmLast.length) {
-          tasks.push((async () => {
-
-              if (isStale()) return;
-              const conc = getLfmWorkerConcurrency('background');
-              let idx = 0;
-              const worker = async () => {
-                  while (idx < missLfmLast.length && !isStale()) {
-                      const entry = missLfmLast[idx++];
-                      if (getExtraColMem('lastScrobbled', entry.key, CACHE_EXPIRE_PERSONAL_SCROBBLES) !== undefined) continue;
-                      try {
-                          await getTrackDetailsWithLastScrobbled(entry.track, true, LFM_PRIORITY.LOW);
-                      } catch (_) {}
-                  }
-              };
-              await Promise.all(Array.from({ length: Math.min(conc, missLfmLast.length) }, () => worker()));
-              if (!isStale()) repaintUnprocessedPlaylistRows();
-          })());
-      }
 
       if (tasks.length) await Promise.all(tasks);
       if (!isStale()) {
@@ -69150,9 +62620,9 @@ shadowRoot.innerHTML = `
           if (playlistExtraColPrefetchState.activeUri) cancelPlaylistExtraColPrefetch();
           return;
       }
-      const lfmUser = loadLastFmUsername() || '';
+
       const colTypes = new Set(activeCols.map(c => c.type));
-      const colSig = [...colTypes].sort().join(',') + (lfmUser ? `|u:${lfmUser}` : '');
+      const colSig = [...colTypes].sort().join(',') + ('');
       if (playlistExtraColPrefetchState.activeUri === uri && playlistExtraColPrefetchState.activeColSig === colSig) return;
 
       cancelPlaylistExtraColPrefetch();
@@ -69167,7 +62637,7 @@ shadowRoot.innerHTML = `
       playlistExtraColPrefetchState.warmupTimer = setTimeout(() => {
           playlistExtraColPrefetchState.warmupTimer = null;
           if (isStale()) return;
-          phase1Promise = runPlaylistExtraColWarmup(uri, colTypes, !!lfmUser, isStale)
+          phase1Promise = runPlaylistExtraColWarmup(uri, colTypes, isStale)
               .then(data => { phase1Data = data; return data; })
               .catch(() => null);
       }, 250);
@@ -69177,9 +62647,9 @@ shadowRoot.innerHTML = `
           if (isStale()) return;
           const prevDone = playlistExtraColPrefetchState.completed.get(uri);
           if (prevDone && prevDone.colSig === colSig && (Date.now() - prevDone.ts) < 5 * 60 * 1000) return;
-          const data = phase1Data || (phase1Promise ? await phase1Promise : await runPlaylistExtraColWarmup(uri, colTypes, !!lfmUser, isStale));
+          const data = phase1Data || (phase1Promise ? await phase1Promise : await runPlaylistExtraColWarmup(uri, colTypes, isStale));
           if (isStale() || !data) return;
-          await runPlaylistExtraColPrefetch(uri, colSig, colTypes, !!lfmUser, data, isStale);
+          await runPlaylistExtraColPrefetch(uri, colSig, colTypes, data, isStale);
       }, 3200);
   }
 
@@ -69305,10 +62775,9 @@ shadowRoot.innerHTML = `
   function getExtraColumnEffectiveFormat(type, formatOverride = null) {
       if (typeof formatOverride === 'string' && formatOverride.trim()) return formatOverride.trim();
       if (type === 'releaseDate' || type === 'trueReleaseDate') return releaseDateFormat || 'YYYY-MM-DD';
-      if (type === 'personalScrobbles') return myScrobblesDisplayMode || 'number';
-      if (type === 'lastScrobbled') return lastScrobbledFormat || 'relative';
+
       if (type === 'key' || type === 'djInfo') return keyDisplayMode || 'standard';
-      if (type === 'playCount' || type === 'scrobbles') return 'raw';
+      if ((type === 'playCount')) return 'raw';
       return '';
   }
 
@@ -69317,16 +62786,12 @@ shadowRoot.innerHTML = `
       const base = { minW: meta?.minW || 72, weight: meta?.weight || 1.3, fmtBucket: '' };
       const fmt = getExtraColumnEffectiveFormat(type, formatOverride);
       if (type === 'playCount' && (fmt === 'abbreviated' || fmt === 'rounded_abbreviated')) return { minW: 70, weight: 1.0, fmtBucket: 'short' };
-      if (type === 'scrobbles' && (fmt === 'abbreviated' || fmt === 'rounded_abbreviated')) return { minW: 76, weight: 1.0, fmtBucket: 'short' };
-      if (type === 'personalScrobbles') {
-          if (fmt === 'sign') return { minW: 66, weight: 0.9, fmtBucket: 'sign' };
-          if (fmt === 'abbreviated') return { minW: 94, weight: 1.2, fmtBucket: 'short' };
-      }
+
       if (type === 'releaseDate' || type === 'trueReleaseDate') {
           if (fmt === 'YYYY') return { minW: 72, weight: 0.95, fmtBucket: 'short' };
           if (fmt === 'MMM D, YYYY' || fmt === 'D MMM, YYYY' || fmt === 'YYYY, MMM D') return { minW: 112, weight: 1.75, fmtBucket: 'long' };
       }
-      if (type === 'lastScrobbled' && fmt === 'datetime') return { minW: 156, weight: 2.2, fmtBucket: 'long' };
+
       if (type === 'djInfo') {
           if (fmt === 'camelot' || fmt === 'openkey') return { minW: 114, weight: 1.85, fmtBucket: 'short' };
           if (fmt === 'full_name' || fmt === 'standard_camelot') return { minW: 156, weight: 2.3, fmtBucket: 'long' };
@@ -69358,8 +62823,8 @@ shadowRoot.innerHTML = `
 
   function pickNextExtraColumnType(context) {
       const order = context === 'playlist'
-          ? ['playCount', 'scrobbles', 'releaseDate', 'tempo', 'key', 'popularity', 'personalScrobbles', 'lastScrobbled', 'trueReleaseDate', 'djInfo', 'energy', 'danceability', 'valence']
-          : ['scrobbles', 'releaseDate', 'popularity', 'tempo', 'key', 'personalScrobbles', 'lastScrobbled', 'trueReleaseDate', 'djInfo', 'energy', 'danceability', 'valence'];
+          ? ['playCount',  'releaseDate', 'tempo', 'key', 'popularity',   'trueReleaseDate', 'djInfo', 'energy', 'danceability', 'valence']
+          : [ 'releaseDate', 'popularity', 'tempo', 'key',   'trueReleaseDate', 'djInfo', 'energy', 'danceability', 'valence'];
       const used = new Set<ClientData>((extraColumnsConfig?.[context]?.columns || []).map(c => c.type));
       return order.find(t => !used.has(t)) || order[0];
   }
@@ -69372,7 +62837,7 @@ shadowRoot.innerHTML = `
   }
 
   function getExtraColumnLabel(type, formatOverride = null) {
-      if (type === 'personalScrobbles') return (formatOverride || myScrobblesDisplayMode) === 'sign' ? 'Listened' : 'My Scrobbles';
+
       return EXTRA_COLUMN_TYPES[type]?.label || 'Plays';
   }
 
@@ -69427,7 +62892,7 @@ shadowRoot.innerHTML = `
       if (nextEnabled) {
           if (!Array.isArray(ctx.columns)) ctx.columns = [];
           if (ctx.columns.length === 0) {
-              const defType = context === 'playlist' ? 'playCount' : 'scrobbles';
+              const defType = context === 'playlist' ? 'playCount' : 'trueReleaseDate';
               ctx.columns.push({ id: `col_${context[0]}_${Date.now().toString(36)}`, type: defType, enabled: true });
           } else if (!ctx.columns.some(c => c.enabled)) {
               ctx.columns[0].enabled = true;
@@ -69448,7 +62913,7 @@ shadowRoot.innerHTML = `
       const ctx = extraColumnsConfig?.[context];
       if (!ctx || !Array.isArray(ctx.columns)) return null;
       const picked = type || pickNextExtraColumnType(context);
-      const safeType = (EXTRA_COLUMN_TYPES[picked] && !((context === 'album' || context === 'artist') && picked === 'playCount')) ? picked : (context === 'playlist' ? 'playCount' : 'scrobbles');
+      const safeType = (EXTRA_COLUMN_TYPES[picked] && !((context === 'album' || context === 'artist') && picked === 'playCount')) ? picked : (context === 'playlist' ? 'playCount' : 'trueReleaseDate');
       const col: ExtraColumn = { id: `col_${context[0]}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`, type: safeType, enabled: true };
       if (typeof format === 'string' && format.trim()) col.format = format.trim();
       if (align === 'left' || align === 'right') col.align = align;
@@ -69686,10 +63151,6 @@ shadowRoot.innerHTML = `
           return;
       }
 
-      if ((colType === 'personalScrobbles' || colType === 'lastScrobbled') && !loadLastFmUsername()) {
-          showNotification("Last.fm username is not set.", true);
-          return;
-      }
 
       const targetDir = cycle[0];
       const token = ++playlistViewSortSeq;
@@ -69958,7 +63419,6 @@ shadowRoot.innerHTML = `
     const TYPE_GROUPS = [
         { label: 'Spotify Stats', types: ['playCount', 'popularity'] },
         { label: 'Release Info', types: ['releaseDate', 'trueReleaseDate'] },
-        { label: 'Last.fm', types: ['scrobbles', 'personalScrobbles', 'lastScrobbled'] },
         { label: 'Audio / DJ', types: ['djInfo', 'key', 'tempo', 'energy', 'danceability', 'valence'] }
     ];
     const allowPlayCount = ctx === 'playlist';
@@ -70393,35 +63853,15 @@ shadowRoot.innerHTML = `
         ? Array.from<ClientData>(rawRows)
         : Array.from((tracklist_.querySelectorAll(isRecGrid ? '[role="row"]' : '[role="row"]:not([aria-rowindex="1"])') as ArrayLike<HTMLElement>)).filter(r => !r.querySelector<HTMLElement>('[role="columnheader"]'));
     const spotifyTracksToProcess = [];
-    const lfmUser = loadLastFmUsername() || '';
-    const hasLfmUser = !!lfmUser;
-    const needsLfmPersonal = hasLfmUser && hasType('personalScrobbles');
-    const needsLfmLast = hasLfmUser && hasType('lastScrobbled');
-    const hasAnyLfm = hasType('scrobbles') || needsLfmPersonal || needsLfmLast;
-    const hasAnyLfmCol = hasType('scrobbles') || hasType('personalScrobbles') || hasType('lastScrobbled');
+
     const hasTempoKeyCol = columnConfigs.some(c => tempoKeyTypes.has(c.type));
     const hasFullAudioCol = columnConfigs.some(c => fullAudioTypes.has(c.type));
-    const needsPropsEagerly = hasAnyLfmCol || hasType('trueReleaseDate');
+    const needsPropsEagerly = (hasType('trueReleaseDate'));
     const expectedCols = columnConfigs.map(c => `${c.id}:${c.type}:${c.format || ''}`).join('|')
-        + (columnConfigs.some(c => c.type === 'personalScrobbles' || c.type === 'lastScrobbled') ? `|u:${lfmUser}` : '');
+        ;
 
     const isRowValid = (el, uri) => !!(el && el.dataset.spTrackUri === uri && el.dataset.spColTypes === expectedCols);
 
-    const bindLfmClick = (el, info) => {
-        el.classList.add('sp-col-clickable');
-        el.title = "Click for Last.fm details";
-        el.onclick = (e) => {
-            e.stopPropagation();
-            e.preventDefault();
-            showLastFmDetailsModal({
-                name: info.name,
-                artistName: info.artistName ?? info.artists?.[0]?.name,
-                artists: info.artists,
-                albumName: info.albumName,
-                uri: info.uri
-            });
-        };
-    };
 
     const bindReleaseDateClick = (el, id, props, trackInfo, trackElement) => {
         el.classList.add('sp-col-clickable');
@@ -70471,7 +63911,7 @@ shadowRoot.innerHTML = `
         };
     };
 
-    const getMemColValue = (type, id, lfmKey) => {
+    const getMemColValue = (type, id) => {
         if (type === 'playCount') {
             let v = getExtraColMem('playCounts', id, CACHE_EXPIRE_PLAYCOUNTS);
             if (v === "N/A") v = getExtraColMem('playCounts', id, 5 * 60 * 1000);
@@ -70486,9 +63926,7 @@ shadowRoot.innerHTML = `
             }
             return { val: undefined };
         }
-        if (type === 'scrobbles') return { val: lfmKey ? getExtraColMem('scrobbles', lfmKey, CACHE_EXPIRE_GLOBAL_SCROBBLES) : undefined };
-        if (type === 'personalScrobbles') return { val: lfmKey ? getExtraColMem('personalScrobbles', lfmKey, CACHE_EXPIRE_PERSONAL_SCROBBLES) : undefined };
-        if (type === 'lastScrobbled') return { val: lfmKey ? getExtraColMem('lastScrobbled', lfmKey, CACHE_EXPIRE_PERSONAL_SCROBBLES) : undefined };
+
         if (type === 'popularity') return { val: getExtraColMem('popularity', id, CACHE_EXPIRE_METADATA) };
         if (tempoKeyTypes.has(type)) {
             const full = getExtraColMem('aiStats', id, CACHE_EXPIRE_AI_DATA);
@@ -70518,18 +63956,14 @@ shadowRoot.innerHTML = `
     const paintCell = (row, config, dEl, val, extra: { trackInfo?: ClientData; trdObj?: ClientData } = {}) => {
         if (!dEl || dEl.dataset.spProcessed || !isRowValid(row.element, row.uri)) return;
         const tInfo = extra.trackInfo || row.trackInfo;
-        if ((config.type === 'scrobbles' || config.type === 'personalScrobbles' || config.type === 'lastScrobbled') && tInfo) {
-            bindLfmClick(dEl, tInfo);
-        }
+
         if (config.type === 'releaseDate' && val && val !== '―' && !isAlbumPage) {
             bindReleaseDateClick(dEl, row.id, row.props, tInfo, row.element);
         }
         if (config.type === 'trueReleaseDate' && val && val !== '―' && tInfo) {
             bindTrueReleaseDateClick(dEl, row.id, tInfo, extra.trdObj, () => getExtraColMem('playCounts', row.id, CACHE_EXPIRE_PLAYCOUNTS));
         }
-        if ((config.type === 'scrobbles' || config.type === 'personalScrobbles' || config.type === 'lastScrobbled') && val === -1) {
-            updateDisplay(dEl, { error: "Track not found on Last.fm", errorLabel: "N/A" }, config.type, config.format);
-        } else if (config.type === 'playCount') {
+        if (config.type === 'playCount') {
             const isPlayable = (Number(val) === 0) ? getTrackRowPlayable(row.element, row.props) : true;
             updateDisplay(dEl, val, config.type, config.format, { isPlayable });
         } else {
@@ -70572,59 +64006,14 @@ shadowRoot.innerHTML = `
             const rawArtistName = trackData.artists?.[0]?.name || "";
             const cleanedArtistName = rawArtistName.includes(';') ? rawArtistName.split(';')[0].trim() : rawArtistName;
             const localTrackInfo = { name: trackData.name, artistName: cleanedArtistName, artists: [{ name: cleanedArtistName }], albumName: trackData.album?.name, uri: trackData.uri };
-            const localLfmKey = hasAnyLfmCol ? getLfmInfo(localTrackInfo)?.key : null;
-            const asyncLocalCols = [];
+
 
             for (const { config, dataElement } of pendingLocal) {
-                if (config.type === 'scrobbles' || config.type === 'personalScrobbles' || config.type === 'lastScrobbled') {
-                    bindLfmClick(dataElement, localTrackInfo);
-                    if ((config.type === 'personalScrobbles' || config.type === 'lastScrobbled') && !hasLfmUser) {
-                        updateDisplay(dataElement, { error: "Set Last.fm username in setting", errorLabel: "No User" }, config.type, config.format);
-                        continue;
-                    }
-                    const { val } = getMemColValue(config.type, trackUri, localLfmKey);
-                    if (val !== undefined && val !== null) {
-                        if (val === -1) updateDisplay(dataElement, { error: "Track not found on Last.fm", errorLabel: "N/A" }, config.type, config.format);
-                        else updateDisplay(dataElement, val, config.type, config.format);
-                    } else {
-                        asyncLocalCols.push({ config, dataElement });
-                    }
-                } else {
+                {
                     updateDisplay(dataElement, "―", config.type, config.format);
                 }
             }
 
-            if (asyncLocalCols.length > 0) {
-                trackElement.classList.add('boxsmix-processing');
-                const localResolved: Record<string, ClientData> = {};
-                const localPromises = asyncLocalCols.map(async ({ config, dataElement }) => {
-                    try {
-                        if (config.type === 'scrobbles') {
-                            localResolved.scrobbles ??= getTrackDetailsWithScrobbles(localTrackInfo, true, false, false, LFM_PRIORITY.HIGH);
-                            const result = await localResolved.scrobbles;
-                            if (!isRowValid(trackElement, trackUri)) return;
-                            updateDisplay(dataElement, (result.scrobbles === -1 || result.error) ? { error: result.error || "Track not found on Last.fm", errorLabel: result.errorLabel || "N/A" } : result.scrobbles, config.type, config.format);
-                        } else if (config.type === 'personalScrobbles') {
-                            localResolved.personalScrobbles ??= getTrackDetailsWithPersonalScrobbles(localTrackInfo, true, false, false, LFM_PRIORITY.HIGH);
-                            const result = await localResolved.personalScrobbles;
-                            if (!isRowValid(trackElement, trackUri)) return;
-                            updateDisplay(dataElement, (result.personalScrobbles === -1 || result.error) ? { error: result.error || "Track not found on Last.fm", errorLabel: result.errorLabel || "N/A" } : result.personalScrobbles, config.type, config.format);
-                        } else {
-                            localResolved.lastScrobbled ??= getTrackDetailsWithLastScrobbled(localTrackInfo, true, LFM_PRIORITY.HIGH);
-                            const result = await localResolved.lastScrobbled;
-                            if (!isRowValid(trackElement, trackUri)) return;
-                            updateDisplay(dataElement, (result.lastScrobbled === -1 || result.error) ? { error: result.error || "Track not found on Last.fm", errorLabel: result.errorLabel || "N/A" } : result.lastScrobbled, config.type, config.format);
-                        }
-                    } catch (_) {
-                        if (!isRowValid(trackElement, trackUri)) return;
-                        updateDisplay(dataElement, { error: "Local Load Failed", errorLabel: "Err" }, config.type, config.format);
-                        trackElement.setAttribute('data-sp-fetch-failed', 'true');
-                    }
-                });
-                Promise.all(localPromises).finally(() => {
-                    if (isRowValid(trackElement, trackUri)) trackElement.classList.remove('boxsmix-processing');
-                });
-            }
         } else if (trackUri.includes("track")) {
             const pendingCols = [];
             for (const config of columnConfigs) {
@@ -70643,23 +64032,12 @@ shadowRoot.innerHTML = `
                 album: props.album,
                 uri: props.uri
             } : null;
-            const lfmKey = (hasAnyLfm && trackInfo) ? getLfmInfo({
-                name: trackInfo.name,
-                artists: trackInfo.artists,
-                artistName: trackInfo.artistName,
-                uri: trackInfo.uri,
-                allArtists: trackInfo.artists?.map(a => a.name).join(', ')
-            })?.key : null;
 
-            const rowObj = { element: trackElement, uri: trackUri, id, props, trackInfo, lfmKey, asyncCols: [] };
+            const rowObj = { element: trackElement, uri: trackUri, id, props, trackInfo,  asyncCols: [] };
 
             for (const { config, dataElement } of pendingCols) {
-                if ((config.type === 'personalScrobbles' || config.type === 'lastScrobbled') && !hasLfmUser) {
-                    if (trackInfo) bindLfmClick(dataElement, trackInfo);
-                    updateDisplay(dataElement, { error: "Set Last.fm username in setting", errorLabel: "No User" }, config.type, config.format);
-                    continue;
-                }
-                const { val, trdObj } = getMemColValue(config.type, id, lfmKey);
+
+                const { val, trdObj } = getMemColValue(config.type, id);
                 if (val !== undefined && val !== null) {
                     paintCell(rowObj, config, dataElement, val, { trdObj });
                 } else {
@@ -70704,7 +64082,7 @@ shadowRoot.innerHTML = `
                 if (!isRowValid(row.element, row.uri)) continue;
                 for (const { config, dataElement } of row.asyncCols) {
                     if (dataElement.dataset.spProcessed || !pred(config.type)) continue;
-                    const { val, trdObj } = getMemColValue(config.type, row.id, row.lfmKey);
+                    const { val, trdObj } = getMemColValue(config.type, row.id);
                     if (val !== undefined && val !== null) {
                         paintCell(row, config, dataElement, val, { trdObj: trdObj || extraById?.get(id) });
                     }
@@ -70723,28 +64101,11 @@ shadowRoot.innerHTML = `
         const trdIdbIds = hasType('trueReleaseDate') ? collectPendingIds(t => t === 'trueReleaseDate') : [];
         const tkIdbIds = hasTempoKeyCol ? collectPendingIds(t => tempoKeyTypes.has(t)) : [];
         const fullAudioIdbIds = hasFullAudioCol ? collectPendingIds(t => fullAudioTypes.has(t)) : [];
-        const needMetaForNoPropsIds = (hasAnyLfm || hasType('trueReleaseDate'))
-            ? collectPendingIds((t, r) => !r.trackInfo && (t === 'trueReleaseDate' || t === 'scrobbles' || t === 'personalScrobbles' || t === 'lastScrobbled'))
+        const needMetaForNoPropsIds = ((hasType('trueReleaseDate')))
+            ? collectPendingIds((t, r) => !r.trackInfo && t === 'trueReleaseDate')
             : [];
         const metaIdbIds = [...new Set<ClientData>([...popIdbIds, ...needMetaForNoPropsIds])];
 
-        const knownLfmScrobbleKeys = new Set<ClientData>();
-        const knownLfmPersonalKeys = new Set<ClientData>();
-        const knownLfmLastKeys = new Set<ClientData>();
-        const rowsByLfmKey = new Map();
-        if (hasAnyLfm) {
-            for (const row of spotifyTracksToProcess) {
-                if (!row.lfmKey) continue;
-                if (!rowsByLfmKey.has(row.lfmKey)) rowsByLfmKey.set(row.lfmKey, []);
-                rowsByLfmKey.get(row.lfmKey).push(row);
-                for (const { config, dataElement } of row.asyncCols) {
-                    if (dataElement.dataset.spProcessed) continue;
-                    if (config.type === 'scrobbles') knownLfmScrobbleKeys.add(row.lfmKey);
-                    else if (config.type === 'personalScrobbles' && hasLfmUser) knownLfmPersonalKeys.add(row.lfmKey);
-                    else if (config.type === 'lastScrobbled' && hasLfmUser) knownLfmLastKeys.add(row.lfmKey);
-                }
-            }
-        }
 
         const idbTasks = [];
         if (pcIdbIds.length) {
@@ -70782,15 +64143,7 @@ shadowRoot.innerHTML = `
                                     album: meta.album,
                                     uri: meta.uri || row.uri
                                 };
-                                if (hasAnyLfm && !row.lfmKey) {
-                                    row.lfmKey = getLfmInfo({
-                                        name: row.trackInfo.name,
-                                        artists: row.trackInfo.artists,
-                                        artistName: row.trackInfo.artistName,
-                                        uri: row.trackInfo.uri,
-                                        allArtists: row.trackInfo.artists.map(a => a.name).join(', ')
-                                    })?.key || null;
-                                }
+
                             }
                         }
                     }
@@ -70835,55 +64188,10 @@ shadowRoot.innerHTML = `
                 if (tkIdbIds.length) paintFromMemForIds(tkIdbIds, t => tempoKeyTypes.has(t));
             }));
         }
-        const paintLfmIdbMap = (map, type, storeKey, extract?) => {
-            for (const [k, raw] of map.entries()) {
-                const val = extract ? extract(raw) : raw;
-                if (val === undefined || val === null) continue;
-                setExtraColMem(storeKey, k, val);
-                const rows = rowsByLfmKey.get(k);
-                if (!rows) continue;
-                for (const row of rows) {
-                    if (!isRowValid(row.element, row.uri) || !row.trackInfo) continue;
-                    for (const { config, dataElement } of row.asyncCols) {
-                        if (config.type === type && !dataElement.dataset.spProcessed) paintCell(row, config, dataElement, val);
-                    }
-                }
-            }
-        };
-        if (knownLfmScrobbleKeys.size) {
-            idbTasks.push(idb.getMany('scrobbles', Array.from(knownLfmScrobbleKeys), CACHE_EXPIRE_GLOBAL_SCROBBLES).then(m => paintLfmIdbMap(m, 'scrobbles', 'scrobbles')));
-        }
-        if (knownLfmPersonalKeys.size) {
-            idbTasks.push(idb.getMany('personalScrobbles', Array.from(knownLfmPersonalKeys), CACHE_EXPIRE_PERSONAL_SCROBBLES).then(m => paintLfmIdbMap(m, 'personalScrobbles', 'personalScrobbles', d => (d && !d.pendingUpdate) ? d.count : undefined)));
-        }
-        if (knownLfmLastKeys.size) {
-            idbTasks.push(idb.getMany('lastScrobbledDates', Array.from(knownLfmLastKeys), CACHE_EXPIRE_PERSONAL_SCROBBLES).then(m => paintLfmIdbMap(m, 'lastScrobbled', 'lastScrobbled')));
-        }
+
 
         if (idbTasks.length) await Promise.all(idbTasks);
 
-        if (needMetaForNoPropsIds.length && hasAnyLfm) {
-            const extraScrobble = new Set<ClientData>();
-            const extraPersonal = new Set<ClientData>();
-            const extraLast = new Set<ClientData>();
-            for (const id of needMetaForNoPropsIds) {
-                for (const row of (rowsById.get(id) || [])) {
-                    if (!row.lfmKey || rowsByLfmKey.has(row.lfmKey)) continue;
-                    rowsByLfmKey.set(row.lfmKey, [row]);
-                    for (const { config, dataElement } of row.asyncCols) {
-                        if (dataElement.dataset.spProcessed) continue;
-                        if (config.type === 'scrobbles') extraScrobble.add(row.lfmKey);
-                        else if (config.type === 'personalScrobbles' && hasLfmUser) extraPersonal.add(row.lfmKey);
-                        else if (config.type === 'lastScrobbled' && hasLfmUser) extraLast.add(row.lfmKey);
-                    }
-                }
-            }
-            const extraLfmTasks = [];
-            if (extraScrobble.size) extraLfmTasks.push(idb.getMany('scrobbles', Array.from(extraScrobble), CACHE_EXPIRE_GLOBAL_SCROBBLES).then(m => paintLfmIdbMap(m, 'scrobbles', 'scrobbles')));
-            if (extraPersonal.size) extraLfmTasks.push(idb.getMany('personalScrobbles', Array.from(extraPersonal), CACHE_EXPIRE_PERSONAL_SCROBBLES).then(m => paintLfmIdbMap(m, 'personalScrobbles', 'personalScrobbles', d => (d && !d.pendingUpdate) ? d.count : undefined)));
-            if (extraLast.size) extraLfmTasks.push(idb.getMany('lastScrobbledDates', Array.from(extraLast), CACHE_EXPIRE_PERSONAL_SCROBBLES).then(m => paintLfmIdbMap(m, 'lastScrobbled', 'lastScrobbled')));
-            if (extraLfmTasks.length) await Promise.all(extraLfmTasks);
-        }
 
         const netTasks = [];
         const missPC = hasType('playCount') ? collectPendingIds(t => t === 'playCount') : [];
@@ -71058,13 +64366,13 @@ shadowRoot.innerHTML = `
             })());
         }
 
-        const slowTypes = new Set(['trueReleaseDate', 'scrobbles', 'personalScrobbles', 'lastScrobbled']);
-        const missSlowIds = (hasType('trueReleaseDate') || hasAnyLfm) ? collectPendingIds(t => slowTypes.has(t)) : [];
+        const slowTypes = new Set(['trueReleaseDate',   ]);
+        const missSlowIds = ((hasType('trueReleaseDate'))) ? collectPendingIds(t => slowTypes.has(t)) : [];
         if (missSlowIds.length) {
             netTasks.push((async () => {
                 const albumIdFromUrl = isAlbumPage ? currentUri.split(':')[2] : null;
 
-                const CONCURRENCY_LIMIT = hasAnyLfm ? getLfmWorkerConcurrency('gentle') : 5;
+                const CONCURRENCY_LIMIT = 5;
 
                 const processSlowId = async (id) => {
                     const rows = (rowsById.get(id) || []).filter(r => isRowValid(r.element, r.uri));
@@ -71095,7 +64403,7 @@ shadowRoot.innerHTML = `
                     if (!t) return;
 
                     const info = { name: t.name, artists: t.artists, artistName: t.artists?.[0]?.name, albumName: t.album?.name, album: t.album, uri: t.uri || `spotify:track:${id}` };
-                    const lfmK = hasAnyLfm ? getLfmInfo(info)?.key : null;
+
                     const resolved: Record<string, ClientData> = {};
                     const activeSlowTypes = new Set<ClientData>();
                     for (const row of rows) {
@@ -71111,29 +64419,7 @@ shadowRoot.innerHTML = `
                         if (trdCached) setExtraColMem('trueReleaseDates', id, trdCached);
                         resolved.trueReleaseDate = { val: r?.trueReleaseDate ?? "―", trdObj: trdCached };
                     }
-                    if (activeSlowTypes.has('scrobbles') && resolved.scrobbles === undefined) {
-                        const r = await getTrackDetailsWithScrobbles(info, true, false, false, LFM_PRIORITY.HIGH);
-                        resolved.scrobbles = (r.scrobbles === -1 || r.error) ? { error: r.error || "Not found", errorLabel: r.errorLabel || "N/A" } : r.scrobbles;
-                        if (lfmK && typeof r.scrobbles === 'number') setExtraColMem('scrobbles', lfmK, r.scrobbles);
-                        if (r.personalScrobbles !== undefined && resolved.personalScrobbles === undefined) {
-                            resolved.personalScrobbles = (r.personalScrobbles === -1 || r.error) ? { error: r.error || "Not found", errorLabel: r.errorLabel || "N/A" } : r.personalScrobbles;
-                            if (lfmK && typeof r.personalScrobbles === 'number') setExtraColMem('personalScrobbles', lfmK, r.personalScrobbles);
-                        }
-                    }
-                    if (activeSlowTypes.has('personalScrobbles') && resolved.personalScrobbles === undefined) {
-                        const r = await getTrackDetailsWithPersonalScrobbles(info, true, false, false, LFM_PRIORITY.HIGH);
-                        resolved.personalScrobbles = (r.personalScrobbles === -1 || r.error) ? { error: r.error || "Not found", errorLabel: r.errorLabel || "N/A" } : r.personalScrobbles;
-                        if (lfmK && typeof r.personalScrobbles === 'number') setExtraColMem('personalScrobbles', lfmK, r.personalScrobbles);
-                        if (r.scrobbles !== undefined && resolved.scrobbles === undefined) {
-                            resolved.scrobbles = (r.scrobbles === -1 || r.error) ? { error: r.error || "Not found", errorLabel: r.errorLabel || "N/A" } : r.scrobbles;
-                            if (lfmK && typeof r.scrobbles === 'number') setExtraColMem('scrobbles', lfmK, r.scrobbles);
-                        }
-                    }
-                    if (activeSlowTypes.has('lastScrobbled')) {
-                        const r = await getTrackDetailsWithLastScrobbled(info, true, LFM_PRIORITY.HIGH);
-                        resolved.lastScrobbled = (r.lastScrobbled === -1 || r.error) ? { error: r.error || "Not found", errorLabel: "N/A" } : r.lastScrobbled;
-                        if (lfmK && r.lastScrobbled !== undefined && !r.error) setExtraColMem('lastScrobbled', lfmK, r.lastScrobbled);
-                    }
+
 
                     for (const row of rows) {
                         if (!isRowValid(row.element, row.uri)) continue;
@@ -71192,26 +64478,6 @@ shadowRoot.innerHTML = `
             } else {
                 displayValue = formatExtraColumnNumber(num, formatOverride || 'raw');
             }
-        }
-    } else if (type === 'personalScrobbles') {
-        if (value === "―") {
-            displayValue = "―";
-        } else if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
-            const mode = formatOverride || myScrobblesDisplayMode;
-            if (mode === 'sign') displayValue = value > 0 ? '\u2705' : "―";
-            else displayValue = formatExtraColumnNumber(value, mode === 'abbreviated' ? 'abbreviated' : 'raw', true);
-        } else {
-            displayValue = "Err";
-        }
-    } else if (type === 'lastScrobbled') {
-        displayValue = formatLastScrobbled(value, formatOverride || lastScrobbledFormat);
-    } else if (type === 'scrobbles') {
-        if (value === "―") {
-            displayValue = "―";
-        } else if (value !== null && value !== undefined && !isNaN(Number(value)) && Number(value) >= 0) {
-            displayValue = formatExtraColumnNumber(value, formatOverride || 'raw', true);
-        } else {
-            displayValue = "Err";
         }
     } else if (type === 'releaseDate' || type === 'trueReleaseDate') {
         displayValue = formatReleaseDate(value, formatOverride || releaseDateFormat);
@@ -71746,7 +65012,7 @@ shadowRoot.innerHTML = `
 
     const endMinW = (showLikeButton && likeButtonConfig?.trackRows) ? 142 : 120;
     const containerW = tracklist_.clientWidth || headerRow.clientWidth || 0;
-    const headerSig = allHeaders.map(el => el.classList.contains('sp-extra-col-header') ? `e:${el.dataset.spColId}:${el.dataset.spColType}:${el.dataset.spColFmtBucket || ''}` : `n:${getNativeColumnType(el)}`).join(',');
+    const headerSig = allHeaders.map(el => el.classList.contains('sp-extra-col-header') ? `e:${el.dataset.spColId}:${el.dataset.spColType}:${('')}` : `n:${getNativeColumnType(el)}`).join(',');
     const layoutKey = `${context}|${Math.round(containerW / 4)}|${endMinW}|${headerSig}`;
     if (!force && tracklist_._spLayoutKey === layoutKey && tracklist_._spLayout && tracklist_.getAttribute('data-sp-grid') === context) {
       return tracklist_._spLayout;
@@ -71763,6 +65029,7 @@ shadowRoot.innerHTML = `
       const colId = el.dataset.spColId || null;
       const colType = el.dataset.spColType || null;
       const colFmt = el.dataset.spColFormat || null;
+
       const nativeType = isExtra ? null : getNativeColumnType(el);
       let minW;
       let weight;
@@ -71998,7 +65265,7 @@ shadowRoot.innerHTML = `
     headerColumn.dataset.spColId = col.id;
     headerColumn.dataset.spColType = col.type;
     headerColumn.dataset.spColFormat = col.format || '';
-    headerColumn.dataset.spColFmtBucket = col.fmtBucket || '';
+
     headerColumn.dataset.spSlot = col.id;
     if (col.align === 'left' || col.align === 'right') headerColumn.dataset.spAlign = col.align;
     headerColumn.setAttribute('role', 'columnheader');
@@ -72086,10 +65353,10 @@ shadowRoot.innerHTML = `
         if (el.dataset.spColType !== col.type || (el.dataset.spColFormat || '') !== (col.format || '')) {
           el.dataset.spColType = col.type;
           el.dataset.spColFormat = col.format || '';
-          el.dataset.spColFmtBucket = col.fmtBucket || '';
+
           tracklist_.querySelectorAll(`[data-sp-col-val="${col.id}"]`).forEach(resetExtraColumnCell);
-        } else if ((el.dataset.spColFmtBucket || '') !== (col.fmtBucket || '')) {
-          el.dataset.spColFmtBucket = col.fmtBucket || '';
+        } else if ((('')) !== (col.fmtBucket || '')) {
+
         }
         const nextAlign = (col.align === 'left' || col.align === 'right') ? col.align : '';
         if ((el.dataset.spAlign || '') !== nextAlign) {
@@ -75477,7 +68744,6 @@ shadowRoot.innerHTML = `
   await idb.init();
   // The bundled catalog replaces the old CDN snapshot on every build.
   await idb.del('staticData', 'genre_playlist_map');
-  await idb.clear('personalScrobbles');
   await hydrateSettings();
   await migrateJobHistoryToIdb();
 
@@ -75500,7 +68766,7 @@ shadowRoot.innerHTML = `
   }
 
   startBoxsmixScheduler(checkAndRunDedicatedJobs, checkAndRunJobs, SCHEDULER_INTERVAL_MINUTES * 60 * 1000);
-  initializeSongChangeWatcher();
+
   installPlaylistViewSortHooks();
 
   Spicetify.Player.addEventListener("songchange", async () => {
@@ -75557,8 +68823,7 @@ shadowRoot.innerHTML = `
   displayGenreTags();
   prefetchNextTrackData();
   updateGenresContextMenu();
-  updateLastFmContextMenu();
-  updateLastFmArtistContextMenu();
+
   updateArtistDiscographyContextMenu();
   updateShuffleContextMenu();
   console.log(`BoxsMix loaded`);

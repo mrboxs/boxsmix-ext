@@ -2,8 +2,6 @@ import { body, fail, json, rateLimit } from './http.mjs'
 
 const trackFields = [
 	'spotify_artist_genres',
-	'lastfm_track_genres',
-	'lastfm_artist_genres',
 	'deezer_genres',
 	'apple_music_genres',
 	'release_date',
@@ -39,7 +37,19 @@ async function lookup(db, kind, ids, valid) {
 	const results = await db.batch(statements)
 	return Object.fromEntries(
 		results.flatMap((result) =>
-			result.results.map(({ id, data }) => [id, JSON.parse(data)])
+			result.results.map(({ id, data }) => {
+				const value = JSON.parse(data)
+				if (kind === 'everynoise') return [id, value]
+				const allowed = [...trackFields, 'track_id', 'isrc']
+				return [
+					id,
+					Object.fromEntries(
+						allowed
+							.filter((field) => field in value)
+							.map((field) => [field, value[field]])
+					),
+				]
+			})
 		)
 	)
 }
@@ -61,12 +71,8 @@ function genres(value) {
 	return [...new Set(tags)]
 }
 
-async function write(db, tracks, lastfm) {
-	if (
-		!Array.isArray(tracks) ||
-		!Array.isArray(lastfm) ||
-		tracks.length + lastfm.length > 600
-	) {
+async function write(db, tracks) {
+	if (!Array.isArray(tracks) || tracks.length > 600) {
 		fail(400, 'Invalid metadata batch')
 	}
 	const statements = []
@@ -97,24 +103,18 @@ async function write(db, tracks, lastfm) {
 			upsert('isrc', track.isrc, { ...data, isrc: track.isrc })
 		}
 	}
-	for (const artist of lastfm) {
-		if (!artist || !spotifyId.test(artist.artist_id)) {
-			fail(400, 'Invalid artist')
-		}
-		upsert('artist', artist.artist_id, { lastfm_genres: genres(artist.genres) })
-	}
 	if (statements.length > 0) await db.batch(statements)
 }
 
-async function artists(db, ids, includeEveryNoise, includeLastfm) {
-	const [tags, lastfm] = await Promise.all([
-		includeEveryNoise ? lookup(db, 'everynoise', ids, spotifyId) : {},
-		includeLastfm ? lookup(db, 'artist', ids, spotifyId) : {},
-	])
-	for (const [id, data] of Object.entries(tags)) {
-		lastfm[id] = { ...lastfm[id], genres: data }
-	}
-	return lastfm
+async function artists(db, ids, includeEveryNoise) {
+	if (!includeEveryNoise) return {}
+	const tags = await lookup(db, 'everynoise', ids, spotifyId)
+	return Object.fromEntries(
+		Object.entries(tags).map(([id, artistGenres]) => [
+			id,
+			{ genres: artistGenres },
+		])
+	)
 }
 
 export async function metadata(request, env, path) {
@@ -134,22 +134,10 @@ export async function metadata(request, env, path) {
 			return json(input.isrcs ? rows : withTrackUris(rows))
 		}
 		case '/artists/read':
-			return json(
-				await artists(
-					db,
-					input.ids,
-					input.include_everynoise,
-					input.include_lastfm
-				)
-			)
+			return json(await artists(db, input.ids, input.include_everynoise))
 		case '/sync/read': {
 			const [artistRows, isrcs, tracks] = await Promise.all([
-				artists(
-					db,
-					input.artist_ids ?? [],
-					input.include_everynoise,
-					input.include_lastfm
-				),
+				artists(db, input.artist_ids ?? [], input.include_everynoise),
 				lookup(db, 'isrc', input.track_isrcs ?? [], isrcId),
 				lookup(db, 'track', input.track_ids ?? [], spotifyId),
 			])
@@ -161,13 +149,8 @@ export async function metadata(request, env, path) {
 		}
 		case '/sync/write':
 		case '/genres':
-		case '/artists/lastfm':
 			await rateLimit(request, env, 'genre-write', 120)
-			await write(
-				db,
-				path === '/genres' ? input : (input.tracks ?? []),
-				path === '/artists/lastfm' ? input : (input.lastfm_artists ?? [])
-			)
+			await write(db, path === '/genres' ? input : (input.tracks ?? []))
 			return json({ success: true })
 		case '/artists':
 			// EveryNoise comes from the local dataset. Clients only echo entries already read from it.

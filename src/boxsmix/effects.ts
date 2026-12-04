@@ -10,7 +10,7 @@ export const attempt = Effect.tryPromise
 
 export function runBrowser<A, E>(program: Effect.Effect<A, E>) {
 	return Effect.runPromise(program).catch((error: unknown) => {
-		// The existing Spotify and Last.fm branches inspect native rejection values.
+		// The existing Spotify branches inspect native rejection values.
 		// oxlint-disable-next-line typescript/prefer-promise-reject-errors
 		return Promise.reject(Cause.isUnknownError(error) ? error.cause : error)
 	})
