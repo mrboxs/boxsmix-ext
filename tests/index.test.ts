@@ -80,7 +80,8 @@ function setup({
 			inPreview = false
 			at(
 				tracks.findIndex((track) => track.uri === skipTo.uri),
-				position
+				position,
+				{ repeat: state.repeat }
 			)
 		}
 	)
@@ -1125,6 +1126,106 @@ test('a Boxsmix session can advance normally when a pair has no transition', asy
 	expect(app.mixer.upNext()).toEqual(tracks[1])
 	expect(app.playTransitionPreview).not.toHaveBeenCalled()
 })
+
+test.each([1500, null])(
+	'a local fade waits for a row handoff delayed by %s ms',
+	async (delay) => {
+		const app = setup()
+		app.mixer.setEngine('fade')
+		await app.mixer.playLocalMix({
+			context,
+			queue: [tracks[0], tracks[2]],
+			recipes: [recipe],
+		})
+		app.play.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					if (delay === null) return
+					setTimeout(() => {
+						app.at(2, 0)
+						resolve()
+					}, delay)
+				})
+		)
+		await advance()
+		app.at(0, 88000)
+		await advance()
+		app.at(0, 94000)
+		await advance(1100)
+		expect(app.mixer.fade?.phase).toBe('skip')
+		expect(app.volume).toBeCloseTo(0.024)
+		if (delay === null) {
+			await advance(3500)
+			expect(app.mixer.localMix).toBeUndefined()
+			expect(app.mixer.stats.fades).toBe(0)
+		} else {
+			await advance(500)
+			expect(app.mixer.fade?.phase).toBe('in')
+			expect(app.seekTo).toHaveBeenCalledWith(3000)
+			await advance(1000)
+			expect(app.mixer.stats.fades).toBe(1)
+		}
+		expect(app.mixer.fade).toBeNull()
+		expect(app.volume).toBe(0.8)
+	}
+)
+
+test('Next uses Spotify controls when the local row is playing in another playlist', async () => {
+	const app = setup()
+	await app.mixer.playLocalMix({
+		context,
+		queue: [tracks[0], tracks[2]],
+		recipes: [null],
+	})
+	app.at(0, 0, { context: { uri: 'spotify:playlist:other' } })
+	await app.player.skipToNext()
+	expect(app.mixer.localMix).toBeUndefined()
+	expect(app.play).toHaveBeenCalledOnce()
+	expect(app.player.getState()?.item).toEqual(tracks[1])
+})
+
+test('Previous uses Spotify controls after playback leaves the local row', async () => {
+	const app = setup()
+	await app.mixer.playLocalMix({
+		context,
+		queue: [tracks[0], tracks[2]],
+		recipes: [null],
+	})
+	await app.player.skipToNext()
+	app.at(1, 0)
+	await app.player.skipToPrevious()
+	expect(app.mixer.localMix).toBeUndefined()
+	expect(app.play).toHaveBeenCalledTimes(2)
+	expect(app.player.getState()?.item).toEqual(tracks[0])
+})
+
+test.each(['disabled', 'repeat-one', 'enabled'])(
+	'native local preview returns to the appropriate row when mixing is %s',
+	async (mode) => {
+		const app = setup()
+		await app.mixer.playLocalMix({
+			context,
+			queue: [tracks[0], tracks[2], tracks[1]],
+			recipes: [recipe, null],
+		})
+		await advance()
+		app.at(0, 88500)
+		await advance()
+		app.at(2, 3000)
+		await advance(1600)
+		expect(app.mixer.session?.index).toBe(1)
+		if (mode === 'disabled') app.mixer.setToggle('enabled', false)
+		app.at(2, 119800, { repeat: mode === 'repeat-one' ? 2 : 0 })
+		await advance()
+		expect(app.mixer.session).toBeNull()
+		expect(app.player.getState()?.item).toEqual(
+			mode === 'enabled' ? tracks[1] : tracks[2]
+		)
+		const seekTo = app.play.mock.lastCall?.[2].seekTo ?? -1
+		if (mode === 'enabled') expect(seekTo).toBe(0)
+		else expect(seekTo).toBeGreaterThanOrEqual(119800)
+	}
+)
 
 test('disabling mixing stops automatic advancement in a Boxsmix session', async () => {
 	const app = setup()

@@ -76,6 +76,7 @@ async function gemini(request, env) {
 	const input = await body(request, 1_000_000)
 	if (
 		!input ||
+		typeof input.model !== 'string' ||
 		!/^gemini-(?:flash(?:-lite)?-latest|3\.[78]-flash)$/.test(input.model) ||
 		typeof input.contents !== 'string' ||
 		input.contents.length === 0
@@ -138,7 +139,16 @@ export async function providers(request, env, url) {
 				lyricsUrl.searchParams.set(key, value)
 			}
 			const result = await providerFetch(lyricsUrl)
-			return json(await result.json(), result.status)
+			if (result.ok) return json(await result.json(), result.status)
+			const data = await result.json().catch(() => ({
+				error: 'Lyrics provider returned ' + result.status,
+			}))
+			const retryAfter = result.headers.get('Retry-After')
+			return Response.json(data, {
+				status: result.status,
+				headers:
+					retryAfter === null ? undefined : { 'Retry-After': retryAfter },
+			})
 		}
 		default:
 			fail(404, 'Unknown provider')

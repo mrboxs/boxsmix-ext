@@ -8,6 +8,7 @@ export type RankedPair = TransitionCandidate & { overlap: Overlap }
 
 const CAMELOT = /^([1-9]|1[0-2])([AB])$/
 const GOOD_SCORE = 3
+const UNRATED_TRANSITION_COST = 12
 
 const positive = (value: number | undefined, fallback: number) =>
 	Number.isFinite(value) && (value ?? 0) > 0 ? (value ?? fallback) : fallback
@@ -21,20 +22,25 @@ export const canAnalyze = (row: PlaylistRow) =>
 export const pairsOf = (rows: Array<PlaylistRow>): Array<TrackPair> =>
 	rows.slice(0, -1).map((row, index) => [row, rows[index + 1]])
 
-function sortData(row: PlaylistRow) {
-	const bpm = positive(row.bpm, 0)
+function sortData(row: PlaylistRow, applyItemSpeed: boolean) {
+	const speed = applyItemSpeed ? itemSpeed(row) : 1
+	const bpm = Math.round(positive(row.bpm, 0) * speed)
 	const key = CAMELOT.exec(row.key?.camelotKey ?? '')
 	return {
-		bpm: bpm ? Math.round(bpm * itemSpeed(row)) : 0,
+		bpm: positive(bpm, 0),
 		key: key ? (Number(key[1]) - 1) * 2 + Number(key[2] === 'B') : -1,
 	}
 }
 
-export function orderPlaylist(rows: Array<PlaylistRow>, mode: SortMode) {
+export function orderPlaylist(
+	rows: Array<PlaylistRow>,
+	mode: SortMode,
+	applyItemSpeed = true
+) {
 	const sortable = []
 	const missing = []
 	for (const row of rows) {
-		const { bpm, key } = sortData(row)
+		const { bpm, key } = sortData(row, applyItemSpeed)
 		if (canAnalyze(row) && bpm > 0 && (mode === 'bpm' || key >= 0)) {
 			sortable.push({ row, bpm, key })
 		} else {
@@ -46,6 +52,77 @@ export function orderPlaylist(rows: Array<PlaylistRow>, mode: SortMode) {
 }
 
 type Analyzed = ReturnType<typeof orderPlaylist>['sortable'][number]
+type MixTrack = Analyzed & { rank: number }
+
+class TempoBucket {
+	private readonly groups: Array<{ bpm: number; tracks: Set<MixTrack> }> = []
+	private readonly removedBefore = new Map<number, number>()
+	private readonly removedAfter = new Map<number, number>()
+
+	add(track: MixTrack) {
+		const last = this.groups.at(-1)
+		if (last?.bpm === track.bpm) last.tracks.add(track)
+		else this.groups.push({ bpm: track.bpm, tracks: new Set([track]) })
+	}
+
+	private lowerBound(bpm: number) {
+		let low = 0
+		let high = this.groups.length
+		while (low < high) {
+			const middle = Math.floor((low + high) / 2)
+			if (this.groups[middle].bpm < bpm) low = middle + 1
+			else high = middle
+		}
+		return low
+	}
+
+	private activeIndex(index: number, removed: Map<number, number>) {
+		let next = removed.get(index)
+		while (next !== undefined) {
+			const after = removed.get(next)
+			if (after !== undefined) removed.set(index, after)
+			index = after ?? next
+			next = removed.get(index)
+		}
+		return index
+	}
+
+	remove(track: MixTrack) {
+		const index = this.lowerBound(track.bpm)
+		const { tracks } = this.groups[index]
+		tracks.delete(track)
+		if (tracks.size === 0) {
+			this.removedBefore.set(
+				index,
+				this.activeIndex(index - 1, this.removedBefore)
+			)
+			this.removedAfter.set(
+				index,
+				this.activeIndex(index + 1, this.removedAfter)
+			)
+		}
+	}
+
+	*nearby(from: MixTrack, limit: number, excluded: ReadonlyArray<MixTrack>) {
+		const split = this.lowerBound(from.bpm)
+		for (const direction of [-1, 1]) {
+			const removed = direction === -1 ? this.removedBefore : this.removedAfter
+			let index = direction === -1 ? split - 1 : split
+			let found = 0
+			while (found < limit) {
+				index = this.activeIndex(index, removed)
+				if (index < 0 || index >= this.groups.length) break
+				const group = this.groups[index]
+				for (const track of group.tracks) {
+					if (track === from || excluded.includes(track)) continue
+					yield track
+					if (++found === limit) break
+				}
+				index += direction
+			}
+		}
+	}
+}
 
 function compatibility(a: Analyzed, b: Analyzed) {
 	const gap = Math.abs(Math.floor(a.key / 2) - Math.floor(b.key / 2))
@@ -90,7 +167,7 @@ function transitionCost(
 	candidates: Array<RankedPair> | undefined,
 	preference: BarPreference
 ) {
-	if (!candidates) return 12
+	if (!candidates) return UNRATED_TRANSITION_COST
 	const selected = chooseTransition(candidates, preference)
 	if (!selected?.overlap.isBeatmatched) return 25
 	const lengthPenalty =
@@ -108,56 +185,92 @@ export async function orderForAutomix(
 	preference: BarPreference,
 	load: (pairs: Array<TrackPair>) => Promise<Map<string, Array<RankedPair>>>
 ) {
-	const remaining = new Set(tracks.toSorted((a, b) => a.bpm - b.bpm))
+	const sorted = new Set(tracks.toSorted((a, b) => a.bpm - b.bpm))
+	const remaining = new Set(
+		Array.from(sorted, (track, rank) => ({ ...track, rank }))
+	)
+	const buckets = new Map<number, TempoBucket>()
+	for (const track of remaining) {
+		const bucket = buckets.get(track.key) ?? new TempoBucket()
+		bucket.add(track)
+		buckets.set(track.key, bucket)
+	}
+	function* nearby(
+		from: MixTrack,
+		limit: number,
+		excluded: ReadonlyArray<MixTrack> = []
+	) {
+		for (const bucket of buckets.values()) {
+			yield* bucket.nearby(from, limit, excluded)
+		}
+	}
+
 	const successors = Math.min(6, Math.max(1, Math.floor(1200 / tracks.length)))
+	const shortlists = new Map<MixTrack, Array<MixTrack>>()
 	const pairs: Array<TrackPair> = []
 	let scanned = 0
 	for (const track of remaining) {
 		if (++scanned % 64 === 0) {
 			await new Promise((resolve) => setTimeout(resolve, 0))
 		}
-		const shortlist: Array<{ track: Analyzed; cost: number }> = []
-		for (const next of remaining) {
-			if (next === track) continue
+		const shortlist: Array<{ track: MixTrack; cost: number }> = []
+		// For each key, tempo cost increases with distance on either side of the current BPM.
+		for (const next of nearby(track, successors)) {
 			const cost = compatibility(track, next) * 1000 + tempoCost(track, next)
-			const index = shortlist.findIndex((entry) => entry.cost > cost)
+			const index = shortlist.findIndex(
+				(entry) =>
+					entry.cost > cost ||
+					(entry.cost === cost && entry.track.rank > next.rank)
+			)
 			if (index >= 0) shortlist.splice(index, 0, { track: next, cost })
 			else if (shortlist.length < successors) {
 				shortlist.push({ track: next, cost })
 			}
 			if (shortlist.length > successors) shortlist.pop()
 		}
-		for (const next of shortlist) pairs.push([track.row, next.track.row])
+		const outgoing = shortlist.map(({ track: next }) => next)
+		shortlists.set(track, outgoing)
+		for (const next of outgoing) pairs.push([track.row, next.row])
 	}
 	const transitions = await load(pairs)
-	const costs = new Map<PlaylistRow, Map<PlaylistRow, number>>()
-	for (const pair of pairs) {
-		const [a, b] = pair
-		const outgoing = costs.get(a) ?? new Map<PlaylistRow, number>()
-		outgoing.set(b, transitionCost(transitions.get(pairKey(pair)), preference))
-		costs.set(a, outgoing)
-	}
 	const ordered: Array<PlaylistRow> = []
 	let current = remaining.values().next().value
 	while (current) {
 		if (ordered.length > 0 && ordered.length % 64 === 0) {
 			await new Promise((resolve) => setTimeout(resolve, 0))
 		}
-		const from = current
+		const from: MixTrack = current
 		remaining.delete(from)
+		buckets.get(from.key)?.remove(from)
 		ordered.push(from.row)
 		current = undefined
-		const outgoing = costs.get(from.row)
+		const outgoing = shortlists.get(from) ?? []
 		let best = Number.POSITIVE_INFINITY
-		for (const next of remaining) {
+		const consider = (next: MixTrack, penalty: number) => {
 			const cost =
-				compatibility(from, next) * 1000 +
-				tempoCost(from, next) +
-				(outgoing?.get(next.row) ?? 12)
-			if (cost < best) {
+				compatibility(from, next) * 1000 + tempoCost(from, next) + penalty
+			if (
+				!current ||
+				cost < best ||
+				(cost === best && next.rank < current.rank)
+			) {
 				best = cost
 				current = next
 			}
+		}
+		for (const next of outgoing) {
+			if (!remaining.has(next)) continue
+			consider(
+				next,
+				transitionCost(
+					transitions.get(pairKey([from.row, next.row])),
+					preference
+				)
+			)
+		}
+		// Unrated pairs share one penalty, so only the closest per key and direction can win.
+		for (const next of nearby(from, 1, outgoing)) {
+			consider(next, UNRATED_TRANSITION_COST)
 		}
 	}
 	return { ordered, transitions }

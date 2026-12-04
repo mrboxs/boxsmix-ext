@@ -2,7 +2,9 @@ import { expect, test, vi } from 'vite-plus/test'
 import {
 	calculateMixStats,
 	chooseTransition,
+	orderForAutomix,
 	orderPlaylist,
+	pairKey,
 } from '../src/playlist-mix.ts'
 import { loadMixTiming } from '../src/playlist-transitions.ts'
 import { createPlaylistTools, playlistMoves } from '../src/playlist.ts'
@@ -99,6 +101,24 @@ const candidate = (bars: number, computedScore: number) => ({
 	rankedPresets: [{ preset: { id: bars } }],
 })
 
+test('automix considers unrated neighbors and keeps searching after a tempo group empties', async () => {
+	const rows = Array.from({ length: 8 }, (_, index) =>
+		makeRow(String(index), 120, '8A')
+	)
+	const fallback = makeRow('last', 160, '2B')
+	const { sortable } = orderPlaylist([...rows, fallback], 'key')
+	const poor = candidate(4, 1)
+	poor.overlap.isBeatmatched = false
+	const { ordered } = await orderForAutomix(sortable, 'auto', (pairs) => {
+		const rated = pairs.filter(([from]) => from === rows[0])
+		expect(rated.map(([, to]) => to)).toEqual(rows.slice(1, 7))
+		return Promise.resolve(
+			new Map(rated.map((pair) => [pairKey(pair), [poor]]))
+		)
+	})
+	expect(ordered).toEqual([rows[0], rows[7], ...rows.slice(1, 7), fallback])
+})
+
 test('selects Spotify’s top candidate for Auto and falls back to half the requested bars', () => {
 	const ranked = [candidate(8, 3.7), candidate(16, 2.9), candidate(4, 3.5)]
 	expect(chooseTransition(ranked, 'auto')).toBe(ranked[0])
@@ -177,16 +197,25 @@ function setup(
 ) {
 	let current = rows
 	const saved = new Map<string, string>()
-	const copied: Array<PlaylistRow> = []
-	const move = vi.fn<NonNullable<PlaylistAPI['move']>>((_, batch, location) => {
-		current = moved(current, batch, location.before.uid)
-		return Promise.resolve()
-	})
+	let copied: Array<PlaylistRow> = []
+	const copiedSpeeds = new Map<string, number>()
+	const move = vi.fn<NonNullable<PlaylistAPI['move']>>(
+		(uri, batch, location) => {
+			if (uri === copyUri) copied = moved(copied, batch, location.before.uid)
+			else current = moved(current, batch, location.before.uid)
+			return Promise.resolve()
+		}
+	)
 	const add = vi.fn<NonNullable<PlaylistAPI['add']>>((_, uris) => {
 		copied.push(
-			...uris.map((uri, index) =>
-				makeRow(`copy${index}`, undefined, undefined, 1, uri)
-			)
+			...uris.map((uri, index) => ({
+				...rows.find((row) => row.uri === uri),
+				uri,
+				uid: `copy${copied.length + index}`,
+				formatListAttributes: {
+					'item.speed': String(copiedSpeeds.get(uri) ?? 1),
+				},
+			}))
 		)
 		return Promise.resolve()
 	})
@@ -196,10 +225,10 @@ function setup(
 			items: uri === copyUri ? copied : current,
 		})
 	)
-	const getMetadata = vi.fn<NonNullable<PlaylistAPI['getMetadata']>>(() =>
+	const getMetadata = vi.fn<NonNullable<PlaylistAPI['getMetadata']>>((uri) =>
 		Promise.resolve({
 			name: 'Set',
-			isOwnedBySelf: owned,
+			isOwnedBySelf: uri === copyUri || owned,
 			formatListData: { attributes: { mix: String(mixed) } },
 		})
 	)
@@ -261,6 +290,7 @@ function setup(
 		},
 		move,
 		add,
+		copiedSpeeds,
 		createPlaylist,
 		getContents,
 		getMetadata,
@@ -298,7 +328,12 @@ test('sorts and restores the saved playlist under a BoxsMix view sort', async ()
 })
 
 test('a read-only source can be copied in sorted order and cannot be reordered', async () => {
-	const app = setup(original, false)
+	const rows = [
+		original[0],
+		makeRow('2', 125, '8B', 1.1, original[0].uri),
+		...original.slice(2),
+	]
+	const app = setup(rows, false)
 	await expect(app.tools.sort(source, 'key', 'same')).rejects.toThrow(
 		'playlists you own'
 	)
@@ -319,6 +354,35 @@ test('a read-only source can be copied in sorted order and cannot be reordered',
 			...original.slice(3).map(({ uri }) => uri),
 		],
 		{ after: 'end' }
+	)
+})
+
+test('copies sort by destination BPM even when source rows have tempo edits', async () => {
+	const rows = [makeRow('1', 100, '8A', 1.3), makeRow('2', 110, '8A')]
+	const app = setup(rows, true)
+	await expect(app.tools.sort(source, 'bpm', 'new')).resolves.toBe(0)
+	expect(app.add).toHaveBeenCalledWith(
+		copyUri,
+		rows.map(({ uri }) => uri),
+		{
+			after: 'end',
+		}
+	)
+	expect(app.move).not.toHaveBeenCalled()
+})
+
+test('corrects a copy when its displayed BPM order differs from the add order', async () => {
+	const rows = [makeRow('1', 100, '8A'), makeRow('2', 110, '8A')]
+	const app = setup(rows, false)
+	app.copiedSpeeds.set(rows[0].uri, 1.3)
+	await expect(app.tools.sort(source, 'key', 'new')).resolves.toBe(0)
+	expect(app.move).toHaveBeenCalledWith(
+		copyUri,
+		expect.anything(),
+		expect.anything()
+	)
+	expect((await app.getContents(copyUri)).items.map((row) => row?.uri)).toEqual(
+		[rows[1].uri, rows[0].uri]
 	)
 })
 

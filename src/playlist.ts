@@ -48,6 +48,10 @@ function sameOrderAndSpeed(a: Array<PlaylistRow>, b: Array<PlaylistRow>) {
 	)
 }
 
+function sortedRows({ sortable, missing }: ReturnType<typeof orderPlaylist>) {
+	return [...sortable.map(({ row }) => row), ...missing]
+}
+
 export function playlistMoves(
 	current: Array<PlaylistRow>,
 	target: Array<PlaylistRow>
@@ -259,7 +263,7 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 		spicetify.LocalStorage.remove(orderKey(uri))
 	}
 
-	async function copy(name: string, rows: Array<PlaylistRow>) {
+	async function copy(name: string, rows: Array<PlaylistRow>, mode: SortMode) {
 		if (!root?.createPlaylist || !api?.add) {
 			throw new Error('Spotify’s playlist creation is unavailable')
 		}
@@ -274,16 +278,27 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 					{ after: 'end' }
 				)
 			}
-			const added = await contents(uri)
+			let added = await contents(uri, true)
 			if (
 				added.length !== rows.length ||
 				added.some((row, i) => row.uri !== rows[i].uri)
 			) {
 				throw new Error('The new playlist did not match the requested tracks')
 			}
+			let order = orderPlaylist(added, mode)
+			const target = sortedRows(order)
+			if (!sameOrder(added, target)) {
+				await reorder(uri, added, target)
+				added = await contents(uri, true)
+				order = orderPlaylist(added, mode)
+				if (!sameOrder(added, target) || !sameOrder(added, sortedRows(order))) {
+					throw new Error('The new playlist did not match the requested order')
+				}
+			}
+			return order.missing.length
 		} catch (cause) {
 			throw new Error(
-				`“${name}” was created, but Spotify could not finish adding the tracks`,
+				`“${name}” was created, but Spotify could not finish sorting it`,
 				{ cause }
 			)
 		}
@@ -301,14 +316,17 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 		if (destination === 'same' && !canReorder(meta)) {
 			throw new Error('You can only reorder playlists you own')
 		}
-		const { sortable, missing } = orderPlaylist(source, mode)
-		const target = [...sortable.map(({ row }) => row), ...missing]
-		if (destination === 'same') {
-			await reorderWithSnapshot(uri, source, target)
-		} else {
-			await copy(`${meta.name} (${mode === 'bpm' ? 'BPM' : 'Key'})`, target)
+		const order = orderPlaylist(source, mode, destination === 'same')
+		const target = sortedRows(order)
+		if (destination === 'new') {
+			return copy(
+				`${meta.name} (${mode === 'bpm' ? 'BPM' : 'Key'})`,
+				target,
+				mode
+			)
 		}
-		return missing.length
+		await reorderWithSnapshot(uri, source, target)
+		return order.missing.length
 	}
 
 	async function planLocalMix(

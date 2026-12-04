@@ -5,6 +5,12 @@ const secretPattern = /^[0-9a-f]{64}$/
 const imagePattern =
 	/^data:(image\/(?:jpeg|png|gif|webp));base64,([A-Za-z0-9+/]+=*)$/
 const filePattern = /^data:[^;,]*;base64,([A-Za-z0-9+/]+=*)$/
+const uploadGraceSeconds = 3600
+
+// A cleanup claim sets delete_after to zero and prevents a late message from linking the file.
+const uploadsPending =
+	'NOT EXISTS (SELECT 1 FROM json_each(?) AS upload WHERE NOT EXISTS (' +
+	'SELECT 1 FROM chat_attachment_cleanup WHERE key = upload.value AND delete_after > 0))'
 
 async function digest(text) {
 	const hash = await crypto.subtle.digest(
@@ -30,6 +36,11 @@ function render(row) {
 
 function message(db, id) {
 	return db.prepare('SELECT * FROM messages WHERE id = ?').bind(id).first()
+}
+
+async function checkAdminPassword(request, env, password) {
+	await rateLimit(request, env, 'chat-auth', 5)
+	return !!env.CHAT_ADMIN_PASSWORD && password === env.CHAT_ADMIN_PASSWORD
 }
 
 function parseField(value) {
@@ -71,7 +82,7 @@ function reply(row, id) {
 	})
 }
 
-async function files(bucket, input, previous, revision, uploaded) {
+async function files(env, input, previous, revision, uploaded) {
 	const entries = parseField(input) ?? []
 	if (!Array.isArray(entries) || entries.length > 10) {
 		fail(400, 'Invalid attachments')
@@ -120,8 +131,13 @@ async function files(bucket, input, previous, revision, uploaded) {
 		const dimensions = (value) =>
 			Number.isInteger(value) && value >= 1 && value <= 8192 ? value : undefined
 		const contentType = isFile ? 'application/octet-stream' : image[1]
+		await env.DB.prepare(
+			'INSERT INTO chat_attachment_cleanup (key, delete_after) VALUES (?, unixepoch() + ?)'
+		)
+			.bind(key, uploadGraceSeconds)
+			.run()
 		uploaded.push(key)
-		await bucket.put(key, data, {
+		await env.ATTACHMENTS.put(key, data, {
 			httpMetadata: {
 				contentType,
 				contentDisposition: isFile ? 'attachment' : 'inline',
@@ -168,9 +184,10 @@ async function discardUploads(env, keys) {
 	if (keys.length === 0) return
 	try {
 		const { results } = await env.DB.prepare(
-			'INSERT OR IGNORE INTO chat_attachment_cleanup (key) ' +
+			'INSERT INTO chat_attachment_cleanup (key) ' +
 				'SELECT value FROM json_each(?) AS upload ' +
 				'WHERE NOT EXISTS (SELECT 1 FROM chat_attachments WHERE key = upload.value) ' +
+				'ON CONFLICT(key) DO UPDATE SET delete_after = 0 ' +
 				'RETURNING key'
 		)
 			.bind(JSON.stringify(keys))
@@ -186,7 +203,10 @@ async function discardUploads(env, keys) {
 
 export async function retryAttachmentCleanup(env) {
 	const { results } = await env.DB.prepare(
-		'SELECT key FROM chat_attachment_cleanup ORDER BY rowid LIMIT 1000'
+		'UPDATE chat_attachment_cleanup SET delete_after = 0 WHERE key IN (' +
+			'SELECT key FROM chat_attachment_cleanup AS pending WHERE delete_after <= unixepoch() ' +
+			'AND NOT EXISTS (SELECT 1 FROM chat_attachments WHERE key = pending.key) ' +
+			'ORDER BY delete_after, rowid LIMIT 1000) RETURNING key'
 	).all()
 	await removeQueuedAttachments(
 		env,
@@ -240,15 +260,16 @@ async function mutate(request, env, action) {
 		const query =
 			input.emoji === null
 				? env.DB.prepare(
-						'UPDATE messages SET data = json_remove(data, ?), revision = ? WHERE id = ?'
-					).bind(key, revision, row.id)
+						'UPDATE messages SET data = json_remove(data, ?), revision = ? WHERE id = ? AND instance_id = ?'
+					).bind(key, revision, row.id, row.instance_id)
 				: env.DB.prepare(
-						'UPDATE messages SET data = json_set(data, ?, json(?)), revision = ? WHERE id = ?'
+						'UPDATE messages SET data = json_set(data, ?, json(?)), revision = ? WHERE id = ? AND instance_id = ?'
 					).bind(
 						key,
 						JSON.stringify({ emoji: input.emoji, name }),
 						revision,
-						row.id
+						row.id,
+						row.instance_id
 					)
 		const result = await query.run()
 		if (!result.meta.changes) fail(404, 'Message not found')
@@ -256,7 +277,9 @@ async function mutate(request, env, action) {
 	}
 
 	const admin =
-		!!env.CHAT_ADMIN_PASSWORD && input.adminToken === env.CHAT_ADMIN_PASSWORD
+		input.adminToken != null &&
+		(action === 'send' || row.owner !== owner) &&
+		(await checkAdminPassword(request, env, input.adminToken))
 	if (row && row.owner !== owner && !admin) {
 		fail(403, 'Message belongs to another user')
 	}
@@ -283,7 +306,7 @@ async function mutate(request, env, action) {
 	const time = Date.now()
 	try {
 		attachments = await files(
-			env.ATTACHMENTS,
+			env,
 			input.attachment,
 			previous,
 			revision,
@@ -312,22 +335,45 @@ async function mutate(request, env, action) {
 				reactions: {},
 			})
 			const result = await env.DB.prepare(
-				'INSERT INTO messages (id, owner, timestamp, revision, data, files) VALUES (?, ?, MAX(?, COALESCE((SELECT MAX(timestamp) + 1 FROM messages), 0)), ?, ?, ?) ON CONFLICT(id) DO NOTHING'
+				'INSERT INTO messages (id, owner, timestamp, revision, data, files) ' +
+					'SELECT ?, ?, MAX(?, COALESCE((SELECT MAX(timestamp) + 1 FROM messages), 0)), ?, ?, ? ' +
+					'WHERE ' +
+					uploadsPending +
+					' ON CONFLICT(id) DO NOTHING'
 			)
-				.bind(input.id, owner, time, revision, data, serialized)
+				.bind(
+					input.id,
+					owner,
+					time,
+					revision,
+					data,
+					serialized,
+					JSON.stringify(uploaded)
+				)
 				.run()
 			if (!result.meta.changes) {
 				const existing = await message(env.DB, input.id)
-				if (existing?.owner !== owner) fail(409, 'Message ID already in use')
+				if (!existing) fail(409, 'Message changed. Please retry.')
+				if (existing.owner !== owner) fail(409, 'Message ID already in use')
 				await discardUploads(env, uploaded)
 				return json({ success: true, attachment: render(existing).attachment })
 			}
 		} else {
 			const data = JSON.stringify({ ...JSON.parse(row.data), text, attachment })
 			const result = await env.DB.prepare(
-				'UPDATE messages SET edited_at = ?, revision = ?, data = ?, files = ? WHERE id = ? AND revision = ?'
+				'UPDATE messages SET edited_at = ?, revision = ?, data = ?, files = ? ' +
+					'WHERE id = ? AND revision = ? AND ' +
+					uploadsPending
 			)
-				.bind(time, revision, data, serialized, row.id, row.revision)
+				.bind(
+					time,
+					revision,
+					data,
+					serialized,
+					row.id,
+					row.revision,
+					JSON.stringify(uploaded)
+				)
 				.run()
 			if (!result.meta.changes) fail(409, 'Message changed. Please retry.')
 		}
@@ -439,12 +485,8 @@ export async function chat(request, env, url) {
 	if (request.method !== 'POST') fail(405, 'Method not allowed')
 	const action = url.pathname.slice('/chat/'.length)
 	if (action === 'auth') {
-		await rateLimit(request, env, 'chat-auth', 5)
 		const input = await body(request, 1024)
-		if (
-			!env.CHAT_ADMIN_PASSWORD ||
-			input?.password !== env.CHAT_ADMIN_PASSWORD
-		) {
+		if (!(await checkAdminPassword(request, env, input?.password))) {
 			fail(403, 'Invalid admin password')
 		}
 		return json({ success: true, adminName: 'BoxsMix Admin' })

@@ -101,7 +101,7 @@ Boxsmix fetches metadata when the panel is open. It caches up to 200 track entri
 
 ![The BPM menu opens playlist sorting or a harmonic Boxsmix session. The mixed duration includes an estimate of time saved on intros, outros, and overlap.](assets/playlist.svg)
 
-Open a playlist and select **BPM & Key** from the **Boxsmix** menu. **Reorder this playlist** moves existing rows in a playlist you own, preserving their dates added. **Sort into new playlist** creates a separate copy. Sort by BPM or by Camelot key with BPM ascending within each key. Tracks without the required analysis go to the end. Sorting uses Spotify's playlist column values, including per-track tempo changes.
+Open a playlist and select **BPM & Key** from the **Boxsmix** menu. **Reorder this playlist** moves existing rows in a playlist you own, preserving their dates added and tempo changes. **Sort into new playlist** creates a separate copy and sorts by the tempos Spotify shows in the new playlist. Sort by BPM or by Camelot key with BPM ascending within each key. Tracks without the required analysis go to the end.
 
 **Improved automix** orders a playlist you own for harmonic mixing. It requires Spotify Mix editing access and turns on Mix before reordering if needed. **Auto** restores Spotify's automatic transitions. The 16-, 8-, and 4-bar options save Spotify-ranked transitions, falling back to a shorter or top-ranked suggestion when needed. Edit them afterward in Spotify's mix editor.
 

@@ -40,19 +40,18 @@ export async function body(request, max = 512_000) {
 }
 
 export async function rateLimit(request, env, scope, perIp, global = null) {
-	const window = Math.floor(Date.now() / 60_000)
 	const ip = request.headers.get('CF-Connecting-IP') ?? 'local'
 	const statement = (key) =>
 		env.DB.prepare(
-			'INSERT INTO rate_limits (key, window, count) VALUES (?, ?, 1) ' +
-				'ON CONFLICT(key) DO UPDATE SET count = CASE WHEN window = excluded.window THEN count + 1 ELSE 1 END, ' +
-				'window = excluded.window WHERE excluded.window >= rate_limits.window RETURNING count'
-		).bind(key, window)
+			'INSERT INTO rate_limits (key, window, count) VALUES (?, unixepoch() / 60, 1) ' +
+				'ON CONFLICT(key) DO UPDATE SET count = CASE WHEN window >= excluded.window THEN count + 1 ELSE 1 END, ' +
+				'window = MAX(window, excluded.window) RETURNING count'
+		).bind(key)
 	const client = await statement(scope + ':' + ip).first()
-	if (!client || client.count > perIp) fail(429, 'Try again in a minute')
+	if (client.count > perIp) fail(429, 'Try again in a minute')
 	if (global !== null) {
 		const total = await statement(scope + ':total').first()
-		if (!total || total.count > global) {
+		if (total.count > global) {
 			fail(429, 'Provider quota reached. Try again in a minute.')
 		}
 	}

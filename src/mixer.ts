@@ -67,6 +67,7 @@ interface Fade {
 const CLOCK_MS = 50
 const MIN_HANDOFF_GAIN = 0.03
 const HANDOFF_TIMEOUT_MS = 1000
+const LOCAL_HANDOFF_TIMEOUT_MS = 4500
 const RECIPE_TIMEOUT_MS = 2000
 const PREVIEW_START_TIMEOUT_MS = 1500
 const PREVIEW_CONFIRM_TIMEOUT_MS = 2000
@@ -972,14 +973,17 @@ export function createMixer(spicetify: ReadySpicetify) {
 				if (!sameTrack(upNext(current), next.to)) {
 					return endFade('cancel')
 				}
+				const mix = matchingLocalMix(current)
+				if (localMix && !mix) return endFade('cancel')
 				applyGain(active, MIN_HANDOFF_GAIN)
 				active.phase = 'skip'
-				watchHandoff(active, 'skip', HANDOFF_TIMEOUT_MS)
+				if (!mix) watchHandoff(active, 'skip', HANDOFF_TIMEOUT_MS)
 				Effect.runFork(
-					spotifyCall(() => {
+					spotifyCall(async () => {
 						if (fade !== active) return
-						if (localMix) return playLocalRow(localMix, next.toIdx)
-						return original.next.call(player)
+						if (!mix) return original.next.call(player)
+						await playLocalRow(mix, next.toIdx)
+						if (fade === active) beginFadeIn(active, Date.now(), true)
 					}).pipe(
 						Effect.catch((error) =>
 							Effect.sync(() => {
@@ -1050,20 +1054,22 @@ export function createMixer(spicetify: ReadySpicetify) {
 				return session.queue[index + 1]
 			}
 		}
-		if (localMix && sameTrack(current.item, localMix.queue[localMix.index])) {
-			return localMix.queue[localMix.index + 1]
-		}
+		const mix = matchingLocalMix(current)
+		if (mix) return mix.queue[mix.index + 1]
 		return current.nextItems?.[0]
 	}
 
 	const STOP_PREVIEW = 'stop-automix-preview'
 
-	function waitForPlayback(matches: (current: PlaybackState) => boolean) {
+	function waitForPlayback(
+		matches: (current: PlaybackState) => boolean,
+		waitMs = HANDOFF_TIMEOUT_MS
+	) {
 		return Effect.gen(function* () {
-			for (let i = 0; i < 21; i++) {
+			for (let waited = 0; waited <= waitMs; waited += CLOCK_MS) {
 				const current = state()
 				if (current && !previewActive() && matches(current)) return current
-				if (i < 20) yield* Effect.sleep(50)
+				if (waited < waitMs) yield* Effect.sleep(CLOCK_MS)
 			}
 		})
 	}
@@ -1074,6 +1080,24 @@ export function createMixer(spicetify: ReadySpicetify) {
 		for (const listener of localMixListeners) listener()
 	}
 
+	function matchingLocalMix(current: PlaybackState | null | undefined) {
+		const mix = localMix
+		return mix &&
+			current?.context?.uri === mix.context &&
+			sameTrack(current.item, mix.queue[mix.index])
+			? mix
+			: undefined
+	}
+
+	function checkLocalMix(current = state()) {
+		const mix = matchingLocalMix(current)
+		if (localMix && !mix) {
+			setLocalMix(undefined)
+			replan()
+		}
+		return mix
+	}
+
 	async function playLocalRow(mix: LocalMix, index: number) {
 		const track = mix.queue.at(index)
 		if (busy || !track) {
@@ -1081,21 +1105,22 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 		busy = true
 		try {
-			await Effect.runPromise(
-				spotifyCall(() =>
-					player.play(
-						{ uri: mix.context },
-						{ featureIdentifier: 'playlist', referrerIdentifier: 'other' },
-						{ skipTo: { uri: track.uri, uid: track.uid }, seekTo: 0 }
-					)
-				).pipe(Effect.timeout(3500))
-			)
 			const arrived = await Effect.runPromise(
-				waitForPlayback(
-					(current) =>
-						current.context?.uri === mix.context &&
-						sameTrack(current.item, track)
-				)
+				Effect.gen(function* () {
+					yield* spotifyCall(() =>
+						player.play(
+							{ uri: mix.context },
+							{ featureIdentifier: 'playlist', referrerIdentifier: 'other' },
+							{ skipTo: { uri: track.uri, uid: track.uid }, seekTo: 0 }
+						)
+					)
+					return yield* waitForPlayback(
+						(current) =>
+							current.context?.uri === mix.context &&
+							sameTrack(current.item, track),
+						LOCAL_HANDOFF_TIMEOUT_MS
+					)
+				}).pipe(Effect.timeout(LOCAL_HANDOFF_TIMEOUT_MS))
 			)
 			if (!arrived || spotifyPlaylistMix(arrived)) {
 				throw new Error('Boxsmix could not start the requested playlist row')
@@ -1273,8 +1298,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 				)
 			}
 			endFade('cancel')
-			if (localMix?.queue[localMix.index + 1]) {
-				return advanceLocal(localMix, localMix.index + 1)
+			const mix = checkLocalMix()
+			if (mix?.queue[mix.index + 1]) {
+				return advanceLocal(mix, mix.index + 1)
 			}
 			setLocalMix(undefined)
 			return original.next.call(this, ...args)
@@ -1292,8 +1318,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 				return handBack(target, 0).then(() => undefined)
 			}
 			endFade('cancel')
-			if (localMix && position(state()) < 3000 && localMix.index > 0) {
-				return advanceLocal(localMix, localMix.index - 1)
+			const current = state()
+			const mix = checkLocalMix(current)
+			if (mix && position(current) < 3000 && mix.index > 0) {
+				return advanceLocal(mix, mix.index - 1)
 			}
 			return original.previous.call(this, ...args)
 		}
@@ -1413,7 +1441,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 		) {
 			fire(plan)
 		} else if (!current.isPaused && progress >= current.duration - 350) {
-			void (mixable(next) ? handBack(next, 0) : handBack(from, progress))
+			if (settings.enabled && current.repeat !== 2 && mixable(next)) {
+				void handBack(next, 0)
+			} else {
+				void handBack(from, progress)
+			}
 		}
 	}
 
@@ -1434,26 +1466,19 @@ export function createMixer(spicetify: ReadySpicetify) {
 			return
 		}
 
-		if (
-			localMix &&
-			(current.context?.uri !== localMix.context ||
-				!sameTrack(current.item, localMix.queue[localMix.index]))
-		) {
-			setLocalMix(undefined)
-			replan()
-		}
-		const toIdx = localMix ? localMix.index + 1 : 1
-		const next = localMix ? localMix.queue[toIdx] : current.nextItems?.[0]
+		const mix = checkLocalMix(current)
+		const toIdx = mix ? mix.index + 1 : 1
+		const next = mix ? mix.queue[toIdx] : current.nextItems?.[0]
 		const progress = position(current)
 		if (
 			settings.enabled &&
-			localMix &&
+			mix &&
 			next &&
 			!current.isPaused &&
 			current.repeat !== 2 &&
 			progress >= current.duration - 250
 		) {
-			void advanceLocal(localMix, toIdx)
+			void advanceLocal(mix, toIdx)
 			return
 		}
 		ensurePlan(current.item, next, toIdx, current, false)

@@ -24,7 +24,7 @@ export function processBatchesWithDelay<Track, Result>(
 				}
 				updateProgress(
 					Math.round(
-						((results.length / tracks.length) * 100) / totalProgressSteps
+						(((i + batch.length) / tracks.length) * 100) / totalProgressSteps
 					)
 				)
 				if (i + batchSize < tracks.length) yield* browserDelay(delayMs)

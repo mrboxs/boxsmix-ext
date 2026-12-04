@@ -32,10 +32,10 @@ test('BoxsMix batches keep result order and report only processed tracks', async
 	)
 	await vi.advanceTimersByTimeAsync(99)
 	expect(processTrack.mock.calls).toEqual([[1], [2]])
-	expect(progress.mock.calls).toEqual([[33]])
+	expect(progress.mock.calls).toEqual([[67]])
 	await vi.advanceTimersByTimeAsync(1)
 	await expect(sorted).resolves.toEqual([1, 3])
-	expect(progress.mock.calls).toEqual([[33], [67]])
+	expect(progress.mock.calls).toEqual([[67], [100]])
 })
 
 test('BoxsMix waits for the player API before starting the library', async () => {
