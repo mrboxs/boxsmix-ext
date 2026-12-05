@@ -17,6 +17,7 @@ export interface PlaybackState {
 	positionAsOfTimestamp: number
 	timestamp: number
 	isPaused?: boolean
+	isBuffering?: boolean
 	speed?: number
 	repeat?: number
 }
@@ -76,6 +77,8 @@ export interface Overlap {
 	isBeatmatched?: boolean
 	trackAUri?: string
 	trackBUri?: string
+	trackAPlayableUri?: string
+	trackBPlayableUri?: string
 	trackARowId?: string
 	trackBRowId?: string
 	itemSpeedA?: number

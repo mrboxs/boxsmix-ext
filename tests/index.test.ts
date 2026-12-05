@@ -294,6 +294,64 @@ test('Premium chains previews and hands seek back to the original playback conte
 	expect(app.mixer.session).toBeNull()
 })
 
+test.each([false, true])(
+	'keeps the outgoing row when a chained preview restores the first song (timeout: %s)',
+	async (timesOut) => {
+		const app = setup()
+		const previewItem = (track: Track) => ({
+			...track,
+			uid: 'automix_preview_b_0',
+			provider: 'automix/preview',
+			metadata: { is_transition_preview: 'true' },
+		})
+		await advance()
+		app.at(0, 88500)
+		await advance()
+		app.at(1, 3000, { item: previewItem(tracks[1]) })
+		await advance(1600)
+		app.at(1, 88500, { item: previewItem(tracks[1]) })
+		await advance()
+		expect(app.mixer.session?.pendingIndex).toBe(2)
+
+		app.stopPreview()
+		app.at(0, 1000, { isPaused: true })
+		const rollback = app.player.getState()
+		app.events.emit('update', rollback)
+		app.events.emit('queue_update', {
+			current: tracks[0],
+			nextUp: tracks.slice(1),
+		})
+		expect(app.player.getState()?.item).toMatchObject(tracks[1])
+		expect(app.mixer.state()?.item?.uri).toBe(tracks[1].uri)
+		expect(app.mixer.upNext()).toEqual(tracks[2])
+		expect(app.nativeUpdate).toHaveBeenLastCalledWith(rollback)
+		expect(app.emit).toHaveBeenLastCalledWith('queue_update', {
+			current: tracks[1],
+			nextUp: [tracks[2]],
+		})
+
+		if (timesOut) {
+			await advance(2200)
+			expect(app.play).toHaveBeenCalledExactlyOnceWith(
+				{ uri: context },
+				expect.anything(),
+				{
+					skipTo: { uri: tracks[2].uri, uid: tracks[2].uid },
+					seekTo: 3000,
+				}
+			)
+			expect(app.pause).not.toHaveBeenCalled()
+		} else {
+			app.at(2, 3000, { item: previewItem(tracks[2]) })
+			app.events.emit('update', app.player.getState())
+			await advance(1600)
+			expect(app.mixer.session?.index).toBe(2)
+			expect(app.play).not.toHaveBeenCalled()
+		}
+		expect(app.player.getState()?.item).toMatchObject(tracks[2])
+	}
+)
+
 test('notifies once at the beat-match overlap using a late-registered notifier', async () => {
 	const app = setup()
 	await advance()
@@ -486,6 +544,88 @@ test('seeking the incoming track restores it directly without exposing the outgo
 		positionAsOfTimestamp: 40000,
 	})
 })
+
+test('scrubbing seeks again after the incoming track buffers if Spotify ignores the start position', async () => {
+	const app = setup()
+	await advance()
+	app.at(0, 88500)
+	await advance()
+	app.at(1, 3000)
+	app.play.mockImplementationOnce(() => {
+		app.stopPreview()
+		app.at(1, 0, { isBuffering: true })
+		setTimeout(() => app.at(1, 0), 200)
+	})
+
+	const seek = app.player.seekTo(40000)
+	await advance(100)
+	expect(app.seekTo).not.toHaveBeenCalled()
+	await advance(200)
+	await seek
+	expect(app.seekTo).toHaveBeenCalledExactlyOnceWith(40000)
+	expect(app.player.getState()).toMatchObject({
+		item: tracks[1],
+		positionAsOfTimestamp: 40000,
+	})
+})
+
+test.each(['native', 'auto'] as const)(
+	'%s restores the playlist and notifies when Spotify activates a preview late',
+	async (engine) => {
+		const playableUri = 'spotify:track:regional-b'
+		const app = setup({
+			previewWorks: false,
+			overlap: { ...recipe.overlap, trackBPlayableUri: playableUri },
+		})
+		const notify = vi.fn()
+		app.spicetify.showNotification = notify
+		app.mixer.setEngine(engine)
+		await advance()
+		app.at(0, 88500)
+		await advance(2400)
+		expect(app.mixer.session).toBeNull()
+
+		const item = {
+			...tracks[1],
+			uri: playableUri,
+			provider: 'automix/preview',
+			uid: 'automix_preview_b_0',
+			metadata: { is_transition_preview: 'true' },
+		}
+		const queue = { current: item, nextUp: tracks }
+		app.events.emit('queue_update', queue)
+		expect(app.emit).toHaveBeenLastCalledWith('queue_update', {
+			...queue,
+			nextUp: [tracks[2]],
+		})
+		app.events.emit('update', {
+			item,
+			context: { uri: 'spotify:mixing:preview' },
+			nextItems: tracks,
+			duration: 120000,
+			positionAsOfTimestamp: 3000,
+			timestamp: Date.now(),
+		} satisfies PlaybackState)
+		await advance(1000)
+		expect(app.player.getState()).toMatchObject({
+			context: { uri: context },
+			item: tracks[1],
+		})
+		expect(app.mixer.upNext()).toEqual(tracks[2])
+		expect(app.mixer.stats.mixes).toBe(1)
+		expect(app.mixer.nativeState.broken).toBe(false)
+		expect(notify).toHaveBeenCalledWith(
+			expect.stringContaining('Mixing into B'),
+			false
+		)
+		expect(app.play).not.toHaveBeenCalled()
+		await app.player.seekTo(120000)
+		expect(app.play).toHaveBeenCalledWith({ uri: context }, expect.anything(), {
+			skipTo: { uri: tracks[1].uri, uid: tracks[1].uid },
+			seekTo: 120000,
+		})
+	}
+)
 
 test('Auto falls back when Spotify ignores the preview and cancels a fade on seek', async () => {
 	const app = setup({ previewWorks: false })
