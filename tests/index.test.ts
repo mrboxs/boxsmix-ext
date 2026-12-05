@@ -497,6 +497,46 @@ test('playlist controls retain the active row during a Boxsmix preview', async (
 	expect(app.mixer.session).toBeNull()
 })
 
+test('ends a beat-match preview directly on the next row when that pair cannot beat-match', async () => {
+	const app = setup()
+	app.mixer.setEngine('native')
+	app.mixer.setToggle('beatOnly', true)
+	app.mixer.setToggle('fallbackFade', false)
+	app.player.canSendSignal = () => true
+	const skipTo = vi.fn(() => app.at(2, 0))
+	app.player.skipTo = skipTo
+	app.getAutoTransitionForTrackPair
+		.mockResolvedValueOnce(recipe)
+		.mockResolvedValue({ overlap: { ...recipe.overlap, isBeatmatched: false } })
+
+	await advance()
+	app.at(0, 88500)
+	await advance()
+	app.at(1, 3000)
+	await advance(1600)
+	expect(app.mixer.reason).toBe('Spotify could not beat-match this pair')
+	app.sendSignal.mockImplementationOnce(() => {
+		app.stopPreview()
+		app.at(0, 0)
+	})
+
+	app.at(1, 119700)
+	await advance()
+
+	expect(app.sendSignal).not.toHaveBeenCalledWith(
+		'stop-automix-preview',
+		'true'
+	)
+	expect(skipTo).not.toHaveBeenCalled()
+	expect(app.play).toHaveBeenCalledExactlyOnceWith(
+		{ uri: context },
+		expect.anything(),
+		{ skipTo: { uri: tracks[2].uri, uid: tracks[2].uid }, seekTo: 0 }
+	)
+	expect(app.player.getState()?.item).toEqual(tracks[2])
+	expect(app.mixer.fade).toBeNull()
+})
+
 test('Next resumes the original queue without replaying the playlist', async () => {
 	const app = setup()
 	app.player.canSendSignal = () => true

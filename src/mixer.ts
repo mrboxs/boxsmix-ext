@@ -1684,7 +1684,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			fire(plan)
 		} else if (!current.isPaused && progress >= current.duration - 350) {
 			if (settings.enabled && current.repeat !== 2 && mixable(next)) {
-				void handBack(next, 0)
+				void handBack(next, 0, { direct: true })
 			} else {
 				void handBack(from, progress)
 			}
