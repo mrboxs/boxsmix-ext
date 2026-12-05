@@ -1178,30 +1178,28 @@ export function createMixer(spicetify: ReadySpicetify) {
 		const item = current.item
 		const context = session?.context
 		if (
-			!session ||
-			handingBack ||
-			!context?.startsWith('spotify:playlist:') ||
-			item?.metadata?.is_transition_preview !== 'true'
+			session &&
+			!handingBack &&
+			context?.startsWith('spotify:playlist:') &&
+			item?.metadata?.is_transition_preview === 'true'
 		) {
-			return current
+			const row = currentTrack(session, item)
+			if (mixable(row)) {
+				return {
+					...current,
+					context: { ...current.context, uri: context },
+					hasContext: true,
+					item: {
+						...item,
+						uri: row.uri,
+						uid: row.uid,
+						provider: row.provider ?? 'context',
+						metadata: { ...item.metadata, is_transition_preview: 'false' },
+					},
+				}
+			}
 		}
-		const row = currentTrack(session, item)
-		if (!mixable(row)) return current
-
-		const playlistState: PlaybackState = {
-			...current,
-			context: { ...current.context, uri: context },
-			hasContext: true,
-			item: {
-				...item,
-				uri: row.uri,
-				uid: row.uid,
-				provider: row.provider ?? 'context',
-				metadata: { ...item.metadata, is_transition_preview: 'false' },
-			},
-		}
-		previewStates.set(playlistState, rawState)
-		return playlistState
+		return current === rawState ? current : { ...current }
 	}
 
 	function keepNativePreviewState() {
@@ -1338,7 +1336,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 		})
 	}
 
-	function handBack(target: Track, seekMs: number, direct = false) {
+	function handBack(
+		target: Track,
+		seekMs: number,
+		{ direct = false, requireSeek = false } = {}
+	) {
 		if (busy || !session) return Promise.resolve('busy' as const)
 		const { context } = session
 		const beforeHandoff = state()
@@ -1348,6 +1350,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		busy = true
 		handingBack = true
 		const seekTo = Math.max(0, Math.round(seekMs))
+		const seek = () => original.seek.call(player, seekTo)
 		const cleanup = quietly(
 			() => mixingAPI?.cleanupTransitionPreview?.(),
 			'could not stop the preview'
@@ -1382,9 +1385,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 						)
 						if (!arrived) return false
 					}
+					if (requireSeek) yield* spotifyCall(seek)
 					return true
 				})
-				let needsSeek = true
+				let needsSeek = !requireSeek
 				if (
 					direct ||
 					!(yield* restoreQueue.pipe(Effect.orElseSucceed(() => false)))
@@ -1409,10 +1413,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 					needsSeek = Math.abs(position(arrived) - seekTo) > 500
 				}
 				if (needsSeek) {
-					yield* quietly(
-						() => original.seek.call(player, seekTo),
-						'could not restore playback position'
-					)
+					yield* requireSeek
+						? spotifyCall(seek)
+						: quietly(seek, 'could not restore playback position')
 				}
 				if (wasPaused) {
 					yield* Effect.forkDetach(
@@ -1476,7 +1479,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 				// Stopping the preview first would briefly restore the outgoing song and queue.
 				if (target) {
 					const direct = !sameTrack(session.queue[0], target)
-					return handBack(target, ms, direct).then(() => undefined)
+					return handBack(target, ms, { direct, requireSeek: true }).then(
+						() => undefined
+					)
 				}
 			}
 			latePreview = undefined
@@ -1559,12 +1564,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 						restrictions.disallowSkippingPreviousReasons = []
 					}
 					if (showPlaylistState && current) {
-						return emit.call(
-							this,
-							type,
-							playlistStateFromPreview(current),
-							...args
-						)
+						const displayed = playlistStateFromPreview(current)
+						if (displayed !== current) previewStates.set(displayed, current)
+						return emit.call(this, type, displayed, ...args)
 					}
 					return emit.call(this, type, event, ...args)
 				}
@@ -1586,7 +1588,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 				isChainRollback(active, item)
 			) {
 				if (Date.now() >= confirmationDeadline) {
-					void handBack(active.plan.to, active.plan.overlap.startBMs ?? 0, true)
+					void handBack(active.plan.to, active.plan.overlap.startBMs ?? 0, {
+						direct: true,
+					})
 				}
 				return
 			}

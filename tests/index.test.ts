@@ -299,15 +299,19 @@ test('Premium chains previews and hands seek back to the original playback conte
 	expect(app.mixer.session).toBeNull()
 })
 
-test.each([false, true])(
-	'keeps the outgoing row when a chained preview restores the first song (timeout: %s)',
-	async (timesOut) => {
+test.each([
+	{ timesOut: false, hasMetadata: true },
+	{ timesOut: true, hasMetadata: true },
+	{ timesOut: true, hasMetadata: false },
+])(
+	'keeps the outgoing row during a rollback (timeout: $timesOut, metadata: $hasMetadata)',
+	async ({ timesOut, hasMetadata }) => {
 		const app = setup()
 		const previewItem = (track: Track) => ({
 			...track,
 			uid: 'automix_preview_b_0',
 			provider: 'automix/preview',
-			metadata: { is_transition_preview: 'true' },
+			metadata: hasMetadata ? { is_transition_preview: 'true' } : undefined,
 		})
 		await advance()
 		app.at(0, 88500)
@@ -326,7 +330,8 @@ test.each([false, true])(
 			current: tracks[0],
 			nextUp: tracks.slice(1),
 		})
-		expect(app.player.getState()?.item).toMatchObject(tracks[1])
+		expect(app.player.getState()?.item?.uri).toBe(tracks[1].uri)
+		expect(app.previewPlayer._playerAPI.getState()).toBe(rollback)
 		expect(app.mixer.state()?.item?.uri).toBe(tracks[1].uri)
 		expect(app.mixer.upNext()).toEqual(tracks[2])
 		expect(app.nativeUpdate).toHaveBeenLastCalledWith(rollback)
@@ -588,6 +593,31 @@ test('scrubbing seeks again after the incoming track buffers if Spotify ignores 
 		item: tracks[1],
 		positionAsOfTimestamp: 40000,
 	})
+})
+
+test('scrubbing the outgoing track retries with play if seeking after preview stop fails', async () => {
+	const app = setup()
+	app.player.canSendSignal = () => true
+	app.player.skipTo = vi.fn()
+	await advance()
+	app.at(0, 88500)
+	await advance()
+	app.sendSignal.mockImplementationOnce(() => {
+		app.stopPreview()
+		app.at(0, 90000)
+	})
+	app.seekTo.mockRejectedValueOnce(new Error('seek unavailable'))
+
+	await app.player.seekTo(40000)
+
+	expect(app.sendSignal).toHaveBeenCalledWith('stop-automix-preview', 'true')
+	expect(app.seekTo).toHaveBeenCalledExactlyOnceWith(40000)
+	expect(app.play).toHaveBeenCalledExactlyOnceWith(
+		{ uri: context },
+		expect.anything(),
+		{ skipTo: { uri: tracks[0].uri, uid: tracks[0].uid }, seekTo: 40000 }
+	)
+	expect(app.player.getState()?.positionAsOfTimestamp).toBe(40000)
 })
 
 test.each(['native', 'auto'] as const)(
