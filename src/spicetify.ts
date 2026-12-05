@@ -150,6 +150,7 @@ export interface MixingAPI {
 	_transitionAPI?: {
 		_previewPlayer?: {
 			isTransitionPreviewActive: () => boolean
+			_currentOverlap?: Overlap | null
 			_playerAPI?: PlayerAPI
 			_handlePlayerStateUpdate?: (state: PlaybackState) => void
 		}

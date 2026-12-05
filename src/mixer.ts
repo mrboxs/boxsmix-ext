@@ -91,13 +91,16 @@ const matchesPreviewTrack = (
 	item: Track | undefined,
 	row: Track | undefined,
 	playableUri?: string
-) =>
-	!!item &&
-	!!row &&
-	(item.uri === row.uri ||
-		(item.uri === playableUri &&
-			(item.provider === 'automix/preview' ||
-				item.metadata?.is_transition_preview === 'true')))
+) => {
+	if (!item || !row) return false
+	if (
+		item.provider === 'automix/preview' ||
+		item.metadata?.is_transition_preview === 'true'
+	) {
+		return item.uri === row.uri || item.uri === playableUri
+	}
+	return sameTrack(item, row)
+}
 const spotifyCall = <A>(call: () => A | PromiseLike<A>) =>
 	Effect.tryPromise(() => Promise.resolve(call()))
 
@@ -673,16 +676,25 @@ export function createMixer(spicetify: ReadySpicetify) {
 						started: false,
 					}
 				}
+				const previewOverlap = { ...next.overlap }
 				latePreview = undefined
 				session.chainFrom = chainFrom ?? undefined
 				session.pendingIndex = next.toIdx
 				session.firedAt = Date.now()
 				session.signalSentAt = null
-				session.plan = next
+				session.plan = {
+					...next,
+					recipe: { ...next.recipe, overlap: previewOverlap },
+					overlap: previewOverlap,
+				}
 				session.confirmed = false
 				session.started = false
 
-				yield* playPreview(next, session, Math.round(position(state()) + 120))
+				yield* playPreview(
+					session.plan,
+					session,
+					Math.round(position(state()) + 120)
+				)
 			}).pipe(
 				Effect.catchCause((error) =>
 					Effect.sync(() => {
@@ -1064,6 +1076,13 @@ export function createMixer(spicetify: ReadySpicetify) {
 		return index === undefined ? undefined : active.queue[index]
 	}
 
+	function ownsPreview(active: Session | undefined) {
+		return (
+			active !== undefined &&
+			previewPlayer?._currentOverlap === active.plan.overlap
+		)
+	}
+
 	function recoverLatePreview(current: PlaybackState | null | undefined) {
 		const missed = latePreview
 		const item = current?.item
@@ -1071,17 +1090,22 @@ export function createMixer(spicetify: ReadySpicetify) {
 		const { plan: attempted, context } = missed.session
 		if (item.metadata?.is_transition_preview === 'true') {
 			latePreview = undefined
+			const previewContext = current.context?.uri
 			if (
-				!matchesPreviewTrack(
+				!ownsPreview(missed.session) ||
+				(previewContext &&
+					previewContext !== context &&
+					previewContext !== 'spotify:mixing:preview') ||
+				(!matchesPreviewTrack(
 					item,
 					attempted.from,
 					attempted.overlap.trackAPlayableUri
 				) &&
-				!matchesPreviewTrack(
-					item,
-					attempted.to,
-					attempted.overlap.trackBPlayableUri
-				)
+					!matchesPreviewTrack(
+						item,
+						attempted.to,
+						attempted.overlap.trackBPlayableUri
+					))
 			) {
 				return
 			}
@@ -1102,7 +1126,8 @@ export function createMixer(spicetify: ReadySpicetify) {
 
 	function queueFromPreview(queue: PlayerQueue | null) {
 		const item = queue?.current
-		const active = session ?? latePreview?.session
+		const missed = latePreview?.session
+		const active = session ?? (ownsPreview(missed) ? missed : undefined)
 		if (!active || !item || !queue.nextUp) {
 			return queue
 		}
@@ -1357,9 +1382,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 						)
 						if (!arrived) return false
 					}
-					yield* spotifyCall(() => original.seek.call(player, seekTo))
 					return true
 				})
+				let needsSeek = true
 				if (
 					direct ||
 					!(yield* restoreQueue.pipe(Effect.orElseSucceed(() => false)))
@@ -1381,9 +1406,13 @@ export function createMixer(spicetify: ReadySpicetify) {
 						yield* cleanup
 						return 'failed' as const
 					}
-					if (Math.abs(position(arrived) - seekTo) > 500) {
-						yield* spotifyCall(() => original.seek.call(player, seekTo))
-					}
+					needsSeek = Math.abs(position(arrived) - seekTo) > 500
+				}
+				if (needsSeek) {
+					yield* quietly(
+						() => original.seek.call(player, seekTo),
+						'could not restore playback position'
+					)
 				}
 				if (wasPaused) {
 					yield* Effect.forkDetach(
@@ -1568,7 +1597,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 			if (active.pendingIndex !== null && !active.confirmed) {
 				const wasDisabled = nativeState.broken
 				if (sinceFire < 8000) nativeFailed(active.plan, current)
-				if (active.signalSentAt !== null && sameTrack(item, active.plan.from)) {
+				if (
+					active.signalSentAt !== null &&
+					current.context?.uri === active.context &&
+					sameTrack(item, active.plan.from)
+				) {
 					latePreview = {
 						session: active,
 						disabledNative: !wasDisabled && nativeState.broken,

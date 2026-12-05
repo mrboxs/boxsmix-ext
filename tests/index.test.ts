@@ -3,6 +3,7 @@ import { createMixer } from '../src/mixer.ts'
 import { patchStartPosition } from '../src/preview-signal.ts'
 import { createStorage } from '../src/storage.ts'
 import type {
+	MixingAPI,
 	Overlap,
 	PlaybackState,
 	PlayerAPI,
@@ -99,6 +100,7 @@ function setup({
 	const previewActive = vi.fn(() => inPreview)
 	const nativeUpdate = vi.fn<(current: PlaybackState) => void>()
 	const previewPlayer = {
+		_currentOverlap: null as Overlap | null,
 		isTransitionPreviewActive: previewActive,
 		_playerAPI: player,
 		_handlePlayerStateUpdate: nativeUpdate,
@@ -109,7 +111,10 @@ function setup({
 			previewPlayer._handlePlayerStateUpdate(state)
 		}
 	})
-	const playTransitionPreview = vi.fn<() => unknown>(() => {
+	const playTransitionPreview = vi.fn<
+		NonNullable<MixingAPI['playTransitionPreview']>
+	>((transition) => {
+		previewPlayer._currentOverlap = transition.overlap ?? null
 		player.pause()
 		expect(previewPlayer.isTransitionPreviewActive()).toBe(false)
 		player.sendSignal('automix-preview', previewSignal)
@@ -431,6 +436,22 @@ test('Next from shows the remaining playlist after the incoming preview track', 
 	expect(queue.nextUp).toEqual(tracks)
 })
 
+test('Up next uses the selected occurrence of a duplicated playlist song', async () => {
+	const app = setup()
+	const duplicate = { ...tracks[1], uid: 'second-b' }
+	const following = { uri: 'spotify:track:d', uid: 'd' }
+	const nextItems = [tracks[1], tracks[2], duplicate, following]
+	app.at(0, 1000, { nextItems })
+	await advance()
+	app.at(0, 88500, { nextItems })
+	await advance()
+	expect(app.mixer.session?.pendingIndex).toBe(1)
+
+	app.stopPreview()
+	app.at(1, 0, { item: duplicate, nextItems: [following] })
+	expect(app.mixer.upNext()).toEqual(following)
+})
+
 test('playlist controls retain the active row during a Boxsmix preview', async () => {
 	const app = setup()
 	const previewState: PlaybackState = {
@@ -624,6 +645,47 @@ test.each(['native', 'auto'] as const)(
 			skipTo: { uri: tracks[1].uri, uid: tracks[1].uid },
 			seekTo: 120000,
 		})
+	}
+)
+
+test.each([
+	{ previewContext: 'spotify:mixing:preview', differentRequest: true },
+	{ previewContext: 'spotify:playlist:another', differentRequest: false },
+])(
+	'leaves an unrelated late preview in $previewContext under Spotify control',
+	async ({ previewContext, differentRequest }) => {
+		const app = setup({ previewWorks: false })
+		app.mixer.setEngine('native')
+		await advance()
+		app.at(0, 88500)
+		await advance(2400)
+		expect(app.mixer.session).toBeNull()
+
+		const item = {
+			...tracks[1],
+			provider: 'automix/preview',
+			uid: 'automix_preview_b_0',
+			metadata: { is_transition_preview: 'true' },
+		}
+		if (differentRequest) {
+			await app.playTransitionPreview(
+				recipe,
+				'spotify:playlist:another',
+				tracks[0].uri,
+				tracks[1].uri
+			)
+			const queue = { current: item, nextUp: tracks }
+			app.events.emit('queue_update', queue)
+			expect(app.emit).toHaveBeenLastCalledWith('queue_update', queue)
+		}
+		app.at(1, 3000, { item, context: { uri: previewContext } })
+		const preview = app.player.getState()
+		app.events.emit('update', preview)
+		expect(app.player.getState()).toBe(preview)
+		expect(app.mixer.session).toBeNull()
+		await app.player.skipToNext()
+		expect(app.play).not.toHaveBeenCalled()
+		expect(app.skipToNext).toHaveBeenCalledOnce()
 	}
 )
 
@@ -1105,8 +1167,8 @@ test('a timed-out preview releases controls and discards its late signal', async
 test('Beat-match keeps playing a preview whose startup promise times out', async () => {
 	const app = setup()
 	const startPreview = app.playTransitionPreview.getMockImplementation()
-	app.playTransitionPreview.mockImplementationOnce(() => {
-		startPreview?.()
+	app.playTransitionPreview.mockImplementationOnce((...args) => {
+		startPreview?.(...args)
 		return new Promise<void>((resolve) => setTimeout(resolve, 3000))
 	})
 	app.mixer.setEngine('native')
@@ -1212,6 +1274,37 @@ test('Next does not advance while a handback is pending or after it fails', asyn
 	await next
 	expect(app.skipToNext).not.toHaveBeenCalled()
 })
+
+test.each([true, false])(
+	'Next advances when the restored row rejects the seek (reuse queue: %s)',
+	async (reuseQueue) => {
+		const app = setup()
+		await advance()
+		app.at(0, 88500, { nextItems: [tracks[1]] })
+		await advance()
+		app.at(1, 3000)
+		if (reuseQueue) {
+			app.player.canSendSignal = () => true
+			app.player.skipTo = () => app.at(1, 0)
+			app.sendSignal.mockImplementationOnce(() => {
+				app.stopPreview()
+				app.at(0, 90000)
+			})
+		} else {
+			app.play.mockImplementationOnce(() => {
+				app.stopPreview()
+				app.at(1, 0)
+			})
+		}
+		app.seekTo.mockRejectedValueOnce(new Error('seek unavailable'))
+
+		await app.player.skipToNext()
+		expect(app.seekTo).toHaveBeenCalledExactlyOnceWith(3000)
+		expect(app.play).toHaveBeenCalledTimes(reuseQueue ? 0 : 1)
+		expect(app.skipToNext).toHaveBeenCalledOnce()
+		expect(app.player.getState()?.item).toEqual(tracks[2])
+	}
+)
 
 test('handback cleans up the preview when playback never reaches the target', async () => {
 	const app = setup()
