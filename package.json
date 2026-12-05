@@ -1,6 +1,6 @@
 {
 	"name": "boxsmix-ext",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"private": true,
 	"description": "DJ transitions for Spotify desktop via Spicetify.",
 	"homepage": "https://github.com/mrboxs/boxsmix-ext#readme",
@@ -28,6 +28,7 @@
 		"effect": "^4.1.7"
 	},
 	"devDependencies": {
+		"@cloudflare/workers-types": "5.20261202.1",
 		"@effect/tsgo": "0.74.1",
 		"@types/node": "^26.6.5",
 		"typescript": "^7.0.2",

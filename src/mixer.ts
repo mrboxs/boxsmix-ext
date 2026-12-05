@@ -45,6 +45,7 @@ interface Session {
 	context?: string
 	queue: Array<Track>
 	index: number
+	chainFrom?: PlaybackState
 	pendingIndex: number | null
 	firedAt: number
 	signalSentAt: number | null
@@ -86,6 +87,20 @@ const spotifyPlaylistMix = (current: PlaybackState | null | undefined) => {
 }
 const sameTrack = (actual: Track | undefined, expected: Track) =>
 	actual?.uri === expected.uri && actual.uid === expected.uid
+const matchesPreviewTrack = (
+	item: Track | undefined,
+	row: Track | undefined,
+	playableUri?: string
+) => {
+	if (!item || !row) return false
+	if (
+		item.provider === 'automix/preview' ||
+		item.metadata?.is_transition_preview === 'true'
+	) {
+		return item.uri === row.uri || item.uri === playableUri
+	}
+	return sameTrack(item, row)
+}
 const spotifyCall = <A>(call: () => A | PromiseLike<A>) =>
 	Effect.tryPromise(() => Promise.resolve(call()))
 
@@ -218,6 +233,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 	let account = 'unknown'
 	let warnedForced = false
 	let session: Session | null = null
+	let latePreview: { session: Session; disabledNative: boolean } | undefined
 	let plan: Plan | null = null
 	let planKey = ''
 	let planning = false
@@ -246,11 +262,18 @@ export function createMixer(spicetify: ReadySpicetify) {
 		previous: player.skipToPrevious,
 		queue: player.getQueue?.bind(player),
 	}
-	const state = () => player.getState()
+	const previewStates = new WeakMap<PlaybackState, PlaybackState>()
+	const nativeStateOf = (current: PlaybackState) =>
+		previewStates.get(current) ?? current
+	const state = () => {
+		const current = player.getState()
+		return current ? nativeStateOf(current) : current
+	}
 	const isFree = () => FREE_TYPES.includes(account)
 	const mixing = () => session?.pendingIndex != null || fade !== null
 
-	function previewActive() {
+	function previewActive(current = state()) {
+		if (current?.item?.metadata?.is_transition_preview === 'true') return true
 		try {
 			return mixingAPI?.isTransitionPreviewActive?.() === true
 		} catch {
@@ -552,11 +575,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 						log('could not patch preview position, using the Spotify lead-in')
 					}
 				}
-				const result = send.call(this, signal, payload, ...args)
 				if (signal === 'automix-preview') {
 					activeSession.signalSentAt ??= Date.now()
 				}
-				return result
+				return send.call(this, signal, payload, ...args)
 			}
 			yield* spotifyCall(async () => {
 				try {
@@ -602,6 +624,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		planKey = ''
 		Effect.runFork(
 			Effect.gen(function* () {
+				const chainFrom = session ? state() : undefined
 				if (!session) {
 					const latest = state()
 					if (
@@ -653,14 +676,25 @@ export function createMixer(spicetify: ReadySpicetify) {
 						started: false,
 					}
 				}
+				const previewOverlap = { ...next.overlap }
+				latePreview = undefined
+				session.chainFrom = chainFrom ?? undefined
 				session.pendingIndex = next.toIdx
 				session.firedAt = Date.now()
 				session.signalSentAt = null
-				session.plan = next
+				session.plan = {
+					...next,
+					recipe: { ...next.recipe, overlap: previewOverlap },
+					overlap: previewOverlap,
+				}
 				session.confirmed = false
 				session.started = false
 
-				yield* playPreview(next, session, Math.round(position(state()) + 120))
+				yield* playPreview(
+					session.plan,
+					session,
+					Math.round(position(state()) + 120)
+				)
 			}).pipe(
 				Effect.catchCause((error) =>
 					Effect.sync(() => {
@@ -1019,38 +1053,183 @@ export function createMixer(spicetify: ReadySpicetify) {
 
 	function currentSessionIndex(active: Session, item: Track | undefined) {
 		const pending = active.pendingIndex
-		return pending !== null && item && active.queue[pending]?.uri === item.uri
-			? pending
-			: active.index
+		const { plan: transition } = active
+		if (
+			pending !== null &&
+			matchesPreviewTrack(
+				item,
+				active.queue[pending],
+				transition.overlap.trackBPlayableUri
+			)
+		) {
+			return pending
+		}
+		const row = active.queue[active.index]
+		const playable = sameTrack(row, transition.to)
+			? transition.overlap.trackBPlayableUri
+			: transition.overlap.trackAPlayableUri
+		if (matchesPreviewTrack(item, row, playable)) return active.index
 	}
 
-	function currentTrack(
-		active: Session,
-		current: PlaybackState | null | undefined
-	) {
-		return active.queue[currentSessionIndex(active, current?.item)]
+	function currentTrack(active: Session, item: Track | undefined) {
+		const index = currentSessionIndex(active, item)
+		return index === undefined ? undefined : active.queue[index]
+	}
+
+	function ownsPreview(active: Session | undefined) {
+		return (
+			active !== undefined &&
+			previewPlayer?._currentOverlap === active.plan.overlap
+		)
+	}
+
+	function recoverLatePreview(current: PlaybackState | null | undefined) {
+		const missed = latePreview
+		const item = current?.item
+		if (!missed || session || !current || !item) return
+		const { plan: attempted, context } = missed.session
+		if (item.metadata?.is_transition_preview === 'true') {
+			latePreview = undefined
+			const previewContext = current.context?.uri
+			if (
+				!ownsPreview(missed.session) ||
+				(previewContext &&
+					previewContext !== context &&
+					previewContext !== 'spotify:mixing:preview') ||
+				(!matchesPreviewTrack(
+					item,
+					attempted.from,
+					attempted.overlap.trackAPlayableUri
+				) &&
+					!matchesPreviewTrack(
+						item,
+						attempted.to,
+						attempted.overlap.trackBPlayableUri
+					))
+			) {
+				return
+			}
+			session = missed.session
+			endFade('cancel')
+			replan()
+			if (missed.disabledNative) {
+				nativeState.broken = false
+				storage.save('native', nativeState)
+			}
+		} else if (
+			current.context?.uri !== context ||
+			!sameTrack(item, attempted.from)
+		) {
+			latePreview = undefined
+		}
 	}
 
 	function queueFromPreview(queue: PlayerQueue | null) {
 		const item = queue?.current
-		if (!session || item?.provider !== 'automix/preview' || !queue?.nextUp) {
+		const missed = latePreview?.session
+		const active = session ?? (ownsPreview(missed) ? missed : undefined)
+		if (!active || !item || !queue.nextUp) {
 			return queue
 		}
-		const playing = session.queue[currentSessionIndex(session, item)]
-		if (playing.uri !== item.uri) return queue
+		const rolledBack = isChainRollback(active, item)
+		const playing = rolledBack
+			? active.queue[active.index]
+			: item.provider === 'automix/preview'
+				? currentTrack(active, item)
+				: undefined
+		if (!playing) return queue
 		// Spotify puts the original current track back in Next from during preview.
 		const index = queue.nextUp.findIndex((track) => sameTrack(track, playing))
 		return index === -1
 			? queue
-			: { ...queue, nextUp: queue.nextUp.slice(index + 1) }
+			: {
+					...queue,
+					current: rolledBack ? queue.nextUp[index] : item,
+					nextUp: queue.nextUp.slice(index + 1),
+				}
 	}
 
-	function upNext(current = state()) {
+	function isChainRollback(active: Session, item: Track | undefined) {
+		return (
+			!handingBack &&
+			active.chainFrom !== undefined &&
+			active.index > 0 &&
+			active.pendingIndex !== null &&
+			active.signalSentAt !== null &&
+			item?.provider !== 'automix/preview' &&
+			item?.metadata?.is_transition_preview !== 'true' &&
+			sameTrack(item, active.queue[0])
+		)
+	}
+
+	function playbackDuringChain(current: PlaybackState | null | undefined) {
+		if (
+			session &&
+			current?.context?.uri === session.context &&
+			isChainRollback(session, current?.item)
+		) {
+			return session.chainFrom ?? current
+		}
+		return current
+	}
+
+	function playlistStateFromPreview(rawState: PlaybackState) {
+		const current = playbackDuringChain(rawState) ?? rawState
+		const item = current.item
+		const context = session?.context
+		if (
+			session &&
+			!handingBack &&
+			context?.startsWith('spotify:playlist:') &&
+			item?.metadata?.is_transition_preview === 'true'
+		) {
+			const row = currentTrack(session, item)
+			if (mixable(row)) {
+				return {
+					...current,
+					context: { ...current.context, uri: context },
+					hasContext: true,
+					item: {
+						...item,
+						uri: row.uri,
+						uid: row.uid,
+						provider: row.provider ?? 'context',
+						metadata: { ...item.metadata, is_transition_preview: 'false' },
+					},
+				}
+			}
+		}
+		return current === rawState ? current : { ...current }
+	}
+
+	function keepNativePreviewState() {
+		const handleUpdate = previewPlayer?._handlePlayerStateUpdate
+		if (
+			!previewPlayer ||
+			previewPlayer._playerAPI !== player ||
+			!handleUpdate
+		) {
+			return false
+		}
+		previewPlayer._playerAPI = new Proxy(player, {
+			get(target, key: keyof typeof player) {
+				if (key === 'getState') return state
+				const value = target[key]
+				return typeof value === 'function' ? value.bind(target) : value
+			},
+		})
+		previewPlayer._handlePlayerStateUpdate = function (current) {
+			handleUpdate.call(this, nativeStateOf(current))
+		}
+		return true
+	}
+
+	function upNext(current = playbackDuringChain(state())) {
 		if (!current?.item) return
 		if (current.repeat === 2) return current.item
 		if (session) {
 			const index = currentSessionIndex(session, current.item)
-			if (session.queue[index]?.uri === current.item.uri) {
+			if (index !== undefined) {
 				return session.queue[index + 1]
 			}
 		}
@@ -1157,13 +1336,21 @@ export function createMixer(spicetify: ReadySpicetify) {
 		})
 	}
 
-	function handBack(target: Track, seekMs: number, direct = false) {
+	function handBack(
+		target: Track,
+		seekMs: number,
+		{ direct = false, requireSeek = false } = {}
+	) {
 		if (busy || !session) return Promise.resolve('busy' as const)
+		const { context } = session
+		const beforeHandoff = state()
+		const wasPaused = isChainRollback(session, beforeHandoff?.item)
+			? session.chainFrom?.isPaused
+			: beforeHandoff?.isPaused
 		busy = true
 		handingBack = true
-		const { context } = session
-		const wasPaused = state()?.isPaused
 		const seekTo = Math.max(0, Math.round(seekMs))
+		const seek = () => original.seek.call(player, seekTo)
 		const cleanup = quietly(
 			() => mixingAPI?.cleanupTransitionPreview?.(),
 			'could not stop the preview'
@@ -1198,9 +1385,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 						)
 						if (!arrived) return false
 					}
-					yield* spotifyCall(() => original.seek.call(player, seekTo))
+					if (requireSeek) yield* spotifyCall(seek)
 					return true
 				})
+				let needsSeek = !requireSeek
 				if (
 					direct ||
 					!(yield* restoreQueue.pipe(Effect.orElseSucceed(() => false)))
@@ -1214,6 +1402,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 					)
 					const arrived = yield* waitForPlayback(
 						(current) =>
+							!current.isBuffering &&
 							(!context || current.context?.uri === context) &&
 							sameTrack(current.item, target)
 					)
@@ -1221,6 +1410,12 @@ export function createMixer(spicetify: ReadySpicetify) {
 						yield* cleanup
 						return 'failed' as const
 					}
+					needsSeek = Math.abs(position(arrived) - seekTo) > 500
+				}
+				if (needsSeek) {
+					yield* requireSeek
+						? spotifyCall(seek)
+						: quietly(seek, 'could not restore playback position')
 				}
 				if (wasPaused) {
 					yield* Effect.forkDetach(
@@ -1277,26 +1472,36 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 		player.seekTo = function (ms, ...args) {
 			if (handingBack) return Promise.resolve()
-			if (session && previewActive()) {
-				const target = currentTrack(session, state())
+			recoverLatePreview(state())
+			const current = playbackDuringChain(state())
+			if (session && previewActive(current)) {
+				const target = currentTrack(session, current?.item)
 				// Stopping the preview first would briefly restore the outgoing song and queue.
-				const direct = !sameTrack(session.queue[0], target)
-				return handBack(target, ms, direct).then(() => undefined)
+				if (target) {
+					const direct = !sameTrack(session.queue[0], target)
+					return handBack(target, ms, { direct, requireSeek: true }).then(
+						() => undefined
+					)
+				}
 			}
+			latePreview = undefined
 			endFade('cancel')
 			return original.seek.call(this, ms, ...args)
 		}
 		player.skipToNext = function (...args) {
 			if (handingBack) return Promise.resolve()
-			if (session && previewActive()) {
-				const current = state()
-				const from = currentTrack(session, current)
-				const next = session.queue[session.queue.indexOf(from) + 1]
+			recoverLatePreview(state())
+			const current = playbackDuringChain(state())
+			const index = session && currentSessionIndex(session, current?.item)
+			if (session && index != null && previewActive(current)) {
+				const from = session.queue[index]
+				const next = session.queue[index + 1]
 				if (mixable(next)) return handBack(next, 0).then(() => undefined)
 				return handBack(from, position(current)).then((result) =>
 					result === 'completed' ? original.next.call(this, ...args) : undefined
 				)
 			}
+			latePreview = undefined
 			endFade('cancel')
 			const mix = checkLocalMix()
 			if (mix?.queue[mix.index + 1]) {
@@ -1307,18 +1512,19 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 		player.skipToPrevious = function (...args) {
 			if (handingBack) return Promise.resolve()
-			if (session && previewActive()) {
-				const current = state()
-				const from = currentTrack(session, current)
-				const index = session.queue.indexOf(from)
+			recoverLatePreview(state())
+			const current = playbackDuringChain(state())
+			const index = session && currentSessionIndex(session, current?.item)
+			if (session && index != null && previewActive(current)) {
+				const from = session.queue[index]
 				const target =
 					position(current) < 3000 && index > 0
 						? session.queue[index - 1]
 						: from
 				return handBack(target, 0).then(() => undefined)
 			}
+			latePreview = undefined
 			endFade('cancel')
-			const current = state()
 			const mix = checkLocalMix(current)
 			if (mix && position(current) < 3000 && mix.index > 0) {
 				return advanceLocal(mix, mix.index - 1)
@@ -1331,6 +1537,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			const events = player.getEvents?.()
 			const emit = events?.emit
 			if (events && emit) {
+				const showPlaylistState = keepNativePreviewState()
 				events.emit = function (type, event, ...args) {
 					if (type === 'queue_update' && event && typeof event === 'object') {
 						queueRevision++
@@ -1342,6 +1549,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 							...args
 						)
 					}
+					const current =
+						type === 'update' && event && typeof event === 'object'
+							? (event as PlaybackState)
+							: undefined
+					if (current) recoverLatePreview(current)
 					const update = event as PlayerEvent | undefined
 					const restrictions =
 						update?.data?.restrictions ?? update?.restrictions
@@ -1350,6 +1562,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 						restrictions.canSkipPrevious = true
 						restrictions.disallowSeekingReasons = []
 						restrictions.disallowSkippingPreviousReasons = []
+					}
+					if (showPlaylistState && current) {
+						const displayed = playlistStateFromPreview(current)
+						if (displayed !== current) previewStates.set(displayed, current)
+						return emit.call(this, type, displayed, ...args)
 					}
 					return emit.call(this, type, event, ...args)
 				}
@@ -1361,29 +1578,56 @@ export function createMixer(spicetify: ReadySpicetify) {
 
 	function checkSession(active: Session, current: PlaybackState, item: Track) {
 		const sinceFire = Date.now() - active.firedAt
-		if (!previewActive()) {
+		if (!previewActive(current)) {
 			const confirmationDeadline =
 				active.signalSentAt === null
 					? active.firedAt + PREVIEW_START_TIMEOUT_MS
 					: active.signalSentAt + PREVIEW_CONFIRM_TIMEOUT_MS
+			if (
+				current.context?.uri === active.context &&
+				isChainRollback(active, item)
+			) {
+				if (Date.now() >= confirmationDeadline) {
+					void handBack(active.plan.to, active.plan.overlap.startBMs ?? 0, {
+						direct: true,
+					})
+				}
+				return
+			}
 			if (!active.confirmed && Date.now() < confirmationDeadline) return
 			session = null
 			plan = null
 			planKey = ''
-			if (
-				active.pendingIndex !== null &&
-				!active.confirmed &&
-				sinceFire < 8000
-			) {
-				nativeFailed(active.plan, current)
+			if (active.pendingIndex !== null && !active.confirmed) {
+				const wasDisabled = nativeState.broken
+				if (sinceFire < 8000) nativeFailed(active.plan, current)
+				if (
+					active.signalSentAt !== null &&
+					current.context?.uri === active.context &&
+					sameTrack(item, active.plan.from)
+				) {
+					latePreview = {
+						session: active,
+						disabledNative: !wasDisabled && nativeState.broken,
+					}
+				}
 			}
 			return
 		}
+		const incoming = matchesPreviewTrack(
+			item,
+			active.plan.to,
+			active.plan.overlap.trackBPlayableUri
+		)
 		if (
 			!active.started &&
 			!current.isPaused &&
-			(item.uri === active.plan.to.uri ||
-				(item.uri === active.plan.from.uri &&
+			(incoming ||
+				(matchesPreviewTrack(
+					item,
+					active.plan.from,
+					active.plan.overlap.trackAPlayableUri
+				) &&
 					position(current) >= mixAt(active.plan)))
 		) {
 			active.started = true
@@ -1399,17 +1643,15 @@ export function createMixer(spicetify: ReadySpicetify) {
 			active.confirmed = true
 			recordMix(active.plan)
 		}
-		if (
-			active.pendingIndex !== null &&
-			item.uri === active.queue[active.pendingIndex]?.uri
-		) {
+		if (active.pendingIndex !== null && incoming) {
 			active.index = active.pendingIndex
+			active.chainFrom = undefined
 			if (localMix) localMix.index = active.index
 			active.pendingIndex = null
 		}
 
 		const from = active.queue[active.index]
-		if (item.uri !== from.uri) {
+		if (currentSessionIndex(active, item) !== active.index) {
 			if (
 				active.pendingIndex !== null &&
 				sinceFire > (active.plan.overlap.durationMs ?? 0) + 20000
@@ -1452,6 +1694,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 	function tick() {
 		if (busy || restoringVolume) return
 		const current = state()
+		recoverLatePreview(current)
 		if (fade) return stepFade(fade, current)
 		if (!current?.item) {
 			if (!session) setLocalMix(undefined)
@@ -1632,7 +1875,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		history,
 		stats,
 		nativeState,
-		state,
+		state: () => playbackDuringChain(state()),
 		upNext,
 		playLocalMix,
 		onLocalMixChanged(listener: () => void) {

@@ -1,5 +1,5 @@
 import { defineMiddleware } from 'void'
-import worker from '../worker.mjs'
+import worker from '../worker.ts'
 
 export default defineMiddleware((context, next) => {
 	if (context.req.path.startsWith('/__void/')) return next()

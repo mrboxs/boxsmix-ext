@@ -5,16 +5,19 @@ export interface Track {
 	duration?: number | { milliseconds: number }
 	artists?: Array<{ name?: string }>
 	provider?: string
+	metadata?: Record<string, string>
 }
 
 export interface PlaybackState {
 	item?: Track
 	nextItems?: Array<Track>
 	context?: { uri: string; metadata?: Record<string, string> }
+	hasContext?: boolean
 	duration: number
 	positionAsOfTimestamp: number
 	timestamp: number
 	isPaused?: boolean
+	isBuffering?: boolean
 	speed?: number
 	repeat?: number
 }
@@ -74,6 +77,8 @@ export interface Overlap {
 	isBeatmatched?: boolean
 	trackAUri?: string
 	trackBUri?: string
+	trackAPlayableUri?: string
+	trackBPlayableUri?: string
 	trackARowId?: string
 	trackBRowId?: string
 	itemSpeedA?: number
@@ -143,7 +148,12 @@ export interface MixingAPI {
 	isTransitionPreviewActive?(): boolean
 	cleanupTransitionPreview?(): unknown
 	_transitionAPI?: {
-		_previewPlayer?: { isTransitionPreviewActive: () => boolean }
+		_previewPlayer?: {
+			isTransitionPreviewActive: () => boolean
+			_currentOverlap?: Overlap | null
+			_playerAPI?: PlayerAPI
+			_handlePlayerStateUpdate?: (state: PlaybackState) => void
+		}
 	}
 }
 

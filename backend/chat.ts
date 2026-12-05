@@ -1,4 +1,33 @@
-import { body, fail, json, rateLimit } from './http.mjs'
+import type { Headers as WorkerHeaders } from '@cloudflare/workers-types'
+import { isArray } from 'effect/Array'
+import { isObject } from 'effect/Predicate'
+import type { BackendEnv, Database } from './bindings.ts'
+import { body, fail, json, rateLimit } from './http.ts'
+
+interface MessageRow {
+	id: string
+	owner: string
+	timestamp: number
+	edited_at: number | null
+	revision: string
+	instance_id: string
+	data: string
+	files: string
+}
+
+interface MessageData extends Record<string, unknown> {
+	text?: string
+	user?: string
+	attachment?: string | null
+	replyTo?: string | null
+}
+
+type Attachment = { key: string } & (
+	| { isFile: true; hasFile: true; size: number; name: string }
+	| { hasImage: true; width?: number; height?: number; preview?: string }
+)
+
+type Mutation = 'send' | 'edit' | 'delete' | 'react'
 
 const messageId = /^[0-9a-f-]{36}$/i
 const secretPattern = /^[0-9a-f]{64}$/
@@ -12,7 +41,7 @@ const uploadsPending =
 	'NOT EXISTS (SELECT 1 FROM json_each(?) AS upload WHERE NOT EXISTS (' +
 	'SELECT 1 FROM chat_attachment_cleanup WHERE key = upload.value AND delete_after > 0))'
 
-async function digest(text) {
+async function digest(text: string) {
 	const hash = await crypto.subtle.digest(
 		'SHA-256',
 		new TextEncoder().encode(text)
@@ -22,9 +51,9 @@ async function digest(text) {
 	).join('')
 }
 
-function render(row) {
+function render(row: MessageRow) {
 	return {
-		...JSON.parse(row.data),
+		...(JSON.parse(row.data) as MessageData),
 		id: row.id,
 		deviceId: row.owner,
 		authorId: row.owner,
@@ -34,16 +63,23 @@ function render(row) {
 	}
 }
 
-function message(db, id) {
-	return db.prepare('SELECT * FROM messages WHERE id = ?').bind(id).first()
+function message(db: Database, id: string) {
+	return db
+		.prepare('SELECT * FROM messages WHERE id = ?')
+		.bind(id)
+		.first<MessageRow>()
 }
 
-async function checkAdminPassword(request, env, password) {
+async function checkAdminPassword(
+	request: Request,
+	env: BackendEnv,
+	password: unknown
+) {
 	await rateLimit(request, env, 'chat-auth', 5)
 	return !!env.CHAT_ADMIN_PASSWORD && password === env.CHAT_ADMIN_PASSWORD
 }
 
-function parseField(value) {
+function parseField(value: unknown): unknown {
 	if (!value) return null
 	if (typeof value !== 'string') fail(400, 'Invalid message')
 	try {
@@ -53,7 +89,7 @@ function parseField(value) {
 	}
 }
 
-function reply(row, id) {
+function reply(row: MessageRow | undefined, id: string) {
 	if (!row) {
 		return JSON.stringify({
 			messageId: id,
@@ -63,8 +99,9 @@ function reply(row, id) {
 		})
 	}
 	const original = render(row)
-	const attachments = parseField(original.attachment) ?? []
-	const first = attachments[0]
+	const parsed = parseField(original.attachment)
+	const attachments = isArray(parsed) ? parsed : []
+	const first = isObject(attachments[0]) ? attachments[0] : undefined
 	return JSON.stringify({
 		messageId: row.id,
 		attachmentId: row.id,
@@ -82,16 +119,22 @@ function reply(row, id) {
 	})
 }
 
-async function files(env, input, previous, revision, uploaded) {
+async function files(
+	env: BackendEnv,
+	input: unknown,
+	previous: Array<Attachment>,
+	revision: string,
+	uploaded: Array<string>
+) {
 	const entries = parseField(input) ?? []
-	if (!Array.isArray(entries) || entries.length > 10) {
+	if (!isArray(entries) || entries.length > 10) {
 		fail(400, 'Invalid attachments')
 	}
-	const retained = new Set()
-	const metadata = []
+	const retained = new Set<string>()
+	const metadata: Array<Attachment> = []
 	let bytes = 0
 	for (const [index, entry] of entries.entries()) {
-		if (!entry || typeof entry !== 'object') fail(400, 'Invalid attachment')
+		if (!isObject(entry)) fail(400, 'Invalid attachment')
 		if (!entry.url) {
 			const existing = previous.find((file) => file.key === entry.key)
 			if (!existing || retained.has(existing.key)) {
@@ -102,10 +145,11 @@ async function files(env, input, previous, revision, uploaded) {
 			continue
 		}
 
+		if (typeof entry.url !== 'string') fail(400, 'Invalid attachment encoding')
 		const isFile = entry.isFile === true
-		const image = !isFile && imagePattern.exec(entry.url)
-		const encoded = isFile ? filePattern.exec(entry.url)?.[1] : image?.[2]
-		if (!encoded || encoded.length > 4_194_304) {
+		const match = (isFile ? filePattern : imagePattern).exec(entry.url)
+		const encoded = isFile ? match?.[1] : match?.[2]
+		if (!match || !encoded || encoded.length > 4_194_304) {
 			fail(400, 'Invalid attachment encoding')
 		}
 		let data
@@ -128,9 +172,14 @@ async function files(env, input, previous, revision, uploaded) {
 			imagePattern.test(entry.preview)
 				? entry.preview
 				: undefined
-		const dimensions = (value) =>
-			Number.isInteger(value) && value >= 1 && value <= 8192 ? value : undefined
-		const contentType = isFile ? 'application/octet-stream' : image[1]
+		const dimensions = (value: unknown) =>
+			typeof value === 'number' &&
+			Number.isInteger(value) &&
+			value >= 1 &&
+			value <= 8192
+				? value
+				: undefined
+		const contentType = isFile ? 'application/octet-stream' : match[1]
 		await env.DB.prepare(
 			'INSERT INTO chat_attachment_cleanup (key, delete_after) VALUES (?, unixepoch() + ?)'
 		)
@@ -166,7 +215,7 @@ async function files(env, input, previous, revision, uploaded) {
 	return metadata
 }
 
-async function removeQueuedAttachments(env, keys) {
+async function removeQueuedAttachments(env: BackendEnv, keys: Array<string>) {
 	if (keys.length === 0) return
 	try {
 		await env.ATTACHMENTS.delete(keys)
@@ -180,7 +229,7 @@ async function removeQueuedAttachments(env, keys) {
 	}
 }
 
-async function discardUploads(env, keys) {
+async function discardUploads(env: BackendEnv, keys: Array<string>) {
 	if (keys.length === 0) return
 	try {
 		const { results } = await env.DB.prepare(
@@ -191,7 +240,7 @@ async function discardUploads(env, keys) {
 				'RETURNING key'
 		)
 			.bind(JSON.stringify(keys))
-			.all()
+			.all<{ key: string }>()
 		await removeQueuedAttachments(
 			env,
 			results.map(({ key }) => key)
@@ -201,45 +250,60 @@ async function discardUploads(env, keys) {
 	}
 }
 
-export async function retryAttachmentCleanup(env) {
+export async function retryAttachmentCleanup(env: BackendEnv) {
 	const { results } = await env.DB.prepare(
 		'UPDATE chat_attachment_cleanup SET delete_after = 0 WHERE key IN (' +
 			'SELECT key FROM chat_attachment_cleanup AS pending WHERE delete_after <= unixepoch() ' +
 			'AND NOT EXISTS (SELECT 1 FROM chat_attachments WHERE key = pending.key) ' +
 			'ORDER BY delete_after, rowid LIMIT 1000) RETURNING key'
-	).all()
+	).all<{ key: string }>()
 	await removeQueuedAttachments(
 		env,
 		results.map(({ key }) => key)
 	)
 }
 
-async function mutate(request, env, action) {
-	const token = /^Bearer ([0-9a-f]{64})$/.exec(
-		request.headers.get('Authorization') ?? ''
-	)?.[1]
-	if (!secretPattern.test(token ?? '')) fail(401, 'Chat identity required')
+async function mutate(
+	request: Request,
+	env: BackendEnv,
+	requestedAction: Mutation
+) {
+	const token =
+		/^Bearer ([0-9a-f]{64})$/.exec(
+			request.headers.get('Authorization') ?? ''
+		)?.[1] ?? ''
+	if (!secretPattern.test(token)) fail(401, 'Chat identity required')
 	const owner = await digest(token)
 	const input = await body(
 		request,
-		action === 'send' || action === 'edit' ? 12_000_000 : 8192
+		requestedAction === 'send' || requestedAction === 'edit' ? 12_000_000 : 8192
 	)
-	if (!input || typeof input.id !== 'string' || !messageId.test(input.id)) {
+	if (
+		!isObject(input) ||
+		typeof input.id !== 'string' ||
+		!messageId.test(input.id)
+	) {
 		fail(400, 'Invalid message')
 	}
-	const row = await message(env.DB, input.id)
-	if (action === 'send' && row) {
-		if (row.owner !== owner) fail(409, 'Message ID already in use')
-		return json({ success: true, attachment: render(row).attachment })
+	const existing = await message(env.DB, input.id)
+	if (requestedAction === 'send' && existing) {
+		if (existing.owner !== owner) fail(409, 'Message ID already in use')
+		return json({ success: true, attachment: render(existing).attachment })
 	}
 	await rateLimit(
 		request,
 		env,
-		'chat-' + action,
-		action === 'send' ? 12 : 30,
+		'chat-' + requestedAction,
+		requestedAction === 'send' ? 12 : 30,
 		400
 	)
-	if (action !== 'send' && !row) fail(404, 'Message not found')
+	const { action, row } =
+		requestedAction === 'send'
+			? ({ action: requestedAction, row: null } as const)
+			: ({
+					action: requestedAction,
+					row: existing ?? fail(404, 'Message not found'),
+				} as const)
 	if (action === 'react') {
 		if (
 			input.emoji !== null &&
@@ -275,7 +339,6 @@ async function mutate(request, env, action) {
 		if (!result.meta.changes) fail(404, 'Message not found')
 		return json({ success: true })
 	}
-
 	const admin =
 		input.adminToken != null &&
 		(action === 'send' || row.owner !== owner) &&
@@ -283,7 +346,7 @@ async function mutate(request, env, action) {
 	if (row && row.owner !== owner && !admin) {
 		fail(403, 'Message belongs to another user')
 	}
-	const previous = row ? JSON.parse(row.files) : []
+	const previous = row ? (JSON.parse(row.files) as Array<Attachment>) : []
 	if (action === 'delete') {
 		const result = await env.DB.prepare(
 			'DELETE FROM messages WHERE id = ? AND revision = ?'
@@ -301,7 +364,7 @@ async function mutate(request, env, action) {
 	const text = typeof input.text === 'string' ? input.text.trim() : ''
 	if (text.length > 4000) fail(400, 'Message too long')
 	const revision = crypto.randomUUID()
-	const uploaded = []
+	const uploaded: Array<string> = []
 	let attachments
 	const time = Date.now()
 	try {
@@ -319,7 +382,8 @@ async function mutate(request, env, action) {
 		if (action === 'send') {
 			const user =
 				typeof input.user === 'string' ? input.user.trim().slice(0, 30) : ''
-			const replyId = parseField(input.replyTo)?.messageId ?? null
+			const replyData = parseField(input.replyTo)
+			const replyId = (isObject(replyData) ? replyData.messageId : null) ?? null
 			if (
 				replyId !== null &&
 				(typeof replyId !== 'string' || !messageId.test(replyId))
@@ -352,14 +416,23 @@ async function mutate(request, env, action) {
 				)
 				.run()
 			if (!result.meta.changes) {
-				const existing = await message(env.DB, input.id)
-				if (!existing) fail(409, 'Message changed. Please retry.')
-				if (existing.owner !== owner) fail(409, 'Message ID already in use')
+				const concurrentMessage = await message(env.DB, input.id)
+				if (!concurrentMessage) fail(409, 'Message changed. Please retry.')
+				if (concurrentMessage.owner !== owner) {
+					fail(409, 'Message ID already in use')
+				}
 				await discardUploads(env, uploaded)
-				return json({ success: true, attachment: render(existing).attachment })
+				return json({
+					success: true,
+					attachment: render(concurrentMessage).attachment,
+				})
 			}
 		} else {
-			const data = JSON.stringify({ ...JSON.parse(row.data), text, attachment })
+			const data = JSON.stringify({
+				...(JSON.parse(row.data) as MessageData),
+				text,
+				attachment,
+			})
 			const result = await env.DB.prepare(
 				'UPDATE messages SET edited_at = ?, revision = ?, data = ?, files = ? ' +
 					'WHERE id = ? AND revision = ? AND ' +
@@ -394,7 +467,7 @@ async function mutate(request, env, action) {
 	)
 }
 
-async function read(request, env, url) {
+async function read(request: Request, env: BackendEnv, url: URL) {
 	const action = url.pathname.slice('/chat/'.length)
 	if (action === 'attachments') {
 		const ids = (url.searchParams.get('ids') ?? '').split(',')
@@ -407,12 +480,12 @@ async function read(request, env, url) {
 				')'
 		)
 			.bind(...ids)
-			.all()
+			.all<Pick<MessageRow, 'id' | 'files'>>()
 		return json(
 			Object.fromEntries(
 				results.map((row) => [
 					row.id,
-					JSON.parse(row.files).map(
+					(JSON.parse(row.files) as Array<Attachment>).map(
 						(file) => new URL('/chat/file/' + file.key, url).href
 					),
 				])
@@ -431,9 +504,11 @@ async function read(request, env, url) {
 		const object = await env.ATTACHMENTS.get(key)
 		if (!object) fail(404, 'Attachment not found')
 		const headers = new Headers()
-		object.writeHttpMetadata(headers)
+		object.writeHttpMetadata(headers as Headers & WorkerHeaders)
 		headers.set('Content-Security-Policy', "default-src 'none'; sandbox")
-		return new Response(object.body, { headers })
+		return new Response(object.body as typeof object.body & ReadableStream, {
+			headers,
+		})
 	}
 	if (action !== 'messages' && action !== 'jump') {
 		fail(404, 'Unknown chat endpoint')
@@ -441,8 +516,8 @@ async function read(request, env, url) {
 	const before = url.searchParams.get('before')
 	let upperBound = before === null ? Number.MAX_SAFE_INTEGER : Number(before)
 	if (action === 'jump') {
-		const id = url.searchParams.get('id')
-		if (!messageId.test(id ?? '')) fail(400, 'Invalid message ID')
+		const id = url.searchParams.get('id') ?? ''
+		if (!messageId.test(id)) fail(400, 'Invalid message ID')
 		const row = await message(env.DB, id)
 		if (!row) return json([])
 		upperBound = row.timestamp + 1
@@ -454,12 +529,16 @@ async function read(request, env, url) {
 		'SELECT * FROM messages WHERE timestamp < ? ORDER BY timestamp DESC, id DESC LIMIT 40'
 	)
 		.bind(upperBound)
-		.all()
+		.all<MessageRow>()
 	const messages = results.toReversed().map(render)
 	const replyIds = [
-		...new Set(messages.map((row) => row.replyTo).filter(Boolean)),
+		...new Set(
+			messages
+				.map((row) => row.replyTo)
+				.filter((id): id is string => Boolean(id))
+		),
 	]
-	const replies = new Map()
+	const replies = new Map<string, MessageRow>()
 	if (replyIds.length > 0) {
 		const { results: originals } = await env.DB.prepare(
 			'SELECT * FROM messages WHERE id IN (' +
@@ -467,7 +546,7 @@ async function read(request, env, url) {
 				')'
 		)
 			.bind(...replyIds)
-			.all()
+			.all<MessageRow>()
 		for (const original of originals) replies.set(original.id, original)
 	}
 	for (const row of messages) {
@@ -480,18 +559,24 @@ async function read(request, env, url) {
 	return Response.json(messages, { headers: { ETag: etag } })
 }
 
-export async function chat(request, env, url) {
+export async function chat(request: Request, env: BackendEnv, url: URL) {
 	if (request.method === 'GET') return read(request, env, url)
 	if (request.method !== 'POST') fail(405, 'Method not allowed')
 	const action = url.pathname.slice('/chat/'.length)
 	if (action === 'auth') {
 		const input = await body(request, 1024)
-		if (!(await checkAdminPassword(request, env, input?.password))) {
+		const password = isObject(input) ? input.password : undefined
+		if (!(await checkAdminPassword(request, env, password))) {
 			fail(403, 'Invalid admin password')
 		}
 		return json({ success: true, adminName: 'BoxsMix Admin' })
 	}
-	if (!['send', 'edit', 'delete', 'react'].includes(action)) {
+	if (
+		action !== 'send' &&
+		action !== 'edit' &&
+		action !== 'delete' &&
+		action !== 'react'
+	) {
 		fail(404, 'Unknown chat endpoint')
 	}
 	return mutate(request, env, action)
