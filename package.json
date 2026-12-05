@@ -1,6 +1,6 @@
 {
 	"name": "boxsmix-ext",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"private": true,
 	"description": "DJ transitions for Spotify desktop via Spicetify.",
 	"homepage": "https://github.com/mrboxs/boxsmix-ext#readme",
