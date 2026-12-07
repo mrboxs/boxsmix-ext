@@ -2,6 +2,7 @@
 	"$schema": "./node_modules/@effect/tsgo/schema.json",
 	"exclude": [
 		"src/extension.ts",
+		"src/library/chat/panel.ts",
 		"src/library/legacy/runtime.ts",
 		"src/library/legacy/runtime-globals.d.ts"
 	],

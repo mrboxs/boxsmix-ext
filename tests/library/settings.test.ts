@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vite-plus/test'
-import { getBoxsmixChatIdentity } from '../../src/library/chat-identity.ts'
+import { getBoxsmixChatIdentity } from '../../src/library/chat/identity.ts'
 import { hydrateLibrarySettings } from '../../src/library/settings.ts'
 
 const analysisKey = 'boxsmix-analysis-genre-sources'

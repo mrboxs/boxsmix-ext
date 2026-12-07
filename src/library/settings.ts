@@ -1,5 +1,5 @@
 import type { LocalStorageAPI } from '../spotify/spicetify.ts'
-import { CHAT_IDENTITY_PREFIX } from './chat-identity.ts'
+import { CHAT_IDENTITY_PREFIX } from './chat/identity.ts'
 
 type SettingsCache = {
 	getAll(store: 'settings'): Promise<Record<string, string>>
