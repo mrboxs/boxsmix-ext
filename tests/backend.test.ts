@@ -8,6 +8,7 @@ import {
 	cacheSpotifyArtistGenres,
 	createArtistGenreRead,
 	readArtistGenreRows,
+	readTrackSpotifyArtistGenres,
 	restoreSpotifyArtistGenres,
 	trackSpotifyArtistGenres,
 } from '../src/boxsmix/artist-genres.ts'
@@ -196,7 +197,11 @@ test.each([false, true])(
 			.prepare(
 				'INSERT INTO genre_cache (kind, id, data, verified) VALUES (?, ?, ?, 1)'
 			)
-			.run('track', track, JSON.stringify({ spotify_artist_genres: ['house'] }))
+			.run(
+				'track',
+				track,
+				JSON.stringify({ spotify_artist_genres: ['house', '', '  '] })
+			)
 		const sources = {
 			include_everynoise: includeEveryNoise,
 			include_spotify: true,
@@ -217,6 +222,9 @@ test.each([false, true])(
 		}
 		const row = sync.tracks_by_id[`spotify:track:${track}`]
 		if (!isRecord(row)) throw new Error('Missing verified track')
+		expect(readTrackSpotifyArtistGenres(row.spotify_artist_genres)).toEqual([
+			'house',
+		])
 		const artistRows: unknown = await artistResponse.json()
 		for (const payload of [artistRows, sync.artists]) {
 			const results = createArtistGenreRead(includeEveryNoise, true)
@@ -245,11 +253,16 @@ test('an explicit empty artist result stays distinct from an old unverified empt
 		])
 	)
 	const result = createArtistGenreRead(true, true)
-	readArtistGenreRows(result, ['known-empty', 'unavailable', 'malformed'], {
-		'known-empty': { spotify_genres: [] },
-		unavailable: { genres: ['electronic'] },
-		malformed: { spotify_genres: [123] },
-	})
+	readArtistGenreRows(
+		result,
+		['known-empty', 'unavailable', 'malformed', 'blank-tag'],
+		{
+			'known-empty': { spotify_genres: [] },
+			unavailable: { genres: ['electronic'] },
+			malformed: { spotify_genres: [123] },
+			'blank-tag': { spotify_genres: ['house', '  '] },
+		}
+	)
 	const persisted = cacheSpotifyArtistGenres(cache, result.queriedIds, result)
 	expect(persisted).toEqual([
 		{ key: 'known-empty', val: { spotifyGenres: [] } },
@@ -257,6 +270,7 @@ test('an explicit empty artist result stays distinct from an old unverified empt
 	expect(cache.has('old-empty')).toBe(false)
 	expect(cache.has('unavailable')).toBe(false)
 	expect(cache.has('malformed')).toBe(false)
+	expect(cache.has('blank-tag')).toBe(false)
 	const afterRestart = new Map<string, Array<string>>()
 	restoreSpotifyArtistGenres(
 		afterRestart,

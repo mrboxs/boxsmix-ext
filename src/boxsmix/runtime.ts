@@ -7,7 +7,7 @@ import genrePlaylistIds from '../../assets/genre_playlist_ids.json' with { type:
 import discoveryCoverUrl from '../../assets/base-covers/discovery.jpg';
 import newReleasesCoverUrl from '../../assets/base-covers/newrel.jpg';
 import topTracksCoverUrl from '../../assets/base-covers/top.jpg';
-import { cacheSpotifyArtistGenres, createArtistGenreRead, genreNames, readArtistGenreRows, restoreSpotifyArtistGenres, trackSpotifyArtistGenres } from './artist-genres.ts';
+import { cacheSpotifyArtistGenres, createArtistGenreRead, readArtistGenreRows, readTrackSpotifyArtistGenres, restoreSpotifyArtistGenres, trackSpotifyArtistGenres } from './artist-genres.ts';
 import type { ArtistGenreRead } from './artist-genres.ts';
 import { boxsmixApi, requestBackend } from './backend.ts';
 import { processBatchesWithDelay } from './batch.ts';
@@ -21158,7 +21158,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
               if (needSpotifyArtistTrack) {
                   promises.push(Promise.all([spotifyArtistsReady, tursoTrackPromise]).then(([, trackRow]) => {
                       if (artistsToFetch.length === 0 || missingSpIds.some(id => !artistGenreCache.has(id))) {
-                          addGenres(genreNames(trackRow?.spotify_artist_genres) ?? [], 'Spotify Artist');
+                          addGenres(readTrackSpotifyArtistGenres(trackRow?.spotify_artist_genres) ?? [], 'Spotify Artist');
                       }
                   }));
               }
@@ -40181,7 +40181,7 @@ shadowRoot.innerHTML = `
               val._turso_checked = true;
 
               val._deezer_checked = true;
-              val._sp_artist_checked = genreNames(val.spotify_artist_genres) !== undefined;
+              val._sp_artist_checked = readTrackSpotifyArtistGenres(val.spotify_artist_genres) !== undefined;
             });
           }
         } finally {
@@ -40251,7 +40251,7 @@ shadowRoot.innerHTML = `
             flattenedVal._turso_checked = true;
 
             flattenedVal._deezer_checked = true;
-            flattenedVal._sp_artist_checked = genreNames(flattenedVal.spotify_artist_genres) !== undefined;
+            flattenedVal._sp_artist_checked = readTrackSpotifyArtistGenres(flattenedVal.spotify_artist_genres) !== undefined;
             cachedGenresByIsrc.set(key, flattenedVal);
             sessionGenreCache.set(key, flattenedVal);
           });
@@ -40272,13 +40272,14 @@ shadowRoot.innerHTML = `
         });
 
         const fetchSingleTrackGenresExternal = async (trackUri, preFetchedTrackDetails = null, deezerGatewayUrl = null, existingData = null) => {
+          const spotifyGenres = readTrackSpotifyArtistGenres(existingData?.spotify_artist_genres);
           const trackDetails = Spicetify.URI.isLocal(trackUri)
             ? null
             : (preFetchedTrackDetails || await fetchInternalTrackMetadata(trackUri.split(':')[2]));
           if (!trackDetails || trackDetails.error || !trackDetails?.artists?.length) {
             return {
               isrc: null,
-              spotify_artist_genres: existingData?.spotify_artist_genres,
+              spotify_artist_genres: spotifyGenres,
               deezer_genres: [],
               apple_music_genres: [],
               release_date: null,
@@ -40289,9 +40290,6 @@ shadowRoot.innerHTML = `
           }
 
           const isrc = trackDetails.external_ids?.isrc || null;
-          const spotifyGenres = genreNames(existingData?.spotify_artist_genres);
-
-
           let deezer_genres = existingData?.deezer_genres || [];
           if (reqSources.deezer && !existingData?._deezer_checked && isrc && deezerGatewayUrl) {
             deezer_genres = await getDeezerGenres(isrc, deezerGatewayUrl);

@@ -23,7 +23,7 @@ export function createArtistGenreRead(
 	}
 }
 
-export function genreNames(value: unknown) {
+function genreNames(value: unknown) {
 	if (
 		isArray(value) &&
 		value.every(
@@ -31,6 +31,15 @@ export function genreNames(value: unknown) {
 		)
 	) {
 		return value
+	}
+}
+
+export function readTrackSpotifyArtistGenres(value: unknown) {
+	if (
+		isArray(value) &&
+		value.every((tag): tag is string => typeof tag === 'string')
+	) {
+		return value.filter((tag) => tag.trim().length > 0)
 	}
 }
 
@@ -93,7 +102,7 @@ export function trackSpotifyArtistGenres(
 	const hits = ids.map((id) => cache.get(id))
 	const fallback =
 		ids.length === 0 || hits.includes(undefined)
-			? genreNames(trackGenres)
+			? readTrackSpotifyArtistGenres(trackGenres)
 			: undefined
 	return [
 		...new Set([
