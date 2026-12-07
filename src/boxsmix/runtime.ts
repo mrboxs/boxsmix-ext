@@ -7,10 +7,11 @@ import genrePlaylistIds from '../../assets/genre_playlist_ids.json' with { type:
 import discoveryCoverUrl from '../../assets/base-covers/discovery.jpg';
 import newReleasesCoverUrl from '../../assets/base-covers/newrel.jpg';
 import topTracksCoverUrl from '../../assets/base-covers/top.jpg';
-import { boxsmixApi, getBoxsmixChatIdentity, requestBackend } from './backend.ts';
+import { boxsmixApi, requestBackend } from './backend.ts';
 import { processBatchesWithDelay } from './batch.ts';
 import type { ProgressCallback } from './batch.ts';
 import { createBoxsmixCache } from './cache.ts';
+import { getBoxsmixChatIdentity } from './chat-identity.ts';
 import { fetchMetadataWithTimeout, request, startBoxsmixScheduler, wait } from './effects.ts';
 import { decodeAudioFeaturesResponse, encodeAudioFeaturesRequest } from './extended-metadata.ts';
 import { COUNTRY_MAPPINGS, GENRE_ALIASES_RAW, GENRE_MAPPINGS } from './genre-data.ts';
@@ -18,6 +19,7 @@ import type { BoxsmixHost } from './host.ts';
 import type { ConfirmationOptions, ExtraColumn, GenreSources,  MetadataClient, ModalChoice, RangeConfig, BoxsmixBackup, BoxsmixStoreValues, SortMenuItem, SortTrack } from './models.ts';
 import type { ClientData } from './host.ts';
 import { registerPhysicalPlaylistMethods } from './playlist-host.ts';
+import { hydrateLibrarySettings, isLibrarySettingsKey } from './settings.ts';
 
 type PlaylistCover = {
   imageUrl: string;
@@ -26,7 +28,7 @@ type PlaylistCover = {
 };
 
 export async function runBoxsmix(Spicetify: BoxsmixHost) {
-  const chatIdentity = boxsmixApi ? await getBoxsmixChatIdentity().catch(() => null) : null;
+  const chatIdentity = boxsmixApi ? await getBoxsmixChatIdentity(boxsmixApi).catch(() => null) : null;
   const { React, ReactDOM, URI, GraphQL, Platform } = Spicetify;
   const { PlaylistAPI } = Platform;
 
@@ -5095,6 +5097,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
   const INTERNAL_RUNTIME_SETTINGS_KEYS = [
     STORAGE_KEY_GENRE_WINDOW_POS, STORAGE_KEY_EXTRA_COLS_WINDOW_POS, STORAGE_KEY_GLOBAL_PLAYLIST_COUNTS,
+    STORAGE_KEY_ANALYSIS_GENRE_SOURCES,
     "boxsmix-last-version", "boxsmix-hardware-limit", "boxsmix-history-migrated-v1"
   ];
 
@@ -5119,20 +5122,18 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     ]);
   }
 
-  const memorySettings = {};
+  const memorySettings: Partial<Record<string, string>> = Object.create(null);
   let isSettingsHydrated = false;
-
-  const isBoxsmixManagedKey = (key) => typeof key === "string" && (key.startsWith("boxsmix-") || key.startsWith("sp-chat-"));
 
   const localStorage = {
     getItem(key) {
         if (memorySettings[key] !== undefined) return memorySettings[key];
-        if (isSettingsHydrated && isBoxsmixManagedKey(key)) return null;
+        if (isSettingsHydrated && isLibrarySettingsKey(key)) return null;
         let spVal = null;
         if (Spicetify.LocalStorage) {
             try { spVal = Spicetify.LocalStorage.get(key); } catch(e) {}
         }
-        return spVal !== null ? spVal : window.localStorage.getItem(key);
+        return spVal ?? window.localStorage.getItem(key);
     },
     setItem(key, value) {
         const strVal = String(value);
@@ -5151,59 +5152,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         idb.del('settings', key).catch(e => console.error("IDB Delete Error:", e));
     }
   };
-
-  async function hydrateSettings() {
-      const validKeys = getValidRuntimeSettingsKeysSet();
-      const storedSettings = await idb.getAll('settings');
-      const obsoleteIdbKeys = [];
-
-      for (const [key, val] of Object.entries(storedSettings)) {
-          if (validKeys.has(key)) {
-              memorySettings[key] = val;
-          } else {
-              obsoleteIdbKeys.push(key);
-          }
-      }
-
-      if (obsoleteIdbKeys.length > 0) {
-          await idb.delMany('settings', obsoleteIdbKeys);
-      }
-
-      const migrationEntries = [];
-      const windowKeysToClean = [];
-
-      for (let i = 0; i < window.localStorage.length; i++) {
-          const key = window.localStorage.key(i);
-          if (!key || (!key.startsWith('boxsmix-') && !key.startsWith('sp-chat-'))) continue;
-
-          if (validKeys.has(key)) {
-              if (memorySettings[key] === undefined) {
-                  let val = window.localStorage.getItem(key);
-                  if (val === null && Spicetify.LocalStorage) {
-                      try { val = Spicetify.LocalStorage.get(key); } catch(e) {}
-                  }
-                  if (val !== null) {
-                      memorySettings[key] = val;
-                      migrationEntries.push({ key, val });
-                  }
-              }
-              if (idb.db) windowKeysToClean.push(key);
-          } else {
-              windowKeysToClean.push(key);
-          }
-      }
-
-      if (migrationEntries.length > 0) {
-          await idb.setMany('settings', migrationEntries);
-      }
-
-      if (idb.db) {
-          isSettingsHydrated = true;
-          for (let i = 0; i < windowKeysToClean.length; i++) {
-              try { window.localStorage.removeItem(windowKeysToClean[i]); } catch(e) {}
-          }
-      }
-  }
 
   const idb = createBoxsmixCache<BoxsmixStoreValues>();
 
@@ -66925,7 +66873,18 @@ shadowRoot.innerHTML = `
   await idb.init();
   // The bundled catalog replaces the old CDN snapshot on every build.
   await idb.del('staticData', 'genre_playlist_map');
-  await hydrateSettings();
+  try {
+      await hydrateLibrarySettings({
+          cache: idb,
+          memory: memorySettings,
+          storage: window.localStorage,
+          validKeys: getValidRuntimeSettingsKeysSet(),
+          spicetifyStorage: Spicetify.LocalStorage,
+      });
+      isSettingsHydrated = true;
+  } catch (error) {
+      console.warn("[BoxsMix] Could not hydrate library settings:", error);
+  }
   await migrateJobHistoryToIdb();
 
   const savedProfile = await idb.get('staticData', STORAGE_KEY_TASTE_PROFILE);

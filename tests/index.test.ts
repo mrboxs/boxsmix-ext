@@ -1395,6 +1395,60 @@ test('handback cleans up the preview when playback never reaches the target', as
 	expect(app.mixer.session).toBeNull()
 })
 
+test('handback times out pending playback and ignores its late completion', async () => {
+	const app = setup()
+	const mixingAPI = app.spicetify.Platform.PlaylistMixingAPI
+	if (!mixingAPI) throw new Error('Missing test mixing API')
+	const cleanup = vi.fn(app.stopPreview)
+	mixingAPI.cleanupTransitionPreview = cleanup
+	await advance()
+	app.at(0, 88500, { nextItems: [tracks[1]] })
+	await advance()
+	app.at(1, 3000)
+	app.play.mockImplementationOnce(
+		() =>
+			new Promise<void>((resolve) => {
+				setTimeout(resolve, 4800)
+			})
+	)
+
+	const handback = app.player.skipToNext()
+	await app.player.seekTo(4000)
+	expect(app.seekTo).not.toHaveBeenCalled()
+	await advance(4600)
+	await handback
+	expect(cleanup).toHaveBeenCalledOnce()
+	expect(app.mixer.session).toBeNull()
+
+	await advance(300)
+	expect(app.seekTo).not.toHaveBeenCalled()
+	expect(app.skipToNext).not.toHaveBeenCalled()
+	await app.player.skipToNext()
+	expect(app.skipToNext).toHaveBeenCalledOnce()
+	expect(app.player.getState()?.item).toEqual(tracks[2])
+})
+
+test('handback releases the seek control when preview cleanup stalls', async () => {
+	const app = setup()
+	const mixingAPI = app.spicetify.Platform.PlaylistMixingAPI
+	if (!mixingAPI) throw new Error('Missing test mixing API')
+	const cleanup = vi.fn(() => new Promise<void>(() => undefined))
+	mixingAPI.cleanupTransitionPreview = cleanup
+	app.play.mockImplementationOnce(() => undefined)
+	await advance()
+	app.at(0, 88500)
+	await advance()
+	app.at(1, 3000)
+
+	const handback = app.player.seekTo(4000)
+	await advance(2100)
+	await handback
+	expect(cleanup).toHaveBeenCalledOnce()
+	expect(app.mixer.session).toBeNull()
+	await app.player.seekTo(5000)
+	expect(app.seekTo).toHaveBeenCalledExactlyOnceWith(5000)
+})
+
 test('startup keeps the volume recovery record until delayed gain is confirmed', async () => {
 	const app = setup({
 		volumeDelay: 450,

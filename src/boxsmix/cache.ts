@@ -1,3 +1,4 @@
+import * as Data from 'effect/Data'
 import * as Effect from 'effect/Effect'
 
 const stores = [
@@ -21,6 +22,13 @@ const stores = [
 export type BoxsmixStore = (typeof stores)[number]
 type Item<A> = { val: A; ts: number }
 type Entry<K, A> = { key: K; val: A }
+
+class SettingsPersistenceError extends Data.TaggedError(
+	'SettingsPersistenceError'
+)<{
+	message: string
+	cause?: DOMException | null
+}> {}
 
 function isValid<A>(item: Item<A> | undefined, expiryMs?: number | null) {
 	return Boolean(item?.ts && (!expiryMs || Date.now() - item.ts < expiryMs))
@@ -127,12 +135,19 @@ export function createBoxsmixCache<
 	) {
 		revisions.set(store, (revisions.get(store) ?? 0) + 1)
 		return Effect.runPromise(
-			Effect.callback<void>((resume) => {
-				const finish = () => resume(Effect.void)
-				if (!db) return finish()
+			Effect.callback<void, SettingsPersistenceError>((resume) => {
+				const failed = (message: string, cause?: DOMException | null) =>
+					resume(
+						store === 'settings'
+							? Effect.fail(new SettingsPersistenceError({ message, cause }))
+							: Effect.void
+					)
+				if (!db) return failed('IndexedDB is unavailable')
 				const tx = db.transaction([store], 'readwrite')
+				tx.oncomplete = () => resume(Effect.void)
+				tx.onerror = tx.onabort = () =>
+					failed('IndexedDB write did not commit', tx.error)
 				update(tx.objectStore(store))
-				tx.oncomplete = tx.onerror = tx.onabort = finish
 			})
 		)
 	}
@@ -192,22 +207,30 @@ export function createBoxsmixCache<
 		store: S
 	): Promise<Record<string, Values[S]>> {
 		return Effect.runPromise(
-			Effect.callback((resume) => {
-				const empty = () => resume(Effect.succeed({}))
-				if (!db) return empty()
-				const tx = db.transaction([store], 'readonly')
-				const target = tx.objectStore(store)
-				const keys = target.getAllKeys() as IDBRequest<Array<string>>
-				const values = target.getAll() as IDBRequest<Array<Item<Values[S]>>>
-				tx.oncomplete = () => {
-					const result: Record<string, Values[S]> = {}
-					for (const [index, key] of keys.result.entries()) {
-						result[key] = values.result[index].val
+			Effect.callback<Record<string, Values[S]>, SettingsPersistenceError>(
+				(resume) => {
+					const failed = (message: string, cause?: DOMException | null) =>
+						resume(
+							store === 'settings'
+								? Effect.fail(new SettingsPersistenceError({ message, cause }))
+								: Effect.succeed({})
+						)
+					if (!db) return failed('IndexedDB is unavailable')
+					const tx = db.transaction([store], 'readonly')
+					const target = tx.objectStore(store)
+					const keys = target.getAllKeys() as IDBRequest<Array<string>>
+					const values = target.getAll() as IDBRequest<Array<Item<Values[S]>>>
+					tx.oncomplete = () => {
+						const result: Record<string, Values[S]> = {}
+						for (const [index, key] of keys.result.entries()) {
+							result[key] = values.result[index].val
+						}
+						resume(Effect.succeed(result))
 					}
-					resume(Effect.succeed(result))
+					tx.onerror = tx.onabort = () =>
+						failed('IndexedDB read did not complete', tx.error)
 				}
-				tx.onerror = tx.onabort = empty
-			})
+			)
 		)
 	}
 

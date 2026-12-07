@@ -179,6 +179,12 @@ vp test
 
 `vp run build` produces the standalone `dist/boxsmix.js`. `vp run dev` rebuilds it on source changes. `vp run check` runs formatting, lint, and TypeScript checks, including the library runtime's compatibility configuration for Spotify's dynamic APIs. `vp test` exercises the mixer, queue handoff, and track metadata with mocked player APIs.
 
+Include the rebuilt `dist/boxsmix.js` in any PR that changes it. CI compares a fresh build with the checked-in Spicetify Marketplace bundle.
+
+```sh
+BOXSMIX_API_URL=https://boxsmix-api.isntboxs.workers.dev vp run build
+```
+
 Run the [BoxsMix API](backend/README.md) for chat, shared genres, sort counters, and provider integrations. Set `BOXSMIX_API_URL` when building to connect the extension to your Worker.
 
 ## License and credits

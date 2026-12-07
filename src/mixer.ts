@@ -68,7 +68,7 @@ interface Fade {
 const CLOCK_MS = 50
 const MIN_HANDOFF_GAIN = 0.03
 const HANDOFF_TIMEOUT_MS = 1000
-const LOCAL_HANDOFF_TIMEOUT_MS = 4500
+const HANDOFF_OPERATION_TIMEOUT_MS = 4500
 const RECIPE_TIMEOUT_MS = 2000
 const PREVIEW_START_TIMEOUT_MS = 1500
 const PREVIEW_CONFIRM_TIMEOUT_MS = 2000
@@ -1297,9 +1297,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 						(current) =>
 							current.context?.uri === mix.context &&
 							sameTrack(current.item, track),
-						LOCAL_HANDOFF_TIMEOUT_MS
+						HANDOFF_OPERATION_TIMEOUT_MS
 					)
-				}).pipe(Effect.timeout(LOCAL_HANDOFF_TIMEOUT_MS))
+				}).pipe(Effect.timeout(HANDOFF_OPERATION_TIMEOUT_MS))
 			)
 			if (!arrived || spotifyPlaylistMix(arrived)) {
 				throw new Error('Boxsmix could not start the requested playlist row')
@@ -1351,9 +1351,13 @@ export function createMixer(spicetify: ReadySpicetify) {
 		handingBack = true
 		const seekTo = Math.max(0, Math.round(seekMs))
 		const seek = () => original.seek.call(player, seekTo)
-		const cleanup = quietly(
-			() => mixingAPI?.cleanupTransitionPreview?.(),
-			'could not stop the preview'
+		const cleanup = spotifyCall(() =>
+			mixingAPI?.cleanupTransitionPreview?.()
+		).pipe(
+			Effect.timeout(HANDOFF_TIMEOUT_MS),
+			Effect.catchCause((error) =>
+				Effect.sync(() => log('could not stop the preview', error))
+			)
 		)
 		return Effect.runPromise(
 			Effect.gen(function* () {
@@ -1406,10 +1410,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 							(!context || current.context?.uri === context) &&
 							sameTrack(current.item, target)
 					)
-					if (!arrived) {
-						yield* cleanup
-						return 'failed' as const
-					}
+					if (!arrived) return 'failed' as const
 					needsSeek = Math.abs(position(arrived) - seekTo) > 500
 				}
 				if (needsSeek) {
@@ -1432,13 +1433,14 @@ export function createMixer(spicetify: ReadySpicetify) {
 				}
 				return 'completed' as const
 			}).pipe(
+				Effect.timeout(HANDOFF_OPERATION_TIMEOUT_MS),
 				Effect.catchCause((error) =>
-					Effect.gen(function* () {
+					Effect.sync(() => {
 						log('could not return to the original context', error)
-						yield* cleanup
 						return 'failed' as const
 					})
 				),
+				Effect.tap((result) => (result === 'failed' ? cleanup : Effect.void)),
 				Effect.ensuring(
 					Effect.sync(() => {
 						session = null
