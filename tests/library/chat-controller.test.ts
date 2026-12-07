@@ -1,8 +1,7 @@
 import { afterEach, expect, test, vi } from 'vite-plus/test'
-import {
-	createChatController,
-	STORAGE_KEY_CHAT_PANEL_VISIBLE,
-} from '../../src/library/chat/controller.ts'
+import { createChatController } from '../../src/library/chat/controller.ts'
+
+const SAVED_VISIBILITY_KEY = 'boxsmix-chat-panel-visible'
 
 afterEach(() => {
 	vi.useRealTimers()
@@ -19,7 +18,9 @@ function setup(savedVisibility = 'false') {
 		remove: vi.fn(),
 	}
 	const storage = {
-		getItem: vi.fn(() => savedVisibility),
+		getItem: vi.fn((key: string) =>
+			key === SAVED_VISIBILITY_KEY ? savedVisibility : null
+		),
 		setItem: vi.fn<(key: string, value: string) => void>(),
 	}
 	vi.stubGlobal('document', {
@@ -44,10 +45,7 @@ function setup(savedVisibility = 'false') {
 test('toggling chat persists visibility, reveals it after two frames and cleans up before removal', () => {
 	const { chat, storage, createPanel, button, panel } = setup()
 	chat.toggle()
-	expect(storage.setItem).toHaveBeenLastCalledWith(
-		STORAGE_KEY_CHAT_PANEL_VISIBLE,
-		'true'
-	)
+	expect(storage.setItem).toHaveBeenLastCalledWith(SAVED_VISIBILITY_KEY, 'true')
 	expect(createPanel).toHaveBeenCalledOnce()
 	expect(button.classList.add).toHaveBeenCalledWith('active')
 	vi.advanceTimersByTime(31)
@@ -57,7 +55,7 @@ test('toggling chat persists visibility, reveals it after two frames and cleans 
 
 	chat.toggle()
 	expect(storage.setItem).toHaveBeenLastCalledWith(
-		STORAGE_KEY_CHAT_PANEL_VISIBLE,
+		SAVED_VISIBILITY_KEY,
 		'false'
 	)
 	expect(panel.cleanup).toHaveBeenCalledOnce()
@@ -95,11 +93,9 @@ test('closing Settings fades out a restored chat and keeps its saved visibility'
 	vi.advanceTimersByTime(200)
 	expect(removeSettings).toHaveBeenCalledOnce()
 	expect(panel.remove).toHaveBeenCalledOnce()
+	expect(storage.setItem).not.toHaveBeenCalled()
 	chat.saveVisibility()
-	expect(storage.setItem).toHaveBeenLastCalledWith(
-		STORAGE_KEY_CHAT_PANEL_VISIBLE,
-		'true'
-	)
+	expect(storage.setItem).toHaveBeenLastCalledWith(SAVED_VISIBILITY_KEY, 'true')
 })
 
 test('toggling chat without a backend reports its unavailability before changing settings', () => {
