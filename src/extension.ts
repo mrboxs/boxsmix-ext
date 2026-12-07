@@ -1,5 +1,5 @@
-import './index.ts'
-import { startBoxsmix } from './boxsmix/index.ts'
-import { runBoxsmix } from './boxsmix/runtime.ts'
+import './playback/bootstrap.ts'
+import { startBoxsmix } from './library/bootstrap.ts'
+import { runBoxsmix } from './library/legacy/runtime.ts'
 
 startBoxsmix(runBoxsmix)
