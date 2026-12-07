@@ -1,3 +1,4 @@
+import type { StoredSpotifyArtistGenres } from './artist-genres.ts'
 import type { BoxsmixStore } from './cache.ts'
 import type { ClientData } from './host.ts'
 
@@ -17,7 +18,7 @@ type KnownStoreValues = {
 	artistMonthlyListeners: number
 	generatedCovers: string
 	jobHistory: Array<string>
-	artistGenres: Array<string>
+	artistGenres: StoredSpotifyArtistGenres | Array<string>
 	deezerGenres: Array<string>
 	everyNoiseArtistTags: Array<string>
 	settings: string

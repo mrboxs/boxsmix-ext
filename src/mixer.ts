@@ -1,4 +1,9 @@
 import * as Effect from 'effect/Effect'
+import {
+	playSavedPlaylistRow,
+	resumePlaylistRow,
+	snapshotPlaylistView,
+} from './boxsmix/playlist-host.ts'
 import { patchStartPosition } from './preview-signal.ts'
 import type {
 	Overlap,
@@ -43,6 +48,7 @@ interface LocalMix {
 
 interface Session {
 	context?: string
+	playlistView?: ReturnType<typeof snapshotPlaylistView>
 	queue: Array<Track>
 	index: number
 	chainFrom?: PlaybackState
@@ -655,6 +661,14 @@ export function createMixer(spicetify: ReadySpicetify) {
 					preparedQueue = undefined
 					session = {
 						context: latest.context?.uri,
+						playlistView: localMix
+							? undefined
+							: snapshotPlaylistView(
+									player,
+									latest.context?.uri,
+									latest.item,
+									next.to
+								),
 						queue:
 							localMix?.queue ??
 							[latest.item, ...queue.slice(0, 150)].map(
@@ -1287,11 +1301,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			const arrived = await Effect.runPromise(
 				Effect.gen(function* () {
 					yield* spotifyCall(() =>
-						player.play(
-							{ uri: mix.context },
-							{ featureIdentifier: 'playlist', referrerIdentifier: 'other' },
-							{ skipTo: { uri: track.uri, uid: track.uid }, seekTo: 0 }
-						)
+						playSavedPlaylistRow(player, mix.context, track)
 					)
 					return yield* waitForPlayback(
 						(current) =>
@@ -1342,7 +1352,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		{ direct = false, requireSeek = false } = {}
 	) {
 		if (busy || !session) return Promise.resolve('busy' as const)
-		const { context } = session
+		const { context, playlistView } = session
 		const beforeHandoff = state()
 		const wasPaused = isChainRollback(session, beforeHandoff?.item)
 			? session.chainFrom?.isPaused
@@ -1398,11 +1408,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 					!(yield* restoreQueue.pipe(Effect.orElseSucceed(() => false)))
 				) {
 					yield* spotifyCall(() =>
-						player.play(
-							{ uri: context },
-							{ featureIdentifier: 'playlist', referrerIdentifier: 'other' },
-							{ skipTo: { uri: target.uri, uid: target.uid }, seekTo }
-						)
+						resumePlaylistRow(player, context, target, seekTo, playlistView)
 					)
 					const arrived = yield* waitForPlayback(
 						(current) =>
