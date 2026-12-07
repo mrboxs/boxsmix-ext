@@ -1,4 +1,7 @@
 export const CHAT_IDENTITY_PREFIX = 'boxsmix-chat-identity:'
+export const STORAGE_KEY_CHAT_CUSTOM_NAME = 'sp-chat-custom-name'
+
+export type ChatIdentity = { token: string; id: string }
 
 function hex(data: Uint8Array) {
 	return Array.from(data, (byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -7,7 +10,7 @@ function hex(data: Uint8Array) {
 export async function getBoxsmixChatIdentity(
 	apiOrigin: string,
 	storage: Pick<Storage, 'getItem' | 'setItem'> = window.localStorage
-) {
+): Promise<ChatIdentity> {
 	const key = `${CHAT_IDENTITY_PREFIX}${apiOrigin}`
 	const existing = storage.getItem(key)
 	const token =

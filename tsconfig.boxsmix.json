@@ -8,6 +8,7 @@
 		"useUnknownInCatchVariables": false
 	},
 	"include": [
+		"src/library/chat/panel.ts",
 		"src/library/legacy/runtime.ts",
 		"src/library/legacy/runtime-globals.d.ts"
 	],

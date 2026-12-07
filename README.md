@@ -192,7 +192,7 @@ Run the [BoxsMix API](backend/README.md) for chat, shared genres, sort counters,
 - `src/extension.ts` starts the mixer and library tools in Spotify.
 - `src/playback/` contains transition playback and the DJ panel. `src/playlist/` contains playlist tools and their menu.
 - `src/spotify/` contains the Spicetify interfaces, playlist adapters, metadata codecs, and local storage.
-- `src/library/` contains library services and bundled genre data. The Spicetify-dependent runtime lives in `src/library/legacy/`.
+- `src/library/` contains library services and bundled genre data. Live Chat has its own panel, controller, and identity in `src/library/chat/`. The remaining Spicetify-dependent runtime lives in `src/library/legacy/`.
 - `backend/` contains the Worker, including chat routing, messages, and attachments under `backend/chat/`. The extension and Worker share metadata types under `shared/api/`.
 - `tests/` mirrors the feature folders.
 

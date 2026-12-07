@@ -13,7 +13,10 @@ const ignorePatterns = [
 	'**/.vite/**',
 ]
 
-const boxsmixRuntime = 'src/library/legacy/runtime.ts'
+const legacyLibrarySources = [
+	'src/library/legacy/runtime.ts',
+	'src/library/chat/panel.ts',
+]
 const extensionEntry = 'src/extension.ts'
 const backendUrl = process.env.BOXSMIX_API_URL
 	? new URL(process.env.BOXSMIX_API_URL)
@@ -101,7 +104,11 @@ export default defineConfig({
 			typeAware: true,
 			typeCheck: true,
 		},
-		ignorePatterns: [...ignorePatterns, boxsmixRuntime, extensionEntry],
+		ignorePatterns: [
+			...ignorePatterns,
+			...legacyLibrarySources,
+			extensionEntry,
+		],
 		categories: {
 			correctness: 'error',
 		},
@@ -209,7 +216,7 @@ export default defineConfig({
 		},
 	},
 	fmt: {
-		ignorePatterns: [...ignorePatterns, boxsmixRuntime],
+		ignorePatterns: [...ignorePatterns, ...legacyLibrarySources],
 		endOfLine: 'lf',
 		semi: false,
 		singleQuote: true,
