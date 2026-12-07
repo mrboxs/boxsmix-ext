@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vite-plus/test'
 import { createFilterUpdates } from '../../src/library/custom-filter/filter-updates.ts'
+import { applyFilterRowSelection } from '../../src/library/custom-filter/tracks.ts'
 
 afterEach(() => {
 	vi.useRealTimers()
@@ -41,6 +42,48 @@ test('flushing waits for an in-flight update and applies edits queued during it'
 	await ready
 	expect(recompute).toHaveBeenCalledTimes(2)
 	expect(vi.getTimerCount()).toBe(0)
+})
+
+test('flushing preserves manual removals and restores made while filtering', async () => {
+	const uri = 'spotify:track:same'
+	const removed = { uri, uid: 'row-1', isRemoved: false }
+	const duplicate = {
+		uri,
+		uid: 'row-2',
+		isRemoved: false,
+		isRemovedByStatus: true,
+	}
+	const restored = {
+		uri: 'spotify:track:other',
+		uid: 'row-3',
+		isRemoved: true,
+		isRemovedByRange: true,
+	}
+	const tracks = [removed, duplicate, restored]
+	const manuallyEditedRows = new Set<(typeof tracks)[number]>()
+	let finishMetadata: () => void = () => undefined
+	const metadata = new Promise<void>((resolve) => {
+		finishMetadata = resolve
+	})
+	const recompute = vi.fn(async () => {
+		await metadata
+		applyFilterRowSelection(tracks, manuallyEditedRows)
+	})
+	const updates = createFilterUpdates(recompute, new AbortController().signal)
+	const initialUpdate = updates.update()
+	await Promise.resolve()
+	expect(recompute).toHaveBeenCalledOnce()
+
+	removed.isRemoved = true
+	restored.isRemoved = false
+	manuallyEditedRows.add(removed)
+	manuallyEditedRows.add(restored)
+	const flushed = updates.flush()
+	finishMetadata()
+	await initialUpdate
+	await flushed
+
+	expect(tracks.filter((track) => !track.isRemoved)).toEqual([restored])
 })
 
 test('closing the modal cancels a pending debounce', async () => {

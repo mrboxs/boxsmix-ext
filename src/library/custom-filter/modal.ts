@@ -14,17 +14,13 @@ import {
     STORAGE_KEY_CUSTOM_FILTER_PAGE_SIZE, STORAGE_KEY_FILTER_ALBUM, STORAGE_KEY_FILTER_ARTIST,
     STORAGE_KEY_FILTER_TITLE, STORAGE_KEY_MATCH_WHOLE_WORD,
 } from './settings.ts';
-import { markExcludedFilterRows } from './tracks.ts';
-import type { FilterTrack } from './tracks.ts';
+import { applyFilterRowSelection, markExcludedFilterRows } from './tracks.ts';
+import type { FilterTrackRow } from './tracks.ts';
 
 export const CUSTOM_FILTER_OVERLAY_ID = 'custom-filter-overlay';
 
-type ModalTrack = FilterTrack & {
+type ModalTrack = FilterTrackRow & {
     originalIndex?: number;
-    isRemoved?: boolean;
-    isRemovedByRange?: boolean;
-    isRemovedByKeyword?: boolean;
-    isRemovedByStatus?: boolean;
     albumTypeFormatted?: string;
     isLiked?: boolean;
     likedStr?: string;
@@ -197,6 +193,8 @@ export async function showCustomFilterModal(
     let calculationTimeout: ReturnType<typeof setTimeout> | undefined;
     let observerRefreshTimeout: ReturnType<typeof setTimeout>;
     const albumArtRetryTimers = new Set<ReturnType<typeof setTimeout>>();
+    // Row edits made after a filter change take precedence over its pending calculation.
+    const manuallyEditedRows = new Set<FilterTrackRow>();
     let filterModeRadios;
     let titleToggle;
     let albumToggle;
@@ -924,6 +922,7 @@ export async function showCustomFilterModal(
     }
 
     function updateTrackFilters() {
+        manuallyEditedRows.clear();
         void filterUpdates.update().catch(reportFilterUpdateError);
     }
 
@@ -1188,12 +1187,7 @@ export async function showCustomFilterModal(
         activeNeedsDeferredPop = needsDeferredPop;
 
 
-        tracks.forEach(track => {
-            const shouldRemove = track.isRemovedByRange || track.isRemovedByKeyword || track.isRemovedByStatus;
-            if (track.isRemoved !== shouldRemove) {
-                track.isRemoved = shouldRemove;
-            }
-        });
+        applyFilterRowSelection(tracks, manuallyEditedRows);
 
         const finalSurvivingTracks = tracks.filter(t => !t.isRemoved);
 
@@ -1590,6 +1584,7 @@ export async function showCustomFilterModal(
     }
 
     function debouncedUpdateTrackFilters() {
+        manuallyEditedRows.clear();
         filterUpdates.schedule(() => {
             if (abortController.signal.aborted) return;
             clearTimeout(observerRefreshTimeout);
@@ -2418,6 +2413,7 @@ export async function showCustomFilterModal(
       const applyRowRemovalState = (row, track, targetState) => {
         if (track.isRemoved === targetState) return false;
         track.isRemoved = targetState;
+        manuallyEditedRows.add(track);
         row.classList.toggle("removed", targetState);
         const btn = row.querySelector(".remove-button");
         if (btn) btn.innerHTML = targetState ? restoreIconSVG : removeIconSVG;
