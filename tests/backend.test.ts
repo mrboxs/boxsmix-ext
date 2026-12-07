@@ -4,6 +4,15 @@ import type { SQLInputValue, StatementSync } from 'node:sqlite'
 import { afterEach, expect, onTestFinished, test, vi } from 'vite-plus/test'
 import type { BackendEnv, PreparedStatement } from '../backend/bindings.ts'
 import worker from '../backend/worker.ts'
+import {
+	cacheSpotifyArtistGenres,
+	createArtistGenreRead,
+	readArtistGenreRows,
+	readTrackSpotifyArtistGenres,
+	restoreSpotifyArtistGenres,
+	trackSpotifyArtistGenres,
+} from '../src/boxsmix/artist-genres.ts'
+import { isRecord } from '../src/storage.ts'
 
 const owner = 'a'.repeat(64)
 const guest = 'b'.repeat(64)
@@ -173,6 +182,109 @@ test('returns Deezer genres through the provider route', async () => {
 	expect(await cached.json()).toEqual({
 		usabc2400001: { isrc: 'USABC2400001', deezer_genres: ['rock'] },
 	})
+})
+
+test.each([false, true])(
+	'preserves verified track genres when the Worker cannot resolve Spotify artists (EveryNoise: %s)',
+	async (includeEveryNoise) => {
+		const { call, sqlite } = setup()
+		const artist = 'a'.repeat(22)
+		const track = 'b'.repeat(22)
+		sqlite
+			.prepare('INSERT INTO everynoise (artist_id, genres) VALUES (?, ?)')
+			.run(artist, JSON.stringify(['electronic']))
+		sqlite
+			.prepare(
+				'INSERT INTO genre_cache (kind, id, data, verified) VALUES (?, ?, ?, 1)'
+			)
+			.run(
+				'track',
+				track,
+				JSON.stringify({ spotify_artist_genres: ['house', '', '  '] })
+			)
+		const sources = {
+			include_everynoise: includeEveryNoise,
+			include_spotify: true,
+		}
+		const [artistResponse, syncResponse] = await Promise.all([
+			call('/metadata/artists/read', { ids: [artist], ...sources }),
+			call('/metadata/sync/read', {
+				artist_ids: [artist],
+				track_ids: [track],
+				...sources,
+			}),
+		])
+		expect(artistResponse.status).toBe(200)
+		expect(syncResponse.status).toBe(200)
+		const sync: unknown = await syncResponse.json()
+		if (!isRecord(sync) || !isRecord(sync.tracks_by_id)) {
+			throw new Error('Missing track response')
+		}
+		const row = sync.tracks_by_id[`spotify:track:${track}`]
+		if (!isRecord(row)) throw new Error('Missing verified track')
+		expect(readTrackSpotifyArtistGenres(row.spotify_artist_genres)).toEqual([
+			'house',
+		])
+		const artistRows: unknown = await artistResponse.json()
+		for (const payload of [artistRows, sync.artists]) {
+			const results = createArtistGenreRead(includeEveryNoise, true)
+			readArtistGenreRows(results, [artist], payload)
+			expect(results.queriedIds.has(artist)).toBe(true)
+			expect(results.rows.get(artist)?.genres).toEqual(
+				includeEveryNoise ? ['electronic'] : undefined
+			)
+			const cache = new Map<string, Array<string>>()
+			expect(cacheSpotifyArtistGenres(cache, [artist], results)).toEqual([])
+			expect(cache.has(artist)).toBe(false)
+			expect(
+				trackSpotifyArtistGenres([artist], cache, row.spotify_artist_genres)
+			).toEqual(['house'])
+		}
+	}
+)
+
+test('an explicit empty artist result stays distinct from an old unverified empty cache entry', () => {
+	const cache = new Map<string, Array<string>>()
+	restoreSpotifyArtistGenres(
+		cache,
+		new Map([
+			['old-empty', []],
+			['old-positive', ['house']],
+		])
+	)
+	const result = createArtistGenreRead(true, true)
+	readArtistGenreRows(
+		result,
+		['known-empty', 'unavailable', 'malformed', 'blank-tag'],
+		{
+			'known-empty': { spotify_genres: [] },
+			unavailable: { genres: ['electronic'] },
+			malformed: { spotify_genres: [123] },
+			'blank-tag': { spotify_genres: ['house', '  '] },
+		}
+	)
+	const persisted = cacheSpotifyArtistGenres(cache, result.queriedIds, result)
+	expect(persisted).toEqual([
+		{ key: 'known-empty', val: { spotifyGenres: [] } },
+	])
+	expect(cache.has('old-empty')).toBe(false)
+	expect(cache.has('unavailable')).toBe(false)
+	expect(cache.has('malformed')).toBe(false)
+	expect(cache.has('blank-tag')).toBe(false)
+	const afterRestart = new Map<string, Array<string>>()
+	restoreSpotifyArtistGenres(
+		afterRestart,
+		new Map(persisted.map(({ key, val }) => [key, val]))
+	)
+	expect(
+		trackSpotifyArtistGenres(['known-empty'], afterRestart, ['verified tag'])
+	).toEqual([])
+	expect(
+		trackSpotifyArtistGenres(['old-positive', 'unavailable'], cache, [
+			'verified tag',
+			'house',
+		])
+	).toEqual(['house', 'verified tag'])
 })
 
 test.each([

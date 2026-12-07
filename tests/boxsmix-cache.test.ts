@@ -2,12 +2,25 @@ import { afterEach, expect, test, vi } from 'vite-plus/test'
 import { createBoxsmixCache } from '../src/boxsmix/cache.ts'
 import type { BoxsmixStore } from '../src/boxsmix/cache.ts'
 
-async function setup() {
+async function setup({
+	writeEvent = 'oncomplete',
+	readAllEvent = 'oncomplete',
+}: {
+	writeEvent?: 'oncomplete' | 'onabort' | 'onerror'
+	readAllEvent?: 'oncomplete' | 'onabort' | 'onerror'
+} = {}) {
 	const pending: Array<(value: string | null) => void> = []
 	const read = vi.fn(() => {
 		const tx = {
 			oncomplete: undefined as (() => void) | undefined,
+			onabort: undefined as (() => void) | undefined,
+			onerror: undefined as (() => void) | undefined,
 			objectStore: () => ({
+				getAllKeys: () => ({ result: [] }),
+				getAll: () => {
+					queueMicrotask(() => tx[readAllEvent]?.())
+					return { result: [] }
+				},
 				get: () => {
 					const request: {
 						onsuccess?: () => void
@@ -29,9 +42,11 @@ async function setup() {
 			if (mode === 'readonly') return read()
 			const tx = {
 				oncomplete: undefined as (() => void) | undefined,
+				onabort: undefined as (() => void) | undefined,
+				onerror: undefined as (() => void) | undefined,
 				objectStore: () => ({ put: vi.fn(), delete: vi.fn(), clear: vi.fn() }),
 			}
-			queueMicrotask(() => tx.oncomplete?.())
+			queueMicrotask(() => tx[writeEvent]?.())
 			return tx
 		},
 	}
@@ -84,3 +99,21 @@ test('a pending bulk read cannot restore a deleted key', async () => {
 	pending[1](null)
 	await expect(next).resolves.toBeNull()
 })
+
+test.each(['onabort', 'onerror'] as const)(
+	'settings report failed transactions while cache writes remain best effort (%s)',
+	async (event) => {
+		const { cache } = await setup({ writeEvent: event, readAllEvent: event })
+		const entries = [{ key: 'boxsmix-setting', val: 'saved value' }]
+		await expect(cache.setMany('settings', entries)).rejects.toThrow(
+			'IndexedDB write did not commit'
+		)
+		await expect(cache.getAll('settings')).rejects.toThrow(
+			'IndexedDB read did not complete'
+		)
+		await expect(
+			cache.setMany('trackMetadata', entries)
+		).resolves.toBeUndefined()
+		await expect(cache.getAll('trackMetadata')).resolves.toEqual({})
+	}
+)

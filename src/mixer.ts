@@ -1,4 +1,9 @@
 import * as Effect from 'effect/Effect'
+import {
+	playSavedPlaylistRow,
+	resumePlaylistRow,
+	snapshotPlaylistView,
+} from './boxsmix/playlist-host.ts'
 import { patchStartPosition } from './preview-signal.ts'
 import type {
 	Overlap,
@@ -43,6 +48,7 @@ interface LocalMix {
 
 interface Session {
 	context?: string
+	playlistView?: ReturnType<typeof snapshotPlaylistView>
 	queue: Array<Track>
 	index: number
 	chainFrom?: PlaybackState
@@ -68,7 +74,7 @@ interface Fade {
 const CLOCK_MS = 50
 const MIN_HANDOFF_GAIN = 0.03
 const HANDOFF_TIMEOUT_MS = 1000
-const LOCAL_HANDOFF_TIMEOUT_MS = 4500
+const HANDOFF_OPERATION_TIMEOUT_MS = 4500
 const RECIPE_TIMEOUT_MS = 2000
 const PREVIEW_START_TIMEOUT_MS = 1500
 const PREVIEW_CONFIRM_TIMEOUT_MS = 2000
@@ -655,6 +661,14 @@ export function createMixer(spicetify: ReadySpicetify) {
 					preparedQueue = undefined
 					session = {
 						context: latest.context?.uri,
+						playlistView: localMix
+							? undefined
+							: snapshotPlaylistView(
+									player,
+									latest.context?.uri,
+									latest.item,
+									next.to
+								),
 						queue:
 							localMix?.queue ??
 							[latest.item, ...queue.slice(0, 150)].map(
@@ -1287,19 +1301,15 @@ export function createMixer(spicetify: ReadySpicetify) {
 			const arrived = await Effect.runPromise(
 				Effect.gen(function* () {
 					yield* spotifyCall(() =>
-						player.play(
-							{ uri: mix.context },
-							{ featureIdentifier: 'playlist', referrerIdentifier: 'other' },
-							{ skipTo: { uri: track.uri, uid: track.uid }, seekTo: 0 }
-						)
+						playSavedPlaylistRow(player, mix.context, track)
 					)
 					return yield* waitForPlayback(
 						(current) =>
 							current.context?.uri === mix.context &&
 							sameTrack(current.item, track),
-						LOCAL_HANDOFF_TIMEOUT_MS
+						HANDOFF_OPERATION_TIMEOUT_MS
 					)
-				}).pipe(Effect.timeout(LOCAL_HANDOFF_TIMEOUT_MS))
+				}).pipe(Effect.timeout(HANDOFF_OPERATION_TIMEOUT_MS))
 			)
 			if (!arrived || spotifyPlaylistMix(arrived)) {
 				throw new Error('Boxsmix could not start the requested playlist row')
@@ -1342,7 +1352,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		{ direct = false, requireSeek = false } = {}
 	) {
 		if (busy || !session) return Promise.resolve('busy' as const)
-		const { context } = session
+		const { context, playlistView } = session
 		const beforeHandoff = state()
 		const wasPaused = isChainRollback(session, beforeHandoff?.item)
 			? session.chainFrom?.isPaused
@@ -1351,9 +1361,13 @@ export function createMixer(spicetify: ReadySpicetify) {
 		handingBack = true
 		const seekTo = Math.max(0, Math.round(seekMs))
 		const seek = () => original.seek.call(player, seekTo)
-		const cleanup = quietly(
-			() => mixingAPI?.cleanupTransitionPreview?.(),
-			'could not stop the preview'
+		const cleanup = spotifyCall(() =>
+			mixingAPI?.cleanupTransitionPreview?.()
+		).pipe(
+			Effect.timeout(HANDOFF_TIMEOUT_MS),
+			Effect.catchCause((error) =>
+				Effect.sync(() => log('could not stop the preview', error))
+			)
 		)
 		return Effect.runPromise(
 			Effect.gen(function* () {
@@ -1394,11 +1408,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 					!(yield* restoreQueue.pipe(Effect.orElseSucceed(() => false)))
 				) {
 					yield* spotifyCall(() =>
-						player.play(
-							{ uri: context },
-							{ featureIdentifier: 'playlist', referrerIdentifier: 'other' },
-							{ skipTo: { uri: target.uri, uid: target.uid }, seekTo }
-						)
+						resumePlaylistRow(player, context, target, seekTo, playlistView)
 					)
 					const arrived = yield* waitForPlayback(
 						(current) =>
@@ -1406,10 +1416,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 							(!context || current.context?.uri === context) &&
 							sameTrack(current.item, target)
 					)
-					if (!arrived) {
-						yield* cleanup
-						return 'failed' as const
-					}
+					if (!arrived) return 'failed' as const
 					needsSeek = Math.abs(position(arrived) - seekTo) > 500
 				}
 				if (needsSeek) {
@@ -1432,13 +1439,14 @@ export function createMixer(spicetify: ReadySpicetify) {
 				}
 				return 'completed' as const
 			}).pipe(
+				Effect.timeout(HANDOFF_OPERATION_TIMEOUT_MS),
 				Effect.catchCause((error) =>
-					Effect.gen(function* () {
+					Effect.sync(() => {
 						log('could not return to the original context', error)
-						yield* cleanup
 						return 'failed' as const
 					})
 				),
+				Effect.tap((result) => (result === 'failed' ? cleanup : Effect.void)),
 				Effect.ensuring(
 					Effect.sync(() => {
 						session = null

@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test'
+import {
+	recordPlaylistView,
+	registerPlaylistPlayback,
+} from '../src/boxsmix/playlist-host.ts'
 import { createMixer } from '../src/mixer.ts'
 import { patchStartPosition } from '../src/preview-signal.ts'
 import { createStorage } from '../src/storage.ts'
@@ -1395,6 +1399,60 @@ test('handback cleans up the preview when playback never reaches the target', as
 	expect(app.mixer.session).toBeNull()
 })
 
+test('handback times out pending playback and ignores its late completion', async () => {
+	const app = setup()
+	const mixingAPI = app.spicetify.Platform.PlaylistMixingAPI
+	if (!mixingAPI) throw new Error('Missing test mixing API')
+	const cleanup = vi.fn(app.stopPreview)
+	mixingAPI.cleanupTransitionPreview = cleanup
+	await advance()
+	app.at(0, 88500, { nextItems: [tracks[1]] })
+	await advance()
+	app.at(1, 3000)
+	app.play.mockImplementationOnce(
+		() =>
+			new Promise<void>((resolve) => {
+				setTimeout(resolve, 4800)
+			})
+	)
+
+	const handback = app.player.skipToNext()
+	await app.player.seekTo(4000)
+	expect(app.seekTo).not.toHaveBeenCalled()
+	await advance(4600)
+	await handback
+	expect(cleanup).toHaveBeenCalledOnce()
+	expect(app.mixer.session).toBeNull()
+
+	await advance(300)
+	expect(app.seekTo).not.toHaveBeenCalled()
+	expect(app.skipToNext).not.toHaveBeenCalled()
+	await app.player.skipToNext()
+	expect(app.skipToNext).toHaveBeenCalledOnce()
+	expect(app.player.getState()?.item).toEqual(tracks[2])
+})
+
+test('handback releases the seek control when preview cleanup stalls', async () => {
+	const app = setup()
+	const mixingAPI = app.spicetify.Platform.PlaylistMixingAPI
+	if (!mixingAPI) throw new Error('Missing test mixing API')
+	const cleanup = vi.fn(() => new Promise<void>(() => undefined))
+	mixingAPI.cleanupTransitionPreview = cleanup
+	app.play.mockImplementationOnce(() => undefined)
+	await advance()
+	app.at(0, 88500)
+	await advance()
+	app.at(1, 3000)
+
+	const handback = app.player.seekTo(4000)
+	await advance(2100)
+	await handback
+	expect(cleanup).toHaveBeenCalledOnce()
+	expect(app.mixer.session).toBeNull()
+	await app.player.seekTo(5000)
+	expect(app.seekTo).toHaveBeenCalledExactlyOnceWith(5000)
+})
+
 test('startup keeps the volume recovery record until delayed gain is confirmed', async () => {
 	const app = setup({
 		volumeDelay: 450,
@@ -1466,6 +1524,68 @@ test('a Boxsmix session uses its own next row and transition length', async () =
 	await advance(1000)
 	expect(app.playTransitionPreview).toHaveBeenCalledOnce()
 	expect(app.mixer.session?.queue).toEqual([tracks[0], tracks[2], tracks[1]])
+})
+
+test('a Boxsmix session selects the saved row hidden by a view with a duplicate URI', async () => {
+	const app = setup()
+	const duplicate = { ...tracks[1], uid: 'hidden-b' }
+	registerPlaylistPlayback(app.player, app.play)
+	const playFromView = vi.fn<PlayerAPI['play']>(() => app.at(1, 0))
+	app.player.play = playFromView
+	const rows = [tracks[0], tracks[1]]
+	recordPlaylistView(app.player, { uri: context, rows })
+	app.play.mockImplementationOnce((_, __, { seekTo }) =>
+		app.at(1, seekTo, { item: duplicate })
+	)
+
+	await app.mixer.playLocalMix({
+		context,
+		queue: [duplicate, tracks[2]],
+		recipes: [null],
+	})
+
+	expect(playFromView).not.toHaveBeenCalled()
+	expect(app.play).toHaveBeenCalledWith({ uri: context }, expect.anything(), {
+		skipTo: { uri: duplicate.uri, uid: duplicate.uid },
+		seekTo: 0,
+	})
+	expect(app.player.getState()?.item).toEqual(duplicate)
+	expect(app.mixer.upNext()).toEqual(tracks[2])
+})
+
+test('preview handback uses the original view order and selects the exact duplicate row', async () => {
+	const app = setup()
+	const duplicate = { ...tracks[1], uid: 'second-b' }
+	const rows = [tracks[1], tracks[0], duplicate, tracks[2]]
+	registerPlaylistPlayback(app.player, app.play)
+	const playFromView = vi.fn<PlayerAPI['play']>(() => app.at(1, 0))
+	app.player.play = playFromView
+	recordPlaylistView(app.player, { uri: context, rows })
+	const nextItems = [duplicate, tracks[2]]
+	app.at(0, 1000, { nextItems })
+	await advance()
+	app.at(0, 88500, { nextItems })
+	await advance()
+	app.at(1, 3000, { item: duplicate })
+	recordPlaylistView(app.player, { uri: context, rows: [tracks[1], tracks[2]] })
+	app.play.mockImplementationOnce((_, __, { seekTo }) => {
+		app.stopPreview()
+		app.at(1, seekTo, { item: duplicate })
+	})
+
+	await app.player.seekTo(4000)
+
+	expect(playFromView).not.toHaveBeenCalled()
+	expect(app.play).toHaveBeenCalledWith(
+		{ uri: context, url: `context://${context}`, pages: [{ items: rows }] },
+		expect.anything(),
+		{
+			skipTo: { uri: duplicate.uri, uid: duplicate.uid, index: 2 },
+			seekTo: 4000,
+		}
+	)
+	expect(app.player.getState()?.item).toEqual(duplicate)
+	expect(app.mixer.session).toBeNull()
 })
 
 test('a Boxsmix session can advance normally when a pair has no transition', async () => {

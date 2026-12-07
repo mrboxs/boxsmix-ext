@@ -7,17 +7,21 @@ import genrePlaylistIds from '../../assets/genre_playlist_ids.json' with { type:
 import discoveryCoverUrl from '../../assets/base-covers/discovery.jpg';
 import newReleasesCoverUrl from '../../assets/base-covers/newrel.jpg';
 import topTracksCoverUrl from '../../assets/base-covers/top.jpg';
-import { boxsmixApi, getBoxsmixChatIdentity, requestBackend } from './backend.ts';
+import { cacheSpotifyArtistGenres, createArtistGenreRead, readArtistGenreRows, readTrackSpotifyArtistGenres, restoreSpotifyArtistGenres, trackSpotifyArtistGenres } from './artist-genres.ts';
+import type { ArtistGenreRead } from './artist-genres.ts';
+import { boxsmixApi, requestBackend } from './backend.ts';
 import { processBatchesWithDelay } from './batch.ts';
 import type { ProgressCallback } from './batch.ts';
 import { createBoxsmixCache } from './cache.ts';
+import { getBoxsmixChatIdentity } from './chat-identity.ts';
 import { fetchMetadataWithTimeout, request, startBoxsmixScheduler, wait } from './effects.ts';
 import { decodeAudioFeaturesResponse, encodeAudioFeaturesRequest } from './extended-metadata.ts';
 import { COUNTRY_MAPPINGS, GENRE_ALIASES_RAW, GENRE_MAPPINGS } from './genre-data.ts';
 import type { BoxsmixHost } from './host.ts';
 import type { ConfirmationOptions, ExtraColumn, GenreSources,  MetadataClient, ModalChoice, RangeConfig, BoxsmixBackup, BoxsmixStoreValues, SortMenuItem, SortTrack } from './models.ts';
 import type { ClientData } from './host.ts';
-import { registerPhysicalPlaylistMethods } from './playlist-host.ts';
+import { recordPlaylistView, registerPhysicalPlaylistMethods, registerPlaylistPlayback } from './playlist-host.ts';
+import { hydrateLibrarySettings, isLibrarySettingsKey } from './settings.ts';
 
 type PlaylistCover = {
   imageUrl: string;
@@ -26,7 +30,7 @@ type PlaylistCover = {
 };
 
 export async function runBoxsmix(Spicetify: BoxsmixHost) {
-  const chatIdentity = boxsmixApi ? await getBoxsmixChatIdentity().catch(() => null) : null;
+  const chatIdentity = boxsmixApi ? await getBoxsmixChatIdentity(boxsmixApi).catch(() => null) : null;
   const { React, ReactDOM, URI, GraphQL, Platform } = Spicetify;
   const { PlaylistAPI } = Platform;
 
@@ -478,7 +482,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const discographyQueue = [];
   const activeDiscographyJobs = new Map();
   const runningJobIds = new Set<ClientData>();
-  const artistGenreCache = new Map();
+  const artistGenreCache = new Map<string, Array<string>>();
 
   const sessionGenreCache = new Map();
   const nowPlayingGenreCache = new Map();
@@ -5095,6 +5099,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
   const INTERNAL_RUNTIME_SETTINGS_KEYS = [
     STORAGE_KEY_GENRE_WINDOW_POS, STORAGE_KEY_EXTRA_COLS_WINDOW_POS, STORAGE_KEY_GLOBAL_PLAYLIST_COUNTS,
+    STORAGE_KEY_ANALYSIS_GENRE_SOURCES,
     "boxsmix-last-version", "boxsmix-hardware-limit", "boxsmix-history-migrated-v1"
   ];
 
@@ -5119,20 +5124,18 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     ]);
   }
 
-  const memorySettings = {};
+  const memorySettings: Partial<Record<string, string>> = Object.create(null);
   let isSettingsHydrated = false;
-
-  const isBoxsmixManagedKey = (key) => typeof key === "string" && (key.startsWith("boxsmix-") || key.startsWith("sp-chat-"));
 
   const localStorage = {
     getItem(key) {
         if (memorySettings[key] !== undefined) return memorySettings[key];
-        if (isSettingsHydrated && isBoxsmixManagedKey(key)) return null;
+        if (isSettingsHydrated && isLibrarySettingsKey(key)) return null;
         let spVal = null;
         if (Spicetify.LocalStorage) {
             try { spVal = Spicetify.LocalStorage.get(key); } catch(e) {}
         }
-        return spVal !== null ? spVal : window.localStorage.getItem(key);
+        return spVal ?? window.localStorage.getItem(key);
     },
     setItem(key, value) {
         const strVal = String(value);
@@ -5151,59 +5154,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         idb.del('settings', key).catch(e => console.error("IDB Delete Error:", e));
     }
   };
-
-  async function hydrateSettings() {
-      const validKeys = getValidRuntimeSettingsKeysSet();
-      const storedSettings = await idb.getAll('settings');
-      const obsoleteIdbKeys = [];
-
-      for (const [key, val] of Object.entries(storedSettings)) {
-          if (validKeys.has(key)) {
-              memorySettings[key] = val;
-          } else {
-              obsoleteIdbKeys.push(key);
-          }
-      }
-
-      if (obsoleteIdbKeys.length > 0) {
-          await idb.delMany('settings', obsoleteIdbKeys);
-      }
-
-      const migrationEntries = [];
-      const windowKeysToClean = [];
-
-      for (let i = 0; i < window.localStorage.length; i++) {
-          const key = window.localStorage.key(i);
-          if (!key || (!key.startsWith('boxsmix-') && !key.startsWith('sp-chat-'))) continue;
-
-          if (validKeys.has(key)) {
-              if (memorySettings[key] === undefined) {
-                  let val = window.localStorage.getItem(key);
-                  if (val === null && Spicetify.LocalStorage) {
-                      try { val = Spicetify.LocalStorage.get(key); } catch(e) {}
-                  }
-                  if (val !== null) {
-                      memorySettings[key] = val;
-                      migrationEntries.push({ key, val });
-                  }
-              }
-              if (idb.db) windowKeysToClean.push(key);
-          } else {
-              windowKeysToClean.push(key);
-          }
-      }
-
-      if (migrationEntries.length > 0) {
-          await idb.setMany('settings', migrationEntries);
-      }
-
-      if (idb.db) {
-          isSettingsHydrated = true;
-          for (let i = 0; i < windowKeysToClean.length; i++) {
-              try { window.localStorage.removeItem(windowKeysToClean[i]); } catch(e) {}
-          }
-      }
-  }
 
   const idb = createBoxsmixCache<BoxsmixStoreValues>();
 
@@ -21088,7 +21038,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                               const missingMem = allIds.filter(id => !artistGenreCache.has(id));
                               if (missingMem.length > 0) {
                                   const cached = await idb.getMany('artistGenres', missingMem, CACHE_EXPIRE_GENRES);
-                                  cached.forEach((val, key) => { if (Array.isArray(val)) artistGenreCache.set(key, val); });
+                                  restoreSpotifyArtistGenres(artistGenreCache, cached);
                               }
                               const inFlight = allIds.filter(id => !artistGenreCache.has(id) && pendingSpotifyArtistFetches.has(id));
                               if (inFlight.length > 0) await Promise.allSettled(inFlight.map(id => pendingSpotifyArtistFetches.get(id)));
@@ -21129,8 +21079,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
               const { isrc, cachedDeezer } = localTrackCheck;
               const { missingSpIds, missingEnIds } = localArtistCheck;
               const tursoArtistIds = [...new Set([...missingSpIds, ...missingEnIds])];
+              const needSpotifyArtistTrack = Boolean(boxsmixApi && genreSourcesNpSpotify && (missingSpIds.length > 0 || artistsToFetch.length === 0));
               const needTrackTurso = Boolean(
-                  (genreSourcesNpDeezer && isrc && !cachedDeezer)
+                  needSpotifyArtistTrack || (genreSourcesNpDeezer && isrc && !cachedDeezer)
               );
 
               const prefetchedTrackKey = isrc && tursoPrefetchedTrackCache.has(isrc)
@@ -21190,17 +21141,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                   }
               }
 
-              if (tursoArtistIds.length > 0 && missingSpIds.length > 0) {
+              let spotifyArtistsReady = Promise.resolve();
+              if (missingSpIds.length > 0) {
                   const spHydratePromise = tursoArtistPromise.then(async (tursoMap) => {
-                      if (!tursoMap?._queriedIds) return;
-                      const idbSp = [];
-                      missingSpIds.forEach(id => {
-                          if (!tursoMap._queriedIds.has(id)) return;
-                          const genres = Array.isArray(tursoMap.get(id)?.spotify_genres) ? tursoMap.get(id).spotify_genres : [];
-                          artistGenreCache.set(id, genres);
-                          idbSp.push({ key: id, val: genres });
-                      });
-                      if (idbSp.length > 0 && idb.setMany) await idb.setMany('artistGenres', idbSp);
+                      await rememberSpotifyArtistGenres(missingSpIds, tursoMap);
                       artistsToFetch.forEach(artist => {
                           if (!missingSpIds.includes(artist.id)) return;
                           const genres = artistGenreCache.get(artist.id);
@@ -21208,7 +21152,15 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                       });
                   });
                   missingSpIds.forEach(id => pendingSpotifyArtistFetches.set(id, spHydratePromise));
-                  promises.push(spHydratePromise.finally(() => missingSpIds.forEach(id => pendingSpotifyArtistFetches.delete(id))));
+                  spotifyArtistsReady = spHydratePromise.finally(() => missingSpIds.forEach(id => pendingSpotifyArtistFetches.delete(id)));
+                  promises.push(spotifyArtistsReady);
+              }
+              if (needSpotifyArtistTrack) {
+                  promises.push(Promise.all([spotifyArtistsReady, tursoTrackPromise]).then(([, trackRow]) => {
+                      if (artistsToFetch.length === 0 || missingSpIds.some(id => !artistGenreCache.has(id))) {
+                          addGenres(readTrackSpotifyArtistGenres(trackRow?.spotify_artist_genres) ?? [], 'Spotify Artist');
+                      }
+                  }));
               }
 
               if (genreSourcesNpEveryNoise && missingEnIds.length > 0) {
@@ -21218,7 +21170,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                       const idbEn = [];
                       const gwMissing = [];
                       enArtistsMissing.forEach(artist => {
-                          const val = tursoMap?.get(artist.id);
+                          const val = tursoMap?.rows.get(artist.id);
                           if (val && Array.isArray(val.genres)) {
                               everyNoiseCache.set(artist.id, val.genres);
                               idbEn.push({ key: artist.id, val: val.genres });
@@ -21387,24 +21339,17 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
               trackIds: trackIdsToQuery
           }).catch(() => null);
 
-          const idbSp = [];
           const idbEn = [];
 
           const idbDz = [];
 
           if (unionIds.length > 0) {
               const tursoMap = syncRes?.artists;
-              if (!tursoMap?._queriedIds?.size) {
+              if (!tursoMap?.queriedIds.size) {
                   artistQueryOk = false;
               } else {
-                  missingSpIds.forEach(id => {
-                      if (!tursoMap._queriedIds.has(id)) return;
-                      const genres = Array.isArray(tursoMap.get(id)?.spotify_genres) ? tursoMap.get(id).spotify_genres : [];
-                      artistGenreCache.set(id, genres);
-                      idbSp.push({ key: id, val: genres });
-                  });
                   missingEnIds.forEach(id => {
-                      const val = tursoMap.get(id);
+                      const val = tursoMap.rows.get(id);
                       if (val && Array.isArray(val.genres)) {
                           everyNoiseCache.set(id, val.genres);
                           idbEn.push({ key: id, val: val.genres });
@@ -21442,7 +21387,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           }
 
           await Promise.all([
-              idbSp.length > 0 && idb.setMany ? idb.setMany('artistGenres', idbSp) : Promise.resolve(),
+              rememberSpotifyArtistGenres(missingSpIds, syncRes?.artists),
               idbEn.length > 0 && idb.setMany ? idb.setMany('everyNoiseArtistTags', idbEn) : Promise.resolve(),
               idbDz.length > 0 && idb.setMany ? idb.setMany('deezerGenres', idbDz) : Promise.resolve()
           ]);
@@ -22169,7 +22114,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                       }
                       if (!artistGenreCache.has(artistId)) {
                           const dbCached = await idb.get('artistGenres', artistId, CACHE_EXPIRE_GENRES);
-                          if (Array.isArray(dbCached)) artistGenreCache.set(artistId, dbCached);
+                          restoreSpotifyArtistGenres(artistGenreCache, new Map([[artistId, dbCached]]));
                       }
                       const cached = artistGenreCache.get(artistId);
                       if (Array.isArray(cached) && cached.length > 0) addGenres(cached, `Spotify Artist (${nameLabel})`);
@@ -22196,13 +22141,11 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
               const tursoArtistMap = ((needSp || needEn))
                   ? await getArtistGenresFromTurso([artistId], { includeEveryNoise: needEn,  includeSpotify: needSp }).catch(() => null)
                   : null;
-              const tursoRow = tursoArtistMap?.get(artistId) || null;
+              const tursoRow = tursoArtistMap?.rows.get(artistId) || null;
 
-              if (needSp && tursoArtistMap?._queriedIds?.has(artistId)) {
-                  const spGenres = Array.isArray(tursoRow?.spotify_genres) ? tursoRow.spotify_genres : [];
-                  artistGenreCache.set(artistId, spGenres);
-                  idb.set('artistGenres', artistId, spGenres);
-                  if (spGenres.length > 0) addGenres(spGenres, `Spotify Artist (${nameLabel})`);
+              if (needSp) {
+                  await rememberSpotifyArtistGenres([artistId], tursoArtistMap);
+                  if (tursoRow?.spotifyGenres?.length) addGenres(tursoRow.spotifyGenres, `Spotify Artist (${nameLabel})`);
               }
 
               const promises = [];
@@ -39577,7 +39520,11 @@ shadowRoot.innerHTML = `
     if (!identifiers || identifiers.length === 0) return results;
 
     const BATCH_SIZE = 400;
-    const cleanIds = [...new Set<ClientData>((type === 'ids' ? identifiers.map(uri => uri.split(':').pop()) : identifiers).filter(Boolean))];
+    const validId = type === 'isrcs' ? /^[a-zA-Z0-9]{12}$/ : /^[a-zA-Z0-9]{22}$/;
+    const cleanIds = [...new Set<string>(identifiers
+      .filter(id => typeof id === 'string')
+      .map(id => type === 'ids' ? id.replace(/^spotify:track:/, '') : id)
+      .filter(id => validId.test(id)))];
     if (cleanIds.length === 0) return results;
 
     const batches = [];
@@ -39618,9 +39565,7 @@ shadowRoot.innerHTML = `
 
 
   async function getArtistGenresFromTurso(artistIds, { includeEveryNoise = true,  includeSpotify = false } = {}) {
-    const results = new Map() as Map<string, ClientData> & { _queriedIds?: Set<string>; _flags?: Record<string, boolean> };
-    results._queriedIds = new Set<ClientData>();
-    results._flags = { includeEveryNoise,  includeSpotify };
+    const results = createArtistGenreRead(includeEveryNoise, includeSpotify);
     if (!artistIds || artistIds.length === 0 || ((!includeEveryNoise) && !includeSpotify)) return results;
     const BATCH_SIZE = 400;
     const cleanIds = [...new Set<ClientData>(artistIds.map(id => id?.includes(':') ? id.split(':').pop() : id).filter(Boolean))];
@@ -39644,9 +39589,7 @@ shadowRoot.innerHTML = `
             body: JSON.stringify(payload)
           });
           if (!response.ok) continue;
-          const data = await response.json();
-          for (const id in data) results.set(id, data[id]);
-          for (let j = 0; j < batch.length; j++) results._queriedIds.add(batch[j]);
+          readArtistGenreRows(results, batch, await response.json());
         } catch (e) {
           console.warn("[BoxsMix] Failed to fetch artist genres from Turso:", e);
         }
@@ -39661,16 +39604,18 @@ shadowRoot.innerHTML = `
     return getArtistGenresFromTurso(artistIds, { includeEveryNoise: true,  includeSpotify: false });
   }
 
-  async function fetchSpotifyArtistGenresFromCache(artistIds, preFetchedTursoMap = null) {
+  function rememberSpotifyArtistGenres(artistIds: Iterable<string>, result?: ArtistGenreRead | null) {
+    return idb.setMany('artistGenres', cacheSpotifyArtistGenres(artistGenreCache, artistIds, result));
+  }
+
+  async function fetchSpotifyArtistGenresFromCache(artistIds, preFetchedTursoMap: ArtistGenreRead | null = null) {
     const cleanIds = [...new Set<ClientData>((artistIds || []).map(id => (typeof id === 'string' && id.includes(':')) ? id.split(':').pop() : id).filter(Boolean))];
     if (cleanIds.length === 0) return artistGenreCache;
 
     const missingInMem = cleanIds.filter(id => !artistGenreCache.has(id));
     if (missingInMem.length > 0) {
       const cachedIdb = await idb.getMany('artistGenres', missingInMem, CACHE_EXPIRE_GENRES);
-      cachedIdb.forEach((val, key) => {
-        if (Array.isArray(val)) artistGenreCache.set(key, val);
-      });
+      restoreSpotifyArtistGenres(artistGenreCache, cachedIdb);
     }
 
     const inFlight = cleanIds.filter(id => !artistGenreCache.has(id) && pendingSpotifyArtistFetches.has(id));
@@ -39680,48 +39625,24 @@ shadowRoot.innerHTML = `
 
     const missingInIdb = cleanIds.filter(id => !artistGenreCache.has(id));
     if (missingInIdb.length > 0) {
-      const idbEntries = [];
-      const canUsePreFetched = Boolean(preFetchedTursoMap?._flags?.includeSpotify);
-      const stillMissing = [];
-
-      for (let i = 0; i < missingInIdb.length; i++) {
-        const id = missingInIdb[i];
-        if (canUsePreFetched && preFetchedTursoMap._queriedIds?.has(id)) {
-          const val = preFetchedTursoMap.get(id);
-          const genres = Array.isArray(val?.spotify_genres) ? val.spotify_genres : [];
-          artistGenreCache.set(id, genres);
-          idbEntries.push({ key: id, val: genres });
-        } else {
-          stillMissing.push(id);
-        }
-      }
+      const prefetched = preFetchedTursoMap?.includeSpotify ? preFetchedTursoMap : null;
+      const fromPrefetch = missingInIdb.filter(id => prefetched?.queriedIds.has(id));
+      const persistedPrefetch = rememberSpotifyArtistGenres(fromPrefetch, prefetched);
+      const stillMissing = missingInIdb.filter(id => !prefetched?.queriedIds.has(id));
 
       if (stillMissing.length > 0) {
         const fetchPromise = (async () => {
           const tursoResults = await getArtistGenresFromTurso(stillMissing, { includeEveryNoise: false,  includeSpotify: true });
-          const fetchedIdbEntries = [];
-          for (let i = 0; i < stillMissing.length; i++) {
-            const id = stillMissing[i];
-            if (!tursoResults._queriedIds?.has(id)) continue;
-            const val = tursoResults.get(id);
-            const genres = Array.isArray(val?.spotify_genres) ? val.spotify_genres : [];
-            artistGenreCache.set(id, genres);
-            fetchedIdbEntries.push({ key: id, val: genres });
-          }
-          if (fetchedIdbEntries.length > 0 && idb.setMany) {
-            await idb.setMany('artistGenres', fetchedIdbEntries);
-          }
+          await rememberSpotifyArtistGenres(stillMissing, tursoResults);
         })();
         stillMissing.forEach(id => pendingSpotifyArtistFetches.set(id, fetchPromise));
         try {
-          await fetchPromise;
+          await Promise.all([fetchPromise, persistedPrefetch]);
         } finally {
           stillMissing.forEach(id => pendingSpotifyArtistFetches.delete(id));
         }
-      }
-
-      if (idbEntries.length > 0 && idb.setMany) {
-        await idb.setMany('artistGenres', idbEntries);
+      } else {
+        await persistedPrefetch;
       }
     }
 
@@ -39736,9 +39657,7 @@ shadowRoot.innerHTML = `
     const cleanTrackIds = [...new Set((trackIds || []).map(id => id?.includes(':') ? id.split(':').pop() : id).filter(Boolean))];
     const wantArtists = cleanArtistIds.length > 0 && ((includeEveryNoise) || includeSpotify);
 
-    const artists = new Map() as Map<string, ClientData> & { _queriedIds?: Set<string>; _flags?: Record<string, boolean> };
-    artists._queriedIds = new Set<ClientData>();
-    artists._flags = { includeEveryNoise,  includeSpotify };
+    const artists = createArtistGenreRead(includeEveryNoise, includeSpotify);
     const tracksByIsrc = new Map() as Map<string, ClientData> & { _queriedKeys?: Set<string> };
     tracksByIsrc._queriedKeys = new Set<ClientData>();
     const tracksById = new Map() as Map<string, ClientData> & { _queriedKeys?: Set<string> };
@@ -39768,8 +39687,7 @@ shadowRoot.innerHTML = `
           if (!response.ok) return { artists, tracksByIsrc, tracksById };
           const data = await response.json();
           if (wantArtists) {
-            for (const id in (data.artists || {})) artists.set(id, data.artists[id]);
-            for (let i = 0; i < cleanArtistIds.length; i++) artists._queriedIds.add(cleanArtistIds[i]);
+            readArtistGenreRows(artists, cleanArtistIds, data.artists);
           }
           if (cleanIsrcs.length > 0) {
             for (const k in (data.tracks_by_isrc || {})) tracksByIsrc.set(k, data.tracks_by_isrc[k]);
@@ -39817,12 +39735,12 @@ shadowRoot.innerHTML = `
 
     const missingInIdb = uniqueIds.filter(id => !everyNoiseCache.has(id));
     if (missingInIdb.length > 0) {
-      const canUsePre = Boolean(preFetchedTursoMap?._flags?.includeEveryNoise && preFetchedTursoMap?._queriedIds);
-      const idsForTurso = canUsePre ? missingInIdb.filter(id => !preFetchedTursoMap._queriedIds.has(id)) : missingInIdb;
+      const prefetched = preFetchedTursoMap?.includeEveryNoise ? preFetchedTursoMap : null;
+      const idsForTurso = missingInIdb.filter(id => !prefetched?.queriedIds.has(id));
       const fetchedTurso = idsForTurso.length > 0 ? await getArtistEveryNoiseFromTurso(idsForTurso) : null;
       const idbEntriesFromTurso = [];
       missingInIdb.forEach(id => {
-        const val = (canUsePre && preFetchedTursoMap._queriedIds.has(id)) ? preFetchedTursoMap.get(id) : fetchedTurso?.get(id);
+        const val = prefetched?.queriedIds.has(id) ? prefetched.rows.get(id) : fetchedTurso?.rows.get(id);
         if (val && Array.isArray(val.genres)) {
           everyNoiseCache.set(id, val.genres);
           idbEntriesFromTurso.push({ key: id, val: val.genres });
@@ -39921,7 +39839,7 @@ shadowRoot.innerHTML = `
     reqSources.apple_music = reqSources.deezer;
 
     const needsExternal = (reqSources.deezer) || reqSources.apple_music;
-    const needsTurso = needsExternal;
+    const needsTurso = needsExternal || Boolean(boxsmixApi && reqSources.spotify_artist);
 
     const updateProgress = (msg) => {
       if (updateProgressCallback) updateProgressCallback(msg);
@@ -40107,7 +40025,7 @@ shadowRoot.innerHTML = `
               const missingMem = allPlaylistArtistIds.filter(id => !artistGenreCache.has(id));
               if (missingMem.length > 0) {
                 const cached = await idb.getMany('artistGenres', missingMem, CACHE_EXPIRE_GENRES);
-                cached.forEach((val, key) => { if (Array.isArray(val)) artistGenreCache.set(key, val); });
+                restoreSpotifyArtistGenres(artistGenreCache, cached);
               }
             })() : Promise.resolve(),
             Promise.resolve()
@@ -40263,7 +40181,7 @@ shadowRoot.innerHTML = `
               val._turso_checked = true;
 
               val._deezer_checked = true;
-              val._sp_artist_checked = true;
+              val._sp_artist_checked = readTrackSpotifyArtistGenres(val.spotify_artist_genres) !== undefined;
             });
           }
         } finally {
@@ -40333,7 +40251,7 @@ shadowRoot.innerHTML = `
             flattenedVal._turso_checked = true;
 
             flattenedVal._deezer_checked = true;
-            flattenedVal._sp_artist_checked = true;
+            flattenedVal._sp_artist_checked = readTrackSpotifyArtistGenres(flattenedVal.spotify_artist_genres) !== undefined;
             cachedGenresByIsrc.set(key, flattenedVal);
             sessionGenreCache.set(key, flattenedVal);
           });
@@ -40354,26 +40272,24 @@ shadowRoot.innerHTML = `
         });
 
         const fetchSingleTrackGenresExternal = async (trackUri, preFetchedTrackDetails = null, deezerGatewayUrl = null, existingData = null) => {
+          const spotifyGenres = readTrackSpotifyArtistGenres(existingData?.spotify_artist_genres);
           const trackDetails = Spicetify.URI.isLocal(trackUri)
             ? null
             : (preFetchedTrackDetails || await fetchInternalTrackMetadata(trackUri.split(':')[2]));
           if (!trackDetails || trackDetails.error || !trackDetails?.artists?.length) {
             return {
               isrc: null,
-              spotify_artist_genres: [],
+              spotify_artist_genres: spotifyGenres,
               deezer_genres: [],
               apple_music_genres: [],
               release_date: null,
               _turso_checked: true,
               _deezer_checked: reqSources.deezer,
-              _sp_artist_checked: reqSources.spotify_artist
+              _sp_artist_checked: existingData?._sp_artist_checked === true
             };
           }
 
           const isrc = trackDetails.external_ids?.isrc || null;
-          const spotifyGenres = existingData?.spotify_artist_genres || [];
-
-
           let deezer_genres = existingData?.deezer_genres || [];
           if (reqSources.deezer && !existingData?._deezer_checked && isrc && deezerGatewayUrl) {
             deezer_genres = await getDeezerGenres(isrc, deezerGatewayUrl);
@@ -40391,13 +40307,13 @@ shadowRoot.innerHTML = `
 
           return {
             isrc,
-            spotify_artist_genres: Array.isArray(spotifyGenres) ? spotifyGenres : [],
+            spotify_artist_genres: spotifyGenres,
             deezer_genres,
             apple_music_genres,
             release_date: releaseDateInDays,
             _turso_checked: true,
             _deezer_checked: (reqSources.deezer || existingData?._deezer_checked),
-            _sp_artist_checked: (reqSources.spotify_artist || existingData?._sp_artist_checked)
+            _sp_artist_checked: existingData?._sp_artist_checked === true
           };
         };
 
@@ -40576,12 +40492,7 @@ shadowRoot.innerHTML = `
 
       let spArtistGenres = isLocal ? [] : (extData.spotify_artist_genres || sessionPrev?.spotify_artist_genres || []);
       if (reqSources.spotify_artist && !isLocal) {
-        const spSet = new Set<ClientData>();
-        trackArtistIds.forEach(id => {
-          const fromCache = artistGenreCache.get(id);
-          if (Array.isArray(fromCache)) fromCache.forEach(g => spSet.add(g));
-        });
-        spArtistGenres = Array.from(spSet);
+        spArtistGenres = trackSpotifyArtistGenres(trackArtistIds, artistGenreCache, spArtistGenres);
       }
 
 
@@ -40604,7 +40515,8 @@ shadowRoot.innerHTML = `
         _turso_checked: Boolean(extData._turso_checked || sessionPrev?._turso_checked),
 
         _deezer_checked: (extData._deezer_checked || sessionPrev?._deezer_checked || reqSources.deezer),
-        _sp_artist_checked: (extData._sp_artist_checked || sessionPrev?._sp_artist_checked || reqSources.spotify_artist),
+        _sp_artist_checked: Boolean(extData._sp_artist_checked || sessionPrev?._sp_artist_checked ||
+          (reqSources.spotify_artist && trackArtistIds.length > 0 && trackArtistIds.every(id => artistGenreCache.has(id)))),
         _everynoise_checked: (reqSources.everynoise_artist || extData._everynoise_checked || sessionPrev?._everynoise_checked)
       };
 
@@ -46870,7 +46782,7 @@ shadowRoot.innerHTML = `
                     const missingMem = allPlaylistArtistIds.filter(id => !artistGenreCache.has(id));
                     if (missingMem.length > 0) {
                         const cached = await idb.getMany('artistGenres', missingMem, CACHE_EXPIRE_GENRES);
-                        cached.forEach((val, key) => { if (Array.isArray(val)) artistGenreCache.set(key, val); });
+                        restoreSpotifyArtistGenres(artistGenreCache, cached);
                     }
                 })() : Promise.resolve()
             ]);
@@ -47000,10 +46912,8 @@ shadowRoot.innerHTML = `
 
               if (useSpArtist && rec.artistIds.length > 0) {
                   for (const aId of rec.artistIds) {
-                      const spTags = artistGenreCache.get(aId);
-                      if (!Array.isArray(spTags) || spTags.length === 0) continue;
-                      for (const rawTag of spTags) {
-                          const raw = (typeof rawTag === 'string' ? rawTag : (rawTag?.name || '')).toLowerCase().trim();
+                      for (const rawTag of artistGenreCache.get(aId) ?? []) {
+                          const raw = rawTag.toLowerCase().trim();
                           if (!raw || /^\d+$/.test(raw) || isCountryOnly(raw)) continue;
                           const norm = normalizeGenre(raw);
                           if (!norm || isCountryOnly(norm) || isPureMoodDescriptorForFilter(norm)) continue;
@@ -61489,8 +61399,10 @@ shadowRoot.innerHTML = `
           };
       }
 
-      if (spViewSortOriginals.playerPlay && Platform.PlayerAPI) {
-          Platform.PlayerAPI.play = async function(context, origin, options) {
+      const viewPlayer = Platform.PlayerAPI;
+      if (spViewSortOriginals.playerPlay && viewPlayer) {
+          registerPlaylistPlayback(viewPlayer, spViewSortOriginals.playerPlay);
+          viewPlayer.play = async function(context, origin, options) {
               const ctxUri = typeof context === 'string' ? context : context?.uri;
               if (
                   typeof ctxUri === 'string' &&
@@ -61508,7 +61420,8 @@ shadowRoot.innerHTML = `
                       const modCtx = typeof context === 'string' ? { uri: ctxUri } : { ...context };
                       delete modCtx.playlistQueryOptions;
                       modCtx.url = `context://${ctxUri}`;
-                      modCtx.pages = [{ items: activeItems.map(t => ({ uri: t.uri, uid: t.uid ?? '' })) }];
+                      const rows = activeItems.map(t => ({ uri: t.uri, uid: t.uid ?? '' }));
+                      modCtx.pages = [{ items: rows }];
                       const modOpts = options ? { ...options } : {};
                       if (modOpts.skipTo) {
                           const { uid, uri: skipUri } = modOpts.skipTo;
@@ -61516,9 +61429,11 @@ shadowRoot.innerHTML = `
                           if (matchedIdx === -1 && skipUri) matchedIdx = activeItems.findIndex(t => t.uri === skipUri);
                           modOpts.skipTo = matchedIdx !== -1 ? { ...modOpts.skipTo, index: matchedIdx } : { ...modOpts.skipTo };
                       }
+                      recordPlaylistView(viewPlayer, { uri: ctxUri, rows });
                       return await spViewSortOriginals.playerPlay(modCtx, origin, modOpts);
                   }
               }
+              recordPlaylistView(viewPlayer);
               return await spViewSortOriginals.playerPlay.apply(this, arguments);
           };
       }
@@ -66925,7 +66840,18 @@ shadowRoot.innerHTML = `
   await idb.init();
   // The bundled catalog replaces the old CDN snapshot on every build.
   await idb.del('staticData', 'genre_playlist_map');
-  await hydrateSettings();
+  try {
+      await hydrateLibrarySettings({
+          cache: idb,
+          memory: memorySettings,
+          storage: window.localStorage,
+          validKeys: getValidRuntimeSettingsKeysSet(),
+          spicetifyStorage: Spicetify.LocalStorage,
+      });
+      isSettingsHydrated = true;
+  } catch (error) {
+      console.warn("[BoxsMix] Could not hydrate library settings:", error);
+  }
   await migrateJobHistoryToIdb();
 
   const savedProfile = await idb.get('staticData', STORAGE_KEY_TASTE_PROFILE);
