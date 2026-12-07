@@ -5,6 +5,7 @@ import { applyFilterAction, canModifyFilterSource } from './actions.ts';
 import type { FilterAction } from './actions.ts';
 import { showColumnManagementModal } from './column-modal.ts';
 import { loadColumnLayout, STORAGE_KEY_COLUMN_LAYOUT } from './columns.ts';
+import { createFilterUpdates } from './filter-updates.ts';
 import { compactIconSvg, normalIconSvg, restoreIconSVG } from './icons.ts';
 import type { CustomFilterDependencies } from './modal-dependencies.ts';
 import { renderCustomFilter } from './modal-markup.ts';
@@ -13,6 +14,7 @@ import {
     STORAGE_KEY_CUSTOM_FILTER_PAGE_SIZE, STORAGE_KEY_FILTER_ALBUM, STORAGE_KEY_FILTER_ARTIST,
     STORAGE_KEY_FILTER_TITLE, STORAGE_KEY_MATCH_WHOLE_WORD,
 } from './settings.ts';
+import { markExcludedFilterRows } from './tracks.ts';
 import type { FilterTrack } from './tracks.ts';
 
 export const CUSTOM_FILTER_OVERLAY_ID = 'custom-filter-overlay';
@@ -192,10 +194,7 @@ export async function showCustomFilterModal(
     let cfRemoveDuplicates = false;
     let cfOnePerArtist = false;
     let cfRemoveTrashed = false;
-    let isUpdatingFiltersAsync = false;
-    let pendingFilterUpdateAsync = false;
-    let calculationTimeout = null;
-    let filterUpdateTimeout: ReturnType<typeof setTimeout>;
+    let calculationTimeout: ReturnType<typeof setTimeout> | undefined;
     let observerRefreshTimeout: ReturnType<typeof setTimeout>;
     const albumArtRetryTimers = new Set<ReturnType<typeof setTimeout>>();
     let filterModeRadios;
@@ -207,6 +206,14 @@ export async function showCustomFilterModal(
     let rangeFilterToggle;
     let keywordFilterToggle;
     let settingsLeftWrapper;
+
+    const filterUpdates = createFilterUpdates(async () => {
+        try {
+            await recomputeTrackFilters();
+        } finally {
+            clearTimeout(calculationTimeout);
+        }
+    }, abortController.signal);
 
     function calculateTotalDuration(trackList) {
         let totalDurationMs = 0;
@@ -862,6 +869,7 @@ export async function showCustomFilterModal(
                         clear: () => {
                             titleAlbumKeywords.clear();
                             modalContainer.querySelector<HTMLElement>("#titleAlbumKeywords .keyword-tags-container").innerHTML = "";
+                            persistKeywords();
                             debouncedUpdateTrackFilters();
                         }
                     });
@@ -874,6 +882,7 @@ export async function showCustomFilterModal(
                     clear: () => {
                         artistKeywords.clear();
                         modalContainer.querySelector<HTMLElement>("#artistKeywords .keyword-tags-container").innerHTML = "";
+                        persistKeywords();
                         debouncedUpdateTrackFilters();
                     }
                 });
@@ -900,15 +909,26 @@ export async function showCustomFilterModal(
         }
     }
 
-    async function updateTrackFilters() {
+    function persistKeywords() {
         if (abortController.signal.aborted) return;
-        if (isUpdatingFiltersAsync) {
-            pendingFilterUpdateAsync = true;
-            return;
-        }
-        isUpdatingFiltersAsync = true;
-
         saveKeywords(localStorage, titleAlbumKeywords, artistKeywords);
+    }
+
+    function onKeywordsChanged() {
+        persistKeywords();
+        updateTrackFilters();
+    }
+
+    function reportFilterUpdateError(error: unknown) {
+        console.error("Error updating custom filter:", error);
+    }
+
+    function updateTrackFilters() {
+        void filterUpdates.update().catch(reportFilterUpdateError);
+    }
+
+    async function recomputeTrackFilters() {
+        if (abortController.signal.aborted) return;
         const keywordFilterEnabled = keywordFilterToggle.checked;
         const keepMatching = keepMatchingMode;
         const filterTitle = titleToggle.checked;
@@ -916,18 +936,8 @@ export async function showCustomFilterModal(
         const filterArtist = artistToggle.checked;
         const rangeFilterEnabled = rangeFilterToggle.checked;
 
-        localStorage.setItem(STORAGE_KEY_FILTER_TITLE, String(filterTitle));
-        localStorage.setItem(STORAGE_KEY_FILTER_ALBUM, String(filterAlbum));
-        localStorage.setItem(STORAGE_KEY_FILTER_ARTIST, String(filterArtist));
-        localStorage.setItem(STORAGE_KEY_MATCH_WHOLE_WORD, String(matchWholeWord));
-
-        clearTimeout(calculationTimeout);
         if (cfRemoveDuplicates || cfOnePerArtist || cfLikedMode !== 'all' || cfFollowedMode !== 'all' || cfRemoveTrashed) {
-            calculationTimeout = setTimeout(() => {
-                if (isUpdatingFiltersAsync) {
-                    updatePlaylistStats(true);
-                }
-            }, 250);
+            calculationTimeout = setTimeout(() => updatePlaylistStats(true), 250);
         }
 
         if (cfFollowedMode !== 'all' && !followedDataLoaded) {
@@ -1152,12 +1162,7 @@ export async function showCustomFilterModal(
             } else {
                 const { unique } = await metadata.deduplicate(survivingTracks, cfOnePerArtist);
                 if (abortController.signal.aborted) return;
-                const uniqueSet = new Set<ClientData>(unique);
-                tracks.forEach(t => {
-                    if (!t.isRemovedByStatus && !t.isRemovedByRange && !t.isRemovedByKeyword && !uniqueSet.has(t)) {
-                        t.isRemovedByStatus = true;
-                    }
-                });
+                markExcludedFilterRows(tracks, new Set(unique));
                 survivingTracks = unique;
             }
         }
@@ -1177,12 +1182,7 @@ export async function showCustomFilterModal(
                 }
             });
             const bestSet = new Set(artistBestTrack.values());
-            tracks.forEach(t => {
-                if (!t.isRemovedByStatus && !t.isRemovedByRange && !t.isRemovedByKeyword && !bestSet.has(t)) {
-                    t.isRemovedByStatus = true;
-                }
-            });
-            survivingTracks = Array.from(bestSet);
+            markExcludedFilterRows(tracks, bestSet);
         }
 
         activeNeedsDeferredPop = needsDeferredPop;
@@ -1256,12 +1256,6 @@ export async function showCustomFilterModal(
         updatePlaylistStats();
 
         updateSummary();
-
-        isUpdatingFiltersAsync = false;
-        if (pendingFilterUpdateAsync) {
-            pendingFilterUpdateAsync = false;
-            updateTrackFilters();
-        }
     }
 
     function initializeRangeFilters(signal) {
@@ -1596,14 +1590,11 @@ export async function showCustomFilterModal(
     }
 
     function debouncedUpdateTrackFilters() {
-        clearTimeout(filterUpdateTimeout);
-        filterUpdateTimeout = setTimeout(() => {
-            void updateTrackFilters().then(() => {
-                if (abortController.signal.aborted) return;
-                clearTimeout(observerRefreshTimeout);
-                observerRefreshTimeout = setTimeout(setupIntersectionObserver, 100);
-            });
-        }, 800);
+        filterUpdates.schedule(() => {
+            if (abortController.signal.aborted) return;
+            clearTimeout(observerRefreshTimeout);
+            observerRefreshTimeout = setTimeout(setupIntersectionObserver, 100);
+        }, reportFilterUpdateError);
     }
 
     const rangeFiltersConfig = [
@@ -1789,7 +1780,6 @@ export async function showCustomFilterModal(
         if (isCleanedUp) return;
         isCleanedUp = true;
         clearTimeout(calculationTimeout);
-        clearTimeout(filterUpdateTimeout);
         clearTimeout(observerRefreshTimeout);
         albumArtRetryTimers.forEach(timer => clearTimeout(timer));
         albumArtRetryTimers.clear();
@@ -2027,8 +2017,8 @@ export async function showCustomFilterModal(
     titleAlbumKeywords = loadedKeywords.titleAlbumKeywords;
     artistKeywords = loadedKeywords.artistKeywords;
 
-    titleAlbumKeywords.forEach(keyword => ui.createKeywordTag(keyword, titleAlbumContainer, titleAlbumKeywords, updateTrackFilters));
-    artistKeywords.forEach(keyword => ui.createKeywordTag(keyword, artistContainer, artistKeywords, updateTrackFilters));
+    titleAlbumKeywords.forEach(keyword => ui.createKeywordTag(keyword, titleAlbumContainer, titleAlbumKeywords, onKeywordsChanged));
+    artistKeywords.forEach(keyword => ui.createKeywordTag(keyword, artistContainer, artistKeywords, onKeywordsChanged));
 
     const uniqueArtistNames = new Set<ClientData>();
     tracks.forEach(t => {
@@ -2038,8 +2028,8 @@ export async function showCustomFilterModal(
     });
     const autocompleteArtists = Array.from(uniqueArtistNames).filter(Boolean);
 
-    ui.setupKeywordInput(titleAlbumContainer, titleAlbumKeywords, updateTrackFilters, abortController.signal, 'general');
-    ui.setupKeywordInput(artistContainer, artistKeywords, updateTrackFilters, abortController.signal, 'artist', autocompleteArtists);
+    ui.setupKeywordInput(titleAlbumContainer, titleAlbumKeywords, onKeywordsChanged, abortController.signal, 'general');
+    ui.setupKeywordInput(artistContainer, artistKeywords, onKeywordsChanged, abortController.signal, 'artist', autocompleteArtists);
 
     updateSummary();
 
@@ -2309,6 +2299,7 @@ export async function showCustomFilterModal(
 
     matchWholeWordToggle.addEventListener("change", (e) => {
         matchWholeWord = e.target.checked;
+        localStorage.setItem(STORAGE_KEY_MATCH_WHOLE_WORD, String(matchWholeWord));
         updateTrackFilters();
     });
 
@@ -2350,14 +2341,19 @@ export async function showCustomFilterModal(
     };
 
     titleToggle.addEventListener("change", () => {
+        localStorage.setItem(STORAGE_KEY_FILTER_TITLE, String(titleToggle.checked));
         updateTitleAlbumPlaceholder();
         updateTrackFilters();
     });
     albumToggle.addEventListener("change", () => {
+        localStorage.setItem(STORAGE_KEY_FILTER_ALBUM, String(albumToggle.checked));
         updateTitleAlbumPlaceholder();
         updateTrackFilters();
     });
-    artistToggle.addEventListener("change", updateTrackFilters);
+    artistToggle.addEventListener("change", () => {
+        localStorage.setItem(STORAGE_KEY_FILTER_ARTIST, String(artistToggle.checked));
+        updateTrackFilters();
+    });
 
     updateTitleAlbumPlaceholder();
 
@@ -2509,35 +2505,42 @@ export async function showCustomFilterModal(
       });
     }
 
+    let isSubmitting = false;
     const executeAction = async (actionType: FilterAction) => {
-        let filteredTracks = tracks.filter(track => !track.isRemoved);
-
-        if (filteredTracks.length === 0) {
-            showNotification("No tracks selected.");
-            return;
-        }
-
-        if (actionType === 'modify') {
-            const userChoice = await ui.confirmModify({
-                title: "Modify Current Playlist?",
-                description: `This will replace all tracks in this playlist with the sorted/filtered version. Do you want to modify the current playlist, or create a new one instead?`,
-                confirmText: "Modify Current",
-                cancelText: "Cancel",
-                neutralText: "Create New",
-            });
-
-            if (userChoice === 'cancel') {
-                return;
-            } else if (userChoice === 'neutral') {
-                actionType = 'create';
-            }
-        }
-
-        cleanup();
-        ui.setButtonProcessing(true);
-        setProgress("0%");
-
+        if (isSubmitting || abortController.signal.aborted) return;
+        isSubmitting = true;
+        let processing = false;
         try {
+            await filterUpdates.flush();
+            if (abortController.signal.aborted) return;
+
+            if (actionType === 'modify' && tracks.some(track => !track.isRemoved)) {
+                const userChoice = await ui.confirmModify({
+                    title: "Modify Current Playlist?",
+                    description: `This will replace all tracks in this playlist with the sorted/filtered version. Do you want to modify the current playlist, or create a new one instead?`,
+                    confirmText: "Modify Current",
+                    cancelText: "Cancel",
+                    neutralText: "Create New",
+                });
+
+                if (userChoice === 'cancel') return;
+                if (userChoice === 'neutral') actionType = 'create';
+
+                await filterUpdates.flush();
+                if (abortController.signal.aborted) return;
+            }
+
+            let filteredTracks = tracks.filter(track => !track.isRemoved);
+            if (filteredTracks.length === 0) {
+                showNotification("No tracks selected.");
+                return;
+            }
+
+            cleanup();
+            processing = true;
+            ui.setButtonProcessing(true);
+            setProgress("0%");
+
             selectedSortType = sortTypeSelect.value;
 
             const needsPop = (!fetchPop) && (
@@ -2641,7 +2644,8 @@ export async function showCustomFilterModal(
             console.error("Error executing custom filter action:", error);
             showNotification("An error occurred. Please try again.", true);
         } finally {
-            ui.resetButtons();
+            isSubmitting = false;
+            if (processing) ui.resetButtons();
         }
     };
 

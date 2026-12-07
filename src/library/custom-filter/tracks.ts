@@ -32,6 +32,28 @@ export type FilterTrack = Omit<SortTrack, 'playcount' | 'trackId' | 'track'> & {
 	features?: FilterAudioFeatures
 }
 
+type FilterTrackRow = FilterTrack & {
+	isRemovedByRange?: boolean
+	isRemovedByKeyword?: boolean
+	isRemovedByStatus?: boolean
+}
+
+export function markExcludedFilterRows(
+	tracks: ReadonlyArray<FilterTrackRow>,
+	retainedRows: ReadonlySet<FilterTrack>
+) {
+	for (const track of tracks) {
+		if (
+			!track.isRemovedByRange &&
+			!track.isRemovedByKeyword &&
+			!track.isRemovedByStatus &&
+			!retainedRows.has(track)
+		) {
+			track.isRemovedByStatus = true
+		}
+	}
+}
+
 type EnrichTracks = (
 	tracks: Array<FilterTrack>,
 	onProgress: ProgressCallback

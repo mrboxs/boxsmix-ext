@@ -12,7 +12,10 @@ import {
 	loadKeywords,
 	saveKeywords,
 } from '../../src/library/custom-filter/settings.ts'
-import { prepareFilterTracks } from '../../src/library/custom-filter/tracks.ts'
+import {
+	markExcludedFilterRows,
+	prepareFilterTracks,
+} from '../../src/library/custom-filter/tracks.ts'
 
 type TrackPreparation = Parameters<typeof prepareFilterTracks>[1]
 
@@ -45,6 +48,17 @@ test('Custom Filter reads existing keyword arrays and writes them under the save
 	expect(storage.getItem('boxsmix-artist-keywords')).toBe(
 		'["Artist","Second Artist"]'
 	)
+})
+
+test('deduplication hides only the discarded row when both rows share a track URI', () => {
+	const uri = 'spotify:track:same'
+	const discarded = { uri, uid: 'row-1', isRemovedByStatus: false }
+	const retained = { uri, uid: 'row-2', isRemovedByStatus: false }
+
+	markExcludedFilterRows([discarded, retained], new Set([retained]))
+
+	expect(discarded.isRemovedByStatus).toBe(true)
+	expect(retained.isRemovedByStatus).toBe(false)
 })
 
 test('an older column layout keeps its order and visibility and gains new columns before Filter', () => {

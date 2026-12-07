@@ -33,6 +33,7 @@ export type CustomFilterDependencies = FilterActionDependencies & {
 			tracks: Array<FilterTrack>,
 			onProgress: ProgressCallback
 		) => Promise<Array<FilterTrack>>
+		// Return the original input objects so repeated playlist rows can be marked individually.
 		deduplicate: (
 			tracks: Array<FilterTrack>,
 			onePerArtist: boolean
