@@ -3,6 +3,7 @@
 	"exclude": [
 		"src/extension.ts",
 		"src/library/chat/panel.ts",
+		"src/library/custom-filter/modal.ts",
 		"src/library/legacy/runtime.ts",
 		"src/library/legacy/runtime-globals.d.ts"
 	],
