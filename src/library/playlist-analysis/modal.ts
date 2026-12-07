@@ -291,7 +291,6 @@ export async function showPlaylistAnalysisModal(
 				event.stopPropagation()
 				if (isFetchingGenres) return
 				showGenreSettings(analysisGenreConfig, services, (newConfig) => {
-					if (signal.aborted) return
 					saveAnalysisGenreConfig(storage, newConfig)
 					void refreshGenres(newConfig)
 				})

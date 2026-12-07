@@ -14,6 +14,9 @@ import type { AnalysisStatistics } from './statistics.ts'
 import { firstNonempty } from './types.ts'
 import type { AnalysisContext, AnalysisSource, EscapeHtml } from './types.ts'
 
+export const ARTIST_RANKING_ROW_PITCH = 44
+export const ALBUM_RANKING_ROW_PITCH = 50
+
 export function analysisColors([r, g, b]: ReadonlyArray<number>) {
 	const brightness = (r * 299 + g * 587 + b * 114) / 1000
 
@@ -147,7 +150,7 @@ export function renderAnalysisModal({
                 ${artistMapSvg}
             </div>
             <div id="artist-chart-list" class="scrollable-content" style="width: 100%; height: 100%; position: absolute; top: 0; left: 0; padding: 5px; opacity: 0; pointer-events: none; transition: opacity 0.3s; padding-right: 14px;">
-                <div id="artist-list-content" style="position: relative; width: 100%; height: ${artistCount * 44}px;"></div>
+                <div id="artist-list-content" style="position: relative; width: 100%; height: ${artistCount * ARTIST_RANKING_ROW_PITCH}px;"></div>
             </div>
           </div>
         </div>
@@ -197,7 +200,7 @@ export function renderAnalysisModal({
                 ${albumMapSvg}
             </div>
             <div id="album-chart-list" class="scrollable-content" style="width: 100%; height: 100%; position: absolute; top: 0; left: 0; padding: 5px; opacity: 0; pointer-events: none; transition: opacity 0.3s; padding-right: 14px;">
-                <div id="album-list-content" style="position: relative; width: 100%; height: ${albumCount * 50}px;"></div>
+                <div id="album-list-content" style="position: relative; width: 100%; height: ${albumCount * ALBUM_RANKING_ROW_PITCH}px;"></div>
             </div>
           </div>
         </div>

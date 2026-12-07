@@ -1,3 +1,7 @@
+import {
+	ALBUM_RANKING_ROW_PITCH,
+	ARTIST_RANKING_ROW_PITCH,
+} from './modal-markup.ts'
 import type { AnalysisColors } from './modal-markup.ts'
 import type { AnalysisStorage } from './settings.ts'
 import type { AlbumStat, ArtistStat, AnalysisStatistics } from './statistics.ts'
@@ -118,14 +122,11 @@ export function bindAnalysisChartToggles(
 			const scrollTop = artistChartList.scrollTop
 			const clientHeight = artistChartList.clientHeight || 800
 			const buffer = 15
-			const itemHeight = 44
-			const startIndex = Math.max(
-				0,
-				Math.floor(scrollTop / itemHeight) - buffer
-			)
+			const rowPitch = ARTIST_RANKING_ROW_PITCH
+			const startIndex = Math.max(0, Math.floor(scrollTop / rowPitch) - buffer)
 			const endIndex = Math.min(
 				allSortedArtists.length - 1,
-				Math.ceil((scrollTop + clientHeight) / itemHeight) + buffer
+				Math.ceil((scrollTop + clientHeight) / rowPitch) + buffer
 			)
 
 			const newIndices = new Set<number>()
@@ -149,7 +150,7 @@ export function bindAnalysisChartToggles(
 					const widthPct = Math.max((a.count / maxArtistCount) * 100, 1)
 
 					htmlToAppend += `
-                          <div class="sp-artist-list-item" data-idx="${i}" style="position: absolute; top: ${i * itemHeight}px; left: 0; width: 100%;">
+                          <div class="sp-artist-list-item" data-idx="${i}" style="position: absolute; top: ${i * rowPitch}px; left: 0; width: 100%;">
                               <div class="sp-artist-list-bar" style="width: ${widthPct}%; background: linear-gradient(90deg, rgba(${cR}, ${cG}, ${cB}, 0.45) 0%, rgba(${cR}, ${cG}, ${cB}, 0.15) 100%); border-left: 3px solid rgb(${cR}, ${cG}, ${cB});"></div>
                               <div style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 14px 0 8px; z-index: 2; pointer-events: none;">
                                   <div style="display: flex; align-items: center; gap: ${globalRank > 99 ? '12px' : '14px'}; min-width: 0;">
@@ -224,14 +225,11 @@ export function bindAnalysisChartToggles(
 			const scrollTop = albumChartList.scrollTop
 			const clientHeight = albumChartList.clientHeight || 800
 			const buffer = 15
-			const itemHeight = 50
-			const startIndex = Math.max(
-				0,
-				Math.floor(scrollTop / itemHeight) - buffer
-			)
+			const rowPitch = ALBUM_RANKING_ROW_PITCH
+			const startIndex = Math.max(0, Math.floor(scrollTop / rowPitch) - buffer)
 			const endIndex = Math.min(
 				allSortedAlbums.length - 1,
-				Math.ceil((scrollTop + clientHeight) / itemHeight) + buffer
+				Math.ceil((scrollTop + clientHeight) / rowPitch) + buffer
 			)
 
 			const newIndices = new Set<number>()
@@ -255,7 +253,7 @@ export function bindAnalysisChartToggles(
 					const widthPct = Math.max((a.count / maxAlbumCount) * 100, 1)
 
 					htmlToAppend += `
-                          <div class="sp-artist-list-item sp-album-list-item" data-idx="${i}" style="position: absolute; top: ${i * itemHeight}px; left: 0; width: 100%;">
+                          <div class="sp-artist-list-item sp-album-list-item" data-idx="${i}" style="position: absolute; top: ${i * rowPitch}px; left: 0; width: 100%;">
                               <div class="sp-artist-list-bar" style="width: ${widthPct}%; background: linear-gradient(90deg, rgba(${cR}, ${cG}, ${cB}, 0.45) 0%, rgba(${cR}, ${cG}, ${cB}, 0.15) 100%); border-left: 3px solid rgb(${cR}, ${cG}, ${cB});"></div>
                               <div style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 14px 0 8px; z-index: 2; pointer-events: none;">
                                   <div style="display: flex; align-items: center; gap: ${globalRank > 99 ? '12px' : '14px'}; min-width: 0; flex: 1;">
