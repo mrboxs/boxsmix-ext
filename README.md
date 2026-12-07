@@ -187,6 +187,15 @@ BOXSMIX_API_URL=https://boxsmix-api.isntboxs.workers.dev vp run build
 
 Run the [BoxsMix API](backend/README.md) for chat, shared genres, sort counters, and provider integrations. Set `BOXSMIX_API_URL` when building to connect the extension to your Worker.
 
+### Source layout
+
+- `src/extension.ts` starts the mixer and library tools in Spotify.
+- `src/playback/` contains transition playback and the DJ panel. `src/playlist/` contains playlist tools and their menu.
+- `src/spotify/` contains the Spicetify interfaces, playlist adapters, metadata codecs, and local storage.
+- `src/library/` contains library services and bundled genre data. The Spicetify-dependent runtime lives in `src/library/legacy/`.
+- `backend/` contains the Worker, including chat routing, messages, and attachments under `backend/chat/`. The extension and Worker share metadata types under `shared/api/`.
+- `tests/` mirrors the feature folders.
+
 ## License and credits
 
 Boxsmix is licensed under the [MIT License](LICENSE). It is based on [DJ Mix](https://github.com/ranveerthapar025-bit/spicetify-DJ-MOD-automix/tree/289fb19) by ranveerthapar025-bit and includes library tools derived from code by [hoeci](https://github.com/hoeci). See [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES) for the upstream license notices.

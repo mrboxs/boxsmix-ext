@@ -2,6 +2,11 @@ import type { SubtleCrypto as WorkerSubtleCrypto } from '@cloudflare/workers-typ
 import { isArray } from 'effect/Array'
 import * as Effect from 'effect/Effect'
 import { isObject, isObjectOrArray } from 'effect/Predicate'
+import type {
+	ArtistGenreRows,
+	MetadataRows,
+	MetadataSyncResponse,
+} from '../shared/api/metadata.ts'
 import type { BackendEnv, Database, PreparedStatement } from './bindings.ts'
 import { attempt, body, fail, HttpError, json, rateLimit } from './http.ts'
 
@@ -16,7 +21,6 @@ const spotifyId = /^[a-zA-Z0-9]{22}$/
 const isrcId = /^[a-zA-Z0-9]{12}$/
 
 type LookupKind = 'track' | 'isrc' | 'everynoise'
-type MetadataRows = Record<string, unknown>
 type VerifiedTrack = Partial<
 	Record<
 		Exclude<(typeof trackFields)[number], 'release_date'>,
@@ -173,7 +177,11 @@ async function requireGenreWriter(request: Request, env: BackendEnv) {
 	}
 }
 
-async function artists(db: Database, ids: unknown, includeEveryNoise: unknown) {
+async function artists(
+	db: Database,
+	ids: unknown,
+	includeEveryNoise: unknown
+): Promise<ArtistGenreRows> {
 	if (!includeEveryNoise) return {}
 	const tags = await lookup(db, 'everynoise', ids, spotifyId)
 	return Object.fromEntries(
@@ -237,7 +245,7 @@ export function metadata(request: Request, env: BackendEnv, path: string) {
 					artists: artistRows,
 					tracks_by_isrc: isrcs,
 					tracks_by_id: withTrackUris(tracks),
-				})
+				} satisfies MetadataSyncResponse)
 			}
 			case '/sync/write':
 			case '/genres':

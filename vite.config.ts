@@ -13,7 +13,7 @@ const ignorePatterns = [
 	'**/.vite/**',
 ]
 
-const boxsmixRuntime = 'src/boxsmix/runtime.ts'
+const boxsmixRuntime = 'src/library/legacy/runtime.ts'
 const extensionEntry = 'src/extension.ts'
 const backendUrl = process.env.BOXSMIX_API_URL
 	? new URL(process.env.BOXSMIX_API_URL)

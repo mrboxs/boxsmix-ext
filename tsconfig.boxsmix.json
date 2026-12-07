@@ -7,6 +7,9 @@
 		"noUnusedLocals": false,
 		"useUnknownInCatchVariables": false
 	},
-	"include": ["src/boxsmix/runtime.ts", "src/boxsmix/runtime-globals.d.ts"],
+	"include": [
+		"src/library/legacy/runtime.ts",
+		"src/library/legacy/runtime-globals.d.ts"
+	],
 	"exclude": []
 }
