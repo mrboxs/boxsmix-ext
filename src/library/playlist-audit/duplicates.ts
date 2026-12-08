@@ -232,13 +232,10 @@ function groupDuplicateFamilies(
 		if (!uniqueUriMap.has(t.uri)) uniqueUriMap.set(t.uri, t)
 	})
 
-	removed.forEach((dupTrack) => {
-		let keeper = dupTrack._keptTrack
-		if (!keeper && dupTrack.uri) {
-			keeper = uniqueUriMap.get(dupTrack.uri) ?? null
-			if (keeper) dupTrack._keptTrack = keeper
-		}
-		if (!keeper) return
+	const addConfidentDuplicate = (
+		keeper: DuplicateTrack,
+		dupTrack: DuplicateTrack
+	) => {
 		const familyKey = keeper._instanceId
 		let family = familiesMap.get(familyKey)
 		if (!family) {
@@ -253,6 +250,19 @@ function groupDuplicateFamilies(
 		}
 		family.confidentDuplicates.push(dupTrack)
 		trackToFamilyMap.set(dupTrack._instanceId, family)
+	}
+
+	for (const dupTrack of removed) {
+		const keeper = dupTrack._keptTrack ?? uniqueUriMap.get(dupTrack.uri)
+		if (keeper) addConfidentDuplicate(keeper, dupTrack)
+	}
+
+	const possibleKeepers = unique.filter((track) => {
+		if (!track.uri.startsWith('spotify:local:')) return true
+		const keeper = uniqueUriMap.get(track.uri)
+		if (!keeper || keeper === track) return true
+		addConfidentDuplicate(keeper, track)
+		return false
 	})
 
 	const genericStructuralTitles = new Set([
@@ -264,7 +274,7 @@ function groupDuplicateFamilies(
 	])
 	const artistBuckets = new Map<string, Array<DuplicateTrack>>()
 
-	unique.forEach((uTrack) => {
+	possibleKeepers.forEach((uTrack) => {
 		const artistKey =
 			getTrackArtistInfo(uTrack).primary ||
 			(uTrack.artistName ?? '').toLowerCase().trim() ||
@@ -393,7 +403,7 @@ function groupDuplicateFamilies(
 	const titleBuckets = new Map<string, Array<DuplicateTrack>>()
 	const isrcBuckets = new Map<string, Array<DuplicateTrack>>()
 
-	unique.forEach((uTrack) => {
+	possibleKeepers.forEach((uTrack) => {
 		const raw = getTrackTitle(uTrack)
 		const root = getRootTitle(raw, getCleanTitle)
 		const clean = getCleanTitle(raw)
@@ -521,6 +531,9 @@ export async function findDuplicates(
 			track: {
 				...track.track,
 				...(track.track.album && { album: { ...track.track.album } }),
+				...(track.track.external_ids && {
+					external_ids: { ...track.track.external_ids },
+				}),
 			},
 		}),
 		_instanceId:

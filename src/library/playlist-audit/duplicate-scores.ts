@@ -125,15 +125,16 @@ export function calculatePossibleDuplicateScore(
 	const durDiffMs = Math.abs(durC - durK)
 	const durDiffSec = Math.round(durDiffMs / 1000)
 
-	let titleScore = 10
-	if (cleanK && cleanC && cleanK === cleanC) {
-		titleScore = 45
-	} else if (rootK && rootC && rootK === rootC) {
-		titleScore = 40
-	} else {
-		const dice = getBigramDiceSimilarity(cleanK, cleanC)
-		if (dice >= 0.85) titleScore = 32
-		else if (dice >= 0.7) titleScore = 22
+	let titleScore = 0
+	if (cleanK && cleanC) {
+		if (cleanK === cleanC) {
+			titleScore = 45
+		} else if (rootK && rootK === rootC) {
+			titleScore = 40
+		} else {
+			const dice = getBigramDiceSimilarity(cleanK, cleanC)
+			titleScore = dice >= 0.85 ? 32 : dice >= 0.7 ? 22 : 10
+		}
 	}
 
 	let durScore = 0

@@ -1,4 +1,4 @@
-import type { AuditActionDependencies } from './dependencies.ts'
+import type { AuditActionDependencies, AuditPlaylist } from './dependencies.ts'
 import {
 	STORAGE_KEY_BACKUP_DUPLICATES_ON_REMOVE,
 	STORAGE_KEY_BACKUP_UNAVAILABLE_ON_REMOVE,
@@ -24,8 +24,31 @@ export const auditLabels = {
 	},
 }
 
+export function auditTrackLabel(mode: AuditMode, count: number) {
+	const plural = auditLabels[mode].itemTypeName.toLowerCase()
+	return count === 1 ? plural.slice(0, -1) : plural
+}
+
+async function saveAuditPlaylistTracks(
+	playlist: AuditPlaylist,
+	uris: Array<string>,
+	playlists: AuditActionDependencies['playlists']
+) {
+	await playlists.addTracksToPlaylist(playlist.id, uris)
+	const savedUris = await playlists.getPlaylistTrackUris(playlist.uri)
+	if (
+		savedUris.length !== uris.length ||
+		uris.some((uri, index) => uri !== savedUris[index])
+	) {
+		throw new Error(
+			'The playlist does not contain the requested track sequence.'
+		)
+	}
+	await playlists.addPlaylistToLibrary(playlist.uri)
+}
+
 export async function createAuditBackup(
-	tracks: Array<AuditTrack>,
+	uris: Array<string>,
 	sourceName: string,
 	mode: AuditMode,
 	playlists: AuditActionDependencies['playlists']
@@ -36,11 +59,7 @@ export async function createAuditBackup(
 		backupName,
 		`Archived ${itemTypeName.toLowerCase()} from ${sourceName}. Created by BoxsMix.`
 	)
-	await playlists.addTracksToPlaylist(
-		playlist.id,
-		tracks.map(({ uri }) => uri)
-	)
-	await playlists.addPlaylistToLibrary(playlist.uri)
+	await saveAuditPlaylistTracks(playlist, uris, playlists)
 	return backupName
 }
 
@@ -69,11 +88,11 @@ export async function executeAuditCleanCopy(
 			cleanDescription(sourceName)
 		)
 		ui.startProcessing('Saving...')
-		await playlists.addTracksToPlaylist(
-			playlist.id,
-			tracks.map(({ uri }) => uri)
+		await saveAuditPlaylistTracks(
+			playlist,
+			tracks.map(({ uri }) => uri),
+			playlists
 		)
-		await playlists.addPlaylistToLibrary(playlist.uri)
 		ui.showNotification(
 			`Created clean playlist "${cleanName}" with ${tracks.length} tracks.`
 		)
@@ -96,15 +115,40 @@ export async function executeAuditTrackRemoval(
 ) {
 	const isLikedSongs = kind === 'liked-songs'
 	if (tracks.length === 0 || (!canEditPlaylist && !isLikedSongs)) return false
-	const { itemTypeName, backupSuffix, backupKey } = auditLabels[mode]
-	const itemType = itemTypeName.toLowerCase()
+	const { itemTypeName, backupKey } = auditLabels[mode]
 	const action = isLikedSongs ? 'Unlike' : 'Remove'
+	const pastAction = isLikedSongs ? 'Unliked' : 'Removed'
 	const target = isLikedSongs ? 'Liked Songs' : `"${sourceName}"`
+	const playlistRows = isLikedSongs
+		? []
+		: tracks.flatMap(({ uri, uid }) => (uid ? [{ uri, uid }] : []))
+	const uris = isLikedSongs
+		? [
+				...new Set(
+					tracks
+						.map(({ uri }) => uri)
+						.filter((uri) => uri.startsWith('spotify:track:'))
+				),
+			]
+		: playlistRows.map(({ uri }) => uri)
+	const skippedCount = tracks.length - uris.length
+	const skippedNotice =
+		skippedCount > 0
+			? ` Skipped ${skippedCount} ${skippedCount === 1 ? 'row' : 'rows'}${isLikedSongs ? ' with an unsupported or repeated URI' : ' without a playlist row ID'}.`
+			: ''
+	if (uris.length === 0) {
+		ui.showNotification(
+			`No tracks can be ${pastAction.toLowerCase()}.${skippedNotice}`,
+			'warning'
+		)
+		return false
+	}
+
 	let started = false
 	try {
 		const result = await ui.confirm({
 			title: `${action} ${itemTypeName}?`,
-			description: `Are you sure you want to ${action.toLowerCase()} ${tracks.length} ${itemType} from ${isLikedSongs ? 'your ' : ''}${target}?`,
+			description: `Are you sure you want to ${action.toLowerCase()} ${uris.length} ${auditTrackLabel(mode, uris.length)} from ${isLikedSongs ? 'your ' : ''}${target}?${skippedNotice}`,
 			confirmText: action,
 			cancelText: 'Cancel',
 			checkboxLabel: 'Create a backup playlist of these tracks first',
@@ -116,41 +160,66 @@ export async function executeAuditTrackRemoval(
 		const actionLabel = isLikedSongs ? 'Unliking...' : 'Removing...'
 		ui.startProcessing(result.checked ? 'Backing up...' : actionLabel)
 		storage.setItem(backupKey, result.checked ? 'true' : 'false')
+		let backupName: string | undefined
 		if (result.checked) {
 			try {
-				await createAuditBackup(tracks, sourceName, mode, playlists)
+				backupName = await createAuditBackup(uris, sourceName, mode, playlists)
 			} catch (error) {
 				console.warn('[BoxsMix] Auto-backup failed before removal:', error)
+				ui.showNotification(
+					'Action canceled because the backup could not be completed.',
+					true
+				)
+				return true
 			}
 			ui.startProcessing(actionLabel)
 		}
 
+		let removedCount: number
+		let failedCount: number
 		if (isLikedSongs) {
-			const toUnlike = tracks
-				.map(({ uri }) => uri)
-				.filter((uri) => uri.startsWith('spotify:track:'))
-			if (toUnlike.length > 0) {
-				await playlists.unlikeTracksFromLibrary(toUnlike, ui.setProgress)
-			}
-		} else {
-			const toRemove = tracks.flatMap(({ uri, uid }) =>
-				uid ? [{ uri, uid }] : []
+			const outcome = await playlists.unlikeTracksFromLibrary(
+				uris,
+				ui.setProgress
 			)
-			if (toRemove.length > 0) {
-				await playlists.removeTracksFromPlaylist(currentUri, toRemove)
+			removedCount = outcome.unlikedCount
+			failedCount = outcome.failedCount
+		} else {
+			const outcome = await playlists.removeTracksFromPlaylist(
+				currentUri,
+				playlistRows
+			)
+			removedCount = outcome.removedCount
+			failedCount = outcome.failedCount
+			try {
 				await playlists.resyncPlaylist(currentUri)
+			} catch (error) {
+				console.warn(
+					'[BoxsMix] Could not refresh the playlist after removal:',
+					error
+				)
 			}
 		}
 
-		const backupNotice = result.checked
-			? ` (Backed up to "${sourceName} ${backupSuffix}")`
-			: ''
+		const backupNotice = backupName ? ` (Backed up to "${backupName}")` : ''
+		const failureNotice =
+			failedCount > 0
+				? ` Could not ${action.toLowerCase()} ${failedCount} ${auditTrackLabel(mode, failedCount)}.`
+				: ''
 		ui.showNotification(
-			`${isLikedSongs ? 'Unliked' : 'Removed'} ${tracks.length} ${itemType} from ${target}${backupNotice}.`
+			`${pastAction} ${removedCount} ${auditTrackLabel(mode, removedCount)} from ${target}${backupNotice}.${failureNotice}${skippedNotice}`,
+			failedCount > 0 && removedCount === 0
+				? true
+				: failedCount > 0 || skippedCount > 0
+					? 'warning'
+					: undefined
 		)
 	} catch (error) {
 		console.error('[BoxsMix] Removal failed:', error)
-		ui.showNotification(`Failed to ${action.toLowerCase()} ${itemType}.`, true)
+		ui.showNotification(
+			`Failed to ${action.toLowerCase()} ${auditTrackLabel(mode, uris.length)}.`,
+			true
+		)
 	} finally {
 		if (started) ui.resetButtons()
 	}

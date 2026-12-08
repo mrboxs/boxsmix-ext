@@ -187,13 +187,13 @@ export function renderDuplicateModalMarkup({
                     Verified duplicates pre-selected for removal, ordered from highest review priority down to 100% identical matches.
                 </div>
                 <div class="tab-subtitle" id="possibleSubtitle" style="display: ${activeTab === 'possible' ? 'block' : 'none'};">
-                    These tracks share the same title and artist, but have different play counts, durations, or recordings (ISRC). Ranked from most likely duplicate to least.
+                    Possible matches may have similar titles, overlapping artist credits, or the same ISRC. The most likely matches appear first.
                 </div>
 
                 <div class="sp-da-unified-frame">
                     <div class="table-header-row" id="tableHeaderRow">
                         <div style="display: flex; align-items: center; gap: 12px;">
-                            <input type="checkbox" id="selectAllCheckbox" class="sp-checkbox">
+                            <input type="checkbox" id="selectAllCheckbox" class="sp-checkbox" aria-labelledby="selectAllLabel">
                             <span id="selectAllLabel" style="color: #ffffff; font-size: 13px; font-weight: 500;">Select All</span>
                         </div>
                         <div style="display: flex; align-items: center; gap: 16px; flex-shrink: 0; padding-left: 6px;">
@@ -434,7 +434,7 @@ export function renderDuplicateTrackRow(
 	return `
                 <div class="track-row ${isKept ? 'kept-row' : isGhost ? 'candidate-row ghost-row' : 'candidate-row'} ${isCurrent ? 'is-active' : ''} ${showPause ? 'is-playing' : ''}" data-instance-id="${track._instanceId}" data-family-id="${familyId}" data-track-uri="${uri}">
                     <div style="display: flex; align-items: center; gap: 10px; min-width: 0; flex-grow: 1;">
-                        ${isKept ? `<div class="tree-root-slot"><div class="tree-root-dot"></div></div>` : isGhost ? `<div class="ghost-lock-icon">${lockIconSvg}</div>` : `<label class="sp-checkbox-hitbox"><input type="checkbox" class="sp-checkbox row-checkbox" data-instance-id="${track._instanceId}" ${isChecked ? 'checked' : ''}></label>`}
+                        ${isKept ? `<div class="tree-root-slot"><div class="tree-root-dot"></div></div>` : isGhost ? `<div class="ghost-lock-icon">${lockIconSvg}</div>` : `<label class="sp-checkbox-hitbox"><input type="checkbox" class="sp-checkbox row-checkbox" aria-label="Select ${escapeHtml(title)}" data-instance-id="${track._instanceId}" ${isChecked ? 'checked' : ''}></label>`}
                         <button class="track-cover-btn" data-track-uri="${uri}" data-track-title="${escapeHtml(title)}" data-track-artist="${escapeHtml(artist)}" title="Play preview">
                             <div class="main-image-container">
                                 <img aria-hidden="false" draggable="false" loading="eager" src="${coverUrl}" alt="" class="main-image-image2 main-trackList-rowImage track-cover" width="34" height="34" style="border-radius: 4px; opacity: ${needsCoverLoad ? '0' : '1'};" data-track-uri="${uri}">

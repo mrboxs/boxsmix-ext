@@ -18,7 +18,7 @@ type PlaylistMetadata = {
 	canEdit?: boolean
 	canModify?: boolean
 }
-type NewPlaylist = { id: string; uri: string }
+export type AuditPlaylist = { id: string; uri: string }
 type SourceTrackLoader = () => Promise<Array<AuditTrack>>
 type SetProgress = (label: string) => void
 type TrackEnricher = (
@@ -50,19 +50,20 @@ export type AuditDuplicateDependencies = {
 }
 
 type AuditPlaylists = {
-	createPlaylist: (name: string, description: string) => Promise<NewPlaylist>
+	createPlaylist: (name: string, description: string) => Promise<AuditPlaylist>
 	addTracksToPlaylist: (id: string, uris: Array<string>) => Promise<unknown>
+	getPlaylistTrackUris: (uri: string) => Promise<ReadonlyArray<string>>
 	addPlaylistToLibrary: (uri: string) => Promise<unknown>
-	navigateToPlaylist: (playlist: NewPlaylist) => Promise<void>
+	navigateToPlaylist: (playlist: AuditPlaylist) => Promise<void>
 	removeTracksFromPlaylist: (
 		uri: string,
 		items: Array<{ uri: string; uid: string }>
-	) => Promise<unknown>
+	) => Promise<{ removedCount: number; failedCount: number }>
 	resyncPlaylist: (uri: string) => Promise<unknown>
 	unlikeTracksFromLibrary: (
 		uris: Array<string>,
 		progress: SetProgress
-	) => Promise<unknown>
+	) => Promise<{ unlikedCount: number; failedCount: number }>
 }
 
 export type AuditActionDependencies = {

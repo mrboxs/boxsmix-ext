@@ -1,4 +1,4 @@
-import { beforeEach, expect, test, vi } from 'vite-plus/test'
+import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test'
 import {
 	executeAuditCleanCopy,
 	executeAuditTrackRemoval,
@@ -14,6 +14,7 @@ import type {
 	PlaylistAuditDependencies,
 } from '../../src/library/playlist-audit/dependencies.ts'
 import { showDuplicateAuditModal } from '../../src/library/playlist-audit/duplicate-modal.ts'
+import { calculatePossibleDuplicateScore } from '../../src/library/playlist-audit/duplicate-scores.ts'
 import { findDuplicates } from '../../src/library/playlist-audit/duplicates.ts'
 import type {
 	AuditSource,
@@ -29,6 +30,7 @@ vi.mock('../../src/library/playlist-audit/unavailable-modal.ts', () => ({
 }))
 
 beforeEach(() => vi.clearAllMocks())
+afterEach(() => vi.restoreAllMocks())
 
 const playlistUri = 'spotify:playlist:source'
 const localUri = 'spotify:local:Artist:Album:Song:180'
@@ -39,23 +41,37 @@ const editable: AuditSource = {
 	kind: 'playlist',
 	canEditPlaylist: true,
 }
+const likedSongs: AuditSource = {
+	currentUri: 'spotify:collection:tracks',
+	sourceName: 'Liked Songs',
+	kind: 'liked-songs',
+	canEditPlaylist: false,
+}
 const isLocal = (uri: string) => uri.startsWith('spotify:local:')
 
 function mockSpotify(initial: Array<AuditTrack> = []) {
 	let sourceRows = [...initial]
+	const savedUris: Array<string> = []
 	const created = { id: 'new', uri: 'spotify:playlist:new' }
 	const spotify = {
 		PlaylistAPI: {
 			remove: vi.fn((_: string, rows: Array<{ uri: string; uid: string }>) => {
+				const previousCount = sourceRows.length
 				sourceRows = sourceRows.filter(
 					(track) =>
 						!rows.some(({ uid, uri }) => track.uid === uid && track.uri === uri)
 				)
+				const removedCount = previousCount - sourceRows.length
+				return Promise.resolve({
+					removedCount,
+					failedCount: rows.length - removedCount,
+				})
+			}),
+			add: vi.fn((_: string, uris: Array<string>) => {
+				savedUris.push(...uris)
 				return Promise.resolve()
 			}),
-			add: vi
-				.fn<(id: string, uris: Array<string>) => Promise<void>>()
-				.mockResolvedValue(undefined),
+			getContents: vi.fn((_: string) => Promise.resolve([...savedUris])),
 			resync: vi
 				.fn<(uri: string) => Promise<void>>()
 				.mockResolvedValue(undefined),
@@ -67,9 +83,11 @@ function mockSpotify(initial: Array<AuditTrack> = []) {
 			add: vi.fn<(uri: string) => Promise<void>>().mockResolvedValue(undefined),
 		},
 		LibraryAPI: {
-			remove: vi
-				.fn<AuditActionDependencies['playlists']['unlikeTracksFromLibrary']>()
-				.mockResolvedValue(undefined),
+			remove: vi.fn<
+				AuditActionDependencies['playlists']['unlikeTracksFromLibrary']
+			>((uris) =>
+				Promise.resolve({ unlikedCount: uris.length, failedCount: 0 })
+			),
 		},
 	}
 	const preferences = new Map([
@@ -95,6 +113,7 @@ function mockSpotify(initial: Array<AuditTrack> = []) {
 			createPlaylist: spotify.RootlistAPI.createPlaylist,
 			addPlaylistToLibrary: spotify.RootlistAPI.add,
 			addTracksToPlaylist: spotify.PlaylistAPI.add,
+			getPlaylistTrackUris: spotify.PlaylistAPI.getContents,
 			removeTracksFromPlaylist: spotify.PlaylistAPI.remove,
 			resyncPlaylist: spotify.PlaylistAPI.resync,
 			unlikeTracksFromLibrary: spotify.LibraryAPI.remove,
@@ -205,12 +224,6 @@ test('cancels without writes and backs up before removing the selected playlist 
 test('routes Liked Songs to the library and keeps read-only or closed sources from deleting', async () => {
 	const { services, spotify, preferences } = mockSpotify()
 	const tracks = [{ uri: sharedUri }, { uri: localUri }]
-	const likedSongs: AuditSource = {
-		currentUri: 'spotify:collection:tracks',
-		sourceName: 'Liked Songs',
-		kind: 'liked-songs',
-		canEditPlaylist: false,
-	}
 	services.ui.confirm.mockResolvedValue({ action: 'confirm', checked: false })
 	await executeAuditTrackRemoval(
 		tracks,
@@ -248,6 +261,148 @@ test('routes Liked Songs to the library and keeps read-only or closed sources fr
 	expect(spotify.PlaylistAPI.remove).not.toHaveBeenCalled()
 	expect(preferences.get('boxsmix-backup-unavailable-on-remove')).toBe('false')
 })
+
+test.each([
+	{
+		scenario: 'a repeated URI is missing',
+		savedUris: [sharedUri, 'spotify:track:other'],
+	},
+	{
+		scenario: 'all URIs are saved in a different order',
+		savedUris: [sharedUri, 'spotify:track:other', sharedUri],
+	},
+])('rejects a clean copy when $scenario', async ({ savedUris }) => {
+	vi.spyOn(console, 'error').mockImplementation(() => undefined)
+	const { services, spotify } = mockSpotify()
+	spotify.PlaylistAPI.getContents.mockResolvedValueOnce(savedUris)
+	await executeAuditCleanCopy(
+		[{ uri: sharedUri }, { uri: sharedUri }, { uri: 'spotify:track:other' }],
+		editable,
+		'duplicates',
+		() => true,
+		services
+	)
+	expect(spotify.PlaylistAPI.getContents).toHaveBeenCalledWith(
+		'spotify:playlist:new'
+	)
+	expect(spotify.RootlistAPI.add).not.toHaveBeenCalled()
+	expect(services.playlists.navigateToPlaylist).not.toHaveBeenCalled()
+	expect(services.ui.showNotification).toHaveBeenCalledExactlyOnceWith(
+		'Failed to create clean playlist.',
+		true
+	)
+	expect(services.ui.resetButtons).toHaveBeenCalledOnce()
+})
+
+test.each([
+	{ kind: editable.kind, source: editable },
+	{ kind: likedSongs.kind, source: likedSongs },
+])(
+	'cancels removal from $kind when the requested backup fails',
+	async ({ source }) => {
+		vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+		const selected = { uri: sharedUri, uid: 'selected' }
+		const { services, spotify, getRows } = mockSpotify([selected])
+		services.ui.confirm.mockResolvedValue({ action: 'confirm', checked: true })
+		if (source.kind === 'playlist') {
+			spotify.PlaylistAPI.getContents.mockResolvedValueOnce([])
+		} else {
+			spotify.RootlistAPI.createPlaylist.mockRejectedValueOnce(
+				new Error('Spotify unavailable')
+			)
+		}
+		await executeAuditTrackRemoval(
+			[selected],
+			source,
+			'duplicates',
+			() => true,
+			services
+		)
+		expect(getRows()).toEqual([selected])
+		expect(spotify.RootlistAPI.add).not.toHaveBeenCalled()
+		expect(spotify.PlaylistAPI.remove).not.toHaveBeenCalled()
+		expect(spotify.LibraryAPI.remove).not.toHaveBeenCalled()
+		expect(services.ui.showNotification).toHaveBeenCalledExactlyOnceWith(
+			'Action canceled because the backup could not be completed.',
+			true
+		)
+		expect(services.ui.resetButtons).toHaveBeenCalledOnce()
+	}
+)
+
+test('reports confirmed playlist removals, failures, and rows skipped for missing UIDs', async () => {
+	const removed = { uri: sharedUri, uid: 'removed' }
+	const failed = { uri: sharedUri, uid: 'failed' }
+	const skipped = { uri: sharedUri }
+	const { services, spotify } = mockSpotify([removed, failed, skipped])
+	spotify.PlaylistAPI.remove.mockResolvedValueOnce({
+		removedCount: 1,
+		failedCount: 1,
+	})
+	services.ui.confirm.mockResolvedValue({ action: 'confirm', checked: false })
+	await executeAuditTrackRemoval(
+		[removed, failed, skipped],
+		editable,
+		'duplicates',
+		() => true,
+		services
+	)
+	expect(spotify.PlaylistAPI.remove).toHaveBeenCalledExactlyOnceWith(
+		playlistUri,
+		[removed, failed]
+	)
+	expect(services.ui.showNotification).toHaveBeenCalledExactlyOnceWith(
+		'Removed 1 duplicate track from "Source". Could not remove 1 duplicate track. Skipped 1 row without a playlist row ID.',
+		'warning'
+	)
+})
+
+test('keeps the audit open when all selected playlist rows lack UIDs', async () => {
+	const { services, spotify } = mockSpotify()
+	const close = vi.fn(() => true)
+	const started = await executeAuditTrackRemoval(
+		[{ uri: sharedUri }],
+		editable,
+		'duplicates',
+		close,
+		services
+	)
+	expect(started).toBe(false)
+	expect(close).not.toHaveBeenCalled()
+	expect(services.ui.confirm).not.toHaveBeenCalled()
+	expect(spotify.PlaylistAPI.remove).not.toHaveBeenCalled()
+	expect(services.ui.showNotification).toHaveBeenCalledExactlyOnceWith(
+		'No tracks can be removed. Skipped 1 row without a playlist row ID.',
+		'warning'
+	)
+})
+
+test.each([
+	[0, 2, true],
+	[1, 1, 'warning'],
+] as const)(
+	'reports %i confirmed unlikes and %i failed unlikes',
+	async (unlikedCount, failedCount, type) => {
+		const { services, spotify } = mockSpotify()
+		const tracks = [{ uri: sharedUri }, { uri: 'spotify:track:other' }]
+		services.ui.confirm.mockResolvedValue({ action: 'confirm', checked: false })
+		spotify.LibraryAPI.remove.mockResolvedValueOnce({
+			unlikedCount,
+			failedCount,
+		})
+		await executeAuditTrackRemoval(
+			tracks,
+			likedSongs,
+			'duplicates',
+			() => true,
+			services
+		)
+		expect(services.ui.showNotification).toHaveBeenCalledExactlyOnceWith(
+			`Unliked ${unlikedCount} duplicate ${unlikedCount === 1 ? 'track' : 'tracks'} from Liked Songs. Could not unlike ${failedCount} duplicate ${failedCount === 1 ? 'track' : 'tracks'}.`,
+			type
+		)
+	}
+)
 
 function mockDuplicateMetadata() {
 	return {
@@ -336,8 +491,11 @@ test('retains exact and possible duplicate families and row identities across me
 })
 
 test('skips catalog enrichment for Local Files while distinguishing repeated rows without UIDs', async () => {
-	const local = { uri: localUri, name: 'Song' }
+	const local = { uri: localUri }
 	const metadata = mockDuplicateMetadata()
+	metadata.deduplicate.mockImplementationOnce((tracks) =>
+		Promise.resolve({ unique: tracks, removed: [] })
+	)
 	const { allTracks, families } = await findDuplicates(
 		[local, local],
 		'local-files',
@@ -349,9 +507,61 @@ test('skips catalog enrichment for Local Files while distinguishing repeated row
 	expect(metadata.fetchPopularity).not.toHaveBeenCalled()
 	expect(metadata.getCachedTrackMetadata).toHaveBeenCalledWith([])
 	expect(allTracks[0]._instanceId).not.toBe(allTracks[1]._instanceId)
-	expect(families[0].confidentDuplicates[0]._instanceId).toBe(
-		allTracks[1]._instanceId
+	expect(families).toMatchObject([
+		{
+			keeper: { _instanceId: allTracks[0]._instanceId },
+			confidentDuplicates: [{ _instanceId: allTracks[1]._instanceId }],
+			possibleDuplicates: [],
+		},
+	])
+})
+
+test.each([
+	['夜', '雨'],
+	['Night', '雨'],
+])(
+	'keeps ISRC and duration evidence when titles %s and %s cannot be compared',
+	(name, otherName) => {
+		const keeper = {
+			uri: sharedUri,
+			durationMs: 180000,
+			artistName: 'Artist',
+			isrc: 'EXAMPLE',
+			name,
+		}
+		const candidate = { ...keeper, uri: 'spotify:track:other', name: otherName }
+		const cleanTitle = (title: string) =>
+			title.toLowerCase().replace(/[^a-z0-9\s]/g, '')
+		expect(
+			calculatePossibleDuplicateScore(keeper, candidate, cleanTitle).score
+		).toBe(65)
+	}
+)
+
+test('album enrichment adds an ISRC to the audit copy without changing the source row', async () => {
+	const externalIds = {}
+	const source: AuditTrack = {
+		uri: sharedUri,
+		track: { external_ids: externalIds },
+	}
+	const metadata = mockDuplicateMetadata()
+	metadata.refreshTrackAlbumInfo.mockImplementationOnce((tracks) => {
+		const auditExternalIds = tracks[0].track?.external_ids
+		if (!auditExternalIds) throw new Error('Missing audit track metadata')
+		auditExternalIds.isrc = 'FETCHED'
+		return Promise.resolve(tracks)
+	})
+	metadata.deduplicate.mockImplementationOnce((tracks) =>
+		Promise.resolve({ unique: tracks, removed: [] })
 	)
+	const { allTracks } = await findDuplicates(
+		[source],
+		'album',
+		metadata,
+		vi.fn()
+	)
+	expect(allTracks[0].isrc).toBe('FETCHED')
+	expect(externalIds).toEqual({})
 })
 
 function mockController(currentUri: string) {
@@ -419,6 +629,14 @@ function mockController(currentUri: string) {
 
 test.each([
 	[{ owner: { uri: 'spotify:user:listener' } }, true],
+	[
+		{
+			owner: { uri: 'spotify:user:other-listener' },
+			canEdit: false,
+			canModify: false,
+		},
+		false,
+	],
 	[{ owner: { username: 'someone-else' }, canEdit: true }, true],
 	[{ canEdit: false, canModify: true }, true],
 	[{ owner: { username: 'someone-else' } }, false],

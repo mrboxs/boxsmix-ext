@@ -63,7 +63,7 @@ export function showUnavailableTracksModal(
 					return `
                 <div class="track-item" data-index="${idx}">
                     <div style="display: flex; align-items: center; gap: 12px; min-width: 0; flex-grow: 1;">
-                        <label class="sp-checkbox-hitbox"><input type="checkbox" class="sp-checkbox row-select" data-index="${idx}" ${selectedSet.has(idx) ? 'checked' : ''}></label>
+                        <label class="sp-checkbox-hitbox"><input type="checkbox" class="sp-checkbox row-select" aria-label="Select ${escapeHtml(title)}" data-index="${idx}" ${selectedSet.has(idx) ? 'checked' : ''}></label>
                         <div class="main-image-container">
                             <img aria-hidden="false" draggable="false" loading="eager" src="${coverUrl}" alt="" class="main-image-image2 main-trackList-rowImage track-item-cover" width="36" height="36" style="border-radius: 4px; opacity: ${needsCoverLoad ? '0' : '1'};" data-track-uri="${uri}" onerror="this.src='${trackDisplay.fallbackCover}'; this.style.opacity='1';">
                         </div>
@@ -158,8 +158,8 @@ export function showUnavailableTracksModal(
                 </div>
                 <div id="uaHeaderRow" style="display: flex; justify-content: space-between; align-items: center; padding: 0 20px 8px 20px; border-bottom: 1px solid #3e3e3e; margin-bottom: 8px; box-sizing: border-box;">
                     <div style="display: flex; align-items: center; gap: 12px;">
-                        <input type="checkbox" id="selectAllCheckbox" class="sp-checkbox" checked>
-                        <span style="color: white; font-size: 14px; font-weight: 500;">Select All (${unavailableRows.length})</span>
+                        <input type="checkbox" id="selectAllCheckbox" class="sp-checkbox" aria-labelledby="selectAllLabel" checked>
+                        <span id="selectAllLabel" style="color: white; font-size: 14px; font-weight: 500;">Select All (${unavailableRows.length})</span>
                     </div>
                     <div style="display: flex; align-items: center; gap: 24px; flex-shrink: 0;">
                         <span style="font-size: 12px; color: #888; text-transform: uppercase; letter-spacing: 0.5px; width: 96px; text-align: center;">Status</span>

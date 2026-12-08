@@ -1,6 +1,6 @@
 import { createPlaylistIconSvg, copyIconSVG, saveIconSVG } from '../icons.ts'
 import { getTrackDisplayInfo } from '../track-details.ts'
-import { auditLabels, createAuditBackup } from './actions.ts'
+import { auditLabels, auditTrackLabel, createAuditBackup } from './actions.ts'
 import type { AuditModalDependencies } from './dependencies.ts'
 import { requireElement } from './modal-shell.ts'
 import type { AuditMode, AuditTrack } from './types.ts'
@@ -124,8 +124,7 @@ export function createAuditBackupExportController(
 	const updateSelectedCount = (count: number) => {
 		resetButton(count)
 		button.disabled = count === 0 || label.textContent === 'Saving...'
-		const plural = count === 1 ? 'track' : 'tracks'
-		description.textContent = `Save ${count} selected ${itemType} ${plural} into a new playlist`
+		description.textContent = `Save ${count} selected ${auditTrackLabel(mode, count)} into a new playlist`
 	}
 
 	requireElement(shadowRoot, '#menuCopyBtn').addEventListener(
@@ -182,7 +181,12 @@ export function createAuditBackupExportController(
 		label.textContent = 'Saving...'
 		caret.style.display = 'none'
 		try {
-			const name = await createAuditBackup(tracks, sourceName, mode, playlists)
+			const name = await createAuditBackup(
+				tracks.map(({ uri }) => uri),
+				sourceName,
+				mode,
+				playlists
+			)
 			ui.showNotification(
 				`Created playlist "${name}" with ${tracks.length} tracks.`
 			)

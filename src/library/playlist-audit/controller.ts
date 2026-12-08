@@ -11,16 +11,17 @@ async function canEditPlaylist(
 	source: PlaylistAuditDependencies['source']
 ) {
 	try {
+		const playlist = await source.getPlaylistMetadata(currentUri)
+		if (playlist?.canEdit === true || playlist?.canModify === true) return true
+		const owner = playlist?.owner
 		const user = await source.getUser()
 		const userId = firstNonempty(user?.username, user?.id)
-		const playlist = await source.getPlaylistMetadata(currentUri)
-		const owner = playlist?.owner
-		const isOwner = Boolean(
+		return Boolean(
 			userId &&
-			(firstNonempty(owner?.username, owner?.id) === userId ||
-				owner?.uri?.includes(userId))
+			(owner?.username === userId ||
+				owner?.id === userId ||
+				owner?.uri === `spotify:user:${userId}`)
 		)
-		return isOwner || Boolean(playlist?.canEdit) || Boolean(playlist?.canModify)
 	} catch {
 		return false
 	}

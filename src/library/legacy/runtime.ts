@@ -19925,9 +19925,13 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       playlists: {
         createPlaylist,
         addTracksToPlaylist,
+        getPlaylistTrackUris: async (uri) => {
+          const rows = await fetchAllRawPlaylistItems(uri, null, undefined, { forceRefresh: true, requireComplete: true });
+          return rows.map((row) => row.uri);
+        },
         addPlaylistToLibrary,
         navigateToPlaylist,
-        removeTracksFromPlaylist,
+        removeTracksFromPlaylist: (uri, rows) => removeTracksFromPlaylist(uri, rows, { notifyOnFailure: false }),
         resyncPlaylist: async (uri) => {
           if (typeof PlaylistAPI.resync === 'function') await PlaylistAPI.resync(uri);
         },
@@ -34400,9 +34404,11 @@ shadowRoot.innerHTML = `
     return results;
   }
 
-  async function removeTracksFromPlaylist(playlistUri, itemsToRemove, maxRetries = 5, initialDelay = 1000) {
+  async function removeTracksFromPlaylist(playlistUri, itemsToRemove, { maxRetries = 5, initialDelay = 1000, notifyOnFailure = true } = {}) {
     playlistRawItemsCache.delete(playlistUri);
     const REMOVE_BATCH_SIZE = 1500;
+    let removedCount = 0;
+    let failedCount = 0;
     for (let i = 0; i < itemsToRemove.length; i += REMOVE_BATCH_SIZE) {
         const batch = itemsToRemove.slice(i, i + REMOVE_BATCH_SIZE);
         let retries = 0;
@@ -34412,11 +34418,13 @@ shadowRoot.innerHTML = `
         while (!success && retries <= maxRetries) {
             try {
                 await Spicetify.Platform.PlaylistAPI.remove(playlistUri, batch);
+                removedCount += batch.length;
                 success = true;
             } catch (error) {
                 console.error(`[BoxsMix] Platform API Error removing batch (Attempt ${retries + 1}):`, error);
                 if (retries === maxRetries) {
-                    showNotification("Failed to remove some tracks.", 'warning');
+                    failedCount += batch.length;
+                    if (notifyOnFailure) showNotification("Failed to remove some tracks.", 'warning');
                     break;
                 }
                 retries++;
@@ -34425,6 +34433,7 @@ shadowRoot.innerHTML = `
             }
         }
     }
+    return { removedCount, failedCount };
   }
 
   async function unlikeTracksFromLibrary(trackUris, updateProgress: (progress: string) => void = () => {}, batchSize = 100) {
@@ -34497,7 +34506,7 @@ shadowRoot.innerHTML = `
             let content = await getRawPlaylistContentsMinimal(playlistUri, 'uid');
             if (content && content.items && content.items.length > 0) {
                 const toRemove = content.items.map(i => ({ uri: i.uri, uid: i.uid }));
-                await removeTracksFromPlaylist(playlistUri, toRemove, maxRetries, initialDelay);
+                await removeTracksFromPlaylist(playlistUri, toRemove, { maxRetries, initialDelay });
             }
         }
     } catch (e) {
@@ -46082,6 +46091,9 @@ shadowRoot.innerHTML = `
           }
       }
       if (isCancelled()) return null;
+      if (fetchOpts?.requireComplete && (!Array.isArray(firstRes?.items) || items.length !== total)) {
+          throw new Error('Could not read the full playlist contents.');
+      }
       if (!options && items.length > 0) setCachedRawPlaylistItems(uri, items, keepReleaseExt);
       return items;
   }
