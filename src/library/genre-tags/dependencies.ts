@@ -2,6 +2,7 @@ import type { BoxsmixHost } from '../../spotify/host.ts'
 import type { ArtistGenreRead } from '../artist-genres.ts'
 import type { createBoxsmixCache } from '../cache.ts'
 import type { BoxsmixStoreValues, GenreSources } from '../models.ts'
+import type { GenreBlacklistRule } from '../genre-blacklist/settings.ts'
 import type {
 	CollectionGenreRow,
 	GenreCatalog,
@@ -73,8 +74,6 @@ type GenreDataDependencies = {
 	) => void
 	sharedMetadataEnabled: boolean
 }
-
-export type GenreBlacklistRule = { name: string }
 
 type GenreBlacklistDependencies = {
 	getSettings: () => {
