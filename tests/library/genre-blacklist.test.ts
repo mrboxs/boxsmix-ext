@@ -355,6 +355,33 @@ describe('Genre Blacklist playback', () => {
 		expect(spotify.next).toHaveBeenCalledTimes(2)
 	})
 
+	it('continues songchange handling when a prefetched match cannot skip a paused track', async () => {
+		const { blacklist, player, songChange, spotify } = setup()
+		const queued = track('paused')
+		await blacklist.prefetch(queued, Promise.resolve())
+		player.is_paused = true
+
+		expect(await songChange(queued)).toBe(false)
+		expect(spotify.next).not.toHaveBeenCalled()
+		expect(spotify.pause).not.toHaveBeenCalled()
+	})
+
+	it('rejects a late prefetched check from an earlier play of the same URI', async () => {
+		const { blacklist, songChange, spotify } = setup()
+		const queued = track('replayed')
+		await blacklist.prefetch(queued, Promise.resolve())
+		const membership = deferred<boolean>()
+		spotify.contains.mockReturnValueOnce(membership.promise)
+		const firstPlay = songChange(queued)
+		await songChange(queued)
+
+		membership.resolve(false)
+		expect(await firstPlay).toBe(false)
+		expect(spotify.next).not.toHaveBeenCalled()
+		await vi.advanceTimersByTimeAsync(300)
+		expect(spotify.next).toHaveBeenCalledTimes(1)
+	})
+
 	it('discards an in-flight prefetch when rules reload', async () => {
 		const { blacklist, songChange, data, spotify, storage } = setup({
 			sources: { deezer: true },
@@ -376,6 +403,47 @@ describe('Genre Blacklist playback', () => {
 		expect(spotify.next).not.toHaveBeenCalled()
 	})
 
+	it.each([true, false])(
+		'retries a live evaluation after library invalidation with Liked Songs protection set to %s',
+		async (protectLiked) => {
+			const { blacklist, songChange, data, spotify } = setup({ protectLiked })
+			const oldGenres = deferred<ReadonlyArray<TrackGenre>>()
+			data.getNativeTrackGenres.mockReturnValueOnce(oldGenres.promise)
+			await songChange(track('current'))
+			await vi.advanceTimersByTimeAsync(300)
+			expect(data.getNativeTrackGenres).toHaveBeenCalledTimes(1)
+
+			blacklist.invalidatePrefetch({ retryLive: true })
+			await vi.advanceTimersByTimeAsync(0)
+			expect(data.getNativeTrackGenres).toHaveBeenCalledTimes(2)
+			expect(spotify.contains).toHaveBeenCalledTimes(protectLiked ? 2 : 0)
+			expect(spotify.next).toHaveBeenCalledTimes(1)
+
+			oldGenres.resolve(['indie rock'])
+			await vi.advanceTimersByTimeAsync(0)
+			expect(spotify.next).toHaveBeenCalledTimes(1)
+		}
+	)
+
+	it('rechecks a newly liked track when library invalidation interrupts a prefetched check', async () => {
+		const { blacklist, songChange, data, spotify } = setup()
+		const queued = track('newly-liked')
+		await blacklist.prefetch(queued, Promise.resolve())
+		const staleMembership = deferred<boolean>()
+		spotify.contains
+			.mockReturnValueOnce(staleMembership.promise)
+			.mockResolvedValueOnce([true])
+		const pending = songChange(queued)
+
+		blacklist.invalidatePrefetch({ retryLive: true })
+		staleMembership.resolve(false)
+		expect(await pending).toBe(false)
+		await vi.advanceTimersByTimeAsync(0)
+		expect(spotify.contains).toHaveBeenCalledTimes(3)
+		expect(data.getNativeTrackGenres).toHaveBeenCalledTimes(1)
+		expect(spotify.next).not.toHaveBeenCalled()
+	})
+
 	it('shares a pending evaluation across live rechecks and skips once', async () => {
 		const { blacklist, data, player, spotify } = setup()
 		player.item = track('current')
@@ -388,6 +456,29 @@ describe('Genre Blacklist playback', () => {
 		genres.resolve(['indie rock'])
 		await vi.advanceTimersByTimeAsync(0)
 		expect(spotify.next).toHaveBeenCalledTimes(1)
+	})
+
+	it('skips a new play of the same URI even when it shares the first genre lookup', async () => {
+		const { blacklist, songChange, data, spotify } = setup({
+			sources: { deezer: true },
+		})
+		const song = { ...track('repeat'), isrc: 'USABC2600123' }
+		const deezer = deferred<Array<string>>()
+		data.getDeezerGenres.mockReturnValue(deezer.promise)
+		await songChange(song)
+		await vi.advanceTimersByTimeAsync(300)
+		expect(data.getDeezerGenres).toHaveBeenCalledTimes(1)
+		expect(spotify.next).toHaveBeenCalledTimes(1)
+
+		await songChange(song)
+		await vi.advanceTimersByTimeAsync(300)
+		expect(data.getNativeTrackGenres).toHaveBeenCalledTimes(1)
+		deezer.resolve([])
+		await vi.advanceTimersByTimeAsync(0)
+		blacklist.recheckLiveTrack()
+		await vi.advanceTimersByTimeAsync(0)
+		expect(spotify.next).toHaveBeenCalledTimes(2)
+		expect(data.getNativeTrackGenres).toHaveBeenCalledTimes(1)
 	})
 
 	it('honors source selection and the rounded Spotify confidence threshold', async () => {

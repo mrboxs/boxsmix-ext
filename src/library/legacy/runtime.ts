@@ -24834,7 +24834,7 @@ ${genreTagStyles}
     cachedLikedSongs = null;
     cachedLikedSongsTimestamp = 0;
     activeLikedSongsPromise = null;
-    genreBlacklist.invalidatePrefetch();
+    genreBlacklist.invalidatePrefetch({ retryLive: true });
   }
 
   async function ensureLikedSongsIndex() {

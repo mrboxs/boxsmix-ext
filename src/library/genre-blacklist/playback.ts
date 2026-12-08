@@ -14,28 +14,31 @@ const resetSkipCountDelayMs = 4000
 const consecutiveSkipLimit = 4
 const prefetchCacheLimit = 50
 
-type Evaluation = {
-	result: Promise<BlacklistMatch | null>
-	applyMatch: (track: BlacklistTrack, match: BlacklistMatch) => void
-}
-
 export function createBlacklistPlayback(
 	{ spotify, data, ui }: GenreBlacklistDependencies,
 	settings: GenreBlacklistSettings,
 	matcher: RuleMatcher
 ) {
 	const prefetched = new Map<string, BlacklistMatch | null>()
-	const pendingEvaluations = new Map<string, Evaluation>()
+	const pendingEvaluations = new Map<string, Promise<BlacklistMatch | null>>()
+	let pendingLiveCheck: { uri: string; result: Promise<boolean> } | undefined
 	let revision = 0
+	let playbackOccurrence = 0
+	let skippedOccurrence: number | undefined
 	let consecutiveSkips = 0
 	let lastSkipTime = 0
 	let playTimer: ReturnType<typeof setTimeout> | undefined
 	let debounceTimer: ReturnType<typeof setTimeout> | undefined
 
-	function invalidatePrefetch() {
+	function invalidatePrefetch({ retryLive = !ui.isBlocking() } = {}) {
 		revision++
 		prefetched.clear()
 		pendingEvaluations.clear()
+		const previousCheck = pendingLiveCheck
+		pendingLiveCheck = undefined
+		if (!retryLive || !previousCheck) return
+		const track = spotify.getPlayback()?.item
+		if (track?.uri === previousCheck.uri) void checkLiveTrack(track)
 	}
 
 	function hasActiveRules() {
@@ -65,9 +68,16 @@ export function createBlacklistPlayback(
 
 	function triggerBlacklistAutoSkip(
 		track: BlacklistTrack,
-		matchedGenre: string
+		matchedGenre: string,
+		occurrence: number
 	) {
-		if (!hasActiveRules()) return false
+		if (
+			occurrence !== playbackOccurrence ||
+			skippedOccurrence === occurrence ||
+			!hasActiveRules()
+		) {
+			return false
+		}
 		const playback = spotify.getPlayback()
 		const currentTrack = playback?.item
 		if (currentTrack?.uri !== track.uri || playback?.is_paused === true) {
@@ -84,6 +94,7 @@ export function createBlacklistPlayback(
 		if (consecutiveSkips >= consecutiveSkipLimit) {
 			consecutiveSkips = 0
 			spotify.pause()
+			skippedOccurrence = occurrence
 			ui.notify(
 				`Auto-skip paused: 4 consecutive tracks matched your blacklist (last matched: '${genreDisplay}'). Playback was stopped to prevent an infinite loop. You may be playing a playlist or radio dedicated to this genre.`,
 				'warning',
@@ -93,6 +104,7 @@ export function createBlacklistPlayback(
 		}
 
 		spotify.next()
+		skippedOccurrence = occurrence
 		const title =
 			firstNonempty(
 				track.name,
@@ -113,48 +125,67 @@ export function createBlacklistPlayback(
 
 	async function evaluateTrackAgainstBlacklist(
 		track: BlacklistTrack,
-		isPrefetch: boolean
+		onMatch?: (match: BlacklistMatch) => void
 	) {
-		if (!canEvaluateTrack(track)) return null
 		const existing = pendingEvaluations.get(track.uri)
 		if (existing) {
-			const match = await existing.result
-			if (match && !isPrefetch) existing.applyMatch(track, match)
+			const match = await existing
+			if (match) onMatch?.(match)
 			return match
 		}
 
 		const startedAtRevision = revision
-		let applied = false
-		const applyMatch = (current: BlacklistTrack, match: BlacklistMatch) => {
-			if (!applied && revision === startedAtRevision) {
-				applied = triggerBlacklistAutoSkip(current, match.matchedGenre)
-			}
-		}
 		const result = (async () => {
 			if (settings.protectLiked && (await isTrackLiked(track.uri))) return null
 			if (revision !== startedAtRevision) return null
-			return evaluateTrackGenres(
-				track,
-				settings,
-				data,
-				matcher,
-				isPrefetch ? undefined : (match) => applyMatch(track, match)
-			)
+			return evaluateTrackGenres(track, settings, data, matcher, onMatch)
 		})()
-		const evaluation = { result, applyMatch }
-		pendingEvaluations.set(track.uri, evaluation)
+		pendingEvaluations.set(track.uri, result)
 		try {
 			return await result
 		} finally {
-			if (pendingEvaluations.get(track.uri) === evaluation) {
+			if (pendingEvaluations.get(track.uri) === result) {
 				pendingEvaluations.delete(track.uri)
 			}
 		}
 	}
 
+	async function checkLiveTrack(
+		track: BlacklistTrack,
+		prefetchedMatch?: BlacklistMatch
+	) {
+		const occurrence = playbackOccurrence
+		if (!canEvaluateTrack(track) || skippedOccurrence === occurrence) {
+			return false
+		}
+		if (pendingLiveCheck?.uri === track.uri) return pendingLiveCheck.result
+
+		const startedAtRevision = revision
+		const applyMatch = ({ matchedGenre }: BlacklistMatch) =>
+			revision === startedAtRevision &&
+			triggerBlacklistAutoSkip(track, matchedGenre, occurrence)
+		const result = (async () => {
+			if (prefetchedMatch) {
+				return !(await isTrackLiked(track.uri)) && applyMatch(prefetchedMatch)
+			}
+			let skipped = false
+			await evaluateTrackAgainstBlacklist(track, (match) => {
+				skipped = applyMatch(match)
+			})
+			return skipped
+		})()
+		const check = { uri: track.uri, result }
+		pendingLiveCheck = check
+		try {
+			return await result
+		} finally {
+			if (pendingLiveCheck === check) pendingLiveCheck = undefined
+		}
+	}
+
 	function recheckLiveTrack() {
 		const track = spotify.getPlayback()?.item
-		if (track) void evaluateTrackAgainstBlacklist(track, false)
+		if (track) void checkLiveTrack(track)
 	}
 
 	async function prefetch(
@@ -165,7 +196,7 @@ export function createBlacklistPlayback(
 		await displayGenresReady
 		if (!canEvaluateTrack(track) || prefetched.has(track.uri)) return
 		const startedAtRevision = revision
-		const match = await evaluateTrackAgainstBlacklist(track, true)
+		const match = await evaluateTrackAgainstBlacklist(track)
 		// A settings or library change can invalidate the result while the sources are loading.
 		if (revision !== startedAtRevision) return
 		prefetched.set(track.uri, match)
@@ -176,6 +207,10 @@ export function createBlacklistPlayback(
 	}
 
 	async function onSongChange() {
+		playbackOccurrence++
+		pendingLiveCheck = undefined
+		clearTimeout(debounceTimer)
+		debounceTimer = undefined
 		const track = spotify.getPlayback()?.item
 		if (!canEvaluateTrack(track)) return false
 
@@ -186,20 +221,14 @@ export function createBlacklistPlayback(
 
 		const match = prefetched.get(track.uri)
 		if (match === undefined) {
-			clearTimeout(debounceTimer)
 			debounceTimer = setTimeout(() => {
-				void evaluateTrackAgainstBlacklist(track, false)
+				debounceTimer = undefined
+				void checkLiveTrack(track)
 			}, songChangeDebounceMs)
 			return false
 		}
 		prefetched.delete(track.uri)
-		if (!match) return false
-		const startedAtRevision = revision
-		if ((await isTrackLiked(track.uri)) || revision !== startedAtRevision) {
-			return false
-		}
-		triggerBlacklistAutoSkip(track, match.matchedGenre)
-		return true
+		return match ? checkLiveTrack(track, match) : false
 	}
 
 	return {
