@@ -131,11 +131,3 @@ export type SortMenuItem = {
 	onClick?(event: MouseEvent): void | Promise<void>
 	onSettingsClick?(event: MouseEvent): void | Promise<void>
 }
-
-export type ExtraColumn = {
-	id: string
-	type: string
-	enabled: boolean
-	format?: string
-	align?: 'left' | 'right'
-}
