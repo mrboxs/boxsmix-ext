@@ -35,6 +35,7 @@ type SortState = {
 type SortJob = {
 	slot: string
 	colType: ExtraColumnType
+	keyMode: string | null
 	spinnerVisible: boolean
 	timer?: ReturnType<typeof setTimeout>
 }
@@ -174,15 +175,18 @@ export function createPlaylistColumnSort(deps: SortDependencies) {
 		return type === 'key' || type === 'djInfo' ? 'ASC' : 'DESC'
 	}
 
+	function keyModeFor(type: ExtraColumnType, format?: string) {
+		return type === 'key' || type === 'djInfo'
+			? (format ?? deps.getKeyDisplayMode())
+			: null
+	}
+
 	async function cycle(slot: string) {
 		const uri = getCurrentUri()
 		const col = deps.getColumn(slot)
 		if (!uri || !deps.isPlaylist(uri) || !col) return
 		const colType = col.type
-		const keyMode =
-			colType === 'key' || colType === 'djInfo'
-				? (col.format ?? deps.getKeyDisplayMode())
-				: null
+		const keyMode = keyModeFor(colType, col.format)
 		const pending = loading.get(uri)
 		if (pending?.slot === slot && pending.colType === colType) return
 		if (pending) cancel(uri)
@@ -208,7 +212,7 @@ export function createPlaylistColumnSort(deps: SortDependencies) {
 			return
 		}
 
-		const job: SortJob = { slot, colType, spinnerVisible: false }
+		const job: SortJob = { slot, colType, keyMode, spinnerVisible: false }
 		loading.set(uri, job)
 		const stale = () => loading.get(uri) !== job || getCurrentUri() !== uri
 		job.timer = setTimeout(() => {
@@ -235,7 +239,7 @@ export function createPlaylistColumnSort(deps: SortDependencies) {
 				sortedItems: values.sorted(items, colType, enriched, firstDir, keyMode),
 				values: enriched,
 				filteredCache: new Map(),
-				lastFilterKey: '',
+				lastFilterKey: states.get(uri)?.lastFilterKey ?? '',
 			})
 			clearNativeSort(uri)
 			refresh(uri)
@@ -253,54 +257,49 @@ export function createPlaylistColumnSort(deps: SortDependencies) {
 		visible: boolean,
 		type: ExtraColumnType
 	) {
+		const keyMode = keyModeFor(type, deps.getColumn(slot)?.format)
 		for (const [uri, job] of loading) {
-			if (job.slot === slot && (!visible || job.colType !== type)) cancel(uri)
-		}
-		for (const [uri, state] of states) {
-			if (state.slot === slot && (!visible || state.colType !== type)) {
-				clear(uri)
+			if (
+				job.slot === slot &&
+				(!visible || job.colType !== type || job.keyMode !== keyMode)
+			) {
+				cancel(uri)
 			}
 		}
-		syncHeaders()
-	}
-
-	function formatChanged(type: ExtraColumnType, slot: string) {
 		for (const [uri, state] of states) {
-			if (
-				state.slot === slot &&
-				(state.colType === type ||
-					(type === 'key' && state.colType === 'djInfo'))
-			) {
-				state.keyMode = deps.getColumn(slot)?.format ?? deps.getKeyDisplayMode()
+			if (state.slot !== slot) continue
+			if (!visible || state.colType !== type) {
+				clear(uri)
+			} else if (state.keyMode !== keyMode) {
+				state.keyMode = keyMode
 				state.sortedItems = values.sorted(
 					state.rawItems,
 					state.colType,
 					state.values,
 					state.dir,
-					state.keyMode
+					keyMode
 				)
 				state.filteredCache.clear()
 				refresh(uri)
 			}
 		}
+		syncHeaders()
 	}
 
 	async function getSortedContents(uri: string, options?: PlaylistQuery) {
-		const state = states.get(uri)
+		let state = states.get(uri)
 		if (!state) return
 		const filter = filterKey(options)
 		state.lastFilterKey = filter
-		let items = state.sortedItems
-		if (filter) {
-			const cached = state.filteredCache.get(filter)
-			if (cached) items = cached
-			else {
-				const raw = await playlist.fetchAll(
-					uri,
-					options,
-					() => states.get(uri) !== state
-				)
-				if (!raw || states.get(uri) !== state) return
+		let items = filter ? state.filteredCache.get(filter) : state.sortedItems
+		while (!items) {
+			// The filter is independent of the custom sort applied after the read.
+			const raw = await playlist.fetchAll(uri, options, () => !states.has(uri))
+			const current = states.get(uri)
+			if (!current) return
+			state = current
+			items = state.filteredCache.get(filter)
+			if (!items && raw) {
 				items = values.sorted(
 					raw,
 					state.colType,
@@ -399,7 +398,10 @@ export function createPlaylistColumnSort(deps: SortDependencies) {
 					scheduleResync(uri)
 				}
 				const contents = await getSortedContents(uri, contentsOptions)
-				return contents ? { ...result, contents } : result
+				return {
+					...result,
+					contents: contents ?? (await playlist.getRaw(uri, contentsOptions)),
+				}
 			})
 		if (viewPlaylist) playlistAPI.getPlaylist = viewPlaylist
 
@@ -547,7 +549,6 @@ export function createPlaylistColumnSort(deps: SortDependencies) {
 		clear,
 		cancelOtherPages,
 		columnChanged,
-		formatChanged,
 		headerState,
 		isSyntheticUpdate: () => syntheticUpdate,
 	}

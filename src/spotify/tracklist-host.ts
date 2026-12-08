@@ -264,14 +264,15 @@ export function getTracklistTrackUri(row: HTMLElement): string | null {
 			for (let depth = 0; fiber && depth < 8; depth++, fiber = fiber.return) {
 				const pending = fiber.pendingProps
 				const memo = fiber.memoizedProps
-				const ownUri =
-					pending?.uri ??
-					memo?.uri ??
-					pending?.item?.uri ??
-					memo?.item?.uri ??
-					pending?.track?.uri ??
-					memo?.track?.uri
-				if (isTrackUri(ownUri)) return ownUri
+				const ownUri = [
+					pending?.uri,
+					memo?.uri,
+					pending?.item?.uri,
+					memo?.item?.uri,
+					pending?.track?.uri,
+					memo?.track?.uri,
+				].find(isTrackUri)
+				if (ownUri) return ownUri
 				const props = (firstChild(pending) ?? firstChild(memo))?.props
 				const contextUri = props?.value?.spec?._path?.[0]?.uri
 				if (isTrackUri(contextUri)) return contextUri

@@ -3,7 +3,10 @@ import { createBoxsmixCache } from '../../src/library/cache.ts'
 import { createExtraColumnBatchReads } from '../../src/library/extra-columns/batch-metadata.ts'
 import { createColumnDisplay } from '../../src/library/extra-columns/cell-display.ts'
 import { createColumnSettings } from '../../src/library/extra-columns/columns.ts'
-import type { ExtraColumnMetadataServices } from '../../src/library/extra-columns/dependencies.ts'
+import type {
+	ColumnAudioStats,
+	ExtraColumnMetadataServices,
+} from '../../src/library/extra-columns/dependencies.ts'
 import { createExtraColumnMetadataCache } from '../../src/library/extra-columns/metadata-cache.ts'
 import { createPlaylistColumnSort } from '../../src/library/extra-columns/playlist-sort.ts'
 import {
@@ -26,6 +29,7 @@ import {
 	snapshotPlaylistView,
 } from '../../src/spotify/playlist-host.ts'
 import type { PlayerAPI } from '../../src/spotify/spicetify.ts'
+import { getTracklistTrackUri } from '../../src/spotify/tracklist-host.ts'
 
 function localSettings(initial: Record<string, string> = {}) {
 	const entries = new Map(Object.entries(initial))
@@ -36,6 +40,19 @@ function localSettings(initial: Record<string, string> = {}) {
 		},
 	}
 	return { storage, ...createExtraColumnsSettings(storage) }
+}
+
+function columnSettings(app: ReturnType<typeof localSettings>) {
+	return createColumnSettings({
+		settings: app,
+		getReleaseDateFormat: () => 'YYYY-MM-DD',
+		getKeyDisplayMode: () => 'standard',
+		saveSettings: app.save,
+		refreshExtraColumnsForContext: vi.fn(),
+		handleExtraColumnConfigChanged: vi.fn(),
+		syncOpenExtraColumnsUi: vi.fn(),
+		syncPlaylistViewSortHeaders: vi.fn(),
+	})
 }
 
 test('migrates all legacy slots and round-trips v1 settings and widths', () => {
@@ -122,17 +139,7 @@ test('v1 configuration takes precedence and keeps hidden columns in stored order
 		}),
 	})
 	app.load()
-	const columns = createColumnSettings({
-		settings: app,
-		getReleaseDateFormat: () => 'YYYY-MM-DD',
-		getKeyDisplayMode: () => 'standard',
-		saveSettings: app.save,
-		refreshExtraColumnsForContext: vi.fn(),
-		handleExtraColumnConfigChanged: vi.fn(),
-		handleExtraColumnFormatChanged: vi.fn(),
-		syncOpenExtraColumnsUi: vi.fn(),
-		syncPlaylistViewSortHeaders: vi.fn(),
-	})
+	const columns = columnSettings(app)
 	expect(columns.getActiveExtraColumns('playlist')).toMatchObject([
 		{ id: 'custom', format: 'camelot', align: 'right', minW: 58 },
 	])
@@ -163,6 +170,38 @@ test('v1 configuration takes precedence and keeps hidden columns in stored order
 			app.storage.getItem(EXTRA_COLUMNS_CONFIG_KEY) ?? ''
 		)
 	).toBe(false)
+})
+
+test('undo restores the removed column at its index while keeping a later context toggle', () => {
+	const app = localSettings({
+		'boxsmix-show-additional-column': 'true',
+		'boxsmix-show-second-additional-column': 'true',
+	})
+	app.load()
+	const columns = columnSettings(app)
+	const restore = columns.removeExtraColumn('playlist', 'playlist2')
+	columns.setExtraColumnsContextEnabled('playlist', false)
+	expect(restore?.()).toBe(true)
+	expect(app.settings.config.playlist.columns.map(({ id }) => id)).toEqual([
+		'playlist2',
+		'playlist1',
+	])
+	expect(columns.getActiveExtraColumns('playlist')).toEqual([])
+	const reloaded = createExtraColumnsSettings(app.storage)
+	reloaded.load()
+	expect(reloaded.settings.config.playlist.enabled).toBe(false)
+})
+
+test('undo reactivates a context disabled by removing its last active column', () => {
+	const app = localSettings({ 'boxsmix-show-additional-column': 'true' })
+	app.load()
+	const columns = columnSettings(app)
+	const restore = columns.removeExtraColumn('playlist', 'playlist1')
+	expect(columns.getActiveExtraColumns('playlist')).toEqual([])
+	expect(restore?.()).toBe(true)
+	expect(columns.getActiveExtraColumns('playlist').map(({ id }) => id)).toEqual(
+		['playlist1']
+	)
 })
 
 const uri = 'spotify:playlist:example'
@@ -224,35 +263,50 @@ const formats = {
 	getReleaseDateFormat: () => 'YYYY-MM-DD',
 	getKeyDisplayMode: () => 'standard',
 	formatKey: (key?: number | null) => (key === 7 ? 'G' : '―'),
-	getCamelotSortValue: () => null,
+	getCamelotSortValue: ({ camelot }: ColumnAudioStats) =>
+		camelot ? Number.parseInt(camelot, 10) : null,
 	escapeHtml: (text: string) => text,
 }
 
-function host(column: ExtraColumn, metadata = metadataServices()) {
+function host(
+	column: ExtraColumn | Array<ExtraColumn>,
+	metadata = metadataServices(),
+	options: {
+		waitForRead?: (
+			query: PlaylistQuery | undefined
+		) => Promise<void> | undefined
+		getKeyDisplayMode?: () => string
+	} = {}
+) {
+	const columns = Array.isArray(column) ? column : [column]
 	const rawRows = [a, missing, b, duplicate]
-	const getContents = vi.fn(function (
+	const getContents = vi.fn(async function (
 		this: PlaylistContentsAPI,
 		_uri: string,
 		query?: PlaylistQuery
 	) {
+		const waiting = options.waitForRead?.(query)
+		if (waiting) await waiting
 		const matched =
 			query?.filter === 'b'
 				? rawRows.filter((row) => row.name === 'b')
-				: rawRows
+				: query?.filter === 'original'
+					? rawRows.filter((row) => row.uid !== 'repeat')
+					: rawRows
 		const offset = query?.offset ?? 0
-		return Promise.resolve({
+		return {
 			items: matched.slice(offset, offset + (query?.limit ?? matched.length)),
 			totalLength: matched.length,
 			unfilteredTotalLength: rawRows.length,
-		})
+		}
 	})
 	const move = vi.fn(() => Promise.resolve())
 	const playlistAPI: PlaylistContentsAPI = {
 		getContents,
 		move,
-		getPlaylist: (_uri, _metadata, options) =>
+		getPlaylist: (_uri, _metadata, query) =>
 			getContents
-				.call(playlistAPI, uri, options)
+				.call(playlistAPI, uri, query)
 				.then((contents) => ({ contents })),
 		getMetadata: () => Promise.resolve({ name: 'Playlist' }),
 	}
@@ -273,6 +327,7 @@ function host(column: ExtraColumn, metadata = metadataServices()) {
 	const refreshView = vi.fn()
 	const sort = createPlaylistColumnSort({
 		...formats,
+		getKeyDisplayMode: options.getKeyDisplayMode ?? formats.getKeyDisplayMode,
 		playlistAPI,
 		player,
 		playlist: read,
@@ -281,7 +336,7 @@ function host(column: ExtraColumn, metadata = metadataServices()) {
 		getTempoKey: batch.getTempoKey,
 		getCurrentUri: () => currentUri,
 		isPlaylist: (value) => value.startsWith('spotify:playlist:'),
-		getColumn: (id) => (id === column.id ? column : null),
+		getColumn: (id) => columns.find((entry) => entry.id === id) ?? null,
 		syncHeaders: vi.fn(),
 		refreshView,
 	})
@@ -446,6 +501,147 @@ test('key sort starts ascending and native sort clears the custom view', async (
 	).toEqual(rawRows)
 	expect(sort.headerState(uri).active).toBeUndefined()
 	sort.dispose()
+})
+
+const keyStats = {
+	a: { key_raw: 7, mode: 1, camelot: '1B' },
+	b: { key_raw: 1, mode: 1, camelot: '12B' },
+}
+
+test('reorders a completed key-sensitive sort after the effective mode changes', async () => {
+	let keyMode = 'standard'
+	const column: ExtraColumn = { id: 'dj', type: 'djInfo', enabled: true }
+	const { sort, playlistAPI, refreshView } = host(
+		column,
+		metadataServices({ getAudioStats: () => Promise.resolve(keyStats) }),
+		{ getKeyDisplayMode: () => keyMode }
+	)
+	await sort.cycle('dj')
+	expect((await playlistAPI.getContents(uri)).items).toEqual([
+		b,
+		duplicate,
+		a,
+		missing,
+	])
+	sort.columnChanged('dj', true, 'djInfo')
+	expect(refreshView).toHaveBeenCalledTimes(1)
+
+	keyMode = 'camelot'
+	sort.columnChanged('dj', true, 'djInfo')
+	expect(sort.headerState(uri).active).toMatchObject({
+		keyMode: 'camelot',
+		dir: 'ASC',
+	})
+	expect((await playlistAPI.getContents(uri)).items).toEqual([
+		a,
+		b,
+		duplicate,
+		missing,
+	])
+	sort.dispose()
+})
+
+test('cancels a pending key-sensitive sort after a restored format changes', async () => {
+	vi.useFakeTimers()
+	let finish: (stats: typeof keyStats) => void = () => undefined
+	const pending = new Promise<typeof keyStats>((resolve) => {
+		finish = resolve
+	})
+	const getAudioStats = vi.fn(() => pending)
+	const column: ExtraColumn = { id: 'dj', type: 'djInfo', enabled: true }
+	const { sort, playlistAPI, rawRows } = host(
+		column,
+		metadataServices({ getAudioStats })
+	)
+
+	const request = sort.cycle('dj')
+	await vi.advanceTimersByTimeAsync(300)
+	expect(getAudioStats).toHaveBeenCalledTimes(1)
+	column.format = 'standard'
+	sort.columnChanged('dj', true, 'djInfo')
+	expect(sort.headerState(uri).loading?.spinnerVisible).toBe(true)
+
+	column.format = 'camelot'
+	sort.columnChanged('dj', true, 'djInfo')
+	expect(sort.headerState(uri).loading).toBeUndefined()
+	finish(keyStats)
+	await request
+	expect(sort.headerState(uri).active).toBeUndefined()
+	expect((await playlistAPI.getContents(uri)).items).toEqual(rawRows)
+	sort.dispose()
+})
+
+test.each([
+	{ api: 'getContents', replacement: true, expected: b },
+	{ api: 'getPlaylist', replacement: true, expected: b },
+	{ api: 'getPlaylist', replacement: false, expected: missing },
+] as const)(
+	'$api keeps the filter and page when the active sort changes',
+	async ({ api, replacement, expected }) => {
+		let begin: () => void = () => undefined
+		let finish: () => void = () => undefined
+		const started = new Promise<void>((resolve) => {
+			begin = resolve
+		})
+		const pending = new Promise<void>((resolve) => {
+			finish = resolve
+		})
+		const popularity = new Map([
+			[a.uri, 50],
+			[b.uri, 30],
+			[missing.uri, 25],
+		])
+		const { sort, playlistAPI } = host(
+			[
+				{ id: 'plays', type: 'playCount', enabled: true },
+				{ id: 'popularity', type: 'popularity', enabled: true },
+			],
+			metadataServices({
+				enrichPopularity: (tracks) =>
+					Promise.resolve(
+						tracks.map((row) => ({
+							...row,
+							popularity: popularity.get(row.uri),
+						}))
+					),
+			}),
+			{
+				waitForRead: (query) => {
+					if (query?.filter !== 'original' || query.limit !== 10000) return
+					begin()
+					return pending
+				},
+			}
+		)
+		await sort.cycle('plays')
+		const query = { filter: 'original', offset: 1, limit: 1 }
+		const read =
+			api === 'getContents'
+				? playlistAPI.getContents(uri, query)
+				: playlistAPI
+						.getPlaylist?.(uri, undefined, query)
+						.then((result) => result?.contents)
+		await started
+		if (replacement) await sort.cycle('popularity')
+		else sort.clear(uri)
+		finish()
+		expect(await read).toMatchObject({ items: [expected], totalLength: 3 })
+		sort.dispose()
+	}
+)
+
+test('tracklist URI discovery skips invalid fiber candidates in order', () => {
+	const row = {
+		__reactFiber$fixture: {
+			pendingProps: { uri: '' },
+			memoizedProps: { uri: 'spotify:album:fixture', item: { uri: b.uri } },
+		},
+		firstElementChild: null,
+		querySelector: () => null,
+	}
+	expect(getTracklistTrackUri(row as unknown as HTMLElement)).toBe(b.uri)
+	row.__reactFiber$fixture.pendingProps.uri = a.uri
+	expect(getTracklistTrackUri(row as unknown as HTMLElement)).toBe(a.uri)
 })
 
 test('navigation cancels a pending sort and ignores late metadata', async () => {

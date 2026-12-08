@@ -5307,6 +5307,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     <div style="border-bottom: 1px solid #555; margin-top: -3px;"></div>
 
     ${extraColumns.settingsRows()}
+
+    <div style="color: white; font-weight: bold; font-size: 18px; margin-top: 10px;">
         UI Enhancements
     </div>
     <div style="border-bottom: 1px solid #555; margin-top: -3px;"></div>

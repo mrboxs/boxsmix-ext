@@ -125,7 +125,12 @@ export function createExtraColumnTracklists({
 	const grids = new Set<HTMLElement>()
 	const layouts = new WeakMap<
 		HTMLElement,
-		{ key: string; layout: TracklistLayout }
+		{
+			key: string
+			headerRow: HTMLElement
+			headers: Array<HTMLElement>
+			layout: TracklistLayout
+		}
 	>()
 	const resizeObservers = new Map<HTMLElement, GridResizeObservation>()
 	const resizeBindings = new Map<
@@ -140,7 +145,10 @@ export function createExtraColumnTracklists({
 		void loadAdditionalColumnData(
 			tracklist,
 			() =>
-				started === version && getCurrentUri() === uri && getPathname() === path
+				started === version &&
+				tracklist.isConnected &&
+				getCurrentUri() === uri &&
+				getPathname() === path
 		).catch((error: unknown) =>
 			console.warn('[BoxsMix] Could not load Extra Columns:', error)
 		)
@@ -857,23 +865,6 @@ export function createExtraColumnTracklists({
 
 		const endMinW = hasLikeButtonOnRows() ? 142 : 120
 		const containerW = tracklist_.clientWidth || headerRow.clientWidth || 0
-		const headerSig = allHeaders
-			.map((el) =>
-				el.classList.contains('sp-extra-col-header')
-					? `e:${el.dataset.spColId}:${el.dataset.spColType}`
-					: `n:${getNativeColumnType(el)}`
-			)
-			.join(',')
-		const layoutKey = `${context}|${Math.round(containerW / 4)}|${endMinW}|${headerSig}`
-		const previous = layouts.get(tracklist_)
-		if (
-			!force &&
-			previous?.key === layoutKey &&
-			tracklist_.getAttribute('data-sp-grid') === context
-		) {
-			return previous.layout
-		}
-
 		const hasIndex =
 			allHeaders[0].classList.contains('main-trackList-rowSectionIndex') ||
 			allHeaders[0].textContent.trim() === '#'
@@ -936,6 +927,33 @@ export function createExtraColumnTracklists({
 			}
 		})
 
+		const headerSig = descriptors
+			.map(({ isExtra, colId, colType, nativeType, minW, weight, fmtBucket }) =>
+				isExtra
+					? `e:${colId}:${colType}:${minW}:${weight}:${fmtBucket}`
+					: `n:${nativeType}:${minW}:${weight}`
+			)
+			.join(',')
+		const layoutKey = `${context}|${Math.round(containerW / 4)}|${headerSig}`
+		const previous = layouts.get(tracklist_)
+		if (
+			!force &&
+			previous?.key === layoutKey &&
+			previous.headerRow === headerRow &&
+			previous.headers.length === allHeaders.length &&
+			allHeaders.every((header, index) => header === previous.headers[index]) &&
+			tracklist_.getAttribute('data-sp-grid') === context
+		) {
+			return previous.layout
+		}
+		if (previous && previous.headerRow !== headerRow) {
+			const binding = resizeBindings.get(previous.headerRow)
+			if (binding?.tracklist === tracklist_) {
+				binding.events.abort()
+				resizeBindings.delete(previous.headerRow)
+			}
+		}
+
 		const hiddenColIds = new Set<string>()
 		const active = descriptors.slice()
 		const pickGapForList = (list: Array<{ minW: number }>) => {
@@ -968,7 +986,7 @@ export function createExtraColumnTracklists({
 			}
 		}
 
-		const prevHidden = layouts.get(tracklist_)?.layout.hiddenColIds
+		const prevHidden = previous?.layout.hiddenColIds
 		const hiddenChanged =
 			!prevHidden ||
 			prevHidden.size !== hiddenColIds.size ||
@@ -1061,7 +1079,12 @@ export function createExtraColumnTracklists({
 			defaultFrs,
 			hiddenColIds,
 		}
-		layouts.set(tracklist_, { key: layoutKey, layout })
+		layouts.set(tracklist_, {
+			key: layoutKey,
+			headerRow,
+			headers: allHeaders,
+			layout,
+		})
 		grids.add(tracklist_)
 
 		if (hiddenChanged || force) {

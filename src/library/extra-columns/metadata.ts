@@ -22,8 +22,20 @@ import type {
 	ExtraColumnType,
 } from './settings.ts'
 import { audioValue, createColumnDisplay } from './cell-display.ts'
+import type { ScalarAudioColumn } from './cell-display.ts'
 
 type ColumnValue = ColumnDate | ColumnAudioStats | undefined
+
+function isFullAudioColumn(
+	type: ExtraColumnType
+): type is Exclude<ScalarAudioColumn, 'tempo'> | 'djInfo' {
+	return (
+		type === 'energy' ||
+		type === 'danceability' ||
+		type === 'valence' ||
+		type === 'djInfo'
+	)
+}
 
 function isStoredDate(
 	value: StoredColumnDate | ColumnDate | undefined
@@ -689,12 +701,6 @@ export function createColumnMetadata(deps: ColumnMetadataDependencies) {
 		const currentUri = getCurrentUri()
 		const isAlbumPage = currentUri !== null && isAlbum(currentUri)
 		const tempoKeyTypes = new Set<ExtraColumnType>(['key', 'tempo'])
-		const fullAudioTypes = new Set<ExtraColumnType>([
-			'energy',
-			'danceability',
-			'valence',
-			'djInfo',
-		])
 		const columnConfigs = activeCols.map((c) => ({
 			id: c.id,
 			type: c.type,
@@ -723,9 +729,7 @@ export function createColumnMetadata(deps: ColumnMetadataDependencies) {
 		const spotifyTracksToProcess: Array<PendingRow> = []
 
 		const hasTempoKeyCol = columnConfigs.some((c) => tempoKeyTypes.has(c.type))
-		const hasFullAudioCol = columnConfigs.some((c) =>
-			fullAudioTypes.has(c.type)
-		)
+		const hasFullAudioCol = columnConfigs.some((c) => isFullAudioColumn(c.type))
 		const needsPropsEagerly = hasType('trueReleaseDate')
 		const expectedCols = columnConfigs
 			.map((c) => `${c.id}:${c.type}:${c.format ?? ''}`)
@@ -888,7 +892,7 @@ export function createColumnMetadata(deps: ColumnMetadataDependencies) {
 				}
 				return { val: undefined }
 			}
-			if (fullAudioTypes.has(type)) {
+			if (isFullAudioColumn(type)) {
 				let stats = getExtraColMem(
 					'audioStats',
 					id,
@@ -935,151 +939,153 @@ export function createColumnMetadata(deps: ColumnMetadataDependencies) {
 			}
 		}
 
-		for (const trackElement of allTrackRows) {
-			const trackUri = getTracklistTrackUri(trackElement)
-			if (!trackUri) continue
+		try {
+			for (const trackElement of allTrackRows) {
+				const trackUri = getTracklistTrackUri(trackElement)
+				if (!trackUri) continue
 
-			let needsRestart = false
-			if (
-				trackElement.dataset.spTrackUri !== trackUri ||
-				trackElement.dataset.spColTypes !== expectedCols
-			) {
-				trackElement.dataset.spTrackUri = trackUri
-				trackElement.dataset.spColTypes = expectedCols
-				trackElement
-					.querySelectorAll<HTMLElement>(
-						'.sp-extra-col-val, .boxsmix-data, .boxsmix-second-data'
-					)
-					.forEach(resetExtraColumnCell)
-				trackElement.classList.remove('boxsmix-processing')
-				trackElement.removeAttribute('data-sp-fetch-failed')
-				needsRestart = true
-			}
-
-			if (
-				!needsRestart &&
-				(trackElement.classList.contains('boxsmix-processing') ||
-					trackElement.hasAttribute('data-sp-fetch-failed'))
-			) {
-				continue
-			}
-
-			if (isLocalTrack(trackUri)) {
-				const pendingLocal = []
-				for (const c of columnConfigs) {
-					const dEl = trackElement.querySelector<HTMLElement>(c.dataSelector)
-					if (dEl && !dEl.dataset.spProcessed) {
-						pendingLocal.push({ config: c, dataElement: dEl })
-					}
+				let needsRestart = false
+				if (
+					trackElement.dataset.spTrackUri !== trackUri ||
+					trackElement.dataset.spColTypes !== expectedCols
+				) {
+					trackElement.dataset.spTrackUri = trackUri
+					trackElement.dataset.spColTypes = expectedCols
+					trackElement
+						.querySelectorAll<HTMLElement>(
+							'.sp-extra-col-val, .boxsmix-data, .boxsmix-second-data'
+						)
+						.forEach(resetExtraColumnCell)
+					trackElement.classList.remove('boxsmix-processing')
+					trackElement.removeAttribute('data-sp-fetch-failed')
+					needsRestart = true
 				}
-				if (pendingLocal.length === 0) continue
 
-				for (const { config, dataElement } of pendingLocal) {
-					updateDisplay(dataElement, '―', config.type, config.format)
+				if (
+					!needsRestart &&
+					(trackElement.classList.contains('boxsmix-processing') ||
+						trackElement.hasAttribute('data-sp-fetch-failed'))
+				) {
+					continue
 				}
-			} else if (trackUri.includes('track')) {
-				const pendingCols = []
-				for (const config of columnConfigs) {
-					const dataElement = trackElement.querySelector<HTMLElement>(
-						config.dataSelector
-					)
-					if (dataElement && !dataElement.dataset.spProcessed) {
-						pendingCols.push({ config, dataElement })
-					}
-				}
-				if (pendingCols.length === 0) continue
 
-				const id = trackUri.split(':')[2]
-				const props = needsPropsEagerly
-					? getTrackDataObject(trackElement)
-					: null
-				const trackInfo = props
-					? {
-							name: props.name,
-							artists: props.artists,
-							artistName: props.artists[0].name,
-							albumName: props.album?.name,
-							album: props.album,
-							uri: props.uri,
+				if (isLocalTrack(trackUri)) {
+					const pendingLocal = []
+					for (const c of columnConfigs) {
+						const dEl = trackElement.querySelector<HTMLElement>(c.dataSelector)
+						if (dEl && !dEl.dataset.spProcessed) {
+							pendingLocal.push({ config: c, dataElement: dEl })
 						}
-					: null
+					}
+					if (pendingLocal.length === 0) continue
 
-				const rowObj: PendingRow = {
-					element: trackElement,
-					uri: trackUri,
-					id,
-					props,
-					trackInfo,
-					asyncCols: [],
-				}
+					for (const { config, dataElement } of pendingLocal) {
+						updateDisplay(dataElement, '―', config.type, config.format)
+					}
+				} else if (trackUri.includes('track')) {
+					const pendingCols = []
+					for (const config of columnConfigs) {
+						const dataElement = trackElement.querySelector<HTMLElement>(
+							config.dataSelector
+						)
+						if (dataElement && !dataElement.dataset.spProcessed) {
+							pendingCols.push({ config, dataElement })
+						}
+					}
+					if (pendingCols.length === 0) continue
 
-				for (const { config, dataElement } of pendingCols) {
-					const { val, trdObj } = getMemColValue(config.type, id)
-					if (val !== undefined && val !== null) {
-						paintCell(rowObj, config, dataElement, val, { trdObj })
-					} else {
-						rowObj.asyncCols.push({ config, dataElement })
+					const id = trackUri.split(':')[2]
+					const props = needsPropsEagerly
+						? getTrackDataObject(trackElement)
+						: null
+					const trackInfo = props
+						? {
+								name: props.name,
+								artists: props.artists,
+								artistName: props.artists.at(0)?.name,
+								albumName: props.album?.name,
+								album: props.album,
+								uri: props.uri,
+							}
+						: null
+
+					const rowObj: PendingRow = {
+						element: trackElement,
+						uri: trackUri,
+						id,
+						props,
+						trackInfo,
+						asyncCols: [],
+					}
+
+					for (const { config, dataElement } of pendingCols) {
+						const { val, trdObj } = getMemColValue(config.type, id)
+						if (val !== undefined && val !== null) {
+							paintCell(rowObj, config, dataElement, val, { trdObj })
+						} else {
+							rowObj.asyncCols.push({ config, dataElement })
+						}
+					}
+
+					if (rowObj.asyncCols.length > 0) {
+						trackElement.classList.add('boxsmix-processing')
+						spotifyTracksToProcess.push(rowObj)
 					}
 				}
-
-				if (rowObj.asyncCols.length > 0) {
-					trackElement.classList.add('boxsmix-processing')
-					spotifyTracksToProcess.push(rowObj)
-				}
 			}
-		}
 
-		if (spotifyTracksToProcess.length === 0) return
+			if (spotifyTracksToProcess.length === 0) return
 
-		const rowsById = new Map<string, Array<PendingRow>>()
-		for (const row of spotifyTracksToProcess) {
-			const rows = rowsById.get(row.id)
-			if (rows) rows.push(row)
-			else rowsById.set(row.id, [row])
-		}
-
-		const collectPendingIds = (
-			pred: (type: ExtraColumnType, row: PendingRow) => boolean
-		) => {
-			const out = new Set<string>()
+			const rowsById = new Map<string, Array<PendingRow>>()
 			for (const row of spotifyTracksToProcess) {
-				if (!isRowValid(row.element, row.uri)) continue
-				for (const { config, dataElement } of row.asyncCols) {
-					if (!dataElement.dataset.spProcessed && pred(config.type, row)) {
-						out.add(row.id)
-						break
-					}
-				}
+				const rows = rowsById.get(row.id)
+				if (rows) rows.push(row)
+				else rowsById.set(row.id, [row])
 			}
-			return Array.from(out)
-		}
 
-		const paintFromMemForIds = (
-			ids: Array<string>,
-			pred: (type: ExtraColumnType) => boolean,
-			extraById?: Map<string, StoredColumnDate>
-		) => {
-			for (const id of ids) {
-				const rows = rowsById.get(id)
-				if (!rows) continue
-				for (const row of rows) {
+			const collectPendingIds = (
+				pred: (type: ExtraColumnType, row: PendingRow) => boolean
+			) => {
+				const out = new Set<string>()
+				for (const row of spotifyTracksToProcess) {
 					if (!isRowValid(row.element, row.uri)) continue
 					for (const { config, dataElement } of row.asyncCols) {
-						if (dataElement.dataset.spProcessed || !pred(config.type)) continue
-						const { val, trdObj } = getMemColValue(config.type, row.id)
-						if (val !== undefined && val !== null) {
-							paintCell(row, config, dataElement, val, {
-								trdObj: trdObj ?? extraById?.get(id),
-							})
+						if (!dataElement.dataset.spProcessed && pred(config.type, row)) {
+							out.add(row.id)
+							break
+						}
+					}
+				}
+				return Array.from(out)
+			}
+
+			const paintFromMemForIds = (
+				ids: Array<string>,
+				pred: (type: ExtraColumnType) => boolean,
+				extraById?: Map<string, StoredColumnDate>
+			) => {
+				for (const id of ids) {
+					const rows = rowsById.get(id)
+					if (!rows) continue
+					for (const row of rows) {
+						if (!isRowValid(row.element, row.uri)) continue
+						for (const { config, dataElement } of row.asyncCols) {
+							if (dataElement.dataset.spProcessed || !pred(config.type)) {
+								continue
+							}
+							const { val, trdObj } = getMemColValue(config.type, row.id)
+							if (val !== undefined && val !== null) {
+								paintCell(row, config, dataElement, val, {
+									trdObj: trdObj ?? extraById?.get(id),
+								})
+							}
 						}
 					}
 				}
 			}
-		}
 
-		const existingMetaMap = new Map<string, ColumnTrack>()
+			const existingMetaMap = new Map<string, ColumnTrack>()
 
-		try {
 			const pcIdbIds = hasType('playCount')
 				? collectPendingIds((t) => t === 'playCount')
 				: []
@@ -1096,7 +1102,7 @@ export function createColumnMetadata(deps: ColumnMetadataDependencies) {
 				? collectPendingIds((t) => tempoKeyTypes.has(t))
 				: []
 			const fullAudioIdbIds = hasFullAudioCol
-				? collectPendingIds((t) => fullAudioTypes.has(t))
+				? collectPendingIds(isFullAudioColumn)
 				: []
 			const needMetaForNoPropsIds = hasType('trueReleaseDate')
 				? collectPendingIds((t, r) => !r.trackInfo && t === 'trueReleaseDate')
@@ -1236,9 +1242,7 @@ export function createColumnMetadata(deps: ColumnMetadataDependencies) {
 								}
 							}
 							if (fullAudioIdbIds.length > 0) {
-								paintFromMemForIds(fullAudioIdbIds, (t) =>
-									fullAudioTypes.has(t)
-								)
+								paintFromMemForIds(fullAudioIdbIds, isFullAudioColumn)
 							}
 							if (tkIdbIds.length > 0) {
 								paintFromMemForIds(tkIdbIds, (t) => tempoKeyTypes.has(t))
@@ -1264,7 +1268,7 @@ export function createColumnMetadata(deps: ColumnMetadataDependencies) {
 				? collectPendingIds((t) => tempoKeyTypes.has(t))
 				: []
 			const missFullAudio = hasFullAudioCol
-				? collectPendingIds((t) => fullAudioTypes.has(t))
+				? collectPendingIds(isFullAudioColumn)
 				: []
 
 			if (missPC.length > 0 || missCore.length > 0 || missTK.length > 0) {
@@ -1379,7 +1383,7 @@ export function createColumnMetadata(deps: ColumnMetadataDependencies) {
 								(async () => {
 									const q = [...stillMissPC]
 									const runW = async () => {
-										while (q.length > 0) {
+										while (q.length > 0 && isCurrent()) {
 											const id = q.shift()
 											if (!id) continue
 											const row0 = rowsById.get(id)?.[0]
@@ -1426,7 +1430,7 @@ export function createColumnMetadata(deps: ColumnMetadataDependencies) {
 								(async () => {
 									const q = [...stillMissCore]
 									const runW = async () => {
-										while (q.length > 0) {
+										while (q.length > 0 && isCurrent()) {
 											const id = q.shift()
 											if (!id) continue
 											try {
@@ -1561,7 +1565,7 @@ export function createColumnMetadata(deps: ColumnMetadataDependencies) {
 							if (runNew) await runNew
 							paintFromMemForIds(
 								missFullAudio,
-								(t) => fullAudioTypes.has(t) || tempoKeyTypes.has(t)
+								(t) => isFullAudioColumn(t) || tempoKeyTypes.has(t)
 							)
 						} catch {}
 					})()

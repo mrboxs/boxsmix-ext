@@ -3,6 +3,7 @@ import type {
 	ActiveColumn,
 	ColumnAlignment,
 	ColumnContext,
+	ContextConfig,
 	ExtraColumn,
 	ExtraColumnType,
 	createExtraColumnsSettings,
@@ -19,7 +20,6 @@ type ColumnSettingsDependencies = {
 		visible: boolean,
 		type: ExtraColumnType
 	) => void
-	handleExtraColumnFormatChanged: (type: ExtraColumnType, id: string) => void
 	syncOpenExtraColumnsUi: () => void
 	syncPlaylistViewSortHeaders: () => void
 }
@@ -31,10 +31,11 @@ export function createColumnSettings({
 	saveSettings,
 	refreshExtraColumnsForContext,
 	handleExtraColumnConfigChanged,
-	handleExtraColumnFormatChanged,
 	syncOpenExtraColumnsUi,
 	syncPlaylistViewSortHeaders,
 }: ColumnSettingsDependencies) {
+	const contextToggleVersions = new WeakMap<ContextConfig, number>()
+
 	function getExtraColumnEffectiveFormat(
 		type: ExtraColumnType,
 		formatOverride: string | null = null
@@ -175,6 +176,7 @@ export function createColumnSettings({
 		skipRefresh = false
 	) {
 		const ctx = settings.settings.config[context]
+		contextToggleVersions.set(ctx, (contextToggleVersions.get(ctx) ?? 0) + 1)
 		const nextEnabled = !!enabled
 		if (nextEnabled) {
 			if (ctx.columns.length === 0) {
@@ -241,9 +243,12 @@ export function createColumnSettings({
 	) {
 		const ctx = settings.settings.config[context]
 		const idx = ctx.columns.findIndex((c) => c.id === colId)
-		if (idx === -1) return false
+		if (idx === -1) return null
+		const wasEnabled = ctx.enabled
+		const toggleVersion = contextToggleVersions.get(ctx)
 		const [removed] = ctx.columns.splice(idx, 1)
 		if (!ctx.columns.some((c) => c.enabled)) ctx.enabled = false
+		const disabledByRemoval = wasEnabled && !ctx.enabled
 		settings.syncLegacyTypes()
 		saveSettings()
 		if (context === 'playlist') {
@@ -251,7 +256,27 @@ export function createColumnSettings({
 		}
 		syncOpenExtraColumnsUi()
 		if (!skipRefresh) refreshExtraColumnsForContext(context)
-		return true
+
+		return () => {
+			if (
+				settings.settings.config[context] !== ctx ||
+				ctx.columns.some(({ id }) => id === colId)
+			) {
+				return false
+			}
+			ctx.columns.splice(idx, 0, removed)
+			if (
+				disabledByRemoval &&
+				contextToggleVersions.get(ctx) === toggleVersion
+			) {
+				ctx.enabled = true
+			}
+			settings.syncLegacyTypes()
+			saveSettings()
+			syncOpenExtraColumnsUi()
+			if (!skipRefresh) refreshExtraColumnsForContext(context)
+			return true
+		}
 	}
 
 	function setExtraColumnType(
@@ -327,7 +352,8 @@ export function createColumnSettings({
 			context === 'playlist' &&
 			(col.type === 'key' || col.type === 'djInfo')
 		) {
-			handleExtraColumnFormatChanged(col.type, colId)
+			const visible = settings.settings.config[context].enabled && col.enabled
+			handleExtraColumnConfigChanged(col.id, visible, col.type)
 		}
 		syncOpenExtraColumnsUi()
 		if (!skipRefresh) refreshExtraColumnsForContext(context)

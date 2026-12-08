@@ -157,7 +157,9 @@ export function createColumnSelector({
 			allSettingsBtns.forEach((b) => b.classList.remove('open'))
 		}
 
-		const closeSelectorMenu = close
+		const closeSelectorMenu = () => {
+			if (selection?.menu === menu) close()
+		}
 
 		signal.addEventListener('abort', () => {
 			if (ownerHeaderCol) {
@@ -168,6 +170,7 @@ export function createColumnSelector({
 		})
 
 		const positionMenu = () => {
+			if (selection?.menu !== menu) return
 			const anchorEl = ownerHeaderCol?.isConnected ? ownerHeaderCol : anchorBtn
 			if (
 				!anchorEl.isConnected ||

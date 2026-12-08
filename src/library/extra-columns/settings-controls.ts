@@ -34,12 +34,12 @@ export function createExtraColumnSettingsControls(
 			const isOn = active.length > 0
 			return `
         <div class="setting-row" id="${id}">
-            <label class="col description">${label}</label>
+            <label class="col description" for="${id}Toggle">${label}</label>
             <div class="col action">
                 <button type="button" class="ec-summary-pill ${isOn ? 'on' : ''}" data-ec-manage="${context}" title="Manage ${label} Extra Columns">${deps.escapeHtml(summary(active))}</button>
                 <button type="button" class="column-settings-button" data-ec-manage="${context}" title="Configure ${label} Extra Columns">${settingsSvg}</button>
                 <label class="switch">
-                    <input type="checkbox" class="ec-surface-toggle" data-ec-ctx="${context}" ${isOn ? 'checked' : ''}>
+                    <input type="checkbox" id="${id}Toggle" class="ec-surface-toggle" data-ec-ctx="${context}" ${isOn ? 'checked' : ''}>
                     <span class="sliderx"></span>
                 </label>
             </div>
@@ -47,10 +47,10 @@ export function createExtraColumnSettingsControls(
 		})
 		return `${rows.join('')}
     <div class="setting-row" id="removeDateAdded">
-        <label class="col description">Remove Playlist "Date Added" Column</label>
+        <label class="col description" for="removeDateAddedToggle">Remove Playlist "Date Added" Column</label>
         <div class="col action">
             <label class="switch">
-                <input type="checkbox" ${deps.getRemoveDateAdded() ? 'checked' : ''} ${deps.getActiveExtraColumns('playlist').length === 0 ? 'disabled' : ''}>
+                <input type="checkbox" id="removeDateAddedToggle" ${deps.getRemoveDateAdded() ? 'checked' : ''} ${deps.getActiveExtraColumns('playlist').length === 0 ? 'disabled' : ''}>
                 <span class="sliderx"></span>
             </label>
         </div>

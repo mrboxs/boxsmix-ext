@@ -4,34 +4,10 @@ import type { ExtraColumnType } from './settings.ts'
 
 export const missingValue = '―'
 
-export function audioValue(stats: ColumnAudioStats, type: ExtraColumnType) {
-	switch (type) {
-		case 'tempo':
-		case 'energy':
-		case 'danceability':
-		case 'valence':
-			return stats[type]
-		case 'djInfo':
-			throw new Error('Not implemented yet: "djInfo" case')
+export type ScalarAudioColumn = 'tempo' | 'energy' | 'danceability' | 'valence'
 
-		case 'key':
-			throw new Error('Not implemented yet: "key" case')
-
-		case 'playCount':
-			throw new Error('Not implemented yet: "playCount" case')
-
-		case 'popularity':
-			throw new Error('Not implemented yet: "popularity" case')
-
-		case 'releaseDate':
-			throw new Error('Not implemented yet: "releaseDate" case')
-
-		case 'trueReleaseDate':
-			throw new Error('Not implemented yet: "trueReleaseDate" case')
-
-		default:
-			return undefined
-	}
+export function audioValue(stats: ColumnAudioStats, type: ScalarAudioColumn) {
+	return stats[type]
 }
 
 function isAudioStats(value: unknown): value is ColumnAudioStats {

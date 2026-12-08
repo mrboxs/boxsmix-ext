@@ -21,7 +21,6 @@ import {
 } from './settings.ts'
 import type {
 	ColumnContext,
-	ContextConfig,
 	ExtraColumn,
 	ExtraColumnsStorage,
 	ExtraColumnsConfig,
@@ -44,17 +43,10 @@ type ManagerDependencies = Pick<
 	| 'reorderExtraColumns'
 > & {
 	getConfig: () => ExtraColumnsConfig
-	saveSettings: () => void
-	syncLegacyTypes: () => void
 	storage: ExtraColumnsStorage
 	escapeHtml: (text: string) => string
 	preventDragCloseModal: (signal: AbortSignal) => void
 	getExtraColumnContextForPage: () => ColumnContext | null
-	handleExtraColumnConfigChanged: (
-		id: string,
-		visible: boolean,
-		type: ExtraColumn['type']
-	) => void
 	refreshExtraColumnsForContext: (context: ColumnContext) => void
 	hasCustomExtraColumnWidths: (context: ColumnContext) => boolean
 	resetExtraColumnWidths: (context: ColumnContext) => void
@@ -90,12 +82,9 @@ export function createColumnManager({
 	preventDragCloseModal,
 	getExtraColumnContextForPage,
 	refreshExtraColumnsForContext,
-	handleExtraColumnConfigChanged,
 	hasCustomExtraColumnWidths,
 	resetExtraColumnWidths,
 	syncOpenExtraColumnsUi,
-	saveSettings,
-	syncLegacyTypes,
 	getExtraColumnById,
 	getExtraColumnEffectiveFormat,
 	setExtraColumnType,
@@ -122,7 +111,7 @@ export function createColumnManager({
 		let undoState: {
 			ctx: ColumnContext
 			label: string
-			snapshot: ContextConfig
+			restore: () => boolean
 		} | null = null
 		let undoTimer: ReturnType<typeof setTimeout> | undefined
 		let liveRefreshTimer: ReturnType<typeof setTimeout> | undefined
@@ -182,9 +171,13 @@ export function createColumnManager({
 			syncFooter()
 		}
 
-		const pushUndo = (ctx: ColumnContext, label: string) => {
+		const pushUndo = (
+			ctx: ColumnContext,
+			label: string,
+			restore: () => boolean
+		) => {
 			clearTimeout(undoTimer)
-			undoState = { ctx, label, snapshot: structuredClone(getConfig()[ctx]) }
+			undoState = { ctx, label, restore }
 			syncFooter()
 			undoTimer = setTimeout(() => {
 				undoState = null
@@ -661,21 +654,10 @@ export function createColumnManager({
 					.querySelector<HTMLButtonElement>('#ec-undo-btn')
 					?.addEventListener('click', () => {
 						if (!undoState || undoState.ctx !== activeTab) return
-						const previous = getConfig()[activeTab].columns
-						getConfig()[activeTab] = structuredClone(undoState.snapshot)
+						const { restore } = undoState
 						undoState = null
 						clearTimeout(undoTimer)
-						syncLegacyTypes()
-						saveSettings()
-						if (activeTab === 'playlist') {
-							previous.forEach((old) => {
-								const kept = getExtraColumnById('playlist', old.id)
-								if (!kept || !kept.enabled || kept.type !== old.type) {
-									handleExtraColumnConfigChanged(old.id, false, old.type)
-								}
-							})
-						}
-						scheduleRefresh(activeTab)
+						if (runInternal(restore)) scheduleRefresh(activeTab)
 						syncAll({ forceRebuild: true })
 						enforceBoundaries()
 					})
@@ -721,6 +703,7 @@ export function createColumnManager({
 			e.preventDefault()
 			const draggedId = card.dataset.colId
 			if (!draggedId) return
+			const dragContext = activeTab
 			card.classList.add('ec-dragging')
 			const dropLine = document.createElement('div')
 			dropLine.className = 'ec-drop-line'
@@ -765,18 +748,22 @@ export function createColumnManager({
 			updateDropPos(e.clientY)
 
 			const onMove = (ev: PointerEvent) => {
+				if (ev.pointerId !== e.pointerId) return
 				updateDropPos(ev.clientY)
 				dragAutoScrollRaf ??= requestAnimationFrame(runAutoScroll)
 			}
 
-			const onUp = () => {
+			const onPointerEnd = (ev: PointerEvent) => {
+				if (ev.pointerId !== e.pointerId) return
 				window.removeEventListener('pointermove', onMove, true)
-				window.removeEventListener('pointerup', onUp, true)
-				window.removeEventListener('pointercancel', onUp, true)
+				window.removeEventListener('pointerup', onPointerEnd, true)
+				window.removeEventListener('pointercancel', onPointerEnd, true)
 				stopDragAutoScroll()
 				card.classList.remove('ec-dragging')
 				dropLine.remove()
-				if (isClosing) return
+				if (ev.type !== 'pointerup' || isClosing || activeTab !== dragContext) {
+					return
+				}
 				const prevIds = getConfig()[activeTab].columns.map((c) => c.id)
 				const ids = prevIds.filter((id) => id !== draggedId)
 				if (targetBeforeEl) {
@@ -799,11 +786,11 @@ export function createColumnManager({
 				capture: true,
 				signal: abortController.signal,
 			})
-			window.addEventListener('pointerup', onUp, {
+			window.addEventListener('pointerup', onPointerEnd, {
 				capture: true,
 				signal: abortController.signal,
 			})
-			window.addEventListener('pointercancel', onUp, {
+			window.addEventListener('pointercancel', onPointerEnd, {
 				capture: true,
 				signal: abortController.signal,
 			})
@@ -997,11 +984,15 @@ export function createColumnManager({
 					const countBefore = getConfig()[activeTab].columns.length
 					const prevAddRect =
 						countBefore === 1 ? addRowBtn.getBoundingClientRect() : null
+					const restore = runInternal(() =>
+						removeExtraColumn(activeTab, colId, true)
+					)
+					if (!restore) return
 					pushUndo(
 						activeTab,
-						`Remove "${colObj ? EXTRA_COLUMN_TYPES[colObj.type].label : 'Column'}"`
+						`Remove "${colObj ? EXTRA_COLUMN_TYPES[colObj.type].label : 'Column'}"`,
+						restore
 					)
-					runInternal(() => removeExtraColumn(activeTab, colId, true))
 					scheduleRefresh(activeTab)
 
 					if (countBefore <= 1) {
@@ -1291,7 +1282,6 @@ export function createColumnManager({
 						)
 					)
 					const nextCols = getConfig()[tid].columns
-					if (nextCols.length !== prevLen) clearUndoIfCtx(tid)
 					scheduleRefresh(tid)
 					syncTabs()
 					if (tid === activeTab) {

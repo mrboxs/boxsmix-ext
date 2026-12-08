@@ -40,7 +40,6 @@ export function createExtraColumns(deps: ExtraColumnsDependencies) {
 		settings,
 		handleExtraColumnConfigChanged: (id, visible, type) =>
 			sort.columnChanged(id, visible, type),
-		handleExtraColumnFormatChanged: (type, id) => sort.formatChanged(type, id),
 		refreshExtraColumnsForContext: refresh,
 		syncOpenExtraColumnsUi: syncUi,
 		syncPlaylistViewSortHeaders: syncHeaders,
@@ -108,10 +107,8 @@ export function createExtraColumns(deps: ExtraColumnsDependencies) {
 		...tracklists,
 		getConfig: () => settings.settings.config,
 		getExtraColumnContextForPage: contextForPage,
-		handleExtraColumnConfigChanged: sort.columnChanged,
 		refreshExtraColumnsForContext: refresh,
 		syncOpenExtraColumnsUi: syncUi,
-		syncLegacyTypes: settings.syncLegacyTypes,
 	})
 
 	const controls = createExtraColumnSettingsControls({
