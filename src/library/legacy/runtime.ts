@@ -56,6 +56,9 @@ import { createGenreTags } from '../genre-tags/controller.ts';
 import { DEFAULT_GENRE_TAG_STORAGE_VALUES, GENRE_TAG_SETTINGS_KEYS, STORAGE_KEY_GENRE_WINDOW_POS } from '../genre-tags/settings.ts';
 import type { GenreMap, SharedTrackGenreRow } from '../genre-tags/types.ts';
 import { genreTagStyles } from '../genre-tags/tags.ts';
+import { getNowPlayingBarElements, NOW_PLAYING_DATA_CLASS, nowPlayingDataStyles } from '../now-playing-data/bar.ts';
+import { createNowPlayingData } from '../now-playing-data/controller.ts';
+import { DEFAULT_NOW_PLAYING_STORAGE_VALUES, isDefaultNowPlayingConfig, NOW_PLAYING_CONFIG_KEY, NOW_PLAYING_SETTINGS_KEYS } from '../now-playing-data/settings.ts';
 
 type PlaylistCover = {
   imageUrl: string;
@@ -106,20 +109,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const STORAGE_KEY_RANDOM_GENRE_HISTORY = "boxsmix-random-genre-history";
   const STORAGE_KEY_USE_ENERGY_WAVE_SHUFFLE = "boxsmix-use-energy-wave-shuffle";
   const STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT = "boxsmix-energy-wave-shuffle-size";
-  const STORAGE_KEY_SHOW_NOW_PLAYING_DATA = "boxsmix-show-now-playing-data";
-  const STORAGE_KEY_NP_CONFIG = "boxsmix-np-config-v2";
-  const STORAGE_KEY_NOW_PLAYING_DATA_TYPE = "boxsmix-now-playing-data-type";
-  const STORAGE_KEY_NOW_PLAYING_DATA_POSITION = "boxsmix-now-playing-data-position";
-  const STORAGE_KEY_NOW_PLAYING_DATA_FORMAT = "boxsmix-now-playing-data-format";
-  const STORAGE_KEY_NOW_PLAYING_PLAY_COUNT_FORMAT = "boxsmix-now-playing-play-count-format";
-  const STORAGE_KEY_NOW_PLAYING_TEMPO_FORMAT = "boxsmix-now-playing-tempo-format";
-  const STORAGE_KEY_NOW_PLAYING_ENERGY_FORMAT = "boxsmix-now-playing-energy-format";
-  const STORAGE_KEY_NOW_PLAYING_DANCEABILITY_FORMAT = "boxsmix-now-playing-danceability-format";
-  const STORAGE_KEY_NOW_PLAYING_VALENCE_FORMAT = "boxsmix-now-playing-valence-format";
-  const STORAGE_KEY_NOW_PLAYING_KEY_FORMAT = "boxsmix-now-playing-key-format";
-  const STORAGE_KEY_NOW_PLAYING_POPULARITY_FORMAT = "boxsmix-now-playing-popularity-format";
-  const STORAGE_KEY_NOW_PLAYING_SEPARATOR = "boxsmix-now-playing-separator";
-
   const STORAGE_KEY_GLOBAL_PLAYLIST_COUNTS = "boxsmix-global-playlist-counts";
   const STORAGE_KEY_ARTIST_DISCOGRAPHY_MAP = "boxsmix-artist-discography-map";
   const STORAGE_KEY_ARTIST_DISCOGRAPHY_SHOW_DUP_MODAL = "boxsmix-artist-discography-show-dup-modal";
@@ -179,13 +168,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     STORAGE_KEY_DEDICATED_PLAYLIST_JOBS, STORAGE_KEY_DYNAMIC_SORT_TYPE,
     STORAGE_KEY_DYNAMIC_SCHEDULE, STORAGE_KEY_DYNAMIC_UPDATE_SOURCE,
     STORAGE_KEY_USE_ENERGY_WAVE_SHUFFLE, STORAGE_KEY_CHAT_CUSTOM_NAME,
-    STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT, STORAGE_KEY_SHOW_NOW_PLAYING_DATA,
-    STORAGE_KEY_NP_CONFIG, STORAGE_KEY_NOW_PLAYING_DATA_TYPE,
-    STORAGE_KEY_NOW_PLAYING_DATA_POSITION, STORAGE_KEY_NOW_PLAYING_DATA_FORMAT,
-    STORAGE_KEY_NOW_PLAYING_PLAY_COUNT_FORMAT, STORAGE_KEY_NOW_PLAYING_TEMPO_FORMAT,
-    STORAGE_KEY_NOW_PLAYING_ENERGY_FORMAT, STORAGE_KEY_NOW_PLAYING_DANCEABILITY_FORMAT,
-    STORAGE_KEY_NOW_PLAYING_VALENCE_FORMAT, STORAGE_KEY_NOW_PLAYING_KEY_FORMAT,
-    STORAGE_KEY_NOW_PLAYING_POPULARITY_FORMAT, STORAGE_KEY_NOW_PLAYING_SEPARATOR,
+    STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT, ...NOW_PLAYING_SETTINGS_KEYS,
 
     STORAGE_KEY_ARTIST_DISCOGRAPHY_MAP, STORAGE_KEY_ARTIST_DISCOGRAPHY_SHOW_DUP_MODAL,
     STORAGE_KEY_SHOW_ADDITIONAL_COLUMN, STORAGE_KEY_SHOW_SECOND_ADDITIONAL_COLUMN,
@@ -334,22 +317,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
   let showLikeButton = false;
   let likeButtonConfig = { trackRows: true, nowPlayingBar: true, nowPlayingView: true, watchFeed: true };
-  let showNowPlayingData = false;
-  let nowPlayingConfig = {
-    title: { enabled: true, items: [] },
-    artist: { enabled: false, items: [] }
-  };
-  let selectedNowPlayingDataType = 'releaseDate';
-  let selectedNowPlayingDataPosition = '.main-trackInfo-name';
-  let selectedNowPlayingDateFormat = 'YYYY';
-  let selectedNowPlayingPlayCountFormat = 'raw';
-  let selectedNowPlayingTempoFormat = 'with_unit';
-  let selectedNowPlayingEnergyFormat = 'percentage';
-  let selectedNowPlayingDanceabilityFormat = 'percentage';
-  let selectedNowPlayingValenceFormat = 'percentage';
-  let selectedNowPlayingKeyFormat = 'standard';
-  let selectedNowPlayingPopularityFormat = 'raw';
-  let selectedNowPlayingSeparator = '•';
 
   let matchAllGenres = false;
   let groupSimilarGenres = true;
@@ -836,16 +803,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const SPOTIFY_TRACK_GENRE_MIN_SCORE = 0.05;
 
 
-  const npSeparatorOptions = [
-      { value: '•', text: '•' }, { value: '●', text: '●' }, { value: '▪', text: '▪' }, { value: '■', text: '■' },
-      { value: '▢', text: '▢' }, { value: '|', text: '|' }, { value: '❚', text: '❚' }, { value: '-', text: '-' },
-      { value: '–', text: '–' }, { value: '—', text: '—' }, { value: '/', text: '/' }, { value: '//', text: '//' },
-      { value: '〢', text: '〢' }, { value: '::', text: '::' }, { value: '≡', text: '≡' }, { value: '►', text: '►' },
-      { value: '▸', text: '▸' }, { value: '➔', text: '➔' }, { value: '◆', text: '◆' }, { value: '✦', text: '✦' },
-      { value: '★', text: '★' }, { value: '✶', text: '✶' }, { value: '✵', text: '✵' }, { value: '✳', text: '✳' },
-      { value: '♪', text: '♪' }, { value: '✕', text: '✕' }, { value: '╳', text: '╳' }, { value: ' ', text: 'ㅤ' }
-  ];
-
   const sortIconSvg = `<svg width="22px" height="22px" viewBox="0 0 24 24" fill="none"><path d="M13 12H21M13 8H21M13 16H21M6 7V17M6 17L3 14M6 17L9 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const quickFiltersIconSvg = `<svg width="22px" height="21px" viewBox="0 0 24 24" fill="none"><path d="M21 6H19M21 12H16M21 18H16M7 20V13.5612C7 13.3532 7 13.2492 6.97958 13.1497C6.96147 13.0615 6.93151 12.9761 6.89052 12.8958C6.84431 12.8054 6.77934 12.7242 6.64939 12.5617L3.35061 8.43826C3.22066 8.27583 3.15569 8.19461 3.10948 8.10417C3.06849 8.02393 3.03853 7.93852 3.02042 7.85026C3 7.75078 3 7.64677 3 7.43875V5.6C3 5.03995 3 4.75992 3.10899 4.54601C3.20487 4.35785 3.35785 4.20487 3.54601 4.10899C3.75992 4 4.03995 4 4.6 4H13.4C13.9601 4 14.2401 4 14.454 4.10899C14.6422 4.20487 14.7951 4.35785 14.891 4.54601C15 4.75992 15 5.03995 15 5.6V7.43875C15 7.64677 15 7.75078 14.9796 7.85026C14.9615 7.93852 14.9315 8.02393 14.8905 8.10417C14.8443 8.19461 14.7793 8.27583 14.6494 8.43826L11.3506 12.5617C11.2207 12.7242 11.1557 12.8054 11.1095 12.8958C11.0685 12.9761 11.0385 13.0615 11.0204 13.1497C11 13.2492 11 13.3532 11 13.5612V17L7 20Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`;
   const dynamicPlaylistIconSvg = `<svg width="22px" height="21px" viewBox="0 0 24 24" fill="none"><path fill="none" d="M5.06152 12C5.55362 8.05369 8.92001 5 12.9996 5C17.4179 5 20.9996 8.58172 20.9996 13C20.9996 17.4183 17.4179 21 12.9996 21H8M13 13V9M11 3H15M3 15H8M5 18H10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -866,7 +823,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const innerPlayPlusIconSvg = `<svg width="17px" height="17px" viewBox="0 0 24 24" fill="none"><path d="M6 12H18M12 6V18" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const historyIconSvg = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M4 12C4 16.4183 7.58172 20 12 20C16.4183 20 20 16.4183 20 12C20 7.58172 16.4183 4 12 4C9.61061 4 7.46589 5.04751 6 6.70835C5.91595 6.80358 5.83413 6.90082 5.75463 7M12 8V12L14.5 14.5M5.75391 4.00391V7.00391H8.75391" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const backupRestoreIconSvg = `<svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M12 3V14M12 14L8.5 10.5M12 14L15.5 10.5M4 15V17C4 18.6569 5.34315 20 7 20H17C18.6569 20 20 18.6569 20 17V15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const addPillIconSvg = `<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a1 1 0 0 1 1 1v6h6a1 1 0 1 1 0 2H9v6a1 1 0 1 1-2 0V9H1a1 1 0 0 1 0-2h6V1a1 1 0 0 1 1-1z"/></svg>`;
   const minimizeIconSvg = `<svg width="25" height="25" viewBox="0 0 24 24" fill="none" style="margin: -2px -2px -3px;"><path d="M6 15L12 9L18 15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const restoreWindowIconSvg = `<svg width="25" height="25" viewBox="0 0 24 24" fill="none" style="margin: -2px -2px -3px;"><path d="M6 9L12 15L18 9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const toastCloseIconSvg = `<svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor"><path d="M1.47 1.47a.75.75 0 0 1 1.06 0L8 6.94l5.47-5.47a.75.75 0 1 1 1.06 1.06L9.06 8l5.47 5.47a.75.75 0 1 1-1.06 1.06L8 9.06l-5.47 5.47a.75.75 0 0 1-1.06-1.06L6.94 8 1.47 2.53a.75.75 0 0 1 0-1.06z"/></svg>`;
@@ -1151,36 +1107,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     return `${minutes}:${String(seconds).padStart(2, '0')}`;
   }
 
-  function formatTempo(value, format) {
-    if (value === null || value === undefined || isNaN(value) || Number(value) <= 0) return '―';
-    const rounded = Math.round(value);
-    if (format === 'raw') {
-        return rounded.toString();
-    }
-    return `${rounded} BPM`;
-  }
-
-  function formatAudioFeature(value, format, unitName = '') {
-    if (value === null || isNaN(value)) return '―';
-
-    const roundedValue = Math.round(value);
-
-    if (format === 'raw') {
-        return roundedValue.toString();
-    } else if (format === 'decimal') {
-        return (value / 100).toFixed(2);
-    } else if (format === 'tier') {
-        if (value <= 20) return 'Very Low';
-        if (value <= 40) return 'Low';
-        if (value <= 60) return 'Medium';
-        if (value <= 80) return 'High';
-        return 'Very High';
-    } else if (format === 'with_unit') {
-        return `${roundedValue} ${unitName}`;
-    }
-    return `${roundedValue}%`;
-  }
-
   function formatKey(key, mode, format, rawCamelot?) {
     if (format === 'camelot' && rawCamelot) return rawCamelot;
     if (key === null || key === -1 || isNaN(key) || mode === null || isNaN(mode)) return '―';
@@ -1218,28 +1144,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
             return standardKey;
     }
   }
-
-  function formatPopularity(value, format) {
-    if (value === null || isNaN(value)) return '―';
-    const num = Math.round(value);
-
-    switch (format) {
-        case 'with_label':
-            return `Pop: ${num}`;
-        case 'percentage':
-            return `${num}%`;
-        case 'tier':
-            if (num >= 90) return 'Global Hit';
-            if (num >= 75) return 'Major Hit';
-            if (num >= 55) return 'Popular';
-            if (num >= 30) return 'Niche';
-            return 'Underground';
-        case 'raw':
-        default:
-            return num.toString();
-    }
-  }
-
 
   function formatSpotifyDateAdded(timestamp) {
       if (!timestamp) return "N/A";
@@ -3505,11 +3409,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       STORAGE_KEY_DISCOVERY_PLAYLIST_SIZE, STORAGE_KEY_DISCOVERY_STRICT_ALBUM_EXCLUSION, STORAGE_KEY_SET_DEDICATED_PLAYLIST_COVERS,
       STORAGE_KEY_DYNAMIC_SORT_TYPE, STORAGE_KEY_DYNAMIC_SCHEDULE, STORAGE_KEY_DYNAMIC_UPDATE_SOURCE,
       "boxsmix-dynamic-sort-direction", STORAGE_KEY_USE_ENERGY_WAVE_SHUFFLE, STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT,
-      STORAGE_KEY_SHOW_NOW_PLAYING_DATA, STORAGE_KEY_NP_CONFIG, STORAGE_KEY_NOW_PLAYING_DATA_TYPE,
-      STORAGE_KEY_NOW_PLAYING_DATA_POSITION, STORAGE_KEY_NOW_PLAYING_DATA_FORMAT, STORAGE_KEY_NOW_PLAYING_PLAY_COUNT_FORMAT,
-      STORAGE_KEY_NOW_PLAYING_TEMPO_FORMAT, STORAGE_KEY_NOW_PLAYING_ENERGY_FORMAT, STORAGE_KEY_NOW_PLAYING_DANCEABILITY_FORMAT,
-      STORAGE_KEY_NOW_PLAYING_VALENCE_FORMAT, STORAGE_KEY_NOW_PLAYING_KEY_FORMAT, STORAGE_KEY_NOW_PLAYING_POPULARITY_FORMAT,
-      STORAGE_KEY_NOW_PLAYING_SEPARATOR,
+      ...NOW_PLAYING_SETTINGS_KEYS,
         STORAGE_KEY_SHOW_ADDITIONAL_COLUMN,
       STORAGE_KEY_SHOW_SECOND_ADDITIONAL_COLUMN, STORAGE_KEY_SHOW_ALBUM_COLUMN, STORAGE_KEY_SHOW_ARTIST_COLUMN,
       STORAGE_KEY_SELECTED_COLUMN_TYPE, STORAGE_KEY_SELECTED_SECOND_COLUMN_TYPE, STORAGE_KEY_SELECTED_ALBUM_COLUMN_TYPE,
@@ -3607,6 +3507,35 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   };
 
   const idb = createBoxsmixCache<BoxsmixStoreValues>();
+
+  const nowPlayingData = createNowPlayingData({
+    storage: localStorage,
+    spotify: {
+      getPlayingTrack: () => Spicetify.Player.data?.item,
+      isLocalTrack: uri => URI.isLocalTrack(uri),
+      navigate: path => Platform.History.push(path),
+    },
+    metadata: {
+      getReleaseDate: getTrackDetailsWithReleaseDate,
+      getTrueReleaseDate: getTrackDetailsWithTrueReleaseDate,
+      getPlayCount: getTrackDetailsWithPlayCount,
+      getPopularity: async trackId => {
+        const cached = await idb.get('trackMetadata', trackId, CACHE_EXPIRE_METADATA);
+        if (cached?.popularity != null) return cached.popularity;
+        const metadata = await fetchInternalTrackMetadata(trackId);
+        if (!metadata) return null;
+        const merged = mergeTrackCacheData(cached, metadata, Boolean(metadata.albumType || metadata.album?.album_type));
+        await idb.set('trackMetadata', trackId, merged);
+        return metadata.popularity;
+      },
+      prefetchPopularity: fetchInternalTrackMetadata,
+      getAudioStats: getBatchTrackStats,
+    },
+    formatKey,
+    escapeHtml,
+    notify: showNotification,
+    onSettingsChange: saveSettings,
+  });
 
   const genreBlacklist = createGenreBlacklist({
     storage: localStorage,
@@ -4229,18 +4158,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     }
     useEnergyWaveShuffle = localStorage.getItem(STORAGE_KEY_USE_ENERGY_WAVE_SHUFFLE) === "true";
     energyWaveShuffleLimit = localStorage.getItem(STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT) || 'all';
-    showNowPlayingData = localStorage.getItem(STORAGE_KEY_SHOW_NOW_PLAYING_DATA) === "true";
-    selectedNowPlayingDataType = localStorage.getItem(STORAGE_KEY_NOW_PLAYING_DATA_TYPE) || 'releaseDate';
-    selectedNowPlayingDataPosition = localStorage.getItem(STORAGE_KEY_NOW_PLAYING_DATA_POSITION) || '.main-trackInfo-name';
-    selectedNowPlayingDateFormat = localStorage.getItem(STORAGE_KEY_NOW_PLAYING_DATA_FORMAT) || 'YYYY';
-    selectedNowPlayingPlayCountFormat = localStorage.getItem(STORAGE_KEY_NOW_PLAYING_PLAY_COUNT_FORMAT) || 'raw';
-    selectedNowPlayingTempoFormat = localStorage.getItem(STORAGE_KEY_NOW_PLAYING_TEMPO_FORMAT) || 'with_unit';
-    selectedNowPlayingEnergyFormat = localStorage.getItem(STORAGE_KEY_NOW_PLAYING_ENERGY_FORMAT) || 'percentage';
-    selectedNowPlayingDanceabilityFormat = localStorage.getItem(STORAGE_KEY_NOW_PLAYING_DANCEABILITY_FORMAT) || 'percentage';
-    selectedNowPlayingValenceFormat = localStorage.getItem(STORAGE_KEY_NOW_PLAYING_VALENCE_FORMAT) || 'percentage';
-    selectedNowPlayingKeyFormat = localStorage.getItem(STORAGE_KEY_NOW_PLAYING_KEY_FORMAT) || 'standard';
-    selectedNowPlayingPopularityFormat = localStorage.getItem(STORAGE_KEY_NOW_PLAYING_POPULARITY_FORMAT) || 'raw';
-    selectedNowPlayingSeparator = localStorage.getItem(STORAGE_KEY_NOW_PLAYING_SEPARATOR) || '•';
 
     showArtistDiscographyContextMenu = localStorage.getItem(STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU) === "true";
     const showShuffleContextMenuStored = localStorage.getItem(STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU);
@@ -4281,7 +4198,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         sortOrderState[sortType] = storedValue === "true";
     }
 
-    migrateLegacyNpSettings();
+    nowPlayingData.loadSettings();
     migrateAndLoadExtraColumnsConfig();
   }
 
@@ -4327,18 +4244,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     localStorage.setItem(STORAGE_KEY_LIKE_BUTTON_CONFIG, JSON.stringify(likeButtonConfig));
     localStorage.setItem(STORAGE_KEY_USE_ENERGY_WAVE_SHUFFLE, useEnergyWaveShuffle);
     localStorage.setItem(STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT, energyWaveShuffleLimit);
-    localStorage.setItem(STORAGE_KEY_SHOW_NOW_PLAYING_DATA, showNowPlayingData);
-    localStorage.setItem(STORAGE_KEY_NOW_PLAYING_DATA_TYPE, selectedNowPlayingDataType);
-    localStorage.setItem(STORAGE_KEY_NOW_PLAYING_DATA_POSITION, selectedNowPlayingDataPosition);
-    localStorage.setItem(STORAGE_KEY_NOW_PLAYING_DATA_FORMAT, selectedNowPlayingDateFormat);
-    localStorage.setItem(STORAGE_KEY_NOW_PLAYING_PLAY_COUNT_FORMAT, selectedNowPlayingPlayCountFormat);
-    localStorage.setItem(STORAGE_KEY_NOW_PLAYING_TEMPO_FORMAT, selectedNowPlayingTempoFormat);
-    localStorage.setItem(STORAGE_KEY_NOW_PLAYING_ENERGY_FORMAT, selectedNowPlayingEnergyFormat);
-    localStorage.setItem(STORAGE_KEY_NOW_PLAYING_DANCEABILITY_FORMAT, selectedNowPlayingDanceabilityFormat);
-    localStorage.setItem(STORAGE_KEY_NOW_PLAYING_VALENCE_FORMAT, selectedNowPlayingValenceFormat);
-    localStorage.setItem(STORAGE_KEY_NOW_PLAYING_KEY_FORMAT, selectedNowPlayingKeyFormat);
-    localStorage.setItem(STORAGE_KEY_NOW_PLAYING_POPULARITY_FORMAT, selectedNowPlayingPopularityFormat);
-    localStorage.setItem(STORAGE_KEY_NOW_PLAYING_SEPARATOR, selectedNowPlayingSeparator);
+    nowPlayingData.saveSettings();
 
     localStorage.setItem(STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU, showArtistDiscographyContextMenu);
     localStorage.setItem(STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_TYPE, artistDiscographySortType);
@@ -4351,7 +4257,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     localStorage.setItem(STORAGE_KEY_FOLLOWED_RELEASES_CONFIG, JSON.stringify(followedReleasesConfig));
     localStorage.setItem(STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED, rangeExcludeUnlistened);
     localStorage.setItem(STORAGE_KEY_LOCAL_FILES_HANDLING, localFilesHandling);
-    localStorage.setItem(STORAGE_KEY_NP_CONFIG, JSON.stringify(nowPlayingConfig));
 
     localStorage.setItem(STORAGE_KEY_CF_RELEASE_DATE_FORMAT, cfColumnFormats.releaseDate);
 
@@ -4435,18 +4340,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           [STORAGE_KEY_RANDOM_GENRE_HISTORY]: "[]",
           [STORAGE_KEY_USE_ENERGY_WAVE_SHUFFLE]: "false",
           [STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT]: "all",
-          [STORAGE_KEY_SHOW_NOW_PLAYING_DATA]: "false",
-          [STORAGE_KEY_NOW_PLAYING_DATA_TYPE]: "releaseDate",
-          [STORAGE_KEY_NOW_PLAYING_DATA_POSITION]: ".main-trackInfo-name",
-          [STORAGE_KEY_NOW_PLAYING_DATA_FORMAT]: "YYYY",
-          [STORAGE_KEY_NOW_PLAYING_PLAY_COUNT_FORMAT]: "raw",
-          [STORAGE_KEY_NOW_PLAYING_TEMPO_FORMAT]: "with_unit",
-          [STORAGE_KEY_NOW_PLAYING_ENERGY_FORMAT]: "percentage",
-          [STORAGE_KEY_NOW_PLAYING_DANCEABILITY_FORMAT]: "percentage",
-          [STORAGE_KEY_NOW_PLAYING_VALENCE_FORMAT]: "percentage",
-          [STORAGE_KEY_NOW_PLAYING_KEY_FORMAT]: "standard",
-          [STORAGE_KEY_NOW_PLAYING_POPULARITY_FORMAT]: "raw",
-          [STORAGE_KEY_NOW_PLAYING_SEPARATOR]: "•",
+          ...DEFAULT_NOW_PLAYING_STORAGE_VALUES,
 
           [STORAGE_KEY_ARTIST_DISCOGRAPHY_MAP]: "{}",
           [STORAGE_KEY_ARTIST_DISCOGRAPHY_SHOW_DUP_MODAL]: "true",
@@ -4498,15 +4392,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           "boxsmix-dedicated-playlist-meta": "{}"
         };
 
-        if (key === STORAGE_KEY_NP_CONFIG) {
-          try {
-            const parsed = JSON.parse(value);
-            if (parsed && !parsed.title?.enabled && !parsed.artist?.enabled && parsed.title?.items?.length === 1 && parsed.title.items[0].type === "releaseDate" && parsed.title.items[0].format === "YYYY-MM-DD") {
-              return true;
-            }
-          } catch (e) {}
-          return false;
-        }
+        if (key === NOW_PLAYING_CONFIG_KEY) return isDefaultNowPlayingConfig(value);
 
         if (key === STORAGE_KEY_EXTRA_COLUMNS_CONFIG) {
           try {
@@ -4674,7 +4560,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
       try { updateArtistDiscographyContextMenu(); } catch (e) {}
       try { updateShuffleContextMenu(); } catch (e) {}
-      try { displayNowPlayingData(); } catch (e) {}
+      void nowPlayingData.display(true);
       try { genreTags.displayGenreTags(); } catch (e) {}
       try { genreTags.updateArtistPageGenres(); } catch (e) {}
       document.querySelectorAll<HTMLElement>("div[data-sp-grid]").forEach(g => { delete g._spLayoutKey; });
@@ -4932,62 +4818,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         exportBtn.disabled = false;
       }
     });
-  }
-
-  function migrateLegacyNpSettings() {
-    const storedConfig = localStorage.getItem(STORAGE_KEY_NP_CONFIG);
-    if (storedConfig) {
-        try {
-            nowPlayingConfig = JSON.parse(storedConfig);
-            return;
-        } catch (e) {
-            console.error("[BoxsMix] Failed to parse NP Config", e);
-        }
-    }
-
-    let format = 'raw';
-    switch (selectedNowPlayingDataType) {
-        case 'releaseDate': format = selectedNowPlayingDateFormat; break;
-        case 'trueReleaseDate': format = selectedNowPlayingDateFormat; break;
-        case 'playCount': format = selectedNowPlayingPlayCountFormat; break;
-        case 'tempo': format = selectedNowPlayingTempoFormat; break;
-        case 'energy': format = selectedNowPlayingEnergyFormat; break;
-        case 'danceability': format = selectedNowPlayingDanceabilityFormat; break;
-        case 'valence': format = selectedNowPlayingValenceFormat; break;
-        case 'key': format = selectedNowPlayingKeyFormat; break;
-        case 'popularity': format = selectedNowPlayingPopularityFormat; break;
-
-    }
-
-    const item = {
-        id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(),
-        type: selectedNowPlayingDataType,
-        format: format,
-        separator: selectedNowPlayingSeparator
-    };
-
-    const isLegacyEnabled = showNowPlayingData;
-
-    if (selectedNowPlayingDataPosition === '.main-trackInfo-artists') {
-        nowPlayingConfig = {
-            title: { enabled: false, items: [] },
-            artist: { enabled: isLegacyEnabled, items: [item] }
-        };
-    } else {
-        nowPlayingConfig = {
-            title: { enabled: isLegacyEnabled, items: [item] },
-            artist: { enabled: false, items: [] }
-        };
-    }
-
-    if (localStorage.getItem(STORAGE_KEY_SHOW_NOW_PLAYING_DATA) === null && !storedConfig) {
-         nowPlayingConfig = {
-            title: { enabled: false, items: [{ id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(), type: 'releaseDate', format: 'YYYY-MM-DD', separator: '•' }] },
-            artist: { enabled: false, items: [] }
-        };
-    }
-
-    localStorage.setItem(STORAGE_KEY_NP_CONFIG, JSON.stringify(nowPlayingConfig));
   }
 
   const BPM_KEY_CACHE_PREFIX = 'sp-bpmkey-v1-';
@@ -5698,24 +5528,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         </div>
     </div>
 \x20\x20\x20\x20
-    <div class="setting-row" id="showNowPlayingDataSetting">
-        <label class="col description">
-            Now Playing Extra Data
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Shows extra data like Release Date or Play Count next to the title or artist in the Now Playing bar.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <button id="nowPlayingSettingsBtn" class="column-settings-button" title="Now Playing Data Settings">
-                ${settingsSvg}
-            </button>
-            <label class="switch">
-                <input type="checkbox" id="showNowPlayingDataToggle" ${showNowPlayingData ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
+    ${nowPlayingData.settingsRow()}
 
     <div style="color: white; font-weight: bold; font-size: 18px; margin-top: 10px;">
         Context Menus
@@ -6047,10 +5860,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     const genreSourcesSettingsBtn = modalContainer.querySelector<HTMLButtonElement>("#genreSourcesSettingsBtn");
     const autoHideDiscographyNotificationToggle = modalContainer.querySelector<HTMLInputElement>("#autoHideDiscographyNotificationToggle");
     genreBlacklist.bindSettings(modalContainer);
+    nowPlayingData.bindSettings(modalContainer);
     const useEnergyWaveShuffleToggle = modalContainer.querySelector<HTMLInputElement>("#useEnergyWaveShuffleToggle");
     const energyWaveSettingsBtn = modalContainer.querySelector<HTMLButtonElement>("#energyWaveSettingsBtn");
-    const showNowPlayingDataToggle = modalContainer.querySelector<HTMLInputElement>("#showNowPlayingDataToggle");
-    const nowPlayingSettingsBtn = modalContainer.querySelector<HTMLButtonElement>("#nowPlayingSettingsBtn");
 
     likeButtonSettingsBtn.disabled = !showLikeButtonToggle.checked;
 
@@ -6139,41 +5951,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     genreSourcesSettingsBtn.addEventListener("click", () => {
         if (!genreSourcesSettingsBtn.disabled) {
             genreTags.showGenreTagsSettingsModal();
-        }
-    });
-
-    nowPlayingSettingsBtn.disabled = !showNowPlayingDataToggle.checked;
-
-    showNowPlayingDataToggle.addEventListener("change", () => {
-        showNowPlayingData = showNowPlayingDataToggle.checked;
-        nowPlayingSettingsBtn.disabled = !showNowPlayingData;
-
-        if (showNowPlayingData) {
-            if (nowPlayingConfig.title.items.length === 0 && nowPlayingConfig.artist.items.length === 0) {
-                nowPlayingConfig.title.enabled = true;
-                nowPlayingConfig.title.items.push({
-                    id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(),
-                    type: 'releaseDate',
-                    format: 'YYYY-MM-DD',
-                    separator: '•'
-                });
-            } else if (!nowPlayingConfig.title.enabled && !nowPlayingConfig.artist.enabled) {
-                if (nowPlayingConfig.title.items.length > 0) nowPlayingConfig.title.enabled = true;
-                else nowPlayingConfig.artist.enabled = true;
-            }
-        } else {
-            nowPlayingConfig.title.enabled = false;
-            nowPlayingConfig.artist.enabled = false;
-        }
-
-        localStorage.setItem(STORAGE_KEY_NP_CONFIG, JSON.stringify(nowPlayingConfig));
-        saveSettings();
-        displayNowPlayingData(true);
-    });
-
-    nowPlayingSettingsBtn.addEventListener("click", () => {
-        if (!nowPlayingSettingsBtn.disabled) {
-            showNowPlayingSettingsModal(true);
         }
     });
 
@@ -6902,557 +6679,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                 closeModal();
             }
         }
-    });
-  }
-
-  function showNowPlayingSettingsModal(fromSettings = false) {
-    const existingOverlay = document.getElementById("boxsmix-np-settings-overlay");
-    if (existingOverlay) {
-        existingOverlay._cleanup?.();
-        existingOverlay.remove();
-    }
-
-    const abortController = new AbortController();
-    let localConfig = JSON.parse(JSON.stringify(nowPlayingConfig));
-    if (!localConfig.title) localConfig.title = { enabled: false, items: [] };
-    if (!localConfig.artist) localConfig.artist = { enabled: false, items: [] };
-
-    let editingState = {
-        section: null,
-        index: -1
-    };
-    let lastEditingState = { section: null, index: -1 };
-
-    const overlay = document.createElement("div");
-    overlay.id = "boxsmix-np-settings-overlay";
-    const overlayBackgroundColor = fromSettings ? 'rgba(0, 0, 0, 0.7)' : 'rgba(0, 0, 0, 0.5)';
-    const backdropFilter = fromSettings ? 'backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);' : '';
-    overlay.style.cssText = `
-        position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-        background-color: ${overlayBackgroundColor}; z-index: 2005;
-        display: flex; justify-content: center; align-items: center;
-        ${backdropFilter} opacity: 0; transition: opacity 0.2s ease;
-    `;
-
-    const modalContainer = document.createElement("div");
-    modalContainer.className = "boxsmix-np-settings-modal boxsmix-font-scope";
-    modalContainer.style.cssText = `
-        box-sizing: border-box !important;
-        z-index: 2006;
-        width: min(700px, 92vw) !important;
-        max-width: 700px !important;
-        min-width: min(320px, 92vw) !important;
-        min-height: 0 !important;
-        max-height: 85vh !important;
-        flex-shrink: 0 !important;
-        overflow: hidden;
-        background-color: #181818 !important;
-        color: var(--spice-text, #ffffff);
-        border: 2px solid #282828;
-        border-radius: 16px;
-        display: flex;
-        flex-direction: column;
-        box-shadow: 0 16px 48px rgba(0,0,0,0.5);
-    `;
-
-    const shadowRoot = modalContainer.attachShadow({ mode: 'open' });
-    modalContainer.querySelector = (sel) => shadowRoot.querySelector(sel);
-    modalContainer.querySelectorAll = (sel) => shadowRoot.querySelectorAll(sel);
-
-    const DATA_TYPES = [
-        { value: 'releaseDate', label: 'Release Date' },
-        { value: 'trueReleaseDate', label: 'True Release Date' },
-        { value: 'playCount', label: 'Play Count' },
-        { value: 'popularity', label: 'Popularity' },
-
-        { value: 'tempo', label: 'Tempo (BPM)' },
-        { value: 'energy', label: 'Energy' },
-        { value: 'danceability', label: 'Danceability' },
-        { value: 'valence', label: 'Valence' },
-        { value: 'key', label: 'Key' }
-    ];
-
-    const FORMAT_OPTIONS = {
-        releaseDate: [
-            { value: 'YYYY', label: 'YYYY' },
-            { value: 'YYYY-MM-DD', label: 'YYYY-MM-DD' },
-            { value: 'MM-DD-YYYY', label: 'MM-DD-YYYY' },
-            { value: 'MMM D, YYYY', label: 'Month D, YYYY' }
-        ],
-        trueReleaseDate: [
-            { value: 'YYYY', label: 'YYYY' },
-            { value: 'YYYY-MM-DD', label: 'YYYY-MM-DD' },
-            { value: 'MM-DD-YYYY', label: 'MM-DD-YYYY' },
-            { value: 'MMM D, YYYY', label: 'Month D, YYYY' }
-        ],
-        playCount: [
-            { value: 'raw', label: 'Full (1,234,567)' },
-            { value: 'abbreviated', label: 'Short (1.2M)' },
-            { value: 'rounded_abbreviated', label: 'Simple (1M)' }
-        ],
-        popularity: [
-            { value: 'raw', label: 'Raw Number (75)' },
-            { value: 'percentage', label: 'Percentage (75%)' },
-            { value: 'with_label', label: 'Label (Pop: 75)' }
-        ],
-
-        tempo: [
-            { value: 'with_unit', label: '120 BPM' },
-            { value: 'raw', label: '120' }
-        ],
-        key: [
-            { value: 'standard', label: 'Standard (Cm)' },
-            { value: 'camelot', label: 'Camelot (5A)' },
-            { value: 'openkey', label: 'Open Key (4d)' },
-            { value: 'full_name', label: 'Full Name (C Minor)' },
-            { value: 'standard_camelot', label: 'Standard + Camelot (Cm (5A))' }
-        ],
-        default: [
-            { value: 'raw', label: 'Raw Value' },
-            { value: 'percentage', label: 'Percentage' }
-        ]
-    };
-
-    let liveUpdateTimer = null;
-
-    const performUpdate = (updateUI) => {
-        nowPlayingConfig = JSON.parse(JSON.stringify(localConfig));
-
-        const mainSettingsRoot = document.querySelector<HTMLElement>(".boxsmix-settings")?.shadowRoot;
-        if (!nowPlayingConfig.title.enabled && !nowPlayingConfig.artist.enabled) {
-            showNowPlayingData = false;
-            const mainToggle = mainSettingsRoot?.querySelector<HTMLInputElement>("#showNowPlayingDataToggle") || (document.getElementById("showNowPlayingDataToggle") as HTMLInputElement);
-            if (mainToggle) mainToggle.checked = false;
-            const settingsBtn = mainSettingsRoot?.querySelector<HTMLButtonElement>("#nowPlayingSettingsBtn") || (document.getElementById("nowPlayingSettingsBtn") as HTMLButtonElement);
-            if (settingsBtn) settingsBtn.disabled = true;
-            cleanupNowPlayingData();
-        } else {
-            showNowPlayingData = true;
-            const mainToggle = mainSettingsRoot?.querySelector<HTMLInputElement>("#showNowPlayingDataToggle") || (document.getElementById("showNowPlayingDataToggle") as HTMLInputElement);
-            if (mainToggle) mainToggle.checked = true;
-            const settingsBtn = mainSettingsRoot?.querySelector<HTMLButtonElement>("#nowPlayingSettingsBtn") || (document.getElementById("nowPlayingSettingsBtn") as HTMLButtonElement);
-            if (settingsBtn) settingsBtn.disabled = false;
-        }
-
-        localStorage.setItem(STORAGE_KEY_NP_CONFIG, JSON.stringify(nowPlayingConfig));
-        saveSettings();
-
-        if (updateUI) {
-            clearTimeout(liveUpdateTimer);
-            liveUpdateTimer = setTimeout(() => {
-                cleanupNowPlayingData();
-                displayNowPlayingData(true);
-            }, 50);
-        }
-    };
-
-    const onInteraction = () => {
-        performUpdate(!fromSettings);
-    };
-
-    let isClosing = false;
-    let activeCloseDropdown = null;
-    const removeActiveCloseDropdown = () => {
-        if (activeCloseDropdown) {
-            document.removeEventListener('click', activeCloseDropdown);
-            activeCloseDropdown = null;
-        }
-    };
-
-    overlay._cleanup = () => {
-        clearTimeout(liveUpdateTimer);
-        removeActiveCloseDropdown();
-        abortController.abort();
-    };
-
-    const onClose = () => {
-        if (isClosing) return;
-        isClosing = true;
-        removeActiveCloseDropdown();
-        abortController.abort();
-        clearTimeout(liveUpdateTimer);
-        performUpdate(true);
-        overlay.style.pointerEvents = "none";
-        overlay.style.opacity = "0";
-        setTimeout(() => overlay.remove(), 200);
-    };
-
-    document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") {
-            const visibleDropdown = modalContainer.querySelector<HTMLElement>('.separator-dropdown.visible');
-            if (visibleDropdown) {
-                e.preventDefault();
-                e.stopPropagation();
-                visibleDropdown.classList.remove('visible');
-                removeActiveCloseDropdown();
-                return;
-            }
-            e.preventDefault();
-            e.stopPropagation();
-            onClose();
-        }
-    }, { capture: true, signal: abortController.signal });
-
-    const render = () => {
-        removeActiveCloseDropdown();
-        const shouldAnimate = editingState.section !== lastEditingState.section || editingState.index !== lastEditingState.index;
-        shadowRoot.innerHTML = `
-            <style>
-              :host { font-family: 'SpotifyMixUI', sans-serif !important; color: #fff; display: flex; flex-direction: column; width: 100%; }
-              *, *::before, *::after { box-sizing: border-box; font-family: 'SpotifyMixUI', sans-serif !important; }
-              .np-modal-header { padding: 24px 32px 16px; border-bottom: 1px solid #282828; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
-              .np-modal-title { font-size: 24px; font-weight: 700; color: white; margin: 0; }
-              .np-close-btn { background: none; border: none; color: #b3b3b3; cursor: pointer; padding: 4px; display: flex; transition: color 0.2s; }
-              .np-close-btn:hover { color: white; }
-              .np-modal-body { padding: 24px 32px; overflow-y: auto; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 32px; scrollbar-width: thin; scrollbar-color: #555 transparent; }
-              .np-modal-body::-webkit-scrollbar { width: 8px; }
-              .np-modal-body::-webkit-scrollbar-thumb { background-color: #555; border-radius: 4px; border: 2px solid #181818; }
-              .config-section { display: flex; flex-direction: column; gap: 16px; }
-              .section-header { display: flex; align-items: center; justify-content: space-between; }
-              .section-title { font-size: 16px; font-weight: 700; color: white; }
-              .pills-container { display: flex; flex-wrap: wrap; gap: 8px; background: #242424; padding: 12px; border-radius: 8px; border: 1px solid #333; min-height: 56px; align-items: center; }
-              .config-section.disabled .pills-container { opacity: 0.5; pointer-events: none; }
-              .np-pill { background: #3e3e3e; color: #eee; border-radius: 16px; padding: 6px 12px; font-size: 13px; font-weight: 500; cursor: pointer; user-select: none; display: flex; align-items: center; gap: 6px; border: 1px solid transparent; transition: all 0.2s ease; }
-              .np-pill:hover { background: #4e4e4e; border-color: #666; }
-              .np-pill.active { background: #1ED760; color: black; border-color: #1ED760; }
-              .add-pill-btn { width: 32px; height: 32px; border-radius: 50%; border: 1px solid #555; background: transparent; color: #aaa; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.2s; }
-              .add-pill-btn:hover { border-color: #fff; color: #fff; background: rgba(255,255,255,0.1); }
-              .item-settings-panel { background: #2a2a2a; border: 1px solid #3e3e3e; border-radius: 8px; padding: 16px; margin-top: 4px; display: grid; grid-template-columns: 1.2fr 1.2fr 0.6fr; gap: 12px; }
-              .item-settings-panel.animate { animation: slideDown 0.2s ease; }
-              .item-settings-panel.exiting { animation: slideUp 0.2s ease forwards; pointer-events: none; }
-              @keyframes slideDown { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
-              @keyframes slideUp { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-5px); } }
-              .setting-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-              .setting-label { font-size: 11px; color: #b3b3b3; text-transform: uppercase; font-weight: 700; letter-spacing: 0.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-              .np-select, .np-input { background: #181818; border: 1px solid #444; color: white; padding: 8px; border-radius: 4px; font-size: 13px; width: 100%; }
-              .np-select:focus, .np-input:focus { border-color: #888; outline: none; }
-              .sp-separator-container { position: relative; display: flex; gap: 6px; margin: 0; }
-              .toggle-sep-menu-btn { background: #333; border: 1px solid #444; color: #ccc; border-radius: 4px; width: 32px; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-              .toggle-sep-menu-btn:hover { background: #444; color: white; }
-              .separator-dropdown { display: none; position: absolute; background-color: #282828; border: 1px solid #444; border-radius: 4px; padding: 8px; width: 250px; z-index: 100; top: 100%; right: 0; box-shadow: 0 4px 12px rgba(0,0,0,0.5); grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 4px; }
-              .separator-dropdown.visible { display: grid; }
-              .separator-option { background: #3e3e3e; border: none; color: #eee; border-radius: 4px; padding: 6px 0; cursor: pointer; font-size: 14px; text-align: center; display: flex; align-items: center; justify-content: center; }
-              .separator-option:hover { background: #555; color: white; }
-              .panel-actions { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; margin-top: 8px; padding-top: 16px; border-top: 1px solid #3e3e3e; }
-              .move-btn { background: transparent; border: 1px solid #555; color: #ccc; padding: 4px 12px; border-radius: 4px; cursor: pointer; font-size: 12px; }
-              .move-btn:hover { border-color: #fff; color: #fff; }
-              .move-btn:disabled { opacity: 0.3; cursor: default; border-color: #555; color: #ccc; }
-              .delete-btn { background: rgba(220, 53, 69, 0.2); border: 1px solid rgba(220, 53, 69, 0.5); color: #ff6b6b; padding: 6px 16px; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600; }
-              .delete-btn:hover { background: rgba(220, 53, 69, 0.4); color: white; }
-              .switch { position: relative; display: inline-block; width: 40px; height: 24px; flex-shrink: 0; }
-              .switch input { opacity: 0; width: 0; height: 0; }
-              .sliderx { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #484848; border-radius: 24px; transition: .2s; }
-              .sliderx:before { position: absolute; content: ""; height: 18px; width: 18px; left: 3px; bottom: 3px; background-color: white; border-radius: 50%; transition: .2s; }
-              input:checked + .sliderx { background-color: #1DB954; }
-              input:checked + .sliderx:before { transform: translateX(16px); }
-              .switch.disabled .sliderx { opacity: 0.5; cursor: not-allowed; }
-              .np-modal-footer { padding: 20px 32px; border-top: 1px solid #282828; display: flex; justify-content: flex-end; flex-shrink: 0; flex-wrap: wrap; }
-              .save-btn { background: #1ED760; color: black; border: none; padding: 10px 24px; border-radius: 24px; font-weight: 700; cursor: pointer; font-size: 14px; }
-              .save-btn:hover { background: #3BE377; }
-              @media (max-width: 560px) {
-                .item-settings-panel { grid-template-columns: 1fr; }
-                .panel-actions { flex-wrap: wrap; gap: 8px; }
-              }
-            </style>
-\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-            <div class="np-modal-header">
-                <h2 class="np-modal-title">Now Playing Data</h2>
-                <button class="np-close-btn" id="np-close-x">${closeIcon24Svg}</button>
-            </div>
-            <div class="np-modal-body">
-                ${renderSection('title', 'Next to Track Title', shouldAnimate)}
-                ${renderSection('artist', 'Next to Artist Name', shouldAnimate)}
-            </div>
-            <div class="np-modal-footer">
-                <button class="save-btn" id="np-save-btn">Done</button>
-            </div>
-        `;
-
-        lastEditingState = { ...editingState };
-        attachEventListeners();
-    };
-
-    const renderSection = (sectionKey, title, shouldAnimate) => {
-        const config = localConfig[sectionKey];
-        const isEditingThisSection = editingState.section === sectionKey;
-
-        let pillsHtml = config.items.map((item, idx) => {
-            const isActive = isEditingThisSection && editingState.index === idx;
-            const typeLabel = DATA_TYPES.find(t => t.value === item.type)?.label || item.type;
-            const sepPreview = item.separator ? `<span style="opacity:0.6; font-size:10px; margin-left:4px;">${escapeHtml(item.separator, "")}</span>` : '';
-            return `<div class="np-pill ${isActive ? 'active' : ''}" data-section="${sectionKey}" data-index="${idx}">${typeLabel}${sepPreview}</div>`;
-        }).join('');
-
-        let settingsPanelHtml = '';
-        if (isEditingThisSection && editingState.index > -1 && config.items[editingState.index]) {
-            const item = config.items[editingState.index];
-            settingsPanelHtml = renderSettingsPanel(item, sectionKey, editingState.index, config.items.length, shouldAnimate);
-        }
-
-        return `
-            <div class="config-section ${!config.enabled ? 'disabled' : ''}">
-                <div class="section-header">
-                    <span class="section-title">${title}</span>
-                    <label class="switch">
-                        <input type="checkbox" class="section-toggle" data-section="${sectionKey}" ${config.enabled ? 'checked' : ''}>
-                        <span class="sliderx"></span>
-                    </label>
-                </div>
-                <div class="pills-container">
-                    ${pillsHtml}
-                    <button class="add-pill-btn" data-section="${sectionKey}" title="Add Data Point">
-                        ${addPillIconSvg}
-                    </button>
-                </div>
-                ${settingsPanelHtml}
-            </div>
-        `;
-    };
-
-    const renderSettingsPanel = (item, section, index, totalItems, shouldAnimate) => {
-        const typeOpts = DATA_TYPES.map(t => `<option value="${t.value}" ${item.type === t.value ? 'selected' : ''}>${t.label}</option>`).join('');
-
-        const relevantFormats = FORMAT_OPTIONS[item.type] || FORMAT_OPTIONS.default;
-        let currentFormat = item.format || 'raw';
-
-        const formatOpts = relevantFormats.map(f =>
-            `<option value="${f.value}" ${currentFormat === f.value ? 'selected' : ''}>${f.label}</option>`
-        ).join('');
-
-        const separatorGrid = npSeparatorOptions.map(sep =>
-            `<div class="separator-option" data-val="${sep.value}">${sep.text}</div>`
-        ).join('');
-
-        return `
-            <div class="item-settings-panel ${shouldAnimate ? 'animate' : ''}">
-                <div class="setting-group">
-                    <span class="setting-label">Data Type</span>
-                    <select class="np-select item-type-select" data-section="${section}" data-index="${index}">
-                        ${typeOpts}
-                    </select>
-                </div>
-                <div class="setting-group">
-                    <span class="setting-label">Format Style</span>
-                    <select class="np-select item-format-select" data-section="${section}" data-index="${index}">
-                        ${formatOpts}
-                    </select>
-                </div>
-                <div class="setting-group">
-                    <span class="setting-label">Separator</span>
-                    <div class="sp-separator-container">
-                        <input type="text" class="np-input item-separator-input" value="${escapeHtml(item.separator || '', "")}" placeholder="None" data-section="${section}" data-index="${index}">
-                        <button class="toggle-sep-menu-btn" title="Presets">▼</button>
-                        <div class="separator-dropdown">
-                            ${separatorGrid}
-                        </div>
-                    </div>
-                </div>
-                <div class="panel-actions">
-                    <div style="display:flex; gap:8px;">
-                        <button class="move-btn move-left" data-section="${section}" data-index="${index}" ${index === 0 ? 'disabled' : ''}>&larr; Move Left</button>
-                        <button class="move-btn move-right" data-section="${section}" data-index="${index}" ${index === totalItems - 1 ? 'disabled' : ''}>Move Right &rarr;</button>
-                    </div>
-                    <button class="delete-btn" data-section="${section}" data-index="${index}">Remove Item</button>
-                </div>
-            </div>
-        `;
-    };
-
-    const attachEventListeners = () => {
-        modalContainer.querySelectorAll<HTMLElement>('.section-toggle').forEach(toggle => {
-            toggle.addEventListener('change', (e) => {
-                localConfig[(e.target as HTMLElement).dataset.section].enabled = (e.target as HTMLInputElement).checked;
-                onInteraction();
-                render();
-            });
-        });
-
-        modalContainer.querySelectorAll<HTMLElement>('.add-pill-btn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                const s = (e.currentTarget as HTMLElement).dataset.section;
-                const newItem = {
-                    id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(),
-                    type: 'playCount',
-                    format: 'raw',
-                    separator: '•'
-                };
-                localConfig[s].items.push(newItem);
-                editingState = { section: s, index: localConfig[s].items.length - 1 };
-                onInteraction();
-                render();
-            });
-        });
-
-        modalContainer.querySelectorAll<HTMLElement>('.np-pill').forEach(pill => {
-            pill.addEventListener('click', (e) => {
-                const s = (e.currentTarget as HTMLElement).dataset.section;
-                const i = parseInt((e.currentTarget as HTMLElement).dataset.index);
-
-                if (editingState.section === s && editingState.index === i) {
-                    editingState = { section: null, index: -1 };
-                } else {
-                    editingState = { section: s, index: i };
-                }
-                render();
-            });
-        });
-
-        modalContainer.querySelector<HTMLButtonElement>('#np-close-x').onclick = onClose;
-        modalContainer.querySelector<HTMLButtonElement>('#np-save-btn').onclick = onClose;
-
-        const typeSelect = modalContainer.querySelector<HTMLElement>('.item-type-select');
-        if (typeSelect) {
-            typeSelect.addEventListener('change', (e) => {
-                const s = (e.target as HTMLElement).dataset.section;
-                const i = parseInt((e.target as HTMLElement).dataset.index);
-                localConfig[s].items[i].type = (e.target as HTMLInputElement).value;
-                const defaults = FORMAT_OPTIONS[(e.target as HTMLInputElement).value] || FORMAT_OPTIONS.default;
-                localConfig[s].items[i].format = defaults[0].value;
-                onInteraction();
-                render();
-            });
-        }
-
-        const formatSelect = modalContainer.querySelector<HTMLElement>('.item-format-select');
-        if (formatSelect) {
-            formatSelect.addEventListener('change', (e) => {
-                const s = (e.target as HTMLElement).dataset.section;
-                const i = parseInt((e.target as HTMLElement).dataset.index);
-                localConfig[s].items[i].format = (e.target as HTMLInputElement).value;
-                onInteraction();
-            });
-        }
-
-        const sepInput = modalContainer.querySelector<HTMLInputElement>('.item-separator-input');
-        if (sepInput) {
-            sepInput.addEventListener('input', (e) => {
-                const s = (e.target as HTMLElement).dataset.section;
-                const i = parseInt((e.target as HTMLElement).dataset.index);
-                localConfig[s].items[i].separator = (e.target as HTMLInputElement).value;
-                onInteraction();
-            });
-            sepInput.addEventListener('blur', () => render());
-        }
-
-        modalContainer.querySelectorAll<HTMLElement>('.toggle-sep-menu-btn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                const dropdown = (btn.nextElementSibling as HTMLElement);
-
-                if (!dropdown.classList.contains('visible')) {
-                    const btnRect = btn.getBoundingClientRect();
-                    const bodyContainer = btn.closest<HTMLElement>('.np-modal-body');
-                    const bodyRect = bodyContainer.getBoundingClientRect();
-
-                    const spaceBelow = bodyRect.bottom - btnRect.bottom;
-
-                    if (spaceBelow < 150) {
-                        dropdown.style.top = 'auto';
-                        dropdown.style.bottom = '100%';
-                        dropdown.style.marginTop = '0';
-                        dropdown.style.marginBottom = '4px';
-                    } else {
-                        dropdown.style.top = '100%';
-                        dropdown.style.bottom = 'auto';
-                        dropdown.style.marginTop = '4px';
-                        dropdown.style.marginBottom = '0';
-                    }
-                    dropdown.classList.add('visible');
-                } else {
-                    dropdown.classList.remove('visible');
-                }
-
-                removeActiveCloseDropdown();
-                if (dropdown.classList.contains('visible')) {
-                    activeCloseDropdown = (evt) => {
-                        const path = evt.composedPath();
-                        if (!path.includes(dropdown) && !path.includes(btn)) {
-                            dropdown.classList.remove('visible');
-                            removeActiveCloseDropdown();
-                        }
-                    };
-                    document.addEventListener('click', activeCloseDropdown, { signal: abortController.signal });
-                }
-            });
-        });
-
-        modalContainer.querySelectorAll<HTMLElement>('.separator-option').forEach(opt => {
-            opt.addEventListener('click', (e) => {
-                if (sepInput) {
-                    sepInput.value = (e.target as HTMLElement).dataset.val;
-                    sepInput.dispatchEvent(new Event('input'));
-                    render();
-                }
-            });
-        });
-
-        const moveLeftBtn = modalContainer.querySelector<HTMLElement>('.move-left');
-        if (moveLeftBtn) {
-            moveLeftBtn.addEventListener('click', (e) => {
-                const s = (e.target as HTMLElement).dataset.section;
-                const i = parseInt((e.target as HTMLElement).dataset.index);
-                if (i > 0) {
-                    const temp = localConfig[s].items[i];
-                    localConfig[s].items[i] = localConfig[s].items[i-1];
-                    localConfig[s].items[i-1] = temp;
-                    editingState.index = i - 1;
-                    onInteraction();
-                    render();
-                }
-            });
-        }
-
-        const moveRightBtn = modalContainer.querySelector<HTMLElement>('.move-right');
-        if (moveRightBtn) {
-            moveRightBtn.addEventListener('click', (e) => {
-                const s = (e.target as HTMLElement).dataset.section;
-                const i = parseInt((e.target as HTMLElement).dataset.index);
-                if (i < localConfig[s].items.length - 1) {
-                    const temp = localConfig[s].items[i];
-                    localConfig[s].items[i] = localConfig[s].items[i+1];
-                    localConfig[s].items[i+1] = temp;
-                    editingState.index = i + 1;
-                    onInteraction();
-                    render();
-                }
-            });
-        }
-
-        const deleteBtn = modalContainer.querySelector<HTMLElement>('.delete-btn');
-        if (deleteBtn) {
-            deleteBtn.addEventListener('click', (e) => {
-                const btn = (e.currentTarget as HTMLElement);
-                const panel = btn.closest<HTMLElement>('.item-settings-panel');
-
-                const performDelete = () => {
-                    const s = btn.dataset.section;
-                    const i = parseInt(btn.dataset.index);
-                    localConfig[s].items.splice(i, 1);
-                    editingState = { section: null, index: -1 };
-                    onInteraction();
-                    render();
-                };
-
-                if (panel) {
-                    panel.classList.add('exiting');
-                    setTimeout(performDelete, 190);
-                } else {
-                    performDelete();
-                }
-            });
-        }
-    };
-
-    document.body.appendChild(overlay);
-    overlay.appendChild(modalContainer);
-    render();
-
-    requestAnimationFrame(() => {
-        overlay.style.opacity = "1";
-    });
-
-    overlay.addEventListener('click', (e) => {
-        if (e.target === overlay) onClose();
     });
   }
 
@@ -11740,10 +10966,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
       const shouldPrefetchDisplayGenres = Boolean(genreTags.settings.showGenreTags && genreTags.settings.showGenreTagsNowPlaying);
       const shouldPrefetchBlacklist = genreBlacklist.hasActiveRules();
-      const titleNeeded = Boolean(showNowPlayingData && nowPlayingConfig.title?.enabled && nowPlayingConfig.title.items?.length > 0);
-      const artistNeeded = Boolean(showNowPlayingData && nowPlayingConfig.artist?.enabled && nowPlayingConfig.artist.items?.length > 0);
 
-      if (!shouldPrefetchDisplayGenres && !shouldPrefetchBlacklist && !titleNeeded && !artistNeeded) return;
+      if (!shouldPrefetchDisplayGenres && !shouldPrefetchBlacklist && !nowPlayingData.hasPrefetchData()) return;
 
       try {
           await wait(500);
@@ -11799,637 +11023,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
               genreBlacklist.prefetch(mockTrackObj, displayGenresPromise).catch(() => {});
           }
 
-          if (titleNeeded || artistNeeded) {
-              const allItems = [
-                  ...(titleNeeded ? nowPlayingConfig.title.items : []),
-                  ...(artistNeeded ? nowPlayingConfig.artist.items : [])
-              ];
-              const typesNeeded = new Set(allItems.map(item => item.type));
-
-              if (typesNeeded.has('releaseDate')) {
-                  getTrackDetailsWithReleaseDate(mockTrackObj).catch(() => {});
-              }
-              if (typesNeeded.has('trueReleaseDate')) {
-                  getTrackDetailsWithTrueReleaseDate(mockTrackObj).catch(() => {});
-              }
-              if (typesNeeded.has('playCount') && albumId) {
-                  getTrackDetailsWithPlayCount(mockTrackObj).catch(() => {});
-              }
-              if (typesNeeded.has('popularity')) {
-                  fetchInternalTrackMetadata(trackId).catch(() => {});
-              }
-
-
-              const audioFeatureTypes = ['tempo', 'energy', 'danceability', 'valence', 'key'];
-              if ([...typesNeeded].some(t => audioFeatureTypes.includes(t))) {
-                  getBatchTrackStats([trackId]).catch(() => {});
-              }
-          }
+          nowPlayingData.prefetch(mockTrackObj);
       } catch (e) {
       }
-  }
-
-  let npDataRenderRunId = 0;
-  let npDataInFlightState = null;
-  let npUiReconcileTimer = null;
-
-  function getNowPlayingBarElements() {
-      const npBar = document.querySelector<HTMLElement>('.main-nowPlayingBar-left') || document.querySelector<HTMLElement>('[data-testid="now-playing-bar"]');
-      const searchRoot = npBar || document;
-      let npWidget = searchRoot.querySelector<HTMLElement>('.main-nowPlayingWidget-nowPlaying')
-          || searchRoot.querySelector<HTMLElement>('[data-testid="now-playing-widget"], [data-testid="now-playing-widget-v2"]')
-          || searchRoot.querySelector<HTMLElement>('[data-testid^="now-playing-widget"]:not([data-testid*="byline"])');
-      if (!npWidget && npBar) {
-          npWidget = npBar.querySelector<HTMLElement>('[role="region"][aria-label]');
-      }
-      if (npWidget?.closest<HTMLElement>('.main-nowPlayingView-panel')) {
-          npWidget = null;
-      }
-
-      const scope = npWidget || npBar;
-      if (!scope || scope.closest<HTMLElement>('.main-nowPlayingView-panel')) {
-          return { npWidget: null, trackInfo: null, titleParent: null, artistParent: null };
-      }
-
-      let trackInfo = scope.querySelector<HTMLElement>('.main-nowPlayingWidget-trackInfo, .main-trackInfo-container');
-      let titleParent = scope.querySelector<HTMLElement>('.main-trackInfo-name');
-      let artistParent = scope.querySelector<HTMLElement>('.main-trackInfo-artists');
-
-      if (titleParent && artistParent && titleParent.contains(artistParent)) {
-          titleParent = null;
-      }
-
-      if (!trackInfo || !titleParent || !artistParent) {
-          const isCoverLink = (el) => Boolean(el.closest('[data-testid="cover-art-container"], .main-coverSlotCollapsed-container, .main-nowPlayingWidget-coverArt'));
-          const links = Array.from(scope.querySelectorAll('a')).filter(a => !isCoverLink(a));
-          const titleLink =
-              scope.querySelector<HTMLElement>('[data-testid="context-item-link"]') ||
-              scope.querySelector<HTMLElement>('[data-testid="context-item-info-title"] a, [data-testid="context-item-info-title"]') ||
-              links.find(a => {
-                  if (artistParent?.contains(a)) return false;
-                  const h = a.getAttribute('href') || '';
-                  return h.startsWith('/album/') || h.startsWith('/track/');
-              });
-          const artistNode =
-              scope.querySelector<HTMLElement>('[data-testid$="-byline"], [data-testid="context-item-info-subtitles"]') ||
-              links.find(a => (a.getAttribute('href') || '').startsWith('/artist/'));
-
-          if (!trackInfo && titleLink && artistNode) {
-              let curr = titleLink.parentElement;
-              while (curr && curr !== scope) {
-                  if (curr.contains(artistNode)) {
-                      trackInfo = curr;
-                      break;
-                  }
-                  curr = curr.parentElement;
-              }
-          }
-
-          if (!trackInfo && titleLink) {
-              let p = titleLink.parentElement;
-              while (p && p.parentElement && p.parentElement !== scope) {
-                  p = p.parentElement;
-              }
-              trackInfo = p || null;
-          }
-
-          if (!titleParent && titleLink) {
-              const infoRoot = trackInfo || Array.from((scope.children as HTMLCollectionOf<HTMLElement>)).find(c => c.contains(titleLink));
-              const titleRow = infoRoot
-                  ? Array.from((infoRoot.children as HTMLCollectionOf<HTMLElement>)).find(c => c.contains(titleLink) && c !== artistParent && (!artistNode || !c.contains(artistNode)))
-                  : null;
-              titleParent = titleRow || titleLink.closest<HTMLElement>('.main-trackInfo-overlay') || titleLink.closest<HTMLElement>('[data-encore-id="text"]') || titleLink.parentElement;
-          } else if (!titleParent && trackInfo) {
-              titleParent = Array.from((trackInfo.children as HTMLCollectionOf<HTMLElement>)).find(c => c.classList?.contains('main-trackInfo-overlay') && c !== artistParent) || null;
-          }
-
-          if (!artistParent && artistNode) {
-              const infoRoot = trackInfo || Array.from((scope.children as HTMLCollectionOf<HTMLElement>)).find(c => c.contains(artistNode));
-              const artistRow = infoRoot
-                  ? Array.from((infoRoot.children as HTMLCollectionOf<HTMLElement>)).find(c => c.contains(artistNode) && c !== titleParent && (!titleLink || !c.contains(titleLink)))
-                  : null;
-              artistParent = artistRow || artistNode.closest<HTMLElement>('.main-trackInfo-overlay') || artistNode.closest<HTMLElement>('[data-encore-id="text"]') || artistNode.parentElement;
-          }
-      }
-
-      return { npWidget: npWidget || scope, trackInfo, titleParent, artistParent };
-  }
-
-  function cleanupNowPlayingData(scope: Document | HTMLElement = document) {
-      if (!scope) return;
-      scope.querySelectorAll<HTMLElement>('.boxsmix-np-container').forEach(el => el.remove());
-      const resetParent = (el) => {
-          el.style.display = '';
-          el.style.alignItems = '';
-          el.style.minWidth = '';
-          el.style.width = '';
-          el.classList.remove('boxsmix-modified-parent');
-      };
-      if (scope !== document && (scope as HTMLElement).classList?.contains('boxsmix-modified-parent')) {
-          resetParent(scope);
-      }
-      scope.querySelectorAll<HTMLElement>('.boxsmix-modified-parent').forEach(resetParent);
-      scope.querySelectorAll<HTMLElement>('.boxsmix-modified-marquee').forEach(el => {
-          el.style.minWidth = '';
-          el.style.maxWidth = '';
-          el.style.flex = '';
-          el.style.width = '';
-          el.style.overflow = '';
-          el.style.overflowX = '';
-          el.classList.remove('boxsmix-modified-marquee');
-      });
-  }
-
-  function scheduleNowPlayingUiCheck(delayMs = 150) {
-      clearTimeout(npUiReconcileTimer);
-      npUiReconcileTimer = setTimeout(() => {
-          const track = Spicetify.Player?.data?.item;
-          if (!track?.uri || !track.uri.startsWith("spotify:track:") || Spicetify.URI.isLocalTrack(track.uri)) return;
-          const { trackInfo, titleParent, artistParent } = getNowPlayingBarElements();
-
-          const titleNeeded = Boolean(nowPlayingConfig.title?.enabled && nowPlayingConfig.title.items?.length > 0);
-          const artistNeeded = Boolean(nowPlayingConfig.artist?.enabled && nowPlayingConfig.artist.items?.length > 0);
-          if (titleNeeded || artistNeeded) {
-              const titleOk = !titleNeeded || (titleParent?.querySelector<HTMLElement>('.boxsmix-np-container')?.dataset.renderedForUri === track.uri);
-              const artistOk = !artistNeeded || (artistParent?.querySelector<HTMLElement>('.boxsmix-np-container')?.dataset.renderedForUri === track.uri);
-              if (!titleOk || !artistOk) {
-                  displayNowPlayingData();
-              }
-          }
-
-          genreTags.reconcileNowPlayingTags(track.uri, trackInfo);
-      }, delayMs);
-  }
-
-  function formatItemValue(dataObj, type, format) {
-      if (!dataObj) return null;
-
-      let val = null;
-      switch (type) {
-          case 'releaseDate': val = dataObj.releaseDate; break;
-          case 'trueReleaseDate': val = dataObj.trueReleaseDate; break;
-          case 'playCount': val = dataObj.playCount; break;
-          case 'popularity': val = dataObj.popularity; break;
-
-          case 'tempo': val = dataObj.tempo; break;
-          case 'energy': val = dataObj.energy; break;
-          case 'danceability': val = dataObj.danceability; break;
-          case 'valence': val = dataObj.valence; break;
-          case 'key': val = { key: dataObj.key_raw, mode: dataObj.mode, camelot: dataObj.camelot }; break;
-          default: val = dataObj[type];
-      }
-
-      if (val === undefined || val === null || val === "N/A" || val === -1) return null;
-
-      switch (type) {
-          case 'playCount': return formatPlayCount(val, format, true);
-          case 'releaseDate': return formatReleaseDate(val, format);
-          case 'trueReleaseDate': return formatReleaseDate(val, format);
-          case 'popularity': return formatPopularity(val, format);
-
-          case 'addedAt': return formatSpotifyDateAdded(val);
-          case 'tempo': return formatTempo(val, format);
-          case 'key': return formatKey(val.key, val.mode, format, val.camelot);
-          case 'energy': return formatAudioFeature(val, format, 'Energy');
-          case 'danceability': return formatAudioFeature(val, format, 'Dance');
-          case 'valence': return formatAudioFeature(val, format, 'Valence');
-          default: return String(val);
-      }
-  }
-
-  async function displayNowPlayingData(force = false) {
-    const MAX_RETRIES = 10;
-    let retryDelay = 250;
-
-    const titleNeeded = Boolean(nowPlayingConfig.title?.enabled && nowPlayingConfig.title.items?.length > 0);
-    const artistNeeded = Boolean(nowPlayingConfig.artist?.enabled && nowPlayingConfig.artist.items?.length > 0);
-
-    if (!titleNeeded && !artistNeeded) {
-        npDataRenderRunId++;
-        npDataInFlightState = null;
-        cleanupNowPlayingData();
-        return;
-    }
-
-    const initialTrack = Spicetify.Player.data?.item;
-    if (!force && initialTrack?.uri?.startsWith("spotify:track:") && !Spicetify.URI.isLocalTrack(initialTrack.uri)) {
-        const { npWidget, titleParent, artistParent } = getNowPlayingBarElements();
-        const titleEl = titleParent?.querySelector<HTMLElement>('.boxsmix-np-container');
-        const artistEl = artistParent?.querySelector<HTMLElement>('.boxsmix-np-container');
-        const titleReady = titleNeeded ? (titleEl?.dataset.renderedForUri === initialTrack.uri) : !titleEl;
-        const artistReady = artistNeeded ? (artistEl?.dataset.renderedForUri === initialTrack.uri) : !artistEl;
-        if (titleReady && artistReady) {
-            return;
-        }
-        if (
-            npDataInFlightState &&
-            npDataInFlightState.uri === initialTrack.uri &&
-            npWidget &&
-            npWidget === npDataInFlightState.npWidget &&
-            npWidget.isConnected
-        ) {
-            return;
-        }
-    }
-
-    const runId = ++npDataRenderRunId;
-
-    for (let i = 0; i < MAX_RETRIES; i++) {
-        if (runId !== npDataRenderRunId) return;
-
-        const track = Spicetify.Player.data?.item;
-        if (!track?.uri) {
-            await wait(retryDelay);
-            retryDelay = Math.min(retryDelay * 1.5, 2000);
-            continue;
-        }
-
-        if (!track.uri.startsWith("spotify:track:") || Spicetify.URI.isLocalTrack(track.uri)) {
-            npDataInFlightState = null;
-            cleanupNowPlayingData();
-            return;
-        }
-
-        const { npWidget, titleParent: currentTitleParent, artistParent: currentArtistParent } = getNowPlayingBarElements();
-        const missingNeededParent = (titleNeeded && !currentTitleParent) || (artistNeeded && !currentArtistParent);
-
-        if ((!currentTitleParent && !currentArtistParent) || (missingNeededParent && i < MAX_RETRIES - 1)) {
-            await wait(retryDelay);
-            retryDelay = Math.min(retryDelay * 1.5, 2000);
-            continue;
-        }
-
-        document.querySelectorAll<HTMLElement>('.boxsmix-np-container').forEach(el => {
-            if (!npWidget?.contains(el)) {
-                const parent = el.closest<HTMLElement>('.boxsmix-modified-parent');
-                el.remove();
-                if (parent) cleanupNowPlayingData(parent);
-            }
-        });
-
-        if (!titleNeeded && currentTitleParent) {
-            cleanupNowPlayingData(currentTitleParent);
-        }
-        if (!artistNeeded && currentArtistParent) {
-            cleanupNowPlayingData(currentArtistParent);
-        }
-
-        const titleRendered = currentTitleParent?.querySelector<HTMLElement>('.boxsmix-np-container')?.dataset.renderedForUri === track.uri;
-        const artistRendered = currentArtistParent?.querySelector<HTMLElement>('.boxsmix-np-container')?.dataset.renderedForUri === track.uri;
-
-        if (!force && (!titleNeeded || titleRendered) && (!artistNeeded || artistRendered)) {
-            return;
-        }
-
-        const existingTitleContainer = currentTitleParent?.querySelector<HTMLElement>('.boxsmix-np-container');
-        if (existingTitleContainer && (force || existingTitleContainer.dataset.renderedForUri !== track.uri)) {
-            existingTitleContainer.remove();
-        }
-        const existingArtistContainer = currentArtistParent?.querySelector<HTMLElement>('.boxsmix-np-container');
-        if (existingArtistContainer && (force || existingArtistContainer.dataset.renderedForUri !== track.uri)) {
-            existingArtistContainer.remove();
-        }
-
-        npDataInFlightState = { uri: track.uri, npWidget };
-
-        try {
-            const trackId = track.uri.split(":")[2];
-            const trackName = track.name || track.metadata?.title || "";
-            const primaryArtistName = track.artists?.[0]?.name || track.metadata?.artist_name || "";
-            const albumUri = track.album?.uri || track.metadata?.album_uri || "";
-            const albumId = albumUri ? albumUri.split(":")[2] : "";
-
-            const allItems = [
-                ...(titleNeeded ? nowPlayingConfig.title.items : []),
-                ...(artistNeeded ? nowPlayingConfig.artist.items : [])
-            ];
-
-            const typesNeeded = new Set(allItems.map(item => item.type));
-            const dataContext: Record<string, ClientData> = {};
-            const promises = [];
-
-            if (typesNeeded.has('releaseDate')) {
-                promises.push(getTrackDetailsWithReleaseDate({
-                    uri: track.uri,
-                    albumUri,
-                    name: trackName
-                }).then(d => dataContext.releaseDate = d));
-            }
-
-            if (typesNeeded.has('trueReleaseDate')) {
-                promises.push(getTrackDetailsWithTrueReleaseDate({
-                    uri: track.uri,
-                    albumUri,
-                    name: trackName,
-                    artists: track.artists || [],
-                    track: { external_ids: {} }
-                }).then(d => dataContext.trueReleaseDate = d));
-            }
-
-            if (typesNeeded.has('playCount')) {
-                promises.push(getTrackDetailsWithPlayCount({
-                    track: { id: trackId, album: { id: albumId } },
-                    name: trackName
-                }).then(d => dataContext.playCount = d));
-            }
-
-            if (typesNeeded.has('popularity')) {
-                const fetchPop = async () => {
-                    let val = null;
-                    const cachedMeta = await idb.get('trackMetadata', trackId, CACHE_EXPIRE_METADATA);
-                    if (cachedMeta && cachedMeta.popularity !== undefined && cachedMeta.popularity !== null) {
-                        val = cachedMeta.popularity;
-                    } else {
-                        const meta = await fetchInternalTrackMetadata(trackId);
-                        if (meta) {
-                            val = meta.popularity;
-                            const formattedMeta = mergeTrackCacheData(cachedMeta, meta, Boolean(meta.albumType || meta.album?.album_type));
-                            await idb.set('trackMetadata', trackId, formattedMeta);
-                        }
-                    }
-                    dataContext.popularity = { popularity: val };
-                };
-                promises.push(fetchPop());
-            }
-
-
-            const audioTypes = ['tempo', 'energy', 'danceability', 'valence', 'key'];
-            if ([...typesNeeded].some(t => audioTypes.includes(t))) {
-                promises.push(getBatchTrackStats([trackId]).then(stats => {
-                    const s = stats[trackId];
-                    if (s) {
-                        dataContext.tempo = s;
-                        dataContext.energy = s;
-                        dataContext.danceability = s;
-                        dataContext.valence = s;
-                        dataContext.key = s;
-                    }
-                }));
-            }
-
-            await Promise.all(promises);
-
-            if (runId !== npDataRenderRunId || track.uri !== Spicetify.Player.data?.item?.uri) return;
-
-            const liveEls = getNowPlayingBarElements();
-            const liveTitleParent = currentTitleParent?.isConnected ? currentTitleParent : liveEls.titleParent;
-            const liveArtistParent = currentArtistParent?.isConnected ? currentArtistParent : liveEls.artistParent;
-
-            if (((titleNeeded && !liveTitleParent) || (artistNeeded && !liveArtistParent)) && i < MAX_RETRIES - 1) {
-                await wait(retryDelay);
-                retryDelay = Math.min(retryDelay * 1.5, 2000);
-                continue;
-            }
-
-            const renderSection = async (initialContainer, items, isTitleSection) => {
-                let container = initialContainer;
-                if (!container || !items?.length) return;
-                if (runId !== npDataRenderRunId || track.uri !== Spicetify.Player.data?.item?.uri) return;
-
-                if (!isTitleSection && !titleNeeded) {
-                    const titleContainer = liveTitleParent?.isConnected ? liveTitleParent : getNowPlayingBarElements().titleParent;
-                    if (titleContainer) {
-                        let titleCheckAttempts = 0;
-                        while (titleCheckAttempts < 20) {
-                            if (runId !== npDataRenderRunId || track.uri !== Spicetify.Player.data?.item?.uri) return;
-                            const titleText = titleContainer.textContent || "";
-                            if (!trackName || titleText.includes(trackName) || titleText.includes(trackName.split('(')[0].trim())) {
-                                break;
-                            }
-                            await wait(50);
-                            titleCheckAttempts++;
-                        }
-                        await wait(50);
-                    }
-                }
-
-                const targetText = isTitleSection ? trackName : primaryArtistName;
-                let checkAttempts = 0;
-
-                while (checkAttempts < 20) {
-                    if (runId !== npDataRenderRunId || track.uri !== Spicetify.Player.data?.item?.uri) return;
-                    if (!container.isConnected) {
-                        const refreshed = getNowPlayingBarElements();
-                        container = isTitleSection ? refreshed.titleParent : refreshed.artistParent;
-                        if (!container) return;
-                    }
-                    const textContent = container.textContent || "";
-                    if (targetText && (textContent.includes(targetText) || textContent.includes(targetText.split('(')[0].trim()))) {
-                        break;
-                    }
-                    if (!isTitleSection && Array.from((container.querySelectorAll('a') as ArrayLike<HTMLElement>)).some(l => targetText && l.textContent.includes(targetText))) {
-                        break;
-                    }
-                    if (!targetText || checkAttempts >= 6) {
-                        break;
-                    }
-                    await wait(50);
-                    checkAttempts++;
-                }
-
-                if (runId !== npDataRenderRunId || track.uri !== Spicetify.Player.data?.item?.uri) return;
-                if (!container.isConnected) {
-                    const refreshed = getNowPlayingBarElements();
-                    container = isTitleSection ? refreshed.titleParent : refreshed.artistParent;
-                    if (!container) return;
-                }
-
-                container.querySelectorAll('.boxsmix-np-container').forEach(el => el.remove());
-
-                const directChildren = Array.from((container.children as HTMLCollectionOf<HTMLElement>)).filter(c => !c.classList?.contains('boxsmix-np-container'));
-                const textWrapper =
-                    directChildren.find(c => c.classList?.contains('main-trackInfo-overlayWrapper') || c.classList?.contains('main-trackInfo-overlay') || c.classList?.contains('main-watchFeed-contentWrapperWrapper')) ||
-                    directChildren.find(c => c.querySelector?.('.main-trackInfo-overlay, .main-watchFeed-contentWrapperWrapper')) ||
-                    (isTitleSection
-                        ? directChildren.find(c => c.matches?.('[data-testid="context-item-link"], a[href^="/album/"], a[href^="/track/"]') || c.querySelector?.('[data-testid="context-item-link"], a[href^="/album/"], a[href^="/track/"]'))
-                        : directChildren.find(c => c.matches?.('a[href^="/artist/"], [data-testid$="-byline"]') || c.querySelector?.('a[href^="/artist/"], [data-testid$="-byline"]'))) ||
-                    directChildren[0];
-
-                const containerStyle = window.getComputedStyle(container);
-                const hasNegLeftMargin = parseFloat(containerStyle.marginLeft) < 0;
-                const parentColGap = parseFloat(containerStyle.columnGap) || 0;
-
-                const wrapper = document.createElement("div");
-                wrapper.className = 'boxsmix-np-container';
-                wrapper.dataset.renderedForUri = track.uri;
-                wrapper.style.display = 'flex';
-                wrapper.style.alignItems = 'center';
-                wrapper.style.flexShrink = '0';
-                wrapper.style.whiteSpace = 'nowrap';
-                wrapper.style.cursor = 'pointer';
-                wrapper.style.order = '10';
-                wrapper.title = "Click to configure BoxsMix data";
-                wrapper.style.opacity = '0';
-                wrapper.style.transition = 'opacity 0.1s ease-in';
-
-                wrapper.addEventListener('mouseenter', () => {
-                    wrapper.querySelectorAll<HTMLElement>('.boxsmix-np-value').forEach(el => el.style.textDecoration = 'underline');
-                });
-                wrapper.addEventListener('mouseleave', () => {
-                    wrapper.querySelectorAll<HTMLElement>('.boxsmix-np-value').forEach(el => el.style.textDecoration = 'none');
-                });
-
-                wrapper.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    e.preventDefault();
-                    showNowPlayingSettingsModal(false);
-                });
-
-                const nativeText = textWrapper?.querySelector<HTMLElement>('[data-encore-id="text"]') || container.querySelector('[data-encore-id="text"]');
-                const nativeStyle = nativeText ? window.getComputedStyle(nativeText) : null;
-
-                items.forEach(item => {
-                    const rawData = dataContext[item.type];
-                    const formatted = formatItemValue(rawData, item.type, item.format);
-
-                    if (formatted) {
-                        const itemContainer = document.createElement("span");
-                        itemContainer.style.display = "flex";
-                        itemContainer.style.alignItems = "center";
-                        itemContainer.style.marginLeft = wrapper.children.length === 0 ? `${Math.max(0, 4 - parentColGap)}px` : "9px";
-                        itemContainer.style.color = "var(--text-subdued)";
-                        itemContainer.style.fontSize = "14px";
-
-                        const sep = item.separator !== undefined ? item.separator : '•';
-
-                        if (sep && sep !== ' ') {
-                            const sepSpan = document.createElement("span");
-                            sepSpan.textContent = sep;
-                            sepSpan.style.marginRight = "4px";
-                            itemContainer.appendChild(sepSpan);
-                        } else if (sep === ' ') {
-                            const sepSpan = document.createElement("span");
-                            sepSpan.style.marginRight = "3px";
-                            itemContainer.appendChild(sepSpan);
-                        }
-
-                        const valSpan = document.createElement("span");
-                        valSpan.className = "boxsmix-np-value";
-                        valSpan.textContent = formatted;
-                        valSpan.style.marginLeft = "5px";
-
-                        if (nativeStyle) {
-                            itemContainer.style.fontSize = nativeStyle.fontSize;
-                            itemContainer.style.fontWeight = nativeStyle.fontWeight;
-                            itemContainer.style.lineHeight = nativeStyle.lineHeight;
-                            itemContainer.style.letterSpacing = nativeStyle.letterSpacing;
-                            itemContainer.style.textTransform = nativeStyle.textTransform;
-                        }
-
-                        if (item.type === 'releaseDate') {
-                            itemContainer.title = "Right-click to view album";
-                            itemContainer.addEventListener('contextmenu', (e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                const rawAlbId = rawData?.albumUri?.split(':')[2] || rawData?.albumId || rawData?.album?.id || albumId;
-                                const albId = rawAlbId ? rawAlbId.split(':').pop() : null;
-                                if (albId) {
-                                    Spicetify.Platform.History.push(`/album/${albId}`);
-                                } else {
-                                    showNotification("Album not found.", true);
-                                }
-                            });
-                        } else if (item.type === 'trueReleaseDate') {
-                            itemContainer.title = "Right-click to view album";
-                            itemContainer.addEventListener('contextmenu', async (e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                let albId = rawData?.trueAlbumId;
-
-                                if (rawData && !rawData._exactAlbumIdFound) {
-                                    try {
-                                        const freshR = await getTrackDetailsWithTrueReleaseDate({
-                                            uri: track.uri,
-                                            albumUri,
-                                            name: trackName,
-                                            artists: track.artists || [],
-                                            track: { external_ids: {} }
-                                        }, true);
-                                        albId = freshR.trueAlbumId;
-                                    } catch (_) {}
-                                }
-
-                                if (!albId) albId = rawData?.albumId || rawData?.album?.id || albumId;
-
-                                const cleanAlbId = albId ? albId.split(':').pop() : null;
-                                if (cleanAlbId) {
-                                    Spicetify.Platform.History.push(`/album/${cleanAlbId}`);
-                                } else {
-                                    showNotification("Album not found.", true);
-                                }
-                            });
-                        } else if ([  ].includes(item.type)) {
-                            itemContainer.addEventListener('contextmenu', (e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-
-                            });
-                        }
-
-                        itemContainer.appendChild(valSpan);
-                        wrapper.appendChild(itemContainer);
-                    }
-                });
-
-                if (wrapper.children.length > 0) {
-                    if (textWrapper && textWrapper !== container) {
-                        textWrapper.style.minWidth = '0';
-                        textWrapper.style.maxWidth = '100%';
-                        textWrapper.style.flex = '0 1 auto';
-                        textWrapper.style.width = 'auto';
-                        if (typeof CSS !== 'undefined' && CSS.supports?.('overflow-x', 'clip')) {
-                            textWrapper.style.overflowX = 'clip';
-                        } else {
-                            textWrapper.style.overflow = 'hidden';
-                        }
-                        textWrapper.classList.add('boxsmix-modified-marquee');
-                    }
-
-                    container.style.display = 'flex';
-                    container.style.alignItems = 'center';
-                    container.style.minWidth = '0';
-                    if (!hasNegLeftMargin) {
-                        container.style.width = '100%';
-                    }
-                    container.classList.add('boxsmix-modified-parent');
-
-                    if (textWrapper && textWrapper !== container && textWrapper.parentElement === container) {
-                        textWrapper.insertAdjacentElement('afterend', wrapper);
-                    } else {
-                        container.appendChild(wrapper);
-                    }
-
-                    requestAnimationFrame(() => {
-                        requestAnimationFrame(() => {
-                            wrapper.style.opacity = '1';
-                        });
-                    });
-                } else {
-                    cleanupNowPlayingData(container);
-                }
-            };
-
-            const renderPromises = [];
-            if (titleNeeded && liveTitleParent) {
-                renderPromises.push(renderSection(liveTitleParent, nowPlayingConfig.title.items, true));
-            }
-            if (artistNeeded && liveArtistParent) {
-                renderPromises.push(renderSection(liveArtistParent, nowPlayingConfig.artist.items, false));
-            }
-            await Promise.all(renderPromises);
-
-            return;
-
-        } catch (error) {
-            console.error('[BoxsMix] Error displaying Now Playing data:', error);
-            await wait(retryDelay);
-            retryDelay = Math.min(retryDelay * 1.5, 2000);
-        } finally {
-            if (runId === npDataRenderRunId) {
-                npDataInFlightState = null;
-            }
-        }
-    }
   }
 
   async function setQueueFromTracks(tracks, contextUri, source = 'default') {
@@ -24637,8 +23233,7 @@ shadowRoot.innerHTML = `
     .sp-artist-header-wrapper{position:static;margin:0 0 8px;padding:0;height:auto;border-bottom:none}
     .sp-artist-header-row{display:grid!important;height:36px;padding:0 16px;align-items:center;box-sizing:border-box;color:var(--text-subdued,var(--spice-subtext,#b3b3b3))}
     .sp-artist-plays-hdr{display:block;width:11ch;max-width:100%;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;color:inherit}
-    #boxsmix-now-playing-data{cursor:pointer}
-    #boxsmix-now-playing-data:hover .boxsmix-np-value{text-decoration:underline}
+${nowPlayingDataStyles}
     button:where(.likeControl-wrapper-npv > .boxsmix-like-button){margin-inline-start:var(--sp-npv-like-ml,10px)}
 ${genreTagStyles}
     .boxsmix-column-header{grid-row:1;grid-column:2;justify-self:center;cursor:pointer!important;background:transparent!important;border:none!important;padding:0!important;margin:0!important;outline:none!important;box-shadow:none!important;transform:none!important;display:inline-flex;align-items:center;justify-content:center;gap:4px;color:var(--text-subdued,#b3b3b3)!important;font-size:.875rem;font-weight:400;text-align:start;max-width:100%;min-width:0;transition:color .15s ease}
@@ -47167,7 +45762,7 @@ ${genreTagStyles}
 
   const isOwnNpNode = (node) =>
       node.nodeType === 1 && (
-          node.classList?.contains('boxsmix-np-container') ||
+          node.classList?.contains(NOW_PLAYING_DATA_CLASS) ||
           node.classList?.contains('boxsmix-genre-container') ||
           node.classList?.contains('likeControl-wrapper') ||
           node.classList?.contains('likeControl-wrapper-npv')
@@ -47179,7 +45774,7 @@ ${genreTagStyles}
       for (const mutation of mutations) {
           if (!shouldCheckNowPlaying && mutation.target?.nodeType === 1) {
               const inNpBar = (mutation.target as HTMLElement).closest?.('.main-nowPlayingBar-left, [data-testid^="now-playing-widget"]');
-              if (inNpBar && !inNpBar.closest<HTMLElement>('.main-nowPlayingView-panel') && !(mutation.target as HTMLElement).closest?.('.boxsmix-np-container, .boxsmix-genre-container, .likeControl-wrapper')) {
+              if (inNpBar && !inNpBar.closest<HTMLElement>('.main-nowPlayingView-panel') && !(mutation.target as HTMLElement).closest?.(`.${NOW_PLAYING_DATA_CLASS}, .boxsmix-genre-container, .likeControl-wrapper`)) {
                   for (const n of mutation.addedNodes) {
                       if (n.nodeType === 1 && !isOwnNpNode(n)) {
                           shouldCheckNowPlaying = true;
@@ -47253,7 +45848,7 @@ ${genreTagStyles}
           onPageChange();
       }
       if (shouldCheckNowPlaying) {
-          scheduleNowPlayingUiCheck(150);
+          nowPlayingData.scheduleUiCheck(genreTags.reconcileNowPlayingTags);
       }
   });
 
@@ -47325,7 +45920,7 @@ ${genreTagStyles}
   Spicetify.Player.addEventListener("songchange", async () => {
       if (await genreBlacklist.onSongChange()) return;
 
-      const p1 = displayNowPlayingData();
+      const p1 = nowPlayingData.display();
       const p2 = genreTags.displayGenreTags();
 
       await Promise.allSettled([p1, p2]);
@@ -47335,7 +45930,7 @@ ${genreTagStyles}
       genreTags.refreshOnSongChange();
   });
 
-  displayNowPlayingData();
+  void nowPlayingData.display();
   genreTags.displayGenreTags();
   prefetchNextTrackData();
   genreTags.updateGenresContextMenu();
