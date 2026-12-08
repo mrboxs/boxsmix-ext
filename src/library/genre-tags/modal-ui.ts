@@ -4,9 +4,13 @@ export const smallCopyIcon = copyIconSVG
 	.replace('width="16px"', 'width="12px"')
 	.replace('height="16px"', 'height="12px"')
 
-export function copyGenre(button: HTMLElement, name: string) {
+export function copyGenre(
+	button: HTMLElement,
+	name: string,
+	copiedColor = 'rgb(var(--sp-pg-accent-light, 198, 145, 245))'
+) {
 	const showCopied = () => {
-		button.style.color = 'rgb(var(--sp-pg-accent-light, 198, 145, 245))'
+		button.style.color = copiedColor
 		button.innerHTML = checkSvgIcon
 		setTimeout(() => {
 			button.style.color = ''
