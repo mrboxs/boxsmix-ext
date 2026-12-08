@@ -1,0 +1,2 @@
+export const genreTagIconSvg = `<svg width="16" height="16" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M22 3v13a4 4 0 1 1-8 0 4 4 0 0 1 6-3.46V4.18l-10 1.67V18a4 4 0 1 1-8 0 4 4 0 0 1 6-3.46V5c0-.5.4-.9.8-1l12-2c.6-.1 1.2.3 1.2 1ZM20 16a2 2 0 1 0-4 0 2 2 0 0 0 4 0ZM8 18a2 2 0 1 0-4 0 2 2 0 0 0 4 0Z"/></svg>`
+export const banIconSvg = `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M6 18 18 6"/></svg>`

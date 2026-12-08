@@ -23,6 +23,7 @@ import {
   calendarIconSvg, caretIconSvg, clearIconSVG, closeIcon24Svg, closeIconSmall2Svg, flameSvg, genreFilterIconSvg,
   infoIconSvg, loadIconSVG, removeIconSVG, resetIconSvg, saveIconSVG, settingsSvg, spinnerDownIconSvg,
   closeModalIcon18Svg, copyIconSVG, createPlaylistIconSvg, pauseIconSvg, playIconSvg, threeDotsSvg,
+  closeIcon16Svg, searchIconSvg, checkSvgIcon, tagAddIconSvg, tagRemoveIconSvg,
   LIKE_BUTTON_ICON_ISRC_LIKED, LIKE_BUTTON_ICON_LIKED, LIKE_BUTTON_ICON_NOT_LIKED,
 } from '../icons.ts';
 import { STORAGE_KEY_CF_KEY_MODE, STORAGE_KEY_CF_RELEASE_DATE_FORMAT, STORAGE_KEY_COLUMN_LAYOUT } from '../custom-filter/columns.ts';
@@ -48,6 +49,10 @@ import type { AuditLikeTrack, AuditMode } from '../playlist-audit/types.ts';
 import { getTrackDisplayInfo } from '../track-details.ts';
 import { hydrateLibrarySettings, isLibrarySettingsKey } from '../settings.ts';
 import { formatPlayCount, formatReleaseDate } from '../track-format.ts';
+import { createGenreTags } from '../genre-tags/controller.ts';
+import { DEFAULT_GENRE_TAG_STORAGE_VALUES, GENRE_TAG_SETTINGS_KEYS, STORAGE_KEY_GENRE_WINDOW_POS } from '../genre-tags/settings.ts';
+import type { SharedTrackGenreRow } from '../genre-tags/types.ts';
+import { genreTagStyles } from '../genre-tags/tags.ts';
 
 type PlaylistCover = {
   imageUrl: string;
@@ -63,22 +68,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const SCHEDULER_INTERVAL_MINUTES = 10;
   const RANDOM_GENRE_HISTORY_SIZE = 200;
   const RANDOM_GENRE_SELECTION_SIZE = 20;
-  const STORAGE_KEY_SHOW_GENRE_TAGS = "boxsmix-show-genre-tags";
-  const STORAGE_KEY_SHOW_GENRE_TAGS_NP = "boxsmix-show-genre-tags-np";
-  const STORAGE_KEY_SHOW_GENRE_TAGS_AP = "boxsmix-show-genre-tags-ap";
-  const STORAGE_KEY_GENRE_SEPARATOR = "boxsmix-genre-separator";
-  const STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY = "boxsmix-genre-sources-np-spotify";
-  const STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY_TRACK = "boxsmix-genre-sources-np-spotify-track";
-
-  const STORAGE_KEY_GENRE_SOURCES_NP_DEEZER = "boxsmix-genre-sources-np-deezer";
-  const STORAGE_KEY_GENRE_SOURCES_AP_SPOTIFY = "boxsmix-genre-sources-ap-spotify";
-
-  const STORAGE_KEY_GENRE_SOURCES_NP_EVERYNOISE = "boxsmix-genre-sources-np-everynoise";
-  const STORAGE_KEY_GENRE_SOURCES_AP_EVERYNOISE = "boxsmix-genre-sources-ap-everynoise";
-  const STORAGE_KEY_USE_GENRE_PLAYLIST_DATABASE = "boxsmix-use-genre-playlist-database";
-  const STORAGE_KEY_AUTO_UPDATE_GENRE_MODAL = "boxsmix-auto-update-genre-modal";
-
-  const STORAGE_KEY_SHOW_GENRES_CONTEXT_MENU = "boxsmix-show-genres-context-menu";
   const STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU = "boxsmix-show-artist-discography-context-menu";
   const STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU = "boxsmix-show-shuffle-context-menu";
   const STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_TYPE = "boxsmix-artist-discography-sort-type";
@@ -156,7 +145,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
   const STORAGE_KEY_FILTER_PRESETS = "boxsmix-filter-presets";
   const STORAGE_KEY_KEYWORD_GROUPS = "boxsmix-keyword-groups";
-  const STORAGE_KEY_GENRE_WINDOW_POS = "boxsmix-genre-window-pos";
   const STORAGE_KEY_ACTIVE_RANGE_FILTER = "boxsmix-active-range-filter";
   const STORAGE_KEY_AUTO_HIDE_DISCOGRAPHY_NOTIFICATION = "boxsmix-auto-hide-discography-notification";
   const STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED = "boxsmix-range-exclude-unlistened";
@@ -175,14 +163,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const STORAGE_KEY_GENRE_BLACKLIST_CONFIG = "boxsmix-genre-blacklist-config";
 
   const SYNCABLE_SETTINGS_KEYS = [
-    STORAGE_KEY_SHOW_GENRE_TAGS, STORAGE_KEY_SHOW_GENRE_TAGS_NP, STORAGE_KEY_SHOW_GENRE_TAGS_AP,
-    STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY, STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY_TRACK,
-     STORAGE_KEY_GENRE_SOURCES_NP_DEEZER,
-    STORAGE_KEY_GENRE_SOURCES_AP_SPOTIFY,
-    STORAGE_KEY_GENRE_SOURCES_NP_EVERYNOISE, STORAGE_KEY_GENRE_SOURCES_AP_EVERYNOISE,
-    STORAGE_KEY_USE_GENRE_PLAYLIST_DATABASE, STORAGE_KEY_AUTO_UPDATE_GENRE_MODAL,
+    ...GENRE_TAG_SETTINGS_KEYS,
     STORAGE_KEY_CHAT_PANEL_VISIBLE,
-      STORAGE_KEY_SHOW_GENRES_CONTEXT_MENU,
     STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU, STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU,
     STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_TYPE, STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_DIRECTION, STORAGE_KEY_GENRE_FILTER_SORT,
     STORAGE_KEY_ADD_TO_QUEUE,
@@ -224,7 +206,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     STORAGE_KEY_ARTIST_KEYWORDS, STORAGE_KEY_MATCH_WHOLE_WORD,
     STORAGE_KEY_CUSTOM_FILTER_PAGE_SIZE, STORAGE_KEY_ACTIVE_RANGE_FILTER,
     STORAGE_KEY_FILTER_TITLE, STORAGE_KEY_FILTER_ALBUM, STORAGE_KEY_FILTER_ARTIST,
-    STORAGE_KEY_AUTO_HIDE_DISCOGRAPHY_NOTIFICATION, STORAGE_KEY_GENRE_SEPARATOR,
+    STORAGE_KEY_AUTO_HIDE_DISCOGRAPHY_NOTIFICATION,
     STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED, STORAGE_KEY_GENRE_FILTER_SOURCES,
     STORAGE_KEY_LOCAL_FILES_HANDLING, STORAGE_KEY_FOLLOWED_RELEASES_CONFIG,
      STORAGE_KEY_COLUMN_LAYOUT,
@@ -372,25 +354,11 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   let selectedNowPlayingPopularityFormat = 'raw';
   let selectedNowPlayingSeparator = '•';
 
-  let showGenreTags = false;
-  let showGenreTagsNowPlaying = true;
-  let showGenreTagsArtistPage = true;
   let matchAllGenres = false;
   let groupSimilarGenres = true;
   let filterNoiseGenres = true;
-  let useGenrePlaylistDatabase = true;
-  let genreSourcesNpSpotify = true;
-  let genreSourcesNpSpotifyTrack = true;
-
-  let genreSourcesNpDeezer = true;
-  let genreSourcesApSpotify = true;
-
-  let genreSourcesNpEveryNoise = true;
-  let genreSourcesApEveryNoise = true;
-  let autoUpdateGenreModal = false;
   let autoHideDiscographyNotification = false;
 
-  let genreSeparator = ',';
   let followedReleasesConfig = { ...DEFAULT_FR_CONFIG };
   const cfColumnFormats = { releaseDate: 'YYYY-MM-DD', key: 'standard' };
   let preserveDateBehavior = 'ask';
@@ -453,8 +421,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   let cachedSpotifyAccessTokenExp = 0;
 
   let genrePlaylistsCache: typeof genrePlaylistIds & {
-      _normalizedMap?: Map<string, (typeof genrePlaylistIds)[number]>;
-      _normalizedSet?: Set<string>;
+        _normalizedSet?: Set<string>;
   } = null;
 
   let tracklistObserver;
@@ -475,8 +442,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   let mountLikeButton_isRunning = false;
   let mountLikeButton_failedAttempts = 0;
 
-  let showGenresContextMenu = false;
-  let genresContextMenuItem = null;
   let showArtistDiscographyContextMenu = false;
   let showShuffleContextMenu = true;
   let artistDiscographySortType = 'releaseDate';
@@ -493,14 +458,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const artistGenreCache = new Map<string, Array<string>>();
 
   const sessionGenreCache = new Map();
-  const nowPlayingGenreCache = new Map();
-  const artistPageGenreCache = new Map();
-  const pendingGenreFetches = new Map();
-  const pendingArtistPageFetches = new Map();
-  const everyNoiseCache = new Map();
-  const pendingEveryNoiseFetches = new Map();
-  const pendingSpotifyArtistFetches = new Map();
-  const tursoPrefetchedTrackCache = new Map();
+  const everyNoiseCache = new Map<string, Array<string>>();
+  const pendingEveryNoiseFetches = new Map<string, Promise<unknown>>();
+  const pendingSpotifyArtistFetches = new Map<string, Promise<unknown>>();
+  const tursoPrefetchedTrackCache = new Map<string, SharedTrackGenreRow | null>();
   const tursoQueueWarmedUris = new Set<ClientData>();
   const albumDataCache = {};
   const albumReleaseDateCache = {};
@@ -998,13 +959,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   }
 
   const SPOTIFY_TRACK_GENRES_WORKING = true;
+  const SPOTIFY_TRACK_GENRE_MIN_SCORE = 0.05;
 
-  const genreSeparatorOptions = [
-    { value: ',', text: ',' }, { value: '•', text: '•' }, { value: '|', text: '|' },
-    { value: '-', text: '-' }, { value: '–', text: '–' }, { value: '/', text: '/' },
-    { value: '·', text: '·' }, { value: '+', text: '+' }, { value: '~', text: '~' },
-    { value: ' ', text: 'ㅤ' }
-  ];
 
   const npSeparatorOptions = [
       { value: '•', text: '•' }, { value: '●', text: '●' }, { value: '▪', text: '▪' }, { value: '■', text: '■' },
@@ -1041,7 +997,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const addPillIconSvg = `<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a1 1 0 0 1 1 1v6h6a1 1 0 1 1 0 2H9v6a1 1 0 1 1-2 0V9H1a1 1 0 0 1 0-2h6V1a1 1 0 0 1 1-1z"/></svg>`;
   const minimizeIconSvg = `<svg width="25" height="25" viewBox="0 0 24 24" fill="none" style="margin: -2px -2px -3px;"><path d="M6 15L12 9L18 15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const restoreWindowIconSvg = `<svg width="25" height="25" viewBox="0 0 24 24" fill="none" style="margin: -2px -2px -3px;"><path d="M6 9L12 15L18 9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const closeIcon16Svg = `<svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor"><path d="M1.47 1.47a.75.75 0 0 1 1.06 0L8 6.94l5.47-5.47a.75.75 0 1 1 1.06 1.06L9.06 8l5.47 5.47a.75.75 0 1 1-1.06 1.06L8 9.06l-5.47 5.47a.75.75 0 0 1-1.06-1.06L6.94 8 1.47 2.53a.75.75 0 0 1 0-1.06z"/></svg>`;
   const toastCloseIconSvg = `<svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor"><path d="M1.47 1.47a.75.75 0 0 1 1.06 0L8 6.94l5.47-5.47a.75.75 0 1 1 1.06 1.06L9.06 8l5.47 5.47a.75.75 0 1 1-1.06 1.06L8 9.06l-5.47 5.47a.75.75 0 0 1-1.06-1.06L6.94 8 1.47 2.53a.75.75 0 0 1 0-1.06z"/></svg>`;
   const globalCreationsIconSvg = `<svg width="10" height="10" viewBox="0 0 24 24" fill="#1ed760"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>`;
   const addLinkIconSvg = `<svg viewBox="0 0 24 24"><path d="M11.75 3a.75.75 0 0 1 .75.75V11h7.25a.75.75 0 0 1 0 1.5h-7.25v7.25a.75.75 0 0 1-1.5 0V12.5H3.75a.75.75 0 0 1 0-1.5h7.25V3.75a.75.75 0 0 1 .75-.75z"></path></svg>`;
@@ -1052,11 +1007,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const thumbsUpIconSvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#888" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"></path></svg>`;
   const replyIconSvg = `<svg width="13" height="13" viewBox="0 0 52 52" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M32 18l13 13-13 13M45 31H24C15 31 8 24 8 15V6"/></svg>`;
   const selectAllIconSvg = `<svg viewBox="0 0 24 24" width="18px" height="18px"><path d="M 4 2 C 2.895 2 2 2.895 2 4 L 2 16 C 2 17.105 2.895 18 4 18 L 16 18 C 17.105 18 18 17.105 18 16 L 18 4 C 18 2.895 17.105 2 16 2 L 4 2 z M 4 4 L 16 4 L 16 16 L 4 16 L 4 4 z M 20 6 L 20 20 L 6 20 L 6 22 L 20 22 C 21.105 22 22 21.105 22 20 L 22 6 L 20 6 z M 13.292969 6.2929688 L 9 10.585938 L 6.7070312 8.2929688 L 5.2929688 9.7070312 L 9 13.414062 L 14.707031 7.7070312 L 13.292969 6.2929688 z"/></svg>`;
-  const searchIconSvg = `<svg class="search-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M 7 1.75 a 5.25 5.25 0 1 0 0 10.5 a 5.25 5.25 0 0 0 0 -10.5 M 0.25 7 a 6.75 6.75 0 1 1 12.096 4.12 l 3.184 3.185 a 0.75 0.75 0 1 1 -1.06 1.06 L 11.304 12.2 A 6.75 6.75 0 0 1 0.25 7"></path></svg>`;
   const plusIcon16Svg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>`;
   const durationIconSvg = `<svg data-encore-id="icon" role="img" aria-hidden="true" viewBox="0 0 16 16" class="Svg-sc-ytk21e-0 Svg-img-icon-small"><path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8z"></path><path d="M8 3.25a.75.75 0 0 1 .75.75v3.25H11a.75.75 0 0 1 0 1.5H7.25V4A.75.75 0 0 1 8 3.25z"></path></svg>`;
   const linkIconSVG = `<svg width="14px" height="14px" viewBox="0 0 24 24" fill="none"><path d="M14 7H16C18.7614 7 21 9.23858 21 12C21 14.7614 18.7614 17 16 17H14M10 7H8C5.23858 7 3 9.23858 3 12C3 14.7614 5.23858 17 8 17H10M8 12H16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const genreTagIconSvg = `<svg width="16" height="16" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M22 3v13a4 4 0 1 1-8 0 4 4 0 0 1 6-3.46V4.18l-10 1.67V18a4 4 0 1 1-8 0 4 4 0 0 1 6-3.46V5c0-.5.4-.9.8-1l12-2c.6-.1 1.2.3 1.2 1ZM20 16a2 2 0 1 0-4 0 2 2 0 0 0 4 0ZM8 18a2 2 0 1 0-4 0 2 2 0 0 0 4 0Z"/></svg>`;
 
   const selectDropdownIconSvgDataUri = "data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e";
   const spSpinnerLoaderStyle = `.sp-spinner-loader { border: 2px solid rgba(255, 255, 255, 0.2); border-top: 2px solid #1db954; border-radius: 50%; width: 24px; height: 24px; animation: spSpinnerSpin 1s linear infinite; box-sizing: border-box; display: block; } @keyframes spSpinnerSpin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }`;
@@ -1071,10 +1024,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const warningIcon = `<svg width="20" height="20" viewBox="0 0 24 24" style="vertical-align: -2px; margin-right: 8px; filter: drop-shadow(0 0 5px rgba(255, 193, 7, 0.8));"><circle cx="12" cy="12" r="9" fill="#FFC107"/></svg>`;
   const plusSvgIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>`;
   const removeSvgIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
-  const checkSvgIcon = `<svg viewBox="0 0 24 24" width="14px" height="14px" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
-  const banIconSvg = `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M6 18 18 6"/></svg>`;
-  const tagAddIconSvg = `<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><path d="M8 2a.75.75 0 0 1 .75.75v4.5h4.5a.75.75 0 0 1 0 1.5h-4.5v4.5a.75.75 0 0 1-1.5 0v-4.5h-4.5a.75.75 0 0 1 0-1.5h4.5v-4.5A.75.75 0 0 1 8 2z"/></svg>`;
-  const tagRemoveIconSvg = `<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><path d="M2.47 2.47a.75.75 0 0 1 1.06 0L8 6.94l4.47-4.47a.75.75 0 1 1 1.06 1.06L9.06 8l4.47 4.47a.75.75 0 1 1-1.06 1.06L8 9.06l-4.47 4.47a.75.75 0 0 1-1.06-1.06L6.94 8 2.47 3.53a.75.75 0 0 1 0-1.06z"/></svg>`;
   const viewSortArrowAscSvg = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M14 10 8 4l-6 6z"></path></svg>`;
   const viewSortArrowDescSvg = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m14 6-6 6-6-6z"></path></svg>`;
   const viewSortDotsSvg = `<svg class="sp-col-dots-svg" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><g class="sp-col-dots-group"><circle class="sp-col-dot sp-col-dot-1" cx="8" cy="3.5" r="1.45"></circle><circle class="sp-col-dot sp-col-dot-2" cx="8" cy="8" r="1.45"></circle><circle class="sp-col-dot sp-col-dot-3" cx="8" cy="12.5" r="1.45"></circle></g></svg><svg class="sp-col-abort-svg" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2.47 2.47a.75.75 0 0 1 1.06 0L8 6.94l4.47-4.47a.75.75 0 1 1 1.06 1.06L9.06 8l4.47 4.47a.75.75 0 1 1-1.06 1.06L8 9.06l-4.47 4.47a.75.75 0 0 1-1.06-1.06L6.94 8 2.47 3.53a.75.75 0 0 1 0-1.06z"></path></svg>`;
@@ -3670,12 +3619,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
   const BACKUP_CATEGORY_KEYS = {
     core: [
-      STORAGE_KEY_SHOW_GENRE_TAGS, STORAGE_KEY_SHOW_GENRE_TAGS_NP, STORAGE_KEY_SHOW_GENRE_TAGS_AP,
-      STORAGE_KEY_GENRE_SEPARATOR, STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY, STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY_TRACK,
-       STORAGE_KEY_GENRE_SOURCES_NP_DEEZER, STORAGE_KEY_GENRE_SOURCES_AP_SPOTIFY,
-       STORAGE_KEY_GENRE_SOURCES_NP_EVERYNOISE, STORAGE_KEY_GENRE_SOURCES_AP_EVERYNOISE,
-      STORAGE_KEY_USE_GENRE_PLAYLIST_DATABASE, STORAGE_KEY_AUTO_UPDATE_GENRE_MODAL, STORAGE_KEY_CHAT_PANEL_VISIBLE,
-        STORAGE_KEY_SHOW_GENRES_CONTEXT_MENU,
+      ...GENRE_TAG_SETTINGS_KEYS, STORAGE_KEY_CHAT_PANEL_VISIBLE,
       STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU, STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU,
       STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_TYPE, STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_DIRECTION,
       STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE, STORAGE_KEY_ARTIST_DISCOGRAPHY_SHOW_DUP_MODAL,
@@ -3792,6 +3736,101 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   };
 
   const idb = createBoxsmixCache<BoxsmixStoreValues>();
+
+  const genreTags = createGenreTags({
+    storage: localStorage,
+    uri: URI,
+    data: {
+      getGenreMapping,
+      normalizeGenre,
+      formatGenreTitle,
+      isCountryOnly,
+      isMood: name => MOOD_DESCRIPTORS_SET.has(name),
+      isPureMoodDescriptor: isPureMoodDescriptorForFilter,
+      isSpotifyTrackExcludedConcept,
+      isWhitelistedGenre,
+      minSpotifyTrackScore: SPOTIFY_TRACK_GENRE_MIN_SCORE,
+      getNativeTrackGenres: fetchNativeSpotifyTrackGenres,
+      getTrack: fetchInternalTrackMetadata,
+      getCoreIsrc: async uri => (await fetchCoreMetadataBatch([uri])).get(uri)?.isrc,
+      getDeezerGenres,
+      getSharedArtistGenres: getArtistGenresFromTurso,
+      getEveryNoiseGenres: readDisplayEveryNoiseGenres,
+      getSharedTrackGenres: getGenresFromTurso,
+      getSharedGenres: syncReadFromTurso,
+      rememberSpotifyArtistGenres,
+      idb,
+      spotifyArtistExpiry: CACHE_EXPIRE_GENRES,
+      everyNoiseExpiry: CACHE_EXPIRE_EVERYNOISE,
+      spotifyArtists: artistGenreCache,
+      everyNoiseArtists: everyNoiseCache,
+      pendingSpotifyArtists: pendingSpotifyArtistFetches,
+      pendingEveryNoiseArtists: pendingEveryNoiseFetches,
+      prefetchedTracks: tursoPrefetchedTrackCache,
+      rememberPrefetchedTrack,
+      sharedMetadataEnabled: Boolean(boxsmixApi),
+    },
+    source: {
+      isLikedSongsPage,
+      isLocalFilesPage,
+      getPlaylistTracks,
+      getAlbumTracks,
+      getLikedSongs,
+      getLocalFiles: getLocalFilesTracks,
+      getPlaylistInfo: async uri => {
+        const metadata = await PlaylistAPI.getMetadata(uri);
+        return { title: metadata?.name, coverUrl: metadata?.images?.[0]?.url };
+      },
+      getAlbumInfo: async uri => {
+        const result = await GraphQL.Request(GraphQL.Definitions.getAlbum, { uri, locale: "en", offset: 0, limit: 1 });
+        const album = result?.data?.albumUnion;
+        return { title: album?.name, coverUrl: album?.coverArt?.sources?.[0]?.url };
+      },
+      getArtistName: async uri => {
+        const result = await GraphQL.Request(GraphQL.Definitions.queryArtistOverview, {
+          uri, locale: Spicetify.Locale.getLocale(), includePrerelease: false,
+        });
+        return result?.data?.artistUnion?.profile?.name;
+      },
+      localFilesCover: LOCAL_FILES_COVER_URI,
+      getCollectionGenres: async (tracks, progress, sources) => {
+        const { rawTrackGenres } = await fetchAllTrackGenres(tracks, progress, null, sources);
+        return rawTrackGenres;
+      },
+    },
+    blacklist: {
+      getSettings: () => ({
+        sources: genreBlacklistConfig?.sources || {},
+        minSpotifyConfidence: genreBlacklistConfig?.minSpotifyConfidence ?? 25,
+        enabled: genreBlacklistEnabled,
+        protectLiked: genreBlacklistProtectLiked,
+      }),
+      getRules: () => genreBlacklistRules,
+      matchesRule: isGenreMatchedByRule,
+      isTrackExempt: isTrackExemptFromRule,
+      isGenreExcluded: isGenreExcludedFromRule,
+      isTrackLiked: isTrackLikedForBlacklist,
+      openManager: showGenreBlacklistManagerModal,
+      editRule: editGenreBlacklistRule,
+      recheckLiveTrack: () => {
+        const track = Spicetify.Player.data?.item;
+        if (track && hasActiveBlacklistRules()) evaluateTrackAgainstBlacklist(track, false);
+      },
+    },
+    getCurrentUri,
+    getPlayingTrack: () => Spicetify.Player.data?.item,
+    getNowPlayingTrackInfo: () => getNowPlayingBarElements().trackInfo,
+    getPlaylistPath: uri => URI.fromString(uri)?.toURLPath(true),
+    navigate: path => Spicetify.Platform.History.push(path),
+    getCachedColor: getCachedDominantColor,
+    getDominantColor: (url, uri) => getDominantColor(url, uri),
+    escapeHtml,
+    addHoverEffect,
+    notify: showNotification,
+    onSettingsChange: saveSettings,
+    resetQueuePrefetch: () => tursoQueueWarmedUris.clear(),
+    toggleContextMenuItem,
+  });
   const chatController = createChatController({
     storage: localStorage,
     createPanel: chatIdentity ? () => createAndInitializeChatPanel({
@@ -4292,7 +4331,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     selectedNowPlayingPopularityFormat = localStorage.getItem(STORAGE_KEY_NOW_PLAYING_POPULARITY_FORMAT) || 'raw';
     selectedNowPlayingSeparator = localStorage.getItem(STORAGE_KEY_NOW_PLAYING_SEPARATOR) || '•';
 
-    showGenresContextMenu = localStorage.getItem(STORAGE_KEY_SHOW_GENRES_CONTEXT_MENU) === "true";
     showArtistDiscographyContextMenu = localStorage.getItem(STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU) === "true";
     const showShuffleContextMenuStored = localStorage.getItem(STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU);
     showShuffleContextMenu = showShuffleContextMenuStored === null ? true : showShuffleContextMenuStored === "true";
@@ -4301,21 +4339,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     artistDiscographyDeduplicationMode = localStorage.getItem(STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE) || 'default';
     const showDupWarningStored = localStorage.getItem(STORAGE_KEY_ARTIST_DISCOGRAPHY_SHOW_DUP_MODAL);
     showArtistDiscographyDuplicateWarning = showDupWarningStored === null ? true : showDupWarningStored === "true";
-    showGenreTags = localStorage.getItem(STORAGE_KEY_SHOW_GENRE_TAGS) === "true";
-    showGenreTagsNowPlaying = localStorage.getItem(STORAGE_KEY_SHOW_GENRE_TAGS_NP) !== "false";
-    showGenreTagsArtistPage = localStorage.getItem(STORAGE_KEY_SHOW_GENRE_TAGS_AP) !== "false";
-    genreSourcesNpSpotify = localStorage.getItem(STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY) !== "false";
-    genreSourcesNpSpotifyTrack = localStorage.getItem(STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY_TRACK) !== "false";
-
-    genreSourcesNpDeezer = localStorage.getItem(STORAGE_KEY_GENRE_SOURCES_NP_DEEZER) !== "false";
-    genreSourcesApSpotify = localStorage.getItem(STORAGE_KEY_GENRE_SOURCES_AP_SPOTIFY) !== "false";
-
-    genreSourcesNpEveryNoise = localStorage.getItem(STORAGE_KEY_GENRE_SOURCES_NP_EVERYNOISE) !== "false";
-    genreSourcesApEveryNoise = localStorage.getItem(STORAGE_KEY_GENRE_SOURCES_AP_EVERYNOISE) !== "false";
-    useGenrePlaylistDatabase = localStorage.getItem(STORAGE_KEY_USE_GENRE_PLAYLIST_DATABASE) !== "false";
-    autoUpdateGenreModal = localStorage.getItem(STORAGE_KEY_AUTO_UPDATE_GENRE_MODAL) === "true";
+    genreTags.loadSettings();
     autoHideDiscographyNotification = localStorage.getItem(STORAGE_KEY_AUTO_HIDE_DISCOGRAPHY_NOTIFICATION) !== "false";
-    genreSeparator = localStorage.getItem(STORAGE_KEY_GENRE_SEPARATOR) || ',';
     followedReleasesConfig = { ...DEFAULT_FR_CONFIG, versions: { ...DEFAULT_FR_CONFIG.versions }, selectedArtists: [] };
     const storedFrConfig = localStorage.getItem(STORAGE_KEY_FOLLOWED_RELEASES_CONFIG);
     if (storedFrConfig) {
@@ -4441,28 +4466,14 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     localStorage.setItem(STORAGE_KEY_NOW_PLAYING_POPULARITY_FORMAT, selectedNowPlayingPopularityFormat);
     localStorage.setItem(STORAGE_KEY_NOW_PLAYING_SEPARATOR, selectedNowPlayingSeparator);
 
-    localStorage.setItem(STORAGE_KEY_SHOW_GENRES_CONTEXT_MENU, showGenresContextMenu);
     localStorage.setItem(STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU, showArtistDiscographyContextMenu);
     localStorage.setItem(STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_TYPE, artistDiscographySortType);
     localStorage.setItem(STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_DIRECTION, artistDiscographySortDirection);
     localStorage.setItem(STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE, artistDiscographyDeduplicationMode);
     localStorage.setItem(STORAGE_KEY_ARTIST_DISCOGRAPHY_SHOW_DUP_MODAL, showArtistDiscographyDuplicateWarning);
     localStorage.setItem(STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU, showShuffleContextMenu);
-    localStorage.setItem(STORAGE_KEY_SHOW_GENRE_TAGS, showGenreTags);
-    localStorage.setItem(STORAGE_KEY_SHOW_GENRE_TAGS_NP, showGenreTagsNowPlaying);
-    localStorage.setItem(STORAGE_KEY_SHOW_GENRE_TAGS_AP, showGenreTagsArtistPage);
-    localStorage.setItem(STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY, genreSourcesNpSpotify);
-    localStorage.setItem(STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY_TRACK, genreSourcesNpSpotifyTrack);
-
-    localStorage.setItem(STORAGE_KEY_GENRE_SOURCES_NP_DEEZER, genreSourcesNpDeezer);
-    localStorage.setItem(STORAGE_KEY_GENRE_SOURCES_AP_SPOTIFY, genreSourcesApSpotify);
-
-    localStorage.setItem(STORAGE_KEY_GENRE_SOURCES_NP_EVERYNOISE, genreSourcesNpEveryNoise);
-    localStorage.setItem(STORAGE_KEY_GENRE_SOURCES_AP_EVERYNOISE, genreSourcesApEveryNoise);
-    localStorage.setItem(STORAGE_KEY_USE_GENRE_PLAYLIST_DATABASE, useGenrePlaylistDatabase);
-    localStorage.setItem(STORAGE_KEY_AUTO_UPDATE_GENRE_MODAL, autoUpdateGenreModal);
+    genreTags.saveSettings();
     localStorage.setItem(STORAGE_KEY_AUTO_HIDE_DISCOGRAPHY_NOTIFICATION, autoHideDiscographyNotification);
-    localStorage.setItem(STORAGE_KEY_GENRE_SEPARATOR, genreSeparator);
     localStorage.setItem(STORAGE_KEY_FOLLOWED_RELEASES_CONFIG, JSON.stringify(followedReleasesConfig));
     localStorage.setItem(STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED, rangeExcludeUnlistened);
     localStorage.setItem(STORAGE_KEY_LOCAL_FILES_HANDLING, localFilesHandling);
@@ -4482,7 +4493,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       localStorage.setItem(`boxsmix-${sortType}-reverse`, sortOrderState[sortType]);
     }
 
-    try { updateGenresContextMenu(); } catch(e) { console.error("BoxsMix: Context Menu Update Error", e); }
+    try { genreTags.updateGenresContextMenu(); } catch(e) { console.error("BoxsMix: Context Menu Update Error", e); }
 
     try { updateArtistDiscographyContextMenu(); } catch(e) { console.error("BoxsMix: Context Menu Update Error", e); }
     try { updateShuffleContextMenu(); } catch(e) { console.error("BoxsMix: Context Menu Update Error", e); }
@@ -4516,22 +4527,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
       const isDefaultValue = (key, value) => {
         const DEFAULT_SETTINGS = {
-          [STORAGE_KEY_SHOW_GENRE_TAGS]: "false",
-          [STORAGE_KEY_SHOW_GENRE_TAGS_NP]: "true",
-          [STORAGE_KEY_SHOW_GENRE_TAGS_AP]: "true",
-          [STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY]: "true",
-          [STORAGE_KEY_GENRE_SOURCES_NP_SPOTIFY_TRACK]: "true",
-
-          [STORAGE_KEY_GENRE_SOURCES_NP_DEEZER]: "true",
-          [STORAGE_KEY_GENRE_SOURCES_AP_SPOTIFY]: "true",
-
-          [STORAGE_KEY_GENRE_SOURCES_NP_EVERYNOISE]: "true",
-          [STORAGE_KEY_GENRE_SOURCES_AP_EVERYNOISE]: "true",
-          [STORAGE_KEY_USE_GENRE_PLAYLIST_DATABASE]: "true",
-          [STORAGE_KEY_AUTO_UPDATE_GENRE_MODAL]: "false",
+          ...DEFAULT_GENRE_TAG_STORAGE_VALUES,
           [STORAGE_KEY_CHAT_PANEL_VISIBLE]: "false",
 
-          [STORAGE_KEY_SHOW_GENRES_CONTEXT_MENU]: "false",
           [STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU]: "false",
           [STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU]: "true",
           [STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_TYPE]: "releaseDate",
@@ -4613,7 +4611,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           [STORAGE_KEY_FILTER_ARTIST]: "true",
           [STORAGE_KEY_MATCH_WHOLE_WORD]: "false",
           [STORAGE_KEY_AUTO_HIDE_DISCOGRAPHY_NOTIFICATION]: "true",
-          [STORAGE_KEY_GENRE_SEPARATOR]: ",",
           [STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED]: "false",
           [STORAGE_KEY_FOLLOWED_RELEASES_CONFIG]: JSON.stringify(DEFAULT_FR_CONFIG),
           [STORAGE_KEY_LOCAL_FILES_HANDLING]: "convert_keep",
@@ -4807,13 +4804,13 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         try { initializeLikeButtonFeature(); } catch (e) {}
       }
       try { document.dispatchEvent(new CustomEvent("boxsmix_likeButtonConfigChanged")); } catch (e) {}
-      try { updateGenresContextMenu(); } catch (e) {}
+      try { genreTags.updateGenresContextMenu(); } catch (e) {}
 
       try { updateArtistDiscographyContextMenu(); } catch (e) {}
       try { updateShuffleContextMenu(); } catch (e) {}
       try { displayNowPlayingData(); } catch (e) {}
-      try { displayGenreTags(); } catch (e) {}
-      try { updateArtistPageGenres(); } catch (e) {}
+      try { genreTags.displayGenreTags(); } catch (e) {}
+      try { genreTags.updateArtistPageGenres(); } catch (e) {}
       document.querySelectorAll<HTMLElement>("div[data-sp-grid]").forEach(g => { delete g._spLayoutKey; });
       try { onPageChange(); } catch (e) {}
 
@@ -5776,9 +5773,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         if (isLiked) return null;
       }
 
-      if (pendingGenreFetches.has(track.uri)) {
-        try { await pendingGenreFetches.get(track.uri); } catch (_) {}
-      }
+      const cachedMap = await genreTags.readTrackGenresForBlacklist(track.uri);
 
       const confSources: GenreSources = genreBlacklistConfig?.sources || {};
       const minConf = genreBlacklistConfig?.minSpotifyConfidence ?? 25;
@@ -5791,13 +5786,12 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         deezer: false
       };
 
-      const cachedMap = nowPlayingGenreCache.get(track.uri);
       if (cachedMap instanceof Map) {
-        if (genreSourcesNpSpotifyTrack && minConf >= 5) coveredSources.spotify_track = true;
-        if (genreSourcesNpSpotify) coveredSources.spotify_artist = true;
-        if (genreSourcesNpEveryNoise) coveredSources.everynoise_artist = true;
+        if (genreTags.settings.genreSourcesNpSpotifyTrack && minConf >= 5) coveredSources.spotify_track = true;
+        if (genreTags.settings.genreSourcesNpSpotify) coveredSources.spotify_artist = true;
+        if (genreTags.settings.genreSourcesNpEveryNoise) coveredSources.everynoise_artist = true;
 
-        if (genreSourcesNpDeezer) coveredSources.deezer = true;
+        if (genreTags.settings.genreSourcesNpDeezer) coveredSources.deezer = true;
 
         for (const item of cachedMap.values()) {
           let isSourceActive = false;
@@ -6940,6 +6934,42 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     setTimeout(() => { nameInput.focus(); }, 50);
   }
 
+  function editGenreBlacklistRule(targetGenreName: string, refreshWindowDisplay: () => void, isLive: () => boolean) {
+      const cleanName = (targetGenreName || "").toLowerCase().trim();
+      if (!cleanName) return;
+
+      const directRule = genreBlacklistRules.find(r => normalizeGenre(r.name) === normalizeGenre(cleanName));
+      const matchedRule = directRule || genreBlacklistRules.find(r => isGenreMatchedByRule(cleanName, r));
+
+      if (matchedRule) {
+          const ruleIndex = genreBlacklistRules.indexOf(matchedRule);
+          showGenreRuleConfigModal(matchedRule, (updated) => {
+              if (ruleIndex !== -1) genreBlacklistRules[ruleIndex] = updated;
+              else genreBlacklistRules.push(updated);
+              saveSettings();
+              refreshWindowDisplay();
+              showNotification(`Updated blacklist: ${formatGenreTitle(updated.name)}`);
+              prefetchBlacklistMap.clear();
+          }, () => {
+              const targetIdx = genreBlacklistRules.indexOf(matchedRule);
+              if (targetIdx !== -1) genreBlacklistRules.splice(targetIdx, 1);
+              prefetchBlacklistMap.clear();
+              saveSettings();
+              refreshWindowDisplay();
+              showNotification(`Removed from blacklist: ${formatGenreTitle(matchedRule.name)}`);
+          }, cleanName);
+      } else {
+          showGenreRuleConfigModal({ name: cleanName, mode: 'exact', expandSubgenres: false }, (newRule) => {
+              genreBlacklistRules.push(newRule);
+              saveSettings();
+              refreshWindowDisplay();
+              showNotification(`Blacklisted: ${formatGenreTitle(newRule.name)}${isLive() ? ' (skips on exit)' : ''}`);
+              prefetchBlacklistMap.clear();
+          });
+      }
+  }
+
+
   function showGenreBlacklistManagerModal() {
     const existingMgr = document.getElementById("boxsmix-blacklist-manager-overlay");
     if (existingMgr) {
@@ -7182,11 +7212,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
     const recheckLiveTrack = () => {
       prefetchBlacklistMap.clear();
-      const openGenreWindow = document.getElementById("boxsmix-genre-details-window");
-      if (openGenreWindow && typeof openGenreWindow._refreshWindowDisplay === 'function') {
-        openGenreWindow._refreshWindowDisplay();
-      }
-      if (openGenreWindow?.classList.contains("in-block-mode")) return;
+      genreTags.refreshWindowDisplay();
+      if (genreTags.isBlocking()) return;
       const liveTrack = Spicetify.Player.data?.item;
       if (liveTrack && hasActiveBlacklistRules()) evaluateTrackAgainstBlacklist(liveTrack, false);
     };
@@ -7215,10 +7242,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     mgrProtectLikedToggle.addEventListener("change", () => {
       genreBlacklistProtectLiked = mgrProtectLikedToggle.checked;
       saveSettings();
-      const openGenreWindow = document.getElementById("boxsmix-genre-details-window");
-      if (openGenreWindow && typeof openGenreWindow._refreshWindowDisplay === 'function') {
-        openGenreWindow._refreshWindowDisplay();
-      }
+      genreTags.refreshWindowDisplay();
       if (!genreBlacklistProtectLiked) {
         recheckLiveTrack();
       } else {
@@ -7521,10 +7545,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       overlay.style.opacity = "0";
       setTimeout(() => {
         overlay.remove();
-        const openGenreWindow = document.getElementById("boxsmix-genre-details-window");
-        if (openGenreWindow && typeof openGenreWindow._refreshWindowDisplay === 'function') {
-          openGenreWindow._refreshWindowDisplay();
-        }
+        genreTags.refreshWindowDisplay();
       }, 200);
     };
 
@@ -7976,7 +7997,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                 ${settingsSvg}
             </button>
             <label class="switch">
-                <input type="checkbox" id="showGenreTagsToggle" ${showGenreTags ? 'checked' : ''}>
+                <input type="checkbox" id="showGenreTagsToggle" ${genreTags.settings.showGenreTags ? 'checked' : ''}>
                 <span class="sliderx"></span>
             </label>
         </div>
@@ -8035,7 +8056,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         </label>
         <div class="col action">
             <label class="switch">
-                <input type="checkbox" id="showGenresContextMenuToggle" ${showGenresContextMenu ? 'checked' : ''}>
+                <input type="checkbox" id="showGenresContextMenuToggle" ${genreTags.settings.showGenresContextMenu ? 'checked' : ''}>
                 <span class="sliderx"></span>
             </label>
         </div>
@@ -8357,10 +8378,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       genreBlacklistEnabled = genreBlacklistEnabledToggle.checked;
       prefetchBlacklistMap.clear();
       saveSettings();
-      const openGenreWindow = document.getElementById("boxsmix-genre-details-window");
-      if (openGenreWindow && typeof openGenreWindow._refreshWindowDisplay === 'function') {
-        openGenreWindow._refreshWindowDisplay();
-      }
+      genreTags.refreshWindowDisplay();
       const liveTrack = Spicetify.Player.data?.item;
       if (liveTrack && hasActiveBlacklistRules()) evaluateTrackAgainstBlacklist(liveTrack, false);
     });
@@ -8437,10 +8455,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     });
 
     showGenreTagsToggle.addEventListener("change", () => {
-        showGenreTags = showGenreTagsToggle.checked;
+        genreTags.settings.showGenreTags = showGenreTagsToggle.checked;
         saveSettings();
-        displayGenreTags();
-        updateArtistPageGenres();
+        genreTags.displayGenreTags();
+        genreTags.updateArtistPageGenres();
     });
 
     genreSourcesSettingsBtn.disabled = !showGenreTagsToggle.checked;
@@ -8450,7 +8468,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     });
 
     showGenresContextMenuToggle.addEventListener("change", () => {
-        showGenresContextMenu = showGenresContextMenuToggle.checked;
+        genreTags.settings.showGenresContextMenu = showGenresContextMenuToggle.checked;
         saveSettings();
     });
 
@@ -8461,7 +8479,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
     genreSourcesSettingsBtn.addEventListener("click", () => {
         if (!genreSourcesSettingsBtn.disabled) {
-            showGenreTagsSettingsModal();
+            genreTags.showGenreTagsSettingsModal();
         }
     });
 
@@ -9189,423 +9207,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       }
   }
 
-  function showGenreTagsSettingsModal() {
-    const existingOverlay = document.getElementById("boxsmix-genre-sources-overlay");
-    if (existingOverlay) {
-        existingOverlay._cleanup?.();
-        existingOverlay.remove();
-    }
-
-    const overlay = document.createElement("div");
-    overlay.id = "boxsmix-genre-sources-overlay";
-    overlay.style.cssText = `
-        position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-        background-color: rgba(0, 0, 0, 0.7); z-index: 2005;
-        display: flex; justify-content: center; align-items: center;
-        backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
-        opacity: 0; transition: opacity 0.2s ease;
-    `;
-
-    const modalContainer = document.createElement("div");
-    modalContainer.className = "boxsmix-genre-tags-modal boxsmix-font-scope";
-    modalContainer.style.cssText = `
-        box-sizing: border-box !important;
-        width: min(720px, 92vw) !important;
-        max-width: 720px !important;
-        min-width: min(320px, 92vw) !important;
-        min-height: 0 !important;
-        max-height: 85vh !important;
-        flex-shrink: 0 !important;
-        border-radius: 30px;
-        overflow: hidden;\x20
-        background-color: #181818 !important;
-        color: var(--spice-text, #ffffff);
-        border: 2px solid #282828;
-        display: flex;
-        flex-direction: column;
-        box-shadow: 0 16px 48px rgba(0,0,0,0.5);
-    `;
-
-    const shadowRoot = modalContainer.attachShadow({ mode: 'open' });
-    modalContainer.querySelector = (sel) => shadowRoot.querySelector(sel);
-    modalContainer.querySelectorAll = (sel) => shadowRoot.querySelectorAll(sel);
-
-    shadowRoot.innerHTML = `
-      <style>
-        :host { font-family: 'SpotifyMixUI', sans-serif !important; color: #fff; display: flex; flex-direction: column; width: 100%; }
-        *, *::before, *::after { box-sizing: border-box; font-family: 'SpotifyMixUI', sans-serif !important; }
-        .sp-genre-header { padding: 27px 32px 12px !important; border-bottom: 1px solid #282828; flex-shrink: 0; }
-        .sp-genre-title { margin: 0; }
-        .sp-genre-body { padding: 20px 32px 25px !important; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; }
-        .setting-row { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; }
-        .setting-label { color: #c1c1c1; font-size: 15px; font-weight: 500; }
-        .section-header { font-weight: bold; font-size: 16px; color: white; border-bottom: 1px solid #333; padding-bottom: 8px; margin-bottom: 4px; }
-        .sp-separator-container { position: relative; display: flex; gap: 6px; }
-        .np-input { background: #181818; border: 1px solid #444; color: white; padding: 4px 8px; border-radius: 4px; font-size: 13px; width: 50px; text-align: center; }
-        .np-input:focus { border-color: #888; outline: none; }
-        .toggle-sep-menu-btn { background: #333; border: 1px solid #444; color: #ccc; border-radius: 4px; width: 28px; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-        .toggle-sep-menu-btn:hover { background: #444; color: white; }
-        .separator-dropdown { display: none; position: absolute; background-color: #282828; border: 1px solid #444; border-radius: 4px; padding: 8px; width: 200px; z-index: 100; top: 100%; right: 0; box-shadow: 0 4px 12px rgba(0,0,0,0.5); grid-template-columns: repeat(5, 1fr); gap: 4px; margin-top: 4px; }
-        .separator-dropdown.visible { display: grid; }
-        .separator-option { background: #3e3e3e; border: none; color: #eee; border-radius: 4px; padding: 6px 0; cursor: pointer; font-size: 14px; text-align: center; display: flex; align-items: center; justify-content: center; }
-        .separator-option:hover { background: #555; color: white; }
-        .switch { position: relative; display: inline-block; width: 40px; height: 24px; flex-shrink: 0; }
-        .switch input { opacity: 0; width: 0; height: 0; }
-        .sliderx { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #484848; border-radius: 24px; transition: .2s; }
-        .sliderx:before { position: absolute; content: ""; height: 18px; width: 18px; left: 3px; bottom: 3px; background-color: white; border-radius: 50%; transition: .2s; }
-        input:checked + .sliderx { background-color: #1DB954; }
-        input:checked + .sliderx:before { transform: translateX(16px); }
-        .custom-tooltip { display: none; visibility: hidden; position: absolute; z-index: 1000; background-color: #373737; color: white; padding: 8px 12px; border-radius: 4px; font-size: 14px; max-width: min(240px, 75vw); width: max-content; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 5px; box-shadow: 0 2px 4px rgba(0,0,0,0.2); line-height: 1.4; word-wrap: break-word; text-align: left; }
-        .custom-tooltip::after { content: ""; position: absolute; top: 100%; left: 50%; margin-left: -5px; border-width: 5px; border-style: solid; border-color: #373737 transparent transparent transparent; }
-        .custom-tooltip.tooltip-bottom { bottom: auto; top: 100%; margin-bottom: 0; margin-top: 5px; }
-        .custom-tooltip.tooltip-bottom::after { top: auto; bottom: 100%; border-color: transparent transparent #373737 transparent; }
-        .tooltip-container { position: relative; display: inline-block; vertical-align: middle; margin-left: 6px; }
-        .tooltip-container:hover .custom-tooltip { display: block; visibility: visible; }
-        .genre-modal-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-right: 8px; scrollbar-width: thin; scrollbar-color: #555 transparent; }
-        .genre-modal-layout::-webkit-scrollbar { width: 8px; }
-        .genre-modal-layout::-webkit-scrollbar-track { background: transparent; }
-        .genre-modal-layout::-webkit-scrollbar-thumb { background-color: #535353; border-radius: 4px; }
-        .genre-col { display: flex; flex-direction: column; gap: 24px; }
-        @media (max-width: 640px) {
-          .genre-modal-layout { grid-template-columns: 1fr; gap: 20px; }
-        }
-      </style>
-      <div class="sp-genre-header">
-          <h1 class="sp-genre-title"><span style='font-size: 25px; color: white;'>Genre Tag Settings</span></h1>
-      </div>
-      <div class="sp-genre-body">
-          <div class="genre-modal-layout">
-              <div class="genre-col">
-                  <div style="display: flex; flex-direction: column; gap: 4px;">
-                      <div class="section-header">UI Integrations</div>
-                      <div class="setting-row">
-                          <div style="display: flex; align-items: center;">
-                              <label class="setting-label" style="color: white;" for="showGenreTagsMasterToggle">Enable UI Tags</label>
-                          </div>
-                          <label class="switch">
-                              <input type="checkbox" id="showGenreTagsMasterToggle" ${showGenreTags ? 'checked' : ''}>
-                              <span class="sliderx"></span>
-                          </label>
-                      </div>
-\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-                      <div id="ui-tags-sub-settings" style="display: flex; flex-direction: column; gap: 4px; padding-left: 16px; border-left: 2px solid #282828; margin-left: 6px; transition: opacity 0.2s; ${showGenreTags ? '' : 'opacity: 0.5; pointer-events: none;'}">
-                          <div class="setting-row">
-                              <label class="setting-label" for="showTagsNpToggle">Now Playing View</label>
-                              <label class="switch">
-                                  <input type="checkbox" id="showTagsNpToggle" ${showGenreTagsNowPlaying ? 'checked' : ''}>
-                                  <span class="sliderx"></span>
-                              </label>
-                          </div>
-                          <div class="setting-row">
-                              <label class="setting-label" for="showTagsApToggle">Artist Page</label>
-                              <label class="switch">
-                                  <input type="checkbox" id="showTagsApToggle" ${showGenreTagsArtistPage ? 'checked' : ''}>
-                                  <span class="sliderx"></span>
-                              </label>
-                          </div>
-                          <div class="setting-row">
-                              <div style="display: flex; align-items: center;">
-                                  <label class="setting-label">Now Playing Separator</label>
-                              </div>
-                              <div class="sp-separator-container">
-                                  <input type="text" class="np-input" id="genreSeparatorInput" value="${genreSeparator.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}" placeholder="," maxlength="10">
-                                  <button class="toggle-sep-menu-btn" id="genreSeparatorBtn" title="Presets">▼</button>
-                                  <div class="separator-dropdown" id="genreSeparatorDropdown">
-                                      ${genreSeparatorOptions.map(sep => `<div class="separator-option" data-val="${sep.value}">${sep.text}</div>`).join('')}
-                                  </div>
-                              </div>
-                          </div>
-                      </div>
-
-                      <div class="setting-row" style="margin-top: 4px;">
-                          <div style="display: flex; align-items: center;">
-                              <label class="setting-label" style="color: white;" for="showGenresCtxToggle2">Context Menus: Show Genres</label>
-                              <span class="tooltip-container">
-                                  ${infoIconSvg}
-                                  <span class="custom-tooltip">Adds a "Show Genres" option to track, playlist, and album right-click menus to view a popup window of genres.</span>
-                              </span>
-                          </div>
-                          <label class="switch">
-                              <input type="checkbox" id="showGenresCtxToggle2" ${showGenresContextMenu ? 'checked' : ''}>
-                              <span class="sliderx"></span>
-                          </label>
-                      </div>
-                  </div>
-\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-                  <div style="display: flex; flex-direction: column; gap: 4px; margin-top: 8px;">
-                      <div class="section-header">Behavior</div>
-                      <div class="setting-row">
-                          <div style="display: flex; align-items: center;">
-                              <label class="setting-label" for="useGenreDbToggle">Link to EveryNoise Playlists</label>
-                              <span class="tooltip-container">
-                                  ${infoIconSvg}
-                                  <span class="custom-tooltip">If enabled, clicking a genre tag opens a specific curated playlist (e.g. The Sound of Pop) if available.<br><br>If disabled, it searches for the genre on Spotify.</span>
-                              </span>
-                          </div>
-                          <label class="switch">
-                              <input type="checkbox" id="useGenreDbToggle" ${useGenrePlaylistDatabase ? 'checked' : ''}>
-                              <span class="sliderx"></span>
-                          </label>
-                      </div>
-                      <div class="setting-row">
-                          <div style="display: flex; align-items: center;">
-                              <label class="setting-label" for="autoUpdateModalToggle">Auto-Update Open Window</label>
-                              <span class="tooltip-container">
-                                  ${infoIconSvg}
-                                  <span class="custom-tooltip">If the Genre Details window is open, automatically update it when the song changes.</span>
-                              </span>
-                          </div>
-                          <label class="switch">
-                              <input type="checkbox" id="autoUpdateModalToggle" ${autoUpdateGenreModal ? 'checked' : ''}>
-                              <span class="sliderx"></span>
-                          </label>
-                      </div>
-                      <div class="setting-row">
-                          <div style="display: flex; align-items: center;">
-                              <label class="setting-label">Genre Blacklist</label>
-                          </div>
-                          <button id="openBlacklistFromGenreSettingsBtn" class="main-buttons-button main-button-secondary" style="padding: 4px 12px; border-radius: 16px; border: 1px solid #666; cursor: pointer; color: white; font-weight: 500; font-size: 12px; background-color: transparent; transition: background-color 0.2s;">Manage</button>
-                      </div>
-                  </div>
-              </div>
-\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-              <div class="genre-col">
-                  <div style="display: flex; flex-direction: column; gap: 4px;">
-                      <div class="section-header">Track Genre Sources</div>
-\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-                      <div class="setting-row">
-                          <label class="setting-label" for="npSpotifyTrackToggle">Spotify (Track Tags)</label>
-                          <label class="switch">
-                              <input type="checkbox" id="npSpotifyTrackToggle" ${genreSourcesNpSpotifyTrack ? 'checked' : ''}>
-                              <span class="sliderx"></span>
-                          </label>
-                      </div>
-                      <div class="setting-row">
-                          <label class="setting-label" for="npSpotifyToggle">Spotify (Artist Tags)</label>
-                          <label class="switch">
-                              <input type="checkbox" id="npSpotifyToggle" ${genreSourcesNpSpotify ? 'checked' : ''}>
-                              <span class="sliderx"></span>
-                          </label>
-                      </div>
-                      <div class="setting-row">
-                          <label class="setting-label" for="npEveryNoiseToggle">Every Noise (Artist Tags)</label>
-                          <label class="switch">
-                              <input type="checkbox" id="npEveryNoiseToggle" ${genreSourcesNpEveryNoise ? 'checked' : ''}>
-                              <span class="sliderx"></span>
-                          </label>
-                      </div>
-                      <div class="setting-row">
-                          <label class="setting-label" for="npDeezerToggle">Deezer (Album Tags)</label>
-                          <label class="switch">
-                              <input type="checkbox" id="npDeezerToggle" ${genreSourcesNpDeezer ? 'checked' : ''}>
-                              <span class="sliderx"></span>
-                          </label>
-                      </div>
-                  </div>
-
-                  <div style="display: flex; flex-direction: column; gap: 4px;">
-                      <div class="section-header">Artist Page Sources</div>
-\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-                      <div class="setting-row">
-                          <label class="setting-label" for="apSpotifyToggle">Spotify (Artist Tags)</label>
-                          <label class="switch">
-                              <input type="checkbox" id="apSpotifyToggle" ${genreSourcesApSpotify ? 'checked' : ''}>
-                              <span class="sliderx"></span>
-                          </label>
-                      </div>
-                      <div class="setting-row">
-                          <label class="setting-label" for="apEveryNoiseToggle">Every Noise (Artist Tags)</label>
-                          <label class="switch">
-                              <input type="checkbox" id="apEveryNoiseToggle" ${genreSourcesApEveryNoise ? 'checked' : ''}>
-                              <span class="sliderx"></span>
-                          </label>
-                      </div>
-                  </div>
-              </div>
-          </div>
-          <div style="display: flex; justify-content: flex-end; margin-top: 20px; padding-top: 15px; border-top: 1px solid #282828; flex-shrink: 0;">
-              <button id="doneGenreSources" class="main-buttons-button main-button-primary" style="padding: 8px 24px; border-radius: 20px; border: none; cursor: pointer; background-color: #1ED760; color: black; font-weight: 550; font-size: 13px; text-transform: uppercase; transition: all 0.04s ease;">
-                Done
-              </button>
-          </div>
-      </div>
-    `;
-
-    document.body.appendChild(overlay);
-    overlay.appendChild(modalContainer);
-
-    requestAnimationFrame(() => {
-        overlay.style.opacity = "1";
-    });
-
-    let isClosing = false;
-    let activeSepCloseDropdown = null;
-    const removeSepDropdownListener = () => {
-        if (activeSepCloseDropdown) {
-            document.removeEventListener("click", activeSepCloseDropdown);
-            activeSepCloseDropdown = null;
-        }
-    };
-    const onGenreTagsKeyDown = (e) => {
-        if (e.key === "Escape") {
-            if (document.getElementById("boxsmix-blacklist-manager-overlay") || document.getElementById("boxsmix-confirmation-overlay")) return;
-            if (genreSeparatorDropdown && genreSeparatorDropdown.classList.contains("visible")) {
-                e.preventDefault();
-                e.stopPropagation();
-                genreSeparatorDropdown.classList.remove("visible");
-                removeSepDropdownListener();
-                return;
-            }
-            e.preventDefault();
-            e.stopPropagation();
-            closeModal();
-        }
-    };
-    document.addEventListener("keydown", onGenreTagsKeyDown, true);
-    overlay._cleanup = () => {
-        removeSepDropdownListener();
-        document.removeEventListener("keydown", onGenreTagsKeyDown, true);
-    };
-
-    const closeModal = () => {
-        if (isClosing) return;
-        isClosing = true;
-        overlay._cleanup?.();
-        overlay.style.pointerEvents = "none";
-        overlay.style.opacity = "0";
-        setTimeout(() => overlay.remove(), 200);
-    };
-
-    const showGenreTagsMasterToggle = modalContainer.querySelector<HTMLInputElement>("#showGenreTagsMasterToggle");
-    const uiTagsSubSettings = modalContainer.querySelector<HTMLElement>("#ui-tags-sub-settings");
-    const showTagsNpToggle = modalContainer.querySelector<HTMLInputElement>("#showTagsNpToggle");
-    const showTagsApToggle = modalContainer.querySelector<HTMLInputElement>("#showTagsApToggle");
-    const showGenresCtxToggle2 = modalContainer.querySelector<HTMLInputElement>("#showGenresCtxToggle2");
-    const npSpotifyToggle = modalContainer.querySelector<HTMLInputElement>("#npSpotifyToggle");
-    const npSpotifyTrackToggle = modalContainer.querySelector<HTMLInputElement>("#npSpotifyTrackToggle");
-
-    const npDeezerToggle = modalContainer.querySelector<HTMLInputElement>("#npDeezerToggle");
-    const apSpotifyToggle = modalContainer.querySelector<HTMLInputElement>("#apSpotifyToggle");
-
-    const npEveryNoiseToggle = modalContainer.querySelector<HTMLInputElement>("#npEveryNoiseToggle");
-    const apEveryNoiseToggle = modalContainer.querySelector<HTMLInputElement>("#apEveryNoiseToggle");
-    const useGenreDbToggle = modalContainer.querySelector<HTMLInputElement>("#useGenreDbToggle");
-    const autoUpdateModalToggle = modalContainer.querySelector<HTMLInputElement>("#autoUpdateModalToggle");
-    const openBlacklistFromGenreSettingsBtn = modalContainer.querySelector<HTMLButtonElement>("#openBlacklistFromGenreSettingsBtn");
-    if (openBlacklistFromGenreSettingsBtn) {
-      openBlacklistFromGenreSettingsBtn.addEventListener("click", () => {
-        showGenreBlacklistManagerModal();
-      });
-      openBlacklistFromGenreSettingsBtn.addEventListener("mouseenter", () => openBlacklistFromGenreSettingsBtn.style.backgroundColor = "rgba(255, 255, 255, 0.1)");
-      openBlacklistFromGenreSettingsBtn.addEventListener("mouseleave", () => openBlacklistFromGenreSettingsBtn.style.backgroundColor = "transparent");
-    }
-    const doneButton = modalContainer.querySelector<HTMLButtonElement>("#doneGenreSources");
-    const genreSeparatorInput = modalContainer.querySelector<HTMLInputElement>("#genreSeparatorInput");
-    const genreSeparatorBtn = modalContainer.querySelector<HTMLButtonElement>("#genreSeparatorBtn");
-    const genreSeparatorDropdown = modalContainer.querySelector<HTMLElement>("#genreSeparatorDropdown");
-
-    const updateVarsAndSave = () => {
-        showGenreTags = showGenreTagsMasterToggle.checked;
-        if (uiTagsSubSettings) {
-            uiTagsSubSettings.style.opacity = showGenreTags ? "1" : "0.5";
-            uiTagsSubSettings.style.pointerEvents = showGenreTags ? "auto" : "none";
-        }
-
-        const mainMasterToggle = document.querySelector<HTMLElement>(".boxsmix-settings")?.shadowRoot?.querySelector<HTMLInputElement>("#showGenreTagsToggle") || (document.getElementById("showGenreTagsToggle") as HTMLInputElement);
-        if (mainMasterToggle) mainMasterToggle.checked = showGenreTags;
-
-        showGenreTagsNowPlaying = showTagsNpToggle.checked;
-        genreSeparator = genreSeparatorInput.value || ',';
-        genreSourcesNpSpotifyTrack = npSpotifyTrackToggle.checked;
-        showGenreTagsArtistPage = showTagsApToggle.checked;
-        showGenresContextMenu = showGenresCtxToggle2.checked;
-        genreSourcesNpSpotify = npSpotifyToggle ? npSpotifyToggle.checked : genreSourcesNpSpotify;
-
-        genreSourcesNpDeezer = npDeezerToggle.checked;
-        genreSourcesApSpotify = apSpotifyToggle ? apSpotifyToggle.checked : genreSourcesApSpotify;
-
-        genreSourcesNpEveryNoise = npEveryNoiseToggle.checked;
-        genreSourcesApEveryNoise = apEveryNoiseToggle.checked;
-        useGenrePlaylistDatabase = useGenreDbToggle.checked;
-        autoUpdateGenreModal = autoUpdateModalToggle.checked;
-        saveSettings();
-
-        updateGenresContextMenu();
-        const mainCtxMenuToggle = document.querySelector<HTMLElement>(".boxsmix-settings")?.shadowRoot?.querySelector<HTMLInputElement>("#showGenresContextMenuToggle") || (document.getElementById("showGenresContextMenuToggle") as HTMLInputElement);
-        if (mainCtxMenuToggle) mainCtxMenuToggle.checked = showGenresContextMenu;
-
-        nowPlayingGenreCache.clear();
-        artistPageGenreCache.clear();
-        tursoQueueWarmedUris.clear();
-
-        displayGenreTags();
-        updateArtistPageGenres();
-
-        const existingModal = document.getElementById("boxsmix-genre-details-window");
-        if (existingModal) {
-            if (existingModal.dataset.mode === 'playlist' && typeof existingModal._refreshPlaylistGenres === 'function') {
-                existingModal._refreshPlaylistGenres();
-            } else if (existingModal._trackObj) {
-                const fetchPromise = fetchDisplayGenres(existingModal._trackObj);
-                showGenreDetailsModal(fetchPromise, existingModal._trackName, existingModal._artistName, existingModal._coverUrl, existingModal._trackUri, existingModal._trackObj, true);
-            }
-        }
-    };
-
-    showGenreTagsMasterToggle.addEventListener("change", updateVarsAndSave);
-    showTagsNpToggle.addEventListener("change", updateVarsAndSave);
-    showTagsApToggle.addEventListener("change", updateVarsAndSave);
-    showGenresCtxToggle2.addEventListener("change", updateVarsAndSave);
-    if (npSpotifyToggle) npSpotifyToggle.addEventListener("change", updateVarsAndSave);
-    npSpotifyTrackToggle.addEventListener("change", updateVarsAndSave);
-
-    npDeezerToggle.addEventListener("change", updateVarsAndSave);
-    if (apSpotifyToggle) apSpotifyToggle.addEventListener("change", updateVarsAndSave);
-
-    npEveryNoiseToggle.addEventListener("change", updateVarsAndSave);
-    apEveryNoiseToggle.addEventListener("change", updateVarsAndSave);
-    useGenreDbToggle.addEventListener("change", updateVarsAndSave);
-    autoUpdateModalToggle.addEventListener("change", updateVarsAndSave);
-
-    genreSeparatorBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        genreSeparatorDropdown.classList.toggle("visible");
-        removeSepDropdownListener();
-        if (genreSeparatorDropdown.classList.contains("visible")) {
-            activeSepCloseDropdown = (evt) => {
-                const path = evt.composedPath();
-                if (!path.includes(genreSeparatorDropdown) && !path.includes(genreSeparatorBtn)) {
-                    genreSeparatorDropdown.classList.remove("visible");
-                    removeSepDropdownListener();
-                }
-            };
-            document.addEventListener("click", activeSepCloseDropdown);
-        }
-    });
-
-    modalContainer.querySelectorAll<HTMLElement>(".separator-option").forEach(opt => {
-        opt.addEventListener("click", (e) => {
-            genreSeparatorInput.value = (e.target as HTMLElement).dataset.val;
-            genreSeparatorDropdown.classList.remove("visible");
-            removeSepDropdownListener();
-            updateVarsAndSave();
-        });
-    });
-
-    genreSeparatorInput.addEventListener("blur", updateVarsAndSave);
-    genreSeparatorInput.addEventListener("keydown", (e) => {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            updateVarsAndSave();
-            genreSeparatorInput.blur();
-        }
-    });
-
-    doneButton.addEventListener("click", closeModal);
-    addHoverEffect(doneButton, "#1ED760", "#3BE377");
-
-    overlay.addEventListener("click", (e) => { if (e.target === overlay) closeModal(); });
-  }
 
   function showEnergyWaveSettingsModal() {
     showSimpleInputModal({
@@ -13852,6 +13453,13 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     console.error(`[BoxsMix] ${context}:`, error);
   }
 
+  function getCachedDominantColor(src: string, entityUri: string | null) {
+      for (const key of [entityUri || src, src]) {
+          const cached = key && dominantColorCache.get(key);
+          if (cached && Date.now() - cached.ts < CACHE_EXPIRE_MODAL_ASSETS) return cached.data;
+      }
+  }
+
   const getDominantColor = async (src, entityUri = null) => {
       const processFinalColor = (r, g, b) => {
           const { h, s, l } = rgbToHsl(r, g, b);
@@ -13878,18 +13486,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       };
 
       const cacheKey = entityUri || src;
-      if (cacheKey && dominantColorCache.has(cacheKey)) {
-          const cached = dominantColorCache.get(cacheKey);
-          if (Date.now() - cached.ts < CACHE_EXPIRE_MODAL_ASSETS) {
-              return cached.data;
-          }
-      }
-      if (src && dominantColorCache.has(src)) {
-          const cached = dominantColorCache.get(src);
-          if (Date.now() - cached.ts < CACHE_EXPIRE_MODAL_ASSETS) {
-              return cached.data;
-          }
-      }
+      const cached = getCachedDominantColor(src, entityUri);
+      if (cached) return cached;
 
       if (entityUri) {
           try {
@@ -13967,1892 +13565,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       });
   };
 
-  function applyGenreModalAccent(el, r, g, b) {
-      if (!el) return;
-      const rN = r / 255, gN = g / 255, bN = b / 255;
-      const max = Math.max(rN, gN, bN), min = Math.min(rN, gN, bN);
-      let h = 0, s = 0, l = (max + min) / 2;
-      if (max !== min) {
-          const d = max - min;
-          s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-          switch (max) {
-              case rN: h = ((gN - bN) / d + (gN < bN ? 6 : 0)) * 60; break;
-              case gN: h = ((bN - rN) / d + 2) * 60; break;
-              case bN: h = ((rN - gN) / d + 4) * 60; break;
-          }
-      }
-      if (max === min || s < 0.08) {
-          const baseLum = Math.max(150, Math.min(195, Math.round(l * 255 + 75)));
-          const lightLum = Math.min(255, baseLum + 45);
-          el.style.setProperty('--sp-pg-accent', `${baseLum}, ${baseLum}, ${baseLum}`);
-          el.style.setProperty('--sp-pg-accent-light', `${lightLum}, ${lightLum}, ${lightLum}`);
-          return;
-      }
-      const targetS = Math.max(0.65, Math.min(0.95, s * 1.25));
-      const hslToRgb = (hVal, sVal, lVal) => {
-          const c = (1 - Math.abs(2 * lVal - 1)) * sVal;
-          const x = c * (1 - Math.abs((hVal / 60) % 2 - 1));
-          const m = lVal - c / 2;
-          let r1 = 0, g1 = 0, b1 = 0;
-          if (hVal < 60) { r1 = c; g1 = x; }
-          else if (hVal < 120) { r1 = x; g1 = c; }
-          else if (hVal < 180) { g1 = c; b1 = x; }
-          else if (hVal < 240) { g1 = x; b1 = c; }
-          else if (hVal < 300) { r1 = x; b1 = c; }
-          else { r1 = c; b1 = x; }
-          return [Math.round((r1 + m) * 255), Math.round((g1 + m) * 255), Math.round((b1 + m) * 255)];
-      };
-      const [aR, aG, aB] = hslToRgb(h, targetS, 0.52);
-      const [lR, lG, lB] = hslToRgb(h, Math.min(1, targetS * 0.95), 0.78);
-      el.style.setProperty('--sp-pg-accent', `${aR}, ${aG}, ${aB}`);
-      el.style.setProperty('--sp-pg-accent-light', `${lR}, ${lG}, ${lB}`);
-  }
-
-  function updateGenreModalBackground(container, coverUrl, r, g, b) {
-      const brightness = (r * 299 + g * 587 + b * 114) / 1000;
-
-      let cR = r, cG = g, cB = b;
-      let bgR = Math.round(r * 0.1);
-      let bgG = Math.round(g * 0.1);
-      let bgB = Math.round(b * 0.1);
-
-      if (brightness < 80) {
-          cR = Math.min(255, r + 60);
-          cG = Math.min(255, g + 60);
-          cB = Math.min(255, b + 60);
-          bgR = Math.round(cR * 0.15);
-          bgG = Math.round(cG * 0.15);
-          bgB = Math.round(cB * 0.15);
-      } else if (brightness > 180) {
-          cR = Math.round(r * 0.7);
-          cG = Math.round(g * 0.7);
-          cB = Math.round(b * 0.7);
-          bgR = Math.max(18, Math.round(cR * 0.15));
-          bgG = Math.max(18, Math.round(cG * 0.15));
-          bgB = Math.max(18, Math.round(cB * 0.15));
-      }
-
-      if (bgR < 18 && bgG < 18 && bgB < 18) {
-          bgR = 18; bgG = 18; bgB = 18;
-      }
-
-      applyGenreModalAccent(container, r, g, b);
-
-      container.style.setProperty('--sp-modal-cr', `${cR}`);
-      container.style.setProperty('--sp-modal-cg', `${cG}`);
-      container.style.setProperty('--sp-modal-cb', `${cB}`);
-      container.style.setProperty('--sp-modal-bgr', `${bgR}`);
-      container.style.setProperty('--sp-modal-bgg', `${bgG}`);
-      container.style.setProperty('--sp-modal-bgb', `${bgB}`);
-      container.style.backgroundColor = `rgb(${bgR}, ${bgG}, ${bgB})`;
-      container.style.borderColor = 'rgba(255, 255, 255, 0.1)';
-
-      const bgUrl = coverUrl ? `url('${coverUrl}')` : 'none';
-      container.style.setProperty('--sp-modal-bg-url', bgUrl);
-
-      const newBgWrapper = document.createElement('div');
-      newBgWrapper.className = 'sp-genre-bg-layer';
-
-      const canvas = document.createElement('div');
-      canvas.className = 'sp-genre-bg-canvas';
-      newBgWrapper.appendChild(canvas);
-
-      const oldBgs = container.querySelectorAll('.sp-genre-bg-layer');
-      const lastOldBg = oldBgs.length > 0 ? oldBgs[oldBgs.length - 1] : null;
-
-      if (lastOldBg && lastOldBg.nextSibling) {
-          container.insertBefore(newBgWrapper, lastOldBg.nextSibling);
-      } else {
-          container.insertBefore(newBgWrapper, container.firstChild);
-      }
-
-      requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-              newBgWrapper.style.opacity = '1';
-          });
-      });
-
-      oldBgs.forEach(oldBg => {
-          if (oldBg !== newBgWrapper) {
-              setTimeout(() => oldBg.remove(), 250);
-          }
-      });
-  }
-
-  let activePlaylistGenreRequestId = 0;
-
-
-  async function handleOpenPlaylistGenres(uri) {
-      const currentUri = uri || getCurrentUri();
-      if (!currentUri) {
-          showNotification("Please select a playlist or album first", true);
-          return;
-      }
-
-      let tracks = [];
-      let title = "Playlist";
-      let coverUrl = "";
-      const isAlbum = Spicetify.URI.isAlbum(currentUri);
-      const isLiked = isLikedSongsPage(currentUri);
-      const isLocal = isLocalFilesPage(currentUri);
-
-      try {
-          if (isAlbum) {
-              const albumId = currentUri.split(":")[2];
-              tracks = await getAlbumTracks(albumId);
-              try {
-                  const res = await Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.getAlbum, { uri: currentUri, locale: "en", offset: 0, limit: 1 });
-                  const u = res?.data?.albumUnion;
-                  title = u?.name || tracks[0]?.albumName || "Album";
-                  coverUrl = u?.coverArt?.sources?.[0]?.url || tracks[0]?.track?.album?.images?.[0]?.url || "";
-              } catch (e) {
-                  title = tracks[0]?.albumName || "Album";
-              }
-          } else if (isLiked) {
-              tracks = await getLikedSongs();
-              title = "Liked Songs";
-              coverUrl = "https://misc.scdn.co/liked-songs/liked-songs-64.png";
-          } else if (isLocal) {
-              tracks = await getLocalFilesTracks();
-              title = "Local Files";
-              coverUrl = LOCAL_FILES_COVER_URI;
-          } else if (Spicetify.URI.isPlaylistV1OrV2(currentUri)) {
-              tracks = await getPlaylistTracks(currentUri.split(":")[2]);
-              try {
-                  const meta = await Spicetify.Platform.PlaylistAPI.getMetadata(currentUri);
-                  title = meta?.name || "Playlist";
-                  coverUrl = meta?.images?.[0]?.url || "";
-              } catch (e) {
-                  title = "Playlist";
-              }
-          } else {
-              showNotification("Unsupported context for genre inspection", true);
-              return;
-          }
-
-          if (!tracks || tracks.length === 0) {
-              showNotification("No tracks found in this collection", true);
-              return;
-          }
-
-          const catalogTracks = tracks.filter(t => !Spicetify.URI.isLocal(t.uri));
-          const localCount = tracks.length - catalogTracks.length;
-
-          showPlaylistGenreModal(catalogTracks, title, coverUrl, currentUri, localCount, isAlbum);
-      } catch (err) {
-          console.error("[BoxsMix] Failed to open playlist genres:", err);
-          showNotification("Could not inspect genres for this collection", true);
-      }
-  }
-
-  async function showPlaylistGenreModal(catalogTracks, title, coverUrl, entityUri, localCount = 0, isAlbum = false) {
-      const requestId = ++activePlaylistGenreRequestId;
-      const subtitleType = isAlbum ? "Album Genres" : "Playlist Genres";
-      const totalCatalog = catalogTracks.length;
-
-      const mappedSources = {
-          spotify_track: genreSourcesNpSpotifyTrack,
-          everynoise_artist: genreSourcesNpEveryNoise,
-
-          spotify_artist: genreSourcesNpSpotify,
-          deezer: false,
-          apple_music: false
-      };
-
-      const getSourceClass = (s) => {
-          if (s.startsWith("Spotify")) return "sp-src-spotify";
-          if (s.startsWith("EveryNoise")) return "sp-src-everynoise";
-
-          return "";
-      };
-
-      const smallCopyIcon = copyIconSVG.replace('width="16px"', 'width="12px"').replace('height="16px"', 'height="12px"');
-
-      const fetchAggregatedData = async () => {
-          if (totalCatalog === 0) return { genres: [], totalTracks: 0 };
-
-          const onProgress = (msg) => {
-              const statusEl = document.getElementById("sp-pg-loading-status");
-              if (statusEl) statusEl.textContent = `Analyzing collection genres... (${msg})`;
-          };
-
-          const { rawTrackGenres } = await fetchAllTrackGenres(catalogTracks, onProgress, null, mappedSources);
-          if (requestId !== activePlaylistGenreRequestId) return null;
-
-          const genreMap = await getGenreMapping();
-          const genreStats = new Map();
-          const genreValidationCache = new Map();
-
-          const getValidNormalized = (raw, checkDigits = false) => {
-              if (!raw) return null;
-              const lower = raw.toLowerCase().trim();
-              if (checkDigits && /^\d+$/.test(lower)) return null;
-
-              if (genreValidationCache.has(lower)) {
-                  return genreValidationCache.get(lower);
-              }
-
-              let result = null;
-              if (!isCountryOnly(lower) && isWhitelistedGenre(lower, genreMap)) {
-                  const normalized = normalizeGenre(lower);
-                  if (normalized && !isPureMoodDescriptorForFilter(normalized)) {
-                      result = normalized;
-                  }
-              }
-              genreValidationCache.set(lower, result);
-              return result;
-          };
-
-          for (let t = 0; t < catalogTracks.length; t++) {
-              const track = catalogTracks[t];
-              const rawData = rawTrackGenres.get(track.uri);
-              if (!rawData) continue;
-
-              const trackGenresMap = new Map();
-
-              const processSourceList = (list, sourceLabel, checkDigits = false) => {
-                  if (!list?.length) return;
-                  for (let i = 0; i < list.length; i++) {
-                      const n = getValidNormalized(list[i], checkDigits);
-                      if (n) {
-                          let sourcesSet = trackGenresMap.get(n);
-                          if (!sourcesSet) {
-                              sourcesSet = new Set<ClientData>();
-                              trackGenresMap.set(n, sourcesSet);
-                          }
-                          sourcesSet.add(sourceLabel);
-                      }
-                  }
-              };
-
-              if (mappedSources.spotify_track) processSourceList(rawData.spotify_track_genres, "Spotify Track", true);
-              if (mappedSources.everynoise_artist) processSourceList(rawData.everynoise_artist_genres, "EveryNoise");
-
-              if (mappedSources.spotify_artist) processSourceList(rawData.spotify_artist_genres, "Spotify Artist");
-
-              if (trackGenresMap.size > 0) {
-                  trackGenresMap.forEach((sourcesSet, genreName) => {
-                      let item = genreStats.get(genreName);
-                      if (!item) {
-                          item = { name: genreName, count: 0, sources: new Set<ClientData>() };
-                          genreStats.set(genreName, item);
-                      }
-                      item.count++;
-                      sourcesSet.forEach(s => item.sources.add(s));
-                  });
-              }
-          }
-
-          const getSourcePriority = (s) => {
-              if (s.startsWith("Spotify Track")) return 1;
-              if (s.startsWith("Spotify")) return 2;
-              if (s.startsWith("EveryNoise")) return 3;
-
-              return 5;
-          };
-
-          const sortedGenres = Array.from(genreStats.values()).map<{ name: string; count: number; rawPct: number; percentage: number; pctDisplay: string; barWidth: string; sources: Array<string>; rank?: number }>(g => {
-              const rawPct = totalCatalog > 0 ? (g.count / totalCatalog) * 100 : 0;
-              const roundedPct = Math.round(rawPct);
-              const visualWidth = g.count > 0 ? Math.min(100, rawPct + 1.5) : 0;
-              return {
-                  name: g.name,
-                  count: g.count,
-                  rawPct,
-                  percentage: roundedPct,
-                  pctDisplay: (g.count > 0 && rawPct < 1) ? "<1%" : `${roundedPct}%`,
-                  barWidth: `${visualWidth}%`,
-                  sources: Array.from<ClientData>(g.sources).sort((a, b) => getSourcePriority(a) - getSourcePriority(b))
-              };
-          }).sort((a, b) => {
-              if (b.count !== a.count) return b.count - a.count;
-              if (b.sources.length !== a.sources.length) return b.sources.length - a.sources.length;
-              return a.name.localeCompare(b.name);
-          });
-
-          sortedGenres.forEach((g, idx) => { g.rank = idx + 1; });
-          return { genres: sortedGenres, totalTracks: totalCatalog };
-      };
-
-      const ITEM_HEIGHT = 40;
-      let currentVisibleGenres = [];
-      const renderedElements = new Map();
-      let lastStartIndex = -1;
-      let lastEndIndex = -1;
-
-      const getGenreRowHtml = (g, idx, animate = false) => {
-          const titleCase = g._titleCase || (g._titleCase = formatGenreTitle(g?.name || ""));
-          let inner = g._rowInner;
-          if (!inner) {
-              const rank = g?.rank ?? (idx + 1);
-              const barWidth = g?.barWidth ?? '0%';
-              const pctDisplay = g?.pctDisplay ?? '0%';
-              const count = g?.count ?? 0;
-              const sourcesStr = Array.isArray(g?.sources) ? g.sources.join('|') : '';
-              inner = `
-                  <span class="sp-pg-rank">${rank}.</span>
-                  <div class="sp-pg-genre-info">
-                      <span class="sp-pg-genre-title" title="${escapeHtml(titleCase, "")}">${escapeHtml(titleCase, "")}</span>
-                  </div>
-                  <div class="sp-pg-metric-group">
-                      <div class="sp-pg-bar-track">
-                          <div class="sp-pg-bar-fill" style="width: ${barWidth};"></div>
-                      </div>
-                      <span class="sp-pg-stats-badge" data-sources="${escapeHtml(sourcesStr, "")}">${pctDisplay} (${count})</span>
-                  </div>
-                  <button class="genre-copy-btn" title="Copy genre">${smallCopyIcon}</button>
-              `;
-              g._rowInner = inner;
-          }
-
-          const delayStyle = animate && idx < 25 ? `animation-delay: ${idx * 15}ms;` : '';
-          const animClass = animate && idx < 25 ? 'animated' : '';
-          const topPx = idx * ITEM_HEIGHT;
-          const matchedRule = genreBlacklistRules.find(r => isGenreMatchedByRule(g?.name, r));
-          const isBanned = Boolean(matchedRule);
-          const bannedClass = isBanned ? 'is-blacklisted' : '';
-
-          return `<div class="sp-pg-genre-row ${animClass} ${bannedClass}" data-idx="${idx}" data-genre="${escapeHtml(titleCase, "")}" data-raw-genre="${escapeHtml(g?.name || "")}" data-blacklisted="${isBanned ? 'true' : 'false'}" style="position: absolute; top: ${topPx}px; left: 0; width: 100%; ${delayStyle}">${inner}</div>`;
-      };
-
-      const renderVisibleGenres = (animate = false) => {
-          const listWrap = contentArea.querySelector<HTMLElement>('#sp-pg-list-wrap');
-          if (!listWrap || !modal.isConnected || !currentVisibleGenres.length) return;
-
-          const scrollTop = contentArea.scrollTop;
-          const clientHeight = contentArea.clientHeight || 500;
-          const buffer = 25;
-          const startIndex = Math.max(0, Math.floor(scrollTop / ITEM_HEIGHT) - buffer);
-          const endIndex = Math.min(currentVisibleGenres.length - 1, Math.ceil((scrollTop + clientHeight) / ITEM_HEIGHT) + buffer);
-
-          if (startIndex === lastStartIndex && endIndex === lastEndIndex && !animate) return;
-          lastStartIndex = startIndex;
-          lastEndIndex = endIndex;
-
-          const newIndices = new Set<ClientData>();
-          for (let i = startIndex; i <= endIndex; i++) newIndices.add(i);
-
-          for (const [idx, el] of renderedElements.entries()) {
-              if (!newIndices.has(idx)) {
-                  el.remove();
-                  renderedElements.delete(idx);
-              }
-          }
-
-          let htmlToAppend = "";
-          const addedIndices = [];
-          for (let i = startIndex; i <= endIndex; i++) {
-              if (!renderedElements.has(i)) {
-                  const g = currentVisibleGenres[i];
-                  if (g) {
-                      htmlToAppend += getGenreRowHtml(g, i, animate);
-                      addedIndices.push(i);
-                  }
-              }
-          }
-
-          if (htmlToAppend) {
-              listWrap.insertAdjacentHTML('beforeend', htmlToAppend);
-              const children = listWrap.children;
-              for (let i = children.length - addedIndices.length; i < children.length; i++) {
-                  const child = (children[i] as HTMLElement);
-                  if (child && child.dataset.idx !== undefined) {
-                      renderedElements.set(Number(child.dataset.idx), child);
-                  }
-              }
-          }
-      };
-
-      const renderPlaylistContent = (data, filterText = "") => {
-          renderedElements.clear();
-          lastStartIndex = -1;
-          lastEndIndex = -1;
-
-          if (!data?.genres?.length) {
-              currentVisibleGenres = [];
-              return '<div style="color: rgba(255,255,255,0.5); text-align: center; padding: 40px 20px;">No catalog genre tags found for tracks in this collection.</div>';
-          }
-
-          const search = filterText.toLowerCase().trim();
-          currentVisibleGenres = search
-              ? data.genres.filter(g => g.name.toLowerCase().includes(search))
-              : data.genres;
-
-          if (currentVisibleGenres.length === 0) {
-              return `<div style="color: rgba(255,255,255,0.5); text-align: center; padding: 30px 20px;">No genres matching "${escapeHtml(filterText)}"</div>`;
-          }
-
-          const totalHeight = currentVisibleGenres.length * ITEM_HEIGHT;
-          return `<div class="sp-pg-list-wrap" id="sp-pg-list-wrap" style="position: relative; width: 100%; height: ${totalHeight}px;"></div>`;
-      };
-
-      const navigateToGenre = (genreName) => {
-          if (!genreName) return;
-          let path = `/search/${encodeURIComponent(genreName)}/playlists`;
-          if (useGenrePlaylistDatabase && genrePlaylistsCache) {
-              if (!genrePlaylistsCache._normalizedMap) {
-                  const map = new Map();
-                  genrePlaylistsCache.forEach(p => {
-                      const norm = normalizeGenre(p.genre);
-                      if (!map.has(norm)) map.set(norm, p);
-                  });
-                  genrePlaylistsCache._normalizedMap = map;
-              }
-              const matched = genrePlaylistsCache._normalizedMap.get(normalizeGenre(genreName));
-              if (matched) {
-                  try { path = Spicetify.URI.fromString(matched.uri).toURLPath(true); }
-                  catch (err) { path = `/playlist/${matched.uri.split(':').pop()}`; }
-              }
-          }
-          Spicetify.Platform.History.push(path);
-      };
-
-      showGenreDetailsModal(null, title, `${totalCatalog} tracks analyzed${localCount > 0 ? ` (${localCount} local excluded)` : ''}`, coverUrl, entityUri, null, true);
-
-      const modal = document.getElementById("boxsmix-genre-details-window");
-      if (!modal) return;
-
-      modal.dataset.mode = "playlist";
-      modal._refreshPlaylistGenres = () => showPlaylistGenreModal(catalogTracks, title, coverUrl, entityUri, localCount, isAlbum);
-
-      let styleEl = modal.querySelector<HTMLElement>("#sp-pg-optimized-styles");
-      if (!styleEl) {
-          styleEl = document.createElement("style");
-          styleEl.id = "sp-pg-optimized-styles";
-          modal.appendChild(styleEl);
-      }
-      styleEl.textContent = `
-          #boxsmix-genre-details-window { --sp-pg-accent: 160, 160, 160; --sp-pg-accent-light: 220, 220, 220; }
-          .sp-window-content { overflow-y: auto !important; scrollbar-gutter: stable; padding: 16px 20px 24px 20px !important; scrollbar-width: auto !important; scrollbar-color: auto !important; will-change: scroll-position; }
-          .sp-window-content::-webkit-scrollbar { width: 4px !important; }
-          .sp-window-content::-webkit-scrollbar-track { background: transparent !important; margin-bottom: 12px !important; }
-          .sp-window-content::-webkit-scrollbar-button:vertical:start:decrement { display: none !important; }
-          .sp-window-content::-webkit-scrollbar-button:vertical:end:increment { display: block !important; height: 12px !important; background: transparent !important; border: none !important; }
-          .sp-window-content::-webkit-scrollbar-thumb { background-color: rgba(255,255,255,0.15) !important; border-radius: 4px !important; }
-          .sp-pg-search-input { width: 100%; background: transparent !important; border: none !important; border-radius: 14px; padding: 5px 24px 5px 28px; color: #fff; font-size: 12px; outline: none !important; box-shadow: none !important; }
-          .sp-pg-search-input:focus { background: transparent !important; border: none !important; outline: none !important; box-shadow: none !important; }
-          .sp-pg-list-wrap { position: relative; width: 100%; min-height: 100%; contain: layout; }
-          .is-scrolling .sp-pg-genre-row { pointer-events: none !important; }
-          .sp-pg-genre-row { position: absolute; left: 0; width: 100%; height: 34px; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 0 40px 0 8px; border-radius: 6px; background: transparent; border: 1px solid transparent; cursor: default; transition: background 0.15s ease, border-color 0.15s ease; user-select: none; }
-          .sp-pg-genre-row:hover { background: rgba(255, 255, 255, 0.08) !important; border-color: rgba(255, 255, 255, 0.12) !important; }
-          .sp-pg-genre-row.animated { animation: sp-tag-pop 0.25s cubic-bezier(0.18, 0.89, 0.32, 1.28) forwards; opacity: 0; }
-          .sp-pg-rank { width: 32px; text-align: right; font-size: 12px; font-weight: 600; color: rgba(255, 255, 255, 0.4); flex-shrink: 0; font-variant-numeric: tabular-nums; transition: color 0.15s ease; cursor: default; }
-          .sp-pg-genre-row:hover .sp-pg-rank { color: rgba(255, 255, 255, 0.8); }
-          .sp-pg-genre-info { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; cursor: pointer; }
-          .sp-pg-genre-title { font-size: 13px; font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none; cursor: pointer; }
-          .sp-pg-genre-title:hover { text-decoration: underline; color: #fff; }
-          .sp-pg-source-dot { width: 6px; height: 6px; border-radius: 50%; background: rgba(255, 255, 255, 0.4); flex-shrink: 0; }
-          .sp-pg-source-dot.sp-src-spotify { background: #1ed760; }
-          .sp-pg-source-dot.sp-src-everynoise { background: #8cb4ff; }
-          .sp-pg-tooltip { position: fixed; background: #222222; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; padding: 8px 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.75); pointer-events: none; z-index: 10005; opacity: 0; visibility: hidden; transform: translateY(4px); transition: opacity 0.15s ease, transform 0.15s ease; display: flex; flex-direction: column; gap: 6px; }
-          .sp-pg-tooltip.sp-visible { opacity: 1; visibility: visible; transform: translateY(0); }
-          .sp-pg-tooltip-title { font-size: 10px; font-weight: 700; text-transform: uppercase; color: rgba(255, 255, 255, 0.4); letter-spacing: 0.5px; }
-          .sp-pg-tooltip-list { display: flex; flex-direction: column; gap: 4px; }
-          .sp-pg-tooltip-source { display: flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 5px; font-size: 11px; font-weight: 600; white-space: nowrap; }
-          .sp-pg-tooltip-source.sp-src-spotify { background: rgba(30, 215, 96, 0.15); color: #1ed760; }
-          .sp-pg-tooltip-source.sp-src-everynoise { background: rgba(140, 180, 255, 0.15); color: #8cb4ff; }
-          .sp-pg-metric-group { position: relative; width: 40%; height: 20px; background: rgba(255, 255, 255, 0.02); border-radius: 6px; overflow: hidden; flex-shrink: 0; display: flex; align-items: center; justify-content: center; cursor: help; margin-left: auto; margin-right: 4px; transition: background 0.15s ease, filter 0.15s ease; }
-          .sp-pg-metric-group:hover { background: rgba(255, 255, 255, 0.05); filter: brightness(1.15); }
-          .sp-pg-bar-track { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: transparent; border-radius: 6px; overflow: hidden; pointer-events: none; }
-          .sp-pg-bar-fill { height: 100%; background: linear-gradient(90deg, rgba(var(--sp-pg-accent, 155, 81, 224), 0.1) 0%, rgba(var(--sp-pg-accent, 155, 81, 224), 0.55) 100%); border-radius: 6px; transition: width 0.3s cubic-bezier(0.25, 0.8, 0.25, 1); }
-          .sp-pg-stats-badge { position: relative; z-index: 1; width: 100%; height: 100%; font-size: 11px; font-weight: 500; color: rgba(255, 255, 255, 0.95) !important; background: transparent !important; border: none !important; padding: 0 8px; text-align: center; justify-content: center; display: inline-flex; align-items: center; font-family: var(--font-family, 'SpotifyMixUI', 'CircularSp', sans-serif); box-sizing: border-box; letter-spacing: 0.2px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04); border-radius: 6px; pointer-events: auto; cursor: help; user-select: none; white-space: nowrap; -webkit-font-smoothing: antialiased; }
-          .sp-pg-genre-row .genre-copy-btn { position: absolute; right: 0; top: 0; bottom: 0; width: 36px; height: 100%; background: transparent; border: none; color: rgba(255,255,255,0.4); cursor: pointer; padding: 0; display: flex; align-items: center; justify-content: center; border-radius: 0 6px 6px 0; transition: all 0.15s ease; flex-shrink: 0; z-index: 2; margin: 0; }
-          .sp-pg-genre-row:hover .genre-copy-btn { color: rgba(255,255,255,0.8); }
-          .sp-pg-genre-row .genre-copy-btn:hover { background: rgba(255,255,255,0.15) !important; color: #fff !important; }
-      `;
-
-      const titleCategory = modal.querySelector<HTMLElement>(".sp-genre-all-title");
-      if (titleCategory) titleCategory.textContent = subtitleType;
-
-      let toolbar = modal.querySelector<HTMLElement>("#sp-playlist-genre-toolbar");
-      if (!toolbar) {
-          toolbar = document.createElement("div");
-          toolbar.id = "sp-playlist-genre-toolbar";
-          toolbar.className = "sp-playlist-genre-toolbar";
-          toolbar.innerHTML = `
-              <div class="sp-pg-search-wrap">
-                  ${searchIconSvg}
-                  <input type="text" class="sp-pg-search-input" placeholder="Search genres...">
-                  <button class="sp-pg-search-clear" style="display: none;">&times;</button>
-              </div>
-          `;
-          const header = modal.querySelector<HTMLElement>(".sp-genre-header");
-          if (header?.nextSibling) {
-              modal.insertBefore(toolbar, header.nextSibling);
-          } else {
-              modal.appendChild(toolbar);
-          }
-      } else {
-          toolbar.style.display = "flex";
-      }
-
-      const contentArea = modal.querySelector<HTMLElement>("#sp-genre-content-area");
-      contentArea.style.overflowY = "auto";
-      contentArea.innerHTML = `
-          <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; min-height: 120px; gap: 15px;">
-              <div class="loader"></div>
-              <span id="sp-pg-loading-status" style="color: rgba(255,255,255,0.7); font-size: 14px; font-weight: 500;">Analyzing collection genres...</span>
-          </div>
-      `;
-
-      let activeTooltipTarget = null;
-      let tooltipTimer = null;
-
-      const removeFloatingTooltip = () => {
-          if (tooltipTimer) {
-              clearTimeout(tooltipTimer);
-              tooltipTimer = null;
-          }
-          activeTooltipTarget = null;
-          const el = document.getElementById("sp-pg-floating-tooltip");
-          if (el) el.remove();
-      };
-
-      const showFloatingTooltip = (targetEl) => {
-          const sourcesRaw = targetEl.dataset.sources || targetEl.closest('[data-sources]')?.dataset?.sources;
-          if (!sourcesRaw) return;
-          const sources = sourcesRaw.split('|');
-
-          const el = document.getElementById("sp-pg-floating-tooltip");
-          if (el) el.remove();
-
-          const tooltip = document.createElement("div");
-          tooltip.id = "sp-pg-floating-tooltip";
-          tooltip.className = "sp-pg-tooltip boxsmix-font-scope";
-          tooltip.innerHTML = `
-              <div class="sp-pg-tooltip-title">Sources</div>
-              <div class="sp-pg-tooltip-list">
-                  ${sources.map(s => `
-                      <div class="sp-pg-tooltip-source ${getSourceClass(s)}">
-                          <span class="sp-pg-source-dot ${getSourceClass(s)}"></span>
-                          <span>${escapeHtml(s)}</span>
-                      </div>
-                  `).join('')}
-              </div>
-          `;
-          document.body.appendChild(tooltip);
-
-          const anchorEl = targetEl.classList.contains('sp-pg-stats-badge') ? targetEl : (targetEl.querySelector('.sp-pg-stats-badge') || targetEl);
-          const rect = anchorEl.getBoundingClientRect();
-          const tooltipRect = tooltip.getBoundingClientRect();
-          const contentRect = contentArea.getBoundingClientRect();
-          const vW = window.innerWidth;
-          const vH = window.innerHeight;
-
-          let top = rect.top - tooltipRect.height - 6;
-          if (top < contentRect.top + 4) {
-              top = rect.bottom + 6;
-          }
-          if (top + tooltipRect.height > vH - 10) {
-              top = Math.max(10, rect.top - tooltipRect.height - 6);
-          }
-
-          let left = rect.left + (rect.width / 2) - (tooltipRect.width / 2);
-          if (left < 10) left = 10;
-          if (left + tooltipRect.width > vW - 10) left = vW - tooltipRect.width - 10;
-
-          tooltip.style.top = `${top}px`;
-          tooltip.style.left = `${left}px`;
-          requestAnimationFrame(() => {
-              tooltip.classList.add("sp-visible");
-          });
-      };
-
-      const scheduleFloatingTooltip = (targetEl) => {
-          if (activeTooltipTarget === targetEl) return;
-          if (tooltipTimer) clearTimeout(tooltipTimer);
-          activeTooltipTarget = targetEl;
-
-          tooltipTimer = setTimeout(() => {
-              showFloatingTooltip(targetEl);
-          }, 350);
-      };
-
-      if (!contentArea._playlistEventsBound) {
-          contentArea._playlistEventsBound = true;
-
-          contentArea.addEventListener('mouseover', (e) => {
-              if (modal.dataset.mode !== 'playlist' || contentArea.classList.contains('is-scrolling')) return;
-              const target = (e.target as HTMLElement).closest<HTMLElement>('.sp-pg-stats-badge');
-              if (target) {
-                  scheduleFloatingTooltip(target);
-              }
-          });
-
-          contentArea.addEventListener('mouseout', (e) => {
-              if (modal.dataset.mode !== 'playlist') return;
-              const target = (e.target as HTMLElement).closest<HTMLElement>('.sp-pg-stats-badge');
-              if (target && (!e.relatedTarget || !target.contains((e.relatedTarget as Node)))) {
-                  removeFloatingTooltip();
-              }
-          });
-
-          contentArea.addEventListener('click', (e) => {
-              if (modal.dataset.mode !== 'playlist') return;
-
-              const target = (e.target as HTMLElement);
-              const copyBtn = target.closest<HTMLElement>('.genre-copy-btn');
-              if (copyBtn) {
-                  e.stopPropagation();
-                  removeFloatingTooltip();
-                  const parent = copyBtn.closest<HTMLElement>('[data-genre]');
-                  const genreName = parent?.dataset?.genre;
-                  if (genreName) {
-                      const doCopy = () => {
-                          copyBtn.style.color = 'rgb(var(--sp-pg-accent-light, 198, 145, 245))';
-                          copyBtn.innerHTML = checkSvgIcon;
-                          setTimeout(() => { copyBtn.style.color = ''; copyBtn.innerHTML = smallCopyIcon; }, 1000);
-                      };
-                      const fallbackCopy = () => {
-                          const ta = document.createElement('textarea');
-                          ta.value = genreName;
-                          ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none;';
-                          document.body.appendChild(ta);
-                          ta.select();
-                          document.execCommand('copy');
-                          ta.remove();
-                          doCopy();
-                      };
-                      if (navigator.clipboard?.writeText) {
-                          navigator.clipboard.writeText(genreName).then(doCopy).catch(fallbackCopy);
-                      } else {
-                          fallbackCopy();
-                      }
-                  }
-                  return;
-              }
-
-              const rowEl = target.closest<HTMLElement>('.sp-pg-genre-row');
-              if (rowEl) {
-                  const targetGenre = rowEl?.dataset?.rawGenre || rowEl?.dataset?.genre;
-                  if (targetGenre) {
-                      if (modal.classList.contains('in-block-mode') && typeof modal._handleGenreClickForBlocking === 'function') {
-                          removeFloatingTooltip();
-                          modal._handleGenreClickForBlocking(targetGenre);
-                          return;
-                      }
-                      const titleEl = target.closest<HTMLElement>('.sp-pg-genre-title, .sp-pg-genre-info');
-                      if (titleEl) {
-                          removeFloatingTooltip();
-                          navigateToGenre(targetGenre);
-                      }
-                  }
-              }
-          });
-      }
-
-      let scrollTicking = false;
-      let scrollEndTimer = null;
-
-      const onContentScroll = () => {
-          if (modal.dataset.mode !== 'playlist') return;
-          removeFloatingTooltip();
-
-          if (!contentArea.classList.contains('is-scrolling')) {
-              contentArea.classList.add('is-scrolling');
-          }
-          clearTimeout(scrollEndTimer);
-          scrollEndTimer = setTimeout(() => {
-              contentArea.classList.remove('is-scrolling');
-          }, 120);
-
-          if (!scrollTicking) {
-              window.requestAnimationFrame(() => {
-                  try {
-                      renderVisibleGenres(false);
-                  } finally {
-                      scrollTicking = false;
-                  }
-              });
-              scrollTicking = true;
-          }
-      };
-
-      if (contentArea._playlistGenreScrollHandler) {
-          contentArea.removeEventListener('scroll', contentArea._playlistGenreScrollHandler);
-      }
-      contentArea._playlistGenreScrollHandler = onContentScroll;
-      contentArea.addEventListener('scroll', onContentScroll, { passive: true });
-
-      const onResize = () => {
-          if (modal.dataset.mode !== 'playlist' || !modal.isConnected) {
-              window.removeEventListener('resize', onResize);
-              return;
-          }
-          renderVisibleGenres(false);
-      };
-      if (modal._playlistGenreResizeHandler) {
-          window.removeEventListener('resize', modal._playlistGenreResizeHandler);
-      }
-      modal._playlistGenreResizeHandler = onResize;
-      window.addEventListener('resize', onResize, { passive: true });
-
-      const searchInput = toolbar.querySelector<HTMLInputElement>(".sp-pg-search-input");
-      const searchClear = toolbar.querySelector<HTMLElement>(".sp-pg-search-clear");
-
-      searchInput.value = "";
-      searchClear.style.display = "none";
-
-      const transitionToContent = (newHtml, callback) => {
-          contentArea.scrollTop = 0;
-          const rect = modal.getBoundingClientRect();
-          const startHeight = rect.height;
-          const vH = window.innerHeight;
-          const isDockedBottom = modal.classList.contains('docked-bottom');
-
-          modal.style.transition = 'none';
-          modal.style.height = `${startHeight}px`;
-          modal.style.overflow = 'hidden';
-
-          contentArea.innerHTML = newHtml;
-          if (callback) callback();
-
-          requestAnimationFrame(() => {
-              modal.style.height = 'auto';
-              const targetHeight = Math.min(modal.offsetHeight, vH * 0.8);
-
-              modal.style.height = `${startHeight}px`;
-              void modal.offsetHeight;
-
-              let targetTop = modal.style.top;
-              let targetBottom = modal.style.bottom;
-
-              if (isDockedBottom) {
-                  const currentBottom = parseFloat(modal.style.bottom) || (vH - rect.bottom);
-                  const projectedTop = vH - currentBottom - targetHeight;
-                  if (projectedTop < 70) {
-                      const newBottom = vH - 70 - targetHeight;
-                      targetBottom = `${Math.max(10, newBottom)}px`;
-                  }
-              } else {
-                  const currentTop = parseFloat(modal.style.top) || rect.top;
-                  const projectedBottom = currentTop + targetHeight;
-                  if (projectedBottom > vH - 10) {
-                      const newTop = vH - 10 - targetHeight;
-                      targetTop = `${Math.max(70, newTop)}px`;
-                  }
-              }
-
-              let ended = false;
-              const onEnd = () => {
-                  if (ended) return;
-                  ended = true;
-                  modal.style.height = 'auto';
-                  modal.style.overflow = 'hidden';
-                  modal.style.transition = 'none';
-                  modal.removeEventListener('transitionend', onEnd);
-                  renderVisibleGenres(false);
-              };
-
-              if (Math.abs(startHeight - targetHeight) < 2) {
-                  onEnd();
-                  return;
-              }
-
-              modal.style.transition = 'height 0.3s cubic-bezier(0.2, 0, 0, 1), top 0.3s cubic-bezier(0.2, 0, 0, 1), bottom 0.3s cubic-bezier(0.2, 0, 0, 1)';
-              modal.style.height = `${targetHeight}px`;
-              if (targetTop !== modal.style.top) modal.style.top = targetTop;
-              if (targetBottom !== modal.style.bottom) modal.style.bottom = targetBottom;
-
-              modal.addEventListener('transitionend', onEnd, { once: true });
-              setTimeout(onEnd, 350);
-          });
-      };
-
-      fetchAggregatedData().then(data => {
-          if (requestId !== activePlaylistGenreRequestId || !modal.isConnected) return;
-
-          modal._currentPlaylistGenreData = data;
-
-          transitionToContent(renderPlaylistContent(data, ""), () => {
-              renderVisibleGenres(true);
-          });
-
-          let searchRaf = null;
-          const onSearch = () => {
-              const query = searchInput.value;
-              searchClear.style.display = query.length > 0 ? "block" : "none";
-              contentArea.scrollTop = 0;
-              contentArea.innerHTML = renderPlaylistContent(data, query);
-              renderVisibleGenres(false);
-          };
-
-          searchInput.oninput = () => {
-              removeFloatingTooltip();
-              if (searchRaf) cancelAnimationFrame(searchRaf);
-              searchRaf = requestAnimationFrame(onSearch);
-          };
-
-          searchClear.onclick = () => {
-              removeFloatingTooltip();
-              searchInput.value = "";
-              onSearch();
-              searchInput.focus();
-          };
-
-      }).catch(err => {
-          if (requestId !== activePlaylistGenreRequestId || !modal.isConnected) return;
-          console.error("[BoxsMix] Playlist genre analysis failed:", err);
-          contentArea.innerHTML = '<div style="color: rgba(241,94,108,0.9); text-align: center; padding: 40px 20px;">Failed to analyze collection genres.</div>';
-      });
-  }
-
-  function showGenreDetailsModal(genreMapOrPromise, trackName, artistName, coverUrl, trackUri = null, trackObj = null, forceUpdate = false) {
-      const trackIdKey = trackUri || `${trackName}|${artistName}`;
-      const existing = document.getElementById("boxsmix-genre-details-window");
-      const entityUriForColor = trackObj?.albumUri || trackObj?.album?.uri || trackObj?.track?.album?.uri || trackUri;
-
-      const getSyncDominantColor = (imgSrc, entUri) => {
-          const key = entUri || imgSrc;
-          if (key && dominantColorCache.has(key)) {
-              const c = dominantColorCache.get(key);
-              if (Date.now() - c.ts < CACHE_EXPIRE_MODAL_ASSETS) return c.data;
-          }
-          if (imgSrc && dominantColorCache.has(imgSrc)) {
-              const c = dominantColorCache.get(imgSrc);
-              if (Date.now() - c.ts < CACHE_EXPIRE_MODAL_ASSETS) return c.data;
-          }
-          return null;
-      };
-
-      const enforceBoundaries = (element) => {
-          requestAnimationFrame(() => {
-              const vW = window.innerWidth;
-              const vH = window.innerHeight;
-
-              let nL = parseFloat(element.style.left);
-              let nT = parseFloat(element.style.top);
-              let nB = parseFloat(element.style.bottom);
-
-              const w = element.offsetWidth;
-              const h = element.offsetHeight;
-
-              if (isNaN(nL)) nL = element.getBoundingClientRect().left;
-
-              if (nL + w > vW - 10) nL = vW - w - 10;
-              if (nL < 10) nL = 10;
-              element.style.left = `${nL}px`;
-
-              if (element.classList.contains('docked-bottom')) {
-                  if (isNaN(nB)) nB = vH - element.getBoundingClientRect().bottom;
-                  if (nB + h > vH - 70) nB = vH - h - 70;
-                  if (nB < 10) nB = 10;
-                  element.style.bottom = `${nB}px`;
-                  element.style.top = 'auto';
-              } else {
-                  if (isNaN(nT)) nT = element.getBoundingClientRect().top;
-                  if (nT + h > vH - 10) nT = vH - h - 10;
-                  if (nT < 70) nT = 70;
-                  element.style.top = `${nT}px`;
-                  element.style.bottom = 'auto';
-              }
-          });
-      };
-
-      if (existing) {
-          if (existing.dataset.trackId === trackIdKey && !forceUpdate) {
-              return;
-          }
-
-          existing.dataset.trackId = trackIdKey;
-          existing.dataset.mode = "track";
-          existing._trackName = trackName;
-          existing._artistName = artistName;
-          existing._coverUrl = coverUrl;
-          existing._trackUri = trackUri;
-          if (trackObj) existing._trackObj = trackObj;
-
-          const existingToolbar = existing.querySelector<HTMLElement>("#sp-playlist-genre-toolbar");
-          if (existingToolbar) existingToolbar.style.display = "none";
-          const existingOptStyles = existing.querySelector<HTMLElement>("#sp-pg-optimized-styles");
-          if (existingOptStyles) existingOptStyles.remove();
-
-          const allTitle = existing.querySelector<HTMLElement>(".sp-genre-all-title");
-          if (allTitle) allTitle.textContent = "All Genres";
-
-          const trackEl = existing.querySelector<HTMLElement>('.sp-genre-track');
-          if (trackEl) { trackEl.textContent = trackName; trackEl.title = trackName; }
-
-          const artistEl = existing.querySelector<HTMLElement>('.sp-genre-artist');
-          if (artistEl) { artistEl.textContent = artistName; artistEl.title = artistName; }
-
-          const contentArea = existing.querySelector<HTMLElement>('#sp-genre-content-area');
-          const coverWrapper = existing.querySelector<HTMLElement>('.sp-genre-cover-wrapper');
-          const oldCovers = existing.querySelectorAll<HTMLElement>('.sp-genre-cover');
-
-          const closeBtn = existing.querySelector<HTMLElement>('.close-btn');
-          if (closeBtn) {
-              closeBtn.onclick = typeof existing._closeModal === 'function' ? existing._closeModal : () => {
-                  existing.remove();
-                  const liveTrack = Spicetify.Player.data?.item;
-                  if (liveTrack && hasActiveBlacklistRules()) evaluateTrackAgainstBlacklist(liveTrack, false);
-              };
-          }
-
-          const syncColor = getSyncDominantColor(coverUrl, entityUriForColor);
-          if (syncColor) {
-              updateGenreModalBackground(existing, coverUrl, syncColor[0], syncColor[1], syncColor[2]);
-          } else if (coverUrl) {
-              getDominantColor(coverUrl, entityUriForColor).then(([r, g, b]) => {
-                  if (existing.dataset.trackId === trackIdKey) {
-                      updateGenreModalBackground(existing, coverUrl, r, g, b);
-                  }
-              });
-          } else {
-              updateGenreModalBackground(existing, '', 18, 18, 22);
-          }
-
-          if (coverUrl) {
-              if (coverWrapper) {
-                  coverWrapper.style.display = '';
-                  const newCoverImg = document.createElement('img');
-                  newCoverImg.className = 'sp-genre-cover';
-                  newCoverImg.style.opacity = '0';
-
-                  const startTransitions = () => {
-                      if (existing.dataset.trackId !== trackIdKey) return;
-                      requestAnimationFrame(() => {
-                          requestAnimationFrame(() => {
-                              newCoverImg.style.opacity = '1';
-                          });
-                      });
-                      setTimeout(() => {
-                          if (existing.dataset.trackId === trackIdKey) {
-                              oldCovers.forEach(img => img.remove());
-                          } else {
-                              newCoverImg.remove();
-                          }
-                      }, 200);
-                  };
-
-                  newCoverImg.onload = startTransitions;
-                  newCoverImg.onerror = startTransitions;
-                  newCoverImg.src = coverUrl;
-                  coverWrapper.appendChild(newCoverImg);
-
-                  if (newCoverImg.complete && newCoverImg.naturalWidth > 0) {
-                      newCoverImg.onload = null;
-                      newCoverImg.onerror = null;
-                      startTransitions();
-                  }
-              }
-          } else {
-              if (coverWrapper) coverWrapper.style.display = 'none';
-              oldCovers.forEach(img => img.remove());
-              updateGenreModalBackground(existing, '', 18, 18, 22);
-          }
-
-          const transitionToContent = (newHtml, callback?) => {
-              const rect = existing.getBoundingClientRect();
-              const startHeight = rect.height;
-              const vH = window.innerHeight;
-              const isDockedBottom = existing.classList.contains('docked-bottom');
-
-              existing.style.transition = 'none';
-              existing.style.height = `${startHeight}px`;
-              existing.style.overflow = 'hidden';
-              contentArea.style.overflow = 'hidden';
-
-              contentArea.innerHTML = newHtml;
-              if (callback) callback();
-
-              requestAnimationFrame(() => {
-                  existing.style.height = 'auto';
-                  const targetHeight = existing.offsetHeight;
-
-                  existing.style.height = `${startHeight}px`;
-                  void existing.offsetHeight;
-
-                  let targetTop = existing.style.top;
-                  let targetBottom = existing.style.bottom;
-
-                  if (isDockedBottom) {
-                      const currentBottom = parseFloat(existing.style.bottom) || (vH - rect.bottom);
-                      const projectedTop = vH - currentBottom - targetHeight;
-
-                      if (projectedTop < 70) {
-                          const newBottom = vH - 70 - targetHeight;
-                          targetBottom = `${Math.max(10, newBottom)}px`;
-                      }
-                  } else {
-                      const currentTop = parseFloat(existing.style.top) || rect.top;
-                      const projectedBottom = currentTop + targetHeight;
-
-                      if (projectedBottom > vH - 10) {
-                          const newTop = vH - 10 - targetHeight;
-                          targetTop = `${Math.max(70, newTop)}px`;
-                      }
-                  }
-
-                  existing.style.transition = 'height 0.3s cubic-bezier(0.2, 0, 0, 1), top 0.3s cubic-bezier(0.2, 0, 0, 1), bottom 0.3s cubic-bezier(0.2, 0, 0, 1)';
-
-                  existing.style.height = `${targetHeight}px`;
-                  if (targetTop !== existing.style.top) existing.style.top = targetTop;
-                  if (targetBottom !== existing.style.bottom) existing.style.bottom = targetBottom;
-
-                  const onEnd = () => {
-                      existing.style.height = 'auto';
-                      existing.style.overflow = 'hidden';
-                      existing.style.transition = 'none';
-                      if (existing.dataset.mode !== 'playlist') {
-                          const delta = contentArea.scrollHeight - contentArea.clientHeight;
-                          contentArea.style.overflowY = delta > 14 ? 'auto' : 'hidden';
-                      } else {
-                          contentArea.style.overflowY = 'auto';
-                      }
-                      existing.removeEventListener('transitionend', onEnd);
-                      enforceBoundaries(existing);
-                  };
-
-                  existing.addEventListener('transitionend', onEnd, { once: true });
-              });
-          };
-
-          const showLoaderKeepingHeight = () => {
-              const statusEl = existing.querySelector<HTMLElement>('#sp-genre-skip-status');
-              if (statusEl) statusEl.style.display = 'none';
-              const currentHeight = existing.offsetHeight;
-              existing.style.transition = 'none';
-              existing.style.height = `${currentHeight}px`;
-              existing.style.overflow = 'hidden';
-              contentArea.style.overflow = 'hidden';
-
-              contentArea.innerHTML = `
-                  <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; min-height: 100px; gap: 15px;">
-                      <div class="loader"></div>
-                      <span style="color: rgba(255,255,255,0.7); font-size: 14px; font-weight: 500;">Fetching Genres...</span>
-                  </div>
-              `;
-          };
-
-          if (genreMapOrPromise instanceof Promise) {
-              showLoaderKeepingHeight();
-              genreMapOrPromise.then(genreMap => {
-                  if (existing.dataset.trackId !== trackIdKey) return;
-                  existing._genreMap = genreMap;
-                  transitionToContent(existing._renderContentHtml(genreMap, true), () => {
-                      existing._bindEvents();
-                      existing._updateSkipStatus?.(genreMap, trackUri, trackIdKey);
-                  });
-              }).catch(err => {
-                  if (existing.dataset.trackId !== trackIdKey) return;
-                  console.error("[BoxsMix] Failed to fetch genres for modal", err);
-                  transitionToContent('<div style="color: rgba(241,94,108,0.9); text-align: center; padding: 40px 20px;">Failed to load genres.</div>');
-              });
-          } else {
-              existing._genreMap = genreMapOrPromise;
-              transitionToContent(existing._renderContentHtml(genreMapOrPromise, true), () => {
-                  existing._bindEvents();
-                  existing._updateSkipStatus?.(genreMapOrPromise, trackUri, trackIdKey);
-              });
-          }
-
-          return;
-      }
-
-      function tryParseJSON(str) {
-          try { return JSON.parse(str); } catch (e) { return null; }
-      }
-
-      const STORAGE_KEY_POS = STORAGE_KEY_GENRE_WINDOW_POS;
-      const width = 550;
-      const effectiveWidth = Math.min(width, Math.max(280, window.innerWidth - 20));
-
-      let left, top;
-      const savedPos = tryParseJSON(localStorage.getItem(STORAGE_KEY_POS));
-
-      if (savedPos && typeof savedPos.x === 'number' && typeof savedPos.y === 'number') {
-          left = Math.max(10, Math.min(savedPos.x, window.innerWidth - effectiveWidth - 10));
-          top = Math.max(70, Math.min(savedPos.y, window.innerHeight - 100));
-      } else {
-          left = Math.max(10, window.innerWidth - effectiveWidth - 40);
-          top = 100;
-      }
-
-      const modalContainer = document.createElement("div");
-      modalContainer.id = "boxsmix-genre-details-window";
-      modalContainer.className = "boxsmix-floating-window boxsmix-font-scope";
-      modalContainer.dataset.trackId = trackIdKey;
-      modalContainer.dataset.mode = "track";
-      modalContainer._trackName = trackName;
-      modalContainer._artistName = artistName;
-      modalContainer._coverUrl = coverUrl;
-      modalContainer._trackUri = trackUri;
-      if (trackObj) modalContainer._trackObj = trackObj;
-
-      modalContainer.style.cssText = `
-          position: fixed;
-          top: ${top}px;
-          left: ${left}px;
-          z-index: 2003;
-          width: min(${width}px, calc(100vw - 20px));
-          max-width: calc(100vw - 20px);
-          max-height: min(80vh, calc(100vh - 80px));
-          display: flex;
-          flex-direction: column;
-          background-color: #181818;
-          border: 1px solid rgba(255,255,255,0.1);
-          border-radius: 30px;
-          box-shadow: 0 10px 60px rgba(0,0,0,0.8);
-          overflow: hidden;
-          pointer-events: auto;
-          opacity: 0;
-          animation: sp-window-drop 0.4s cubic-bezier(0.18, 0.89, 0.32, 1.28) forwards;
-          transition: height 0.3s ease, background-color 0.4s ease, border-color 0.4s ease;
-      `;
-
-      const smallCopyIcon = copyIconSVG.replace('width="16px"', 'width="12px"').replace('height="16px"', 'height="12px"');
-
-      const renderContentHtml = (genreMap, animate = false) => {
-          if (!genreMap || typeof genreMap.forEach !== "function") return '';
-          const categoryMap = new Map();
-          const order = ['Spotify (Track)', 'Spotify (Artist)', 'Every Noise (Artist)',   'Deezer (Album)', 'Other'];
-
-          order.forEach(c => categoryMap.set(c, []));
-
-          const allItems = Array.from<ClientData>(genreMap.values());
-          const nonMoodItems = allItems.filter(item => !MOOD_DESCRIPTORS_SET.has(normalizeGenre(item.name)));
-          const displayItems = nonMoodItems.length > 0 ? nonMoodItems : allItems;
-          const confSources: GenreSources = genreBlacklistConfig?.sources || {};
-          const minConf = genreBlacklistConfig?.minSpotifyConfidence ?? 25;
-          const allTrackGenreNames = displayItems.filter(item => {
-              for (const s of item.sources) {
-                  if (s.startsWith("Spotify Track") && confSources.spotify_track) {
-                      const m = s.match(/\(([\d.]+)%\)/);
-                      if ((m ? parseFloat(m[1]) : 100) >= minConf) return true;
-                  } else if (s.startsWith("Spotify Artist") && confSources.spotify_artist) return true;
-                  else if (s.startsWith("EveryNoise") && confSources.everynoise_artist) return true;
-                  else if (s.startsWith("Deezer") && confSources.deezer) return true;
-              }
-              return false;
-          }).map(item => item.name);
-
-          displayItems.forEach(item => {
-              item.sources.forEach(source => {
-                  let category = 'Other';
-                  let score = '';
-
-                  if (source.startsWith("Spotify Track")) {
-                      category = 'Spotify (Track)';
-                      const match = source.match(/\(([\d.]+%)\)/);
-                      if (match) score = match[1];
-                  }
-                  else if (source.startsWith("Spotify Artist")) category = 'Spotify (Artist)';
-                  else if (source.startsWith("EveryNoise Artist")) category = 'Every Noise (Artist)';
-                  else if (source.startsWith("Deezer")) category = 'Deezer (Album)';
-
-                  if (!categoryMap.has(category)) categoryMap.set(category, []);
-
-                  const list = categoryMap.get(category);
-                  let entry = list.find(e => e.name === item.name);
-                  if (!entry) {
-                      entry = { name: item.name, sources: [], score: score };
-                      list.push(entry);
-                  }
-                  entry.sources.push(source);
-                  if (score && !entry.score) entry.score = score;
-              });
-          });
-
-          const categoryCountByGenre = new Map();
-          categoryMap.forEach((genres) => {
-              genres.forEach(g => {
-                  categoryCountByGenre.set(g.name, (categoryCountByGenre.get(g.name) || 0) + 1);
-              });
-          });
-
-          let contentHtml = '';
-          let globalTagIndex = 0;
-
-          categoryMap.forEach((genres, category) => {
-              if (genres.length > 0) {
-                  genres.sort((a, b) => {
-                      const scoreA = a.score ? parseFloat(a.score) : -1;
-                      const scoreB = b.score ? parseFloat(b.score) : -1;
-                      if (scoreA !== scoreB) return scoreB - scoreA;
-                      return a.name.localeCompare(b.name);
-                  });
-
-                  contentHtml += `
-                        <div style="margin-bottom: 18px;">
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 6px;">
-                                <div style="color: rgba(255,255,255,0.6); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px;">
-                                    ${category}
-                                </div>
-                            </div>
-                            <div style="display: flex; flex-wrap: wrap; gap: 6px;">`;
-
-                  contentHtml += genres.map(g => {
-                      const titleCase = formatGenreTitle(g.name);
-                      const uniqueSources = [...new Set<ClientData>(g.sources)];
-                      const scoreHtml = g.score ? `<span class="genre-detail-score">${g.score}</span>` : '';
-
-                      const delayStyle = animate ? `animation-delay: ${globalTagIndex * 30}ms;` : '';
-                      const animClass = animate ? 'animated' : '';
-                      globalTagIndex++;
-
-                      const activeRule = genreBlacklistRules.find(r => isGenreMatchedByRule(g.name, r) && !isTrackExemptFromRule(allTrackGenreNames, r));
-                      const exemptRule = !activeRule ? genreBlacklistRules.find(r => isGenreMatchedByRule(g.name, r)) : null;
-                      const matchedRule = activeRule || exemptRule;
-                      const isBanned = Boolean(matchedRule);
-                      const bannedClass = isBanned ? 'is-blacklisted' : '';
-
-                      const tooltipParts = [];
-                      if (category === 'Every Noise (Artist)' || category === 'Spotify (Artist)') {
-                          const artists = uniqueSources.map(s => s.match(/\((.+)\)$/)?.[1]).filter(Boolean);
-                          if (artists.length > 0) {
-                              tooltipParts.push(`${artists.length > 1 ? 'Artists' : 'Artist'}: ${artists.join(', ')}`);
-                          }
-                      }
-                      const consensusCount = categoryCountByGenre.get(g.name) || 1;
-                      if (consensusCount > 1) {
-                          tooltipParts.push(`Matched in ${consensusCount} sources`);
-                      }
-                      const isCategorySourceEnabled =
-                          (((category === 'Spotify (Track)' && confSources.spotify_track) ||
-                          (category === 'Spotify (Artist)' && confSources.spotify_artist) ||
-                          (category === 'Every Noise (Artist)' && confSources.everynoise_artist))) ||
-                          (category === 'Deezer (Album)' && confSources.deezer);
-                      const isBelowConf = category === 'Spotify (Track)' && g.score && parseFloat(g.score) < minConf;
-
-                      if (matchedRule) {
-                          if (!isCategorySourceEnabled) {
-                              tooltipParts.push(`Blacklisted by "${formatGenreTitle(matchedRule.name)}" • Source disabled in Blacklist Manager`);
-                          } else if (isBelowConf) {
-                              tooltipParts.push(`Blacklisted by "${formatGenreTitle(matchedRule.name)}" • Below ${minConf}% confidence threshold`);
-                          } else if (exemptRule) {
-                              const allowedMatch = allTrackGenreNames.find(n => isGenreExcludedFromRule(n, exemptRule));
-                              tooltipParts.push(`Blacklisted by "${formatGenreTitle(matchedRule.name)}" • Allowed by "${formatGenreTitle(allowedMatch || 'Exception')}"`);
-                          } else {
-                              tooltipParts.push(`Blacklisted by "${formatGenreTitle(matchedRule.name)}"`);
-                          }
-                      }
-                      const titleAttr = tooltipParts.length > 0 ? `title="${escapeHtml(tooltipParts.join(' • '), "")}"` : '';
-
-                      const toggleIconSvg = isBanned ? tagRemoveIconSvg : tagAddIconSvg;
-
-                      return `
-                        <div class="genre-detail-tag ${animClass} ${bannedClass}" data-genre="${escapeHtml(titleCase, "")}" data-raw-genre="${escapeHtml(g.name, "")}" data-blacklisted="${isBanned ? 'true' : 'false'}" ${titleAttr} style="${delayStyle}">
-                            ${isBanned ? `<span class="genre-banned-badge" title="Blacklisted by &quot;${escapeHtml(formatGenreTitle(matchedRule.name), "")}&quot;">${banIconSvg}</span>` : ''}
-                            <span class="genre-text">${escapeHtml(titleCase, "")}</span>${scoreHtml}
-                            <button class="genre-copy-btn" title="Copy">
-                                ${smallCopyIcon}
-                            </button>
-                            <span class="genre-toggle-icon" aria-hidden="true">${toggleIconSvg}</span>
-                        </div>`;
-                  }).join('');
-
-                  contentHtml += `
-                          </div>
-                      </div>
-                  `;
-              }
-          });
-
-          if (contentHtml === '') {
-              contentHtml = '<div style="color: rgba(255,255,255,0.5); text-align: center; padding: 40px 20px;">No genres found for this track.</div>';
-          }
-
-          return contentHtml;
-      };
-
-      modalContainer._renderContentHtml = renderContentHtml;
-
-      modalContainer.innerHTML = `
-          <style>
-            #boxsmix-genre-details-window { --sp-pg-accent: 255, 255, 255; --sp-pg-accent-light: 255, 255, 255; }
-            @keyframes sp-window-drop { 0% { opacity: 0; transform: translateY(-40px); } 100% { opacity: 1; transform: translateY(0); } }
-            @keyframes sp-tag-pop { 0% { opacity: 0; transform: scale(0.8) translateY(10px); } 100% { opacity: 1; transform: scale(1) translateY(0); } }
-            .genre-detail-tag { height: 28px; box-sizing: border-box; padding: 0 0 0 12px; border-radius: 14px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.05); color: #fff; font-size: 13px; font-weight: 500; cursor: pointer; transition: background-color 0.15s ease, border-color 0.15s ease; user-select: none; display: inline-flex; align-items: center; gap: 4px; overflow: hidden; position: relative; }
-            .genre-detail-tag:hover { background-color: rgba(255,255,255,0.14) !important; border-color: rgba(255,255,255,0.18) !important; }
-            .genre-detail-tag.is-consensus-match { background-color: rgba(var(--sp-pg-accent, 255, 255, 255), 0.22) !important; border-color: rgba(var(--sp-pg-accent-light, 255, 255, 255), 0.5) !important; box-shadow: 0 0 10px rgba(var(--sp-pg-accent, 255, 255, 255), 0.2); }
-            .genre-detail-tag.is-blacklisted { background: rgba(233, 20, 41, 0.14) !important; border-color: rgba(233, 20, 41, 0.45) !important; color: #ff9b9b !important; }
-            .genre-detail-tag.is-blacklisted:hover, .genre-detail-tag.is-blacklisted.is-consensus-match { background: rgba(233, 20, 41, 0.25) !important; border-color: rgba(233, 20, 41, 0.7) !important; color: #fff !important; }
-            .genre-banned-badge { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; color: #ff6b6b; margin-right: 2px; flex-shrink: 0; }
-            .genre-banned-badge svg { width: 12px; height: 12px; }
-            .sp-control-btn.block-mode-btn.is-active { color: #ff6b6b !important; background-color: rgba(233, 20, 41, 0.2) !important; }
-            .sp-genre-block-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 20px; background: rgba(233, 20, 41, 0.14); border-bottom: 1px solid rgba(233, 20, 41, 0.3); font-size: 12px; color: #eee; position: relative; z-index: 2; flex-shrink: 0; }
-            .sp-genre-block-banner-text { flex: 1; line-height: 1.35; }
-            .sp-genre-block-mgr-link { background: transparent; border: 1px solid rgba(255, 255, 255, 0.25); color: #fff; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: all 0.15s ease; }
-            .sp-genre-block-mgr-link:hover { background: rgba(255, 255, 255, 0.15); border-color: #fff; }
-            .in-block-mode .genre-detail-tag:not(.is-blacklisted):hover { background-color: rgba(233, 20, 41, 0.16) !important; border-color: rgba(255, 107, 107, 0.6) !important; color: #fff !important; box-shadow: 0 0 8px rgba(233, 20, 41, 0.3); }
-            .in-block-mode .genre-detail-tag .genre-copy-btn { display: none !important; }
-            .genre-toggle-icon { display: none; width: 22px; height: 100%; align-items: center; justify-content: center; padding: 0 5px 0 2px; flex-shrink: 0; pointer-events: none; color: inherit; }
-            .in-block-mode .genre-toggle-icon { display: flex !important; }
-            .sp-pg-genre-row.is-blacklisted { background: rgba(233, 20, 41, 0.1) !important; border-color: rgba(233, 20, 41, 0.35) !important; }
-            .sp-pg-genre-row.is-blacklisted .sp-pg-genre-title { color: #ff9b9b !important; }
-            .in-block-mode .sp-pg-genre-row { cursor: pointer !important; }
-            .in-block-mode .sp-pg-genre-row:not(.is-blacklisted):hover { background: rgba(233, 20, 41, 0.16) !important; border-color: rgba(255, 107, 107, 0.5) !important; }
-            .in-block-mode .sp-pg-genre-row .genre-copy-btn { display: none !important; }
-            .genre-detail-tag.animated { animation: sp-tag-pop 0.35s cubic-bezier(0.18, 0.89, 0.32, 1.28) forwards; opacity: 0; }
-            .genre-detail-score { background: rgba(var(--sp-pg-accent, 255, 255, 255), 0.14); border: 1px solid rgba(255, 255, 255, 0.07); color: rgb(var(--sp-pg-accent-light, 255, 255, 255)); padding: 2px 6px; border-radius: 10px; font-size: 11px; font-weight: 500; line-height: 1; display: inline-flex; align-items: center; letter-spacing: 0.2px; font-family: var(--font-family, 'SpotifyMixUI', 'CircularSp', sans-serif); flex-shrink: 0; -webkit-font-smoothing: antialiased; transition: background 0.3s ease, color 0.3s ease; }
-            .genre-detail-tag:hover .genre-detail-score { background: rgba(var(--sp-pg-accent, 255, 255, 255), 0.28); color: #fff; }
-            .genre-detail-tag .genre-copy-btn { position: relative !important; right: auto !important; top: auto !important; bottom: auto !important; height: 100% !important; width: 22px !important; background: transparent !important; border: none !important; color: rgba(255,255,255,0.22); cursor: pointer; padding: 0 5px 0 2px !important; display: flex; align-items: center; justify-content: center; border-radius: 0 13px 13px 0; transition: background-color 0.15s ease, color 0.15s ease; flex-shrink: 0; margin: 0; }
-            .genre-detail-tag:hover .genre-copy-btn { color: rgba(255,255,255,0.85); }
-            .genre-detail-tag .genre-copy-btn:hover { background-color: rgba(255,255,255,0.2) !important; color: #fff !important; }
-            .sp-pg-consensus-card.animated { animation: sp-tag-pop 0.35s cubic-bezier(0.18, 0.89, 0.32, 1.28) forwards; opacity: 0; }
-            .sp-pg-pill.animated { animation: sp-tag-pop 0.3s cubic-bezier(0.18, 0.89, 0.32, 1.28) forwards; opacity: 0; }
-            .sp-genre-bg-layer { position: absolute; top: 0; left: 0; right: 0; bottom: 0; z-index: 0; pointer-events: none; opacity: 0; transition: opacity 0.25s ease; overflow: hidden; border-radius: 30px; isolation: isolate; }
-            .sp-genre-bg-canvas { position: absolute; left: -24px; right: -24px; height: 100vh; min-height: 800px; background-size: cover; background-repeat: no-repeat; filter: blur(12px); transform: scale(1.01); will-change: transform, opacity; }
-            .boxsmix-floating-window:not(.docked-bottom) .sp-genre-bg-canvas { top: -24px; bottom: auto; background-image: linear-gradient(to bottom, rgba(var(--sp-modal-cr, 40), var(--sp-modal-cg, 40), var(--sp-modal-cb, 40), 0.70) -35%, rgba(var(--sp-modal-bgr, 18), var(--sp-modal-bgg, 18), var(--sp-modal-bgb, 18), 0.84) 45%, rgba(var(--sp-modal-bgr, 18), var(--sp-modal-bgg, 18), var(--sp-modal-bgb, 18), 0.92) 100%), var(--sp-modal-bg-url, none); background-position: top center; }
-            .boxsmix-floating-window.docked-bottom .sp-genre-bg-canvas { bottom: -24px; top: auto; background-image: linear-gradient(to top, rgba(var(--sp-modal-cr, 40), var(--sp-modal-cg, 40), var(--sp-modal-cb, 40), 0.70) -35%, rgba(var(--sp-modal-bgr, 18), var(--sp-modal-bgg, 18), var(--sp-modal-bgb, 18), 0.84) 45%, rgba(var(--sp-modal-bgr, 18), var(--sp-modal-bgg, 18), var(--sp-modal-bgb, 18), 0.92) 100%), var(--sp-modal-bg-url, none); background-position: bottom center; }
-            .docked-bottom { flex-direction: column-reverse !important; }
-            .docked-bottom .sp-genre-header { border-bottom: none !important; border-top: 1px solid rgba(255,255,255,0.08) !important; background-color: transparent !important; }
-            .sp-genre-header { display: flex; align-items: center; padding: 16px 20px; background-color: transparent; border-bottom: 1px solid rgba(255,255,255,0.08); cursor: move; user-select: none; position: relative; z-index: 2; flex-shrink: 0; }
-            .sp-genre-cover-wrapper { position: relative; width: 56px; height: 56px; margin-right: 16px; flex-shrink: 0; z-index: 2; border-radius: 4px; box-shadow: 0 4px 12px rgba(0,0,0,0.4); }
-            .sp-genre-cover { width: 100%; height: 100%; border-radius: 4px; object-fit: cover; background-color: rgba(255,255,255,0.1); position: absolute; top: 0; left: 0; transition: opacity 0.2s ease; }
-            .sp-genre-info { flex-grow: 1; overflow: hidden; display: flex; flex-direction: column; justify-content: center; position: relative; z-index: 2; }
-            .sp-genre-title-row { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; min-width: 0; overflow: hidden; white-space: nowrap; }
-            .sp-genre-all-title { font-size: 11px; font-weight: 700; color: rgba(255,255,255,0.6); text-transform: uppercase; letter-spacing: 1px; margin-right: -1px; flex-shrink: 0; }
-            .sp-genre-skip-status { font-size: 11px; font-weight: 500; color: rgba(255,255,255,0.42); display: none; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
-            .sp-genre-skip-status::before { content: "•"; color: rgba(255,255,255,0.38); flex-shrink: 0; }
-            #boxsmix-genre-details-window[data-mode="playlist"] .sp-genre-skip-status { display: none !important; }
-            .sp-genre-track { font-size: 18px; font-weight: 800; color: white; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; text-shadow: 0 2px 10px rgba(0,0,0,0.2); }
-            .sp-genre-artist { font-size: 14px; font-weight: 500; color: rgba(255,255,255,0.85); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 5px rgba(0,0,0,0.2); }
-            .sp-window-controls { display: flex; gap: 8px; align-items: center; padding-left: 12px; position: relative; z-index: 2; }
-            .sp-control-btn { background: none; border: none; color: rgba(255,255,255,0.6); cursor: pointer; width: 28px; height: 28px; padding: 0; border-radius: 6px; display: flex; align-items: center; justify-content: center; transition: color 0.2s, background-color 0.2s; box-sizing: border-box; }
-            .sp-control-btn:hover { color: white; background-color: rgba(255,255,255,0.1); }
-            .sp-window-content { padding: 18px 20px 20px 24px; overflow-y: auto; scrollbar-gutter: stable; background-color: transparent; flex-grow: 1; min-height: 0; position: relative; z-index: 2; scrollbar-width: auto !important; scrollbar-color: auto !important; will-change: scroll-position; }
-            .sp-window-content > div:last-child { margin-bottom: 0 !important; }
-            .sp-window-content::-webkit-scrollbar { width: 4px !important; }
-            .sp-window-content::-webkit-scrollbar-track { background: transparent !important; margin-bottom: 12px !important; }
-            .sp-window-content::-webkit-scrollbar-button:vertical:start:decrement { display: none !important; }
-            .sp-window-content::-webkit-scrollbar-button:vertical:end:increment { display: block !important; height: 12px !important; background: transparent !important; border: none !important; }
-            .sp-window-content::-webkit-scrollbar-thumb { background-color: rgba(255,255,255,0.15) !important; border-radius: 4px !important; }
-            .sp-playlist-genre-toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 20px; border-bottom: 1px solid rgba(255,255,255,0.08); background: rgba(0,0,0,0.1); backdrop-filter: blur(6px); position: relative; z-index: 2; flex-shrink: 0; }
-            .sp-pg-search-wrap { position: relative; flex: 1; display: flex; align-items: center; }
-            .sp-pg-search-wrap svg { position: absolute; left: 8px; width: 14px; height: 14px; fill: rgba(255,255,255,0.5); pointer-events: none; }
-            .sp-pg-search-input { width: 100%; background: transparent; border: none; border-radius: 14px; padding: 5px 24px 5px 28px; color: #fff; font-size: 12px; outline: none; }
-            .sp-pg-search-input:focus { background: transparent; border: none; outline: none; }
-            .sp-pg-search-clear { position: absolute; right: 8px; background: none; border: none; color: rgba(255,255,255,0.5); cursor: pointer; font-size: 20px; padding: 0; }
-            .sp-pg-search-clear:hover { color: #fff; }
-            .sp-pg-copy-consensus-btn { display: flex; align-items: center; gap: 6px; background: rgba(var(--sp-pg-accent, 155, 81, 224), 0.16); border: 1px solid rgba(var(--sp-pg-accent, 155, 81, 224), 0.35); color: rgb(var(--sp-pg-accent-light, 198, 145, 245)); padding: 5px 12px; border-radius: 14px; font-size: 12px; font-weight: 600; cursor: pointer; transition: all 0.2s; white-space: nowrap; }
-            .sp-pg-copy-consensus-btn:hover { background: rgba(var(--sp-pg-accent, 155, 81, 224), 0.26); border-color: rgb(var(--sp-pg-accent-light, 198, 145, 245)); color: #fff; }
-            .sp-pg-consensus-card { display: flex; flex-direction: column; gap: 4px; padding: 6px 12px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.07); border-radius: 8px; margin-bottom: 4px; cursor: pointer; transition: background 0.15s, border-color 0.15s; }
-            .sp-pg-consensus-card:hover { background: rgba(255,255,255,0.09); border-color: rgba(255,255,255,0.15); }
-            .sp-pg-consensus-card.expanded { background: rgba(255,255,255,0.1); border-color: rgba(var(--sp-pg-accent, 155, 81, 224), 0.35); }
-            .sp-pg-card-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-            .sp-pg-genre-title { font-size: 13px; font-weight: 700; color: #fff; display: flex; align-items: center; gap: 6px; user-select: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
-            .sp-pg-stats-badge { font-size: 11px; font-weight: 700; color: rgb(var(--sp-pg-accent-light, 198, 145, 245)); background: rgba(var(--sp-pg-accent, 155, 81, 224), 0.16); padding: 2px 7px; border-radius: 8px; }
-            .sp-pg-bar-track { width: 100%; height: 3px; background: rgba(255,255,255,0.1); border-radius: 1.5px; overflow: hidden; }
-            .sp-pg-bar-fill { height: 100%; background: linear-gradient(90deg, rgba(var(--sp-pg-accent, 155, 81, 224), 0.6) 0%, rgb(var(--sp-pg-accent-light, 198, 145, 245)) 100%); border-radius: 1.5px; transition: width 0.3s ease; }
-            .sp-pg-chevron { width: 12px; height: 12px; fill: rgba(255,255,255,0.5); transition: transform 0.2s ease; margin-left: 2px; }
-            .sp-pg-consensus-card.expanded .sp-pg-chevron { transform: rotate(180deg); fill: rgb(var(--sp-pg-accent-light, 198, 145, 245)); }
-            .sp-pg-card-details { display: none; flex-direction: column; gap: 8px; padding-top: 8px; margin-top: 4px; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; }
-            .sp-pg-consensus-card.expanded .sp-pg-card-details { display: flex; }
-            .sp-pg-sources-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-            .sp-pg-source-tag { background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.85); padding: 2px 7px; border-radius: 6px; font-size: 10px; font-weight: 600; }
-            .sp-pg-source-tag.sp-src-spotify { background: rgba(30,215,96,0.12); color: #1ed760; }
-            .sp-pg-source-tag.sp-src-everynoise { background: rgba(100,149,237,0.15); color: #8cb4ff; }
-            .sp-pg-samples-row { color: rgba(255,255,255,0.6); font-size: 11px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-            .sp-pg-explore-btn { align-self: flex-start; background: rgba(var(--sp-pg-accent, 155, 81, 224), 0.16); border: 1px solid rgba(var(--sp-pg-accent, 155, 81, 224), 0.35); color: rgb(var(--sp-pg-accent-light, 198, 145, 245)); padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 4px; transition: all 0.2s; margin-top: 2px; }
-            .sp-pg-explore-btn:hover { background: rgba(var(--sp-pg-accent, 155, 81, 224), 0.26); border-color: rgb(var(--sp-pg-accent-light, 198, 145, 245)); color: #fff; }
-            .sp-pg-pills-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
-            .sp-pg-pill { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.05); color: #fff; padding: 4px 6px 4px 12px; border-radius: 16px; font-size: 12px; font-weight: 500; cursor: pointer; transition: all 0.2s ease; display: flex; align-items: center; gap: 6px; user-select: none; }
-            .sp-pg-pill:hover { background: rgba(var(--sp-pg-accent, 155, 81, 224), 0.18); border-color: rgba(var(--sp-pg-accent, 155, 81, 224), 0.35); }
-            .sp-pg-pill-count { background: rgba(var(--sp-pg-accent, 155, 81, 224), 0.22); color: rgb(var(--sp-pg-accent-light, 198, 145, 245)); padding: 1px 6px; border-radius: 8px; font-size: 10px; font-weight: 600; }
-          </style>
-          <div class="sp-genre-header">
-              <div class="sp-genre-cover-wrapper" style="${coverUrl ? '' : 'display: none;'}">
-                  ${coverUrl ? `<img src="${coverUrl}" class="sp-genre-cover" />` : ''}
-              </div>
-              <div class="sp-genre-info">
-                  <div class="sp-genre-title-row">
-                      <div class="sp-genre-all-title">All Genres</div>
-                      <span class="sp-genre-skip-status" id="sp-genre-skip-status"></span>
-                  </div>
-                  <div class="sp-genre-track" title="${escapeHtml(trackName)}">${escapeHtml(trackName)}</div>
-                  <div class="sp-genre-artist" title="${escapeHtml(artistName)}">${escapeHtml(artistName)}</div>
-              </div>
-              <div class="sp-window-controls">
-                  <button class="sp-control-btn block-mode-btn" title="Genre Blocker">
-                      ${banIconSvg}
-                  </button>
-                  <button class="sp-control-btn settings-btn" title="Genre Settings">
-                      ${settingsSvg.replace('<svg', '<svg width="19" height="19" fill="currentColor"')}
-                  </button>
-                  <button class="sp-control-btn close-btn" title="Close">
-                      ${closeIcon16Svg}
-                  </button>
-              </div>
-          </div>
-          <div class="sp-genre-block-banner" id="sp-genre-block-banner" style="display: none;">
-              <div class="sp-genre-block-banner-text">
-                  <span style="font-weight: 700; color: #ff6b6b;">Genre Blocker:</span> Select genres to auto-skip when playing music. Click blocked tags to remove them.
-              </div>
-              <button class="sp-genre-block-mgr-link" id="sp-genre-block-mgr-btn">Manage ↗</button>
-          </div>
-          <div class="sp-window-content" id="sp-genre-content-area">
-          </div>
-      `;
-
-      const syncNewColor = getSyncDominantColor(coverUrl, entityUriForColor);
-      if (syncNewColor) {
-          updateGenreModalBackground(modalContainer, coverUrl, syncNewColor[0], syncNewColor[1], syncNewColor[2]);
-      } else if (coverUrl) {
-          getDominantColor(coverUrl, entityUriForColor).then(([r, g, b]) => {
-              if (!modalContainer.isConnected) return;
-              updateGenreModalBackground(modalContainer, coverUrl, r, g, b);
-          });
-      }
-
-      document.body.appendChild(modalContainer);
-
-      const contentArea = modalContainer.querySelector<HTMLElement>('#sp-genre-content-area');
-
-      let isBlockModeActive = false;
-
-      const updateSkipStatus = async (genreMap, targetUri = modalContainer._trackUri, targetTrackId = modalContainer.dataset.trackId) => {
-          const statusEl = modalContainer.querySelector<HTMLElement>('#sp-genre-skip-status');
-          if (!statusEl) return;
-          if (modalContainer.dataset.mode === 'playlist' || !genreMap || typeof genreMap.forEach !== 'function') {
-              statusEl.style.display = 'none';
-              return;
-          }
-
-          const allItems = Array.from<ClientData>(genreMap.values());
-          const nonMoodItems = allItems.filter(item => !MOOD_DESCRIPTORS_SET.has(normalizeGenre(item.name)));
-          const displayItems = nonMoodItems.length > 0 ? nonMoodItems : allItems;
-          const confSources: GenreSources = genreBlacklistConfig?.sources || {};
-          const minConf = genreBlacklistConfig?.minSpotifyConfidence ?? 25;
-
-          const activeSourceGenreNames = [];
-          let hasDisplayedRuleMatch = false;
-          let hasBelowConfRuleMatch = false;
-          let hasDisabledSourceRuleMatch = false;
-
-          for (let i = 0; i < displayItems.length; i++) {
-              const item = displayItems[i];
-              let isFromActiveSource = false;
-              let hasEnabledSourceButBelowConf = false;
-              let hasDisabledSource = false;
-
-              for (const s of item.sources) {
-                  if (s.startsWith("Spotify Track")) {
-                      if (confSources.spotify_track) {
-                          const m = s.match(/\(([\d.]+)%\)/);
-                          const score = m ? parseFloat(m[1]) : 100;
-                          if (score >= minConf) isFromActiveSource = true;
-                          else hasEnabledSourceButBelowConf = true;
-                      } else {
-                          hasDisabledSource = true;
-                      }
-                  } else if (s.startsWith("Spotify Artist")) {
-                      if (confSources.spotify_artist) isFromActiveSource = true;
-                      else hasDisabledSource = true;
-                  } else if (s.startsWith("EveryNoise")) {
-                      if (confSources.everynoise_artist) isFromActiveSource = true;
-                      else hasDisabledSource = true;
-                  } else if (s.startsWith("Deezer")) {
-                      if (confSources.deezer) isFromActiveSource = true;
-                      else hasDisabledSource = true;
-                  }
-              }
-
-              if (isFromActiveSource) {
-                  activeSourceGenreNames.push(item.name);
-              }
-
-              if (genreBlacklistRules.some(r => isGenreMatchedByRule(item.name, r))) {
-                  hasDisplayedRuleMatch = true;
-                  if (!isFromActiveSource) {
-                      if (hasEnabledSourceButBelowConf) hasBelowConfRuleMatch = true;
-                      if (hasDisabledSource) hasDisabledSourceRuleMatch = true;
-                  }
-              }
-          }
-
-          if (!hasDisplayedRuleMatch) {
-              statusEl.style.display = 'none';
-              return;
-          }
-
-          if (!genreBlacklistEnabled) {
-              statusEl.textContent = 'Auto-Skip Off';
-              statusEl.title = 'Genre Auto-Skip is currently turned off in settings.';
-              statusEl.style.display = 'inline-flex';
-              return;
-          }
-
-          let hasActiveSourceMatchedRule = false;
-          let hasActiveNonExemptRule = false;
-          const exemptAllowedGenres = new Set<ClientData>();
-
-          for (let i = 0; i < activeSourceGenreNames.length; i++) {
-              const gName = activeSourceGenreNames[i];
-              for (let r = 0; r < genreBlacklistRules.length; r++) {
-                  const rule = genreBlacklistRules[r];
-                  if (isGenreMatchedByRule(gName, rule)) {
-                      hasActiveSourceMatchedRule = true;
-                      if (!isTrackExemptFromRule(activeSourceGenreNames, rule)) {
-                          hasActiveNonExemptRule = true;
-                      } else {
-                          for (let k = 0; k < activeSourceGenreNames.length; k++) {
-                              if (isGenreExcludedFromRule(activeSourceGenreNames[k], rule)) {
-                                  exemptAllowedGenres.add(formatGenreTitle(activeSourceGenreNames[k]));
-                              }
-                          }
-                      }
-                  }
-              }
-          }
-
-          if (!hasActiveSourceMatchedRule) {
-              if (hasBelowConfRuleMatch && !hasDisabledSourceRuleMatch) {
-                  statusEl.textContent = `Not Auto-Skipped (<${minConf}% Confidence)`;
-                  statusEl.title = `Matched genre is below your ${minConf}% Spotify Track confidence threshold.`;
-              } else {
-                  statusEl.textContent = 'Not Auto-Skipped (Source Disabled)';
-                  statusEl.title = 'Matched genre only appears in a source that is disabled in Genre Blacklist Manager.';
-              }
-              statusEl.style.display = 'inline-flex';
-              return;
-          }
-
-          if (!hasActiveNonExemptRule) {
-              const allowedList = Array.from(exemptAllowedGenres).join(', ');
-              statusEl.textContent = 'Not Auto-Skipped (Allowed Genre)';
-              statusEl.title = allowedList
-                  ? `Matches your blacklist, but allowed by rule exception: ${allowedList}`
-                  : 'Matches your blacklist, but allowed by a rule exception.';
-              statusEl.style.display = 'inline-flex';
-              return;
-          }
-
-          if (genreBlacklistProtectLiked && targetUri && !Spicetify.URI.isLocal(targetUri)) {
-              const isLiked = await isTrackLikedForBlacklist(targetUri);
-              if (modalContainer.dataset.trackId !== targetTrackId) return;
-              if (isLiked) {
-                  statusEl.textContent = 'Not Auto-Skipped (Liked Song)';
-                  statusEl.title = 'Matches your blacklist, but "Never Auto-Skip Liked Songs" is enabled.';
-                  statusEl.style.display = 'inline-flex';
-                  return;
-              }
-          }
-
-          statusEl.style.display = 'none';
-      };
-
-      modalContainer._updateSkipStatus = updateSkipStatus;
-
-      const refreshWindowDisplay = () => {
-          if (modalContainer.dataset.mode === 'playlist') {
-              if (typeof modalContainer._refreshPlaylistGenres === 'function') {
-                  modalContainer._refreshPlaylistGenres();
-              }
-              return;
-          }
-          if (modalContainer._genreMap) {
-              contentArea.innerHTML = renderContentHtml(modalContainer._genreMap, false);
-              bindEvents();
-              updateSkipStatus(modalContainer._genreMap);
-          }
-      };
-
-      modalContainer._refreshWindowDisplay = refreshWindowDisplay;
-
-      const handleGenreClickForBlocking = (targetGenreName) => {
-          const cleanName = (targetGenreName || "").toLowerCase().trim();
-          if (!cleanName) return;
-
-          const directRule = genreBlacklistRules.find(r => normalizeGenre(r.name) === normalizeGenre(cleanName));
-          const matchedRule = directRule || genreBlacklistRules.find(r => isGenreMatchedByRule(cleanName, r));
-
-          if (matchedRule) {
-              const ruleIndex = genreBlacklistRules.indexOf(matchedRule);
-              showGenreRuleConfigModal(matchedRule, (updated) => {
-                  if (ruleIndex !== -1) genreBlacklistRules[ruleIndex] = updated;
-                  else genreBlacklistRules.push(updated);
-                  saveSettings();
-                  refreshWindowDisplay();
-                  showNotification(`Updated blacklist: ${formatGenreTitle(updated.name)}`);
-                  prefetchBlacklistMap.clear();
-              }, () => {
-                  const targetIdx = genreBlacklistRules.indexOf(matchedRule);
-                  if (targetIdx !== -1) genreBlacklistRules.splice(targetIdx, 1);
-                  prefetchBlacklistMap.clear();
-                  saveSettings();
-                  refreshWindowDisplay();
-                  showNotification(`Removed from blacklist: ${formatGenreTitle(matchedRule.name)}`);
-              }, cleanName);
-          } else {
-              showGenreRuleConfigModal({ name: cleanName, mode: 'exact', expandSubgenres: false }, (newRule) => {
-                  genreBlacklistRules.push(newRule);
-                  saveSettings();
-                  refreshWindowDisplay();
-                  const isLive = modalContainer.dataset.trackId === Spicetify.Player.data?.item?.uri;
-                  showNotification(`Blacklisted: ${formatGenreTitle(newRule.name)}${isLive ? ' (skips on exit)' : ''}`);
-                  prefetchBlacklistMap.clear();
-              });
-          }
-      };
-
-      modalContainer._handleGenreClickForBlocking = handleGenreClickForBlocking;
-
-      const bindEvents = () => {
-          const allTags = modalContainer.querySelectorAll<HTMLElement>('.genre-detail-tag');
-          allTags.forEach(tag => {
-              tag.addEventListener('mouseenter', () => {
-                  const raw = tag.dataset.rawGenre;
-                  if (!raw) return;
-                  allTags.forEach(other => {
-                      if (other !== tag && other.dataset.rawGenre === raw) {
-                          other.classList.add('is-consensus-match');
-                      }
-                  });
-              });
-              tag.addEventListener('mouseleave', () => {
-                  allTags.forEach(other => other.classList.remove('is-consensus-match'));
-              });
-              tag.addEventListener('click', (e) => {
-                  if ((e.target as HTMLElement).closest<HTMLElement>('.genre-copy-btn')) return;
-
-                  const targetGenre = tag.dataset.rawGenre || tag.dataset.genre;
-                  if (isBlockModeActive) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      handleGenreClickForBlocking(targetGenre);
-                      return;
-                  }
-
-                  const genreName = tag.dataset.genre;
-                  let path;
-                  if (useGenrePlaylistDatabase && genrePlaylistsCache) {
-                      const normalized = normalizeGenre(genreName);
-                      const matched = genrePlaylistsCache.find(p => normalizeGenre(p.genre) === normalized);
-                      if (matched) {
-                          try {
-                              const uriObj = Spicetify.URI.fromString(matched.uri);
-                              path = uriObj.toURLPath(true);
-                          } catch(err) {
-                              const id = matched.uri.split(":")[2] || matched.uri.split(":").pop();
-                              path = `/playlist/${id}`;
-                          }
-                      }
-                  }
-                  if (!path) {
-                      path = `/search/${encodeURIComponent(genreName)}/playlists`;
-                  }
-                  Spicetify.Platform.History.push(path);
-              });
-          });
-
-          modalContainer.querySelectorAll<HTMLElement>('.genre-copy-btn').forEach(btn => {
-              btn.addEventListener('click', (e) => {
-                  if (isBlockModeActive) return;
-                  e.stopPropagation();
-                  const tag = btn.closest<HTMLElement>('.genre-detail-tag');
-                  const genreName = tag?.dataset?.genre;
-                  if (!genreName) return;
-
-                  const doCopy = () => {
-                      btn.style.color = 'rgb(var(--sp-pg-accent-light, 198, 145, 245))';
-                      btn.innerHTML = checkSvgIcon;
-                      setTimeout(() => {
-                          btn.style.color = '';
-                          btn.innerHTML = smallCopyIcon;
-                      }, 1000);
-                  };
-
-                  const fallbackCopy = () => {
-                      const ta = document.createElement('textarea');
-                      ta.value = genreName;
-                      ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none;';
-                      document.body.appendChild(ta);
-                      ta.select();
-                      document.execCommand('copy');
-                      ta.remove();
-                      doCopy();
-                  };
-
-                  if (navigator.clipboard?.writeText) {
-                      navigator.clipboard.writeText(genreName).then(doCopy).catch(fallbackCopy);
-                  } else {
-                      fallbackCopy();
-                  }
-              });
-          });
-      };
-
-      modalContainer._bindEvents = bindEvents;
-
-      if (genreMapOrPromise instanceof Promise) {
-          contentArea.innerHTML = `
-              <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100px; gap: 15px; margin-top: 20px;">
-                  <div class="loader"></div>
-                  <span style="color: rgba(255,255,255,0.7); font-size: 14px; font-weight: 500;">Fetching Genres...</span>
-              </div>
-          `;
-          genreMapOrPromise.then(genreMap => {
-              if (!modalContainer.isConnected || modalContainer.dataset.trackId !== trackIdKey) return;
-              modalContainer._genreMap = genreMap;
-              contentArea.innerHTML = renderContentHtml(genreMap, true);
-              bindEvents();
-              updateSkipStatus(genreMap, trackUri, trackIdKey);
-              requestAnimationFrame(() => {
-                  const delta = contentArea.scrollHeight - contentArea.clientHeight;
-                  contentArea.style.overflowY = delta > 14 ? 'auto' : 'hidden';
-              });
-              enforceBoundaries(modalContainer);
-          }).catch(err => {
-              if (!modalContainer.isConnected || modalContainer.dataset.trackId !== trackIdKey) return;
-              console.error("[BoxsMix] Failed to fetch genres for modal", err);
-              contentArea.innerHTML = '<div style="color: rgba(241,94,108,0.9); text-align: center; padding: 40px 20px;">Failed to load genres.</div>';
-              enforceBoundaries(modalContainer);
-          });
-      } else if (genreMapOrPromise) {
-          modalContainer._genreMap = genreMapOrPromise;
-          contentArea.innerHTML = renderContentHtml(genreMapOrPromise, false);
-          bindEvents();
-          updateSkipStatus(genreMapOrPromise, trackUri, trackIdKey);
-          requestAnimationFrame(() => {
-              const delta = contentArea.scrollHeight - contentArea.clientHeight;
-              contentArea.style.overflowY = delta > 14 ? 'auto' : 'hidden';
-          });
-      }
-
-      requestAnimationFrame(() => {
-          const rect = modalContainer.getBoundingClientRect();
-          let newLeft = rect.left;
-          let newTop = rect.top;
-
-          const vW = window.innerWidth;
-          const vH = window.innerHeight;
-
-          if (newLeft + rect.width > vW - 10) newLeft = vW - rect.width - 10;
-          if (newLeft < 10) newLeft = 10;
-
-          if (newTop + rect.height > vH - 10) {
-              newTop = vH - rect.height - 10;
-          }
-          if (newTop < 70) newTop = 70;
-
-          modalContainer.style.left = `${newLeft}px`;
-          modalContainer.style.top = `${newTop}px`;
-          modalContainer.style.bottom = 'auto';
-          modalContainer.classList.remove('docked-bottom');
-      });
-
-      const closeModal = () => {
-          isDragging = false;
-          document.removeEventListener('mousemove', onMouseMove);
-          document.removeEventListener('mouseup', onMouseUp);
-          if (modalContainer._playlistGenreResizeHandler) {
-              window.removeEventListener('resize', modalContainer._playlistGenreResizeHandler);
-              modalContainer._playlistGenreResizeHandler = null;
-          }
-          document.getElementById('sp-pg-floating-tooltip')?.remove();
-          modalContainer.remove();
-          const liveTrack = Spicetify.Player.data?.item;
-          if (liveTrack && hasActiveBlacklistRules()) evaluateTrackAgainstBlacklist(liveTrack, false);
-      };
-
-      modalContainer._closeModal = closeModal;
-      const closeBtn = modalContainer.querySelector<HTMLElement>('.close-btn');
-      closeBtn.onclick = closeModal;
-
-      const settingsBtn = modalContainer.querySelector<HTMLElement>('.settings-btn');
-      settingsBtn.addEventListener('click', () => {
-          showGenreTagsSettingsModal();
-      });
-
-      const blockModeBtn = modalContainer.querySelector<HTMLElement>('.block-mode-btn');
-      const blockBanner = modalContainer.querySelector<HTMLElement>('#sp-genre-block-banner');
-      const blockMgrBtn = modalContainer.querySelector<HTMLButtonElement>('#sp-genre-block-mgr-btn');
-
-      if (blockModeBtn) {
-          blockModeBtn.addEventListener('click', () => {
-              isBlockModeActive = !isBlockModeActive;
-              blockModeBtn.classList.toggle('is-active', isBlockModeActive);
-              if (blockBanner) blockBanner.style.display = isBlockModeActive ? 'flex' : 'none';
-              modalContainer.classList.toggle('in-block-mode', isBlockModeActive);
-              enforceBoundaries(modalContainer);
-              if (!isBlockModeActive) {
-                  const liveTrack = Spicetify.Player.data?.item;
-                  if (liveTrack && hasActiveBlacklistRules()) evaluateTrackAgainstBlacklist(liveTrack, false);
-              }
-          });
-      }
-
-      if (blockMgrBtn) {
-          blockMgrBtn.addEventListener('click', () => {
-              showGenreBlacklistManagerModal();
-          });
-      }
-
-      const header = modalContainer.querySelector<HTMLElement>('.sp-genre-header');
-      let isDragging = false;
-      let startX, startY, startLeft, startTop, startBottom;
-
-      const onMouseDown = (e) => {
-        if (e.target.closest('.sp-control-btn')) return;
-        e.preventDefault();
-        e.stopPropagation();
-
-        isDragging = true;
-        startX = e.clientX;
-        startY = e.clientY;
-
-        const rect = modalContainer.getBoundingClientRect();
-        startLeft = rect.left;
-        startTop = rect.top;
-        startBottom = window.innerHeight - rect.bottom;
-
-        modalContainer.style.animation = 'none';
-        modalContainer.style.opacity = '1';
-
-        document.addEventListener('mousemove', onMouseMove);
-        document.addEventListener('mouseup', onMouseUp);
-      };
-
-      const onMouseMove = (e) => {
-          if (!isDragging) return;
-          e.preventDefault();
-          const dx = e.clientX - startX;
-          const dy = e.clientY - startY;
-
-          let newLeft = startLeft + dx;
-          const viewportWidth = window.innerWidth;
-          const viewportHeight = window.innerHeight;
-          const rect = modalContainer.getBoundingClientRect();
-
-          if (newLeft + rect.width > viewportWidth - 10) newLeft = viewportWidth - rect.width - 10;
-          if (newLeft < 10) newLeft = 10;
-
-          if (modalContainer.classList.contains('docked-bottom')) {
-              let newBottom = startBottom - dy;
-              if (newBottom + rect.height > viewportHeight - 70) newBottom = viewportHeight - rect.height - 70;
-              if (newBottom < 10) newBottom = 10;
-
-              modalContainer.style.top = 'auto';
-              modalContainer.style.left = `${newLeft}px`;
-              modalContainer.style.bottom = `${newBottom}px`;
-          } else {
-              let newTop = startTop + dy;
-              if (newTop + rect.height > viewportHeight - 10) newTop = viewportHeight - rect.height - 10;
-              if (newTop < 70) newTop = 70;
-
-              modalContainer.style.bottom = 'auto';
-              modalContainer.style.left = `${newLeft}px`;
-              modalContainer.style.top = `${newTop}px`;
-          }
-      };
-
-      const onMouseUp = () => {
-          if (isDragging) {
-              isDragging = false;
-              document.removeEventListener('mousemove', onMouseMove);
-              document.removeEventListener('mouseup', onMouseUp);
-
-              const rect = modalContainer.getBoundingClientRect();
-              const posData = { x: rect.left, y: rect.top };
-              localStorage.setItem(STORAGE_KEY_POS, JSON.stringify(posData));
-          }
-      };
-
-      header.addEventListener('mousedown', onMouseDown);
-  }
-
   function ensureContextMenuCompat() {
     const orig = Spicetify.ReactComponent?.MenuItem;
     if (!orig || orig._spPatched || typeof orig !== 'function') return;
@@ -15913,75 +13625,12 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       return currentItem;
   }
 
-  function updateGenresContextMenu() {
-
-
-      genresContextMenuItem = toggleContextMenuItem(
-          showGenresContextMenu,
-          genresContextMenuItem,
-          "Show Genres",
-          async (uris) => {
-              const uri = uris[0];
-              const isCollectionOrAlbum = uri.startsWith("spotify:playlist:") ||
-                                         uri.startsWith("spotify:album:") ||
-                                         isLikedSongsPage(uri) ||
-                                         isLocalFilesPage(uri);
-
-              if (isCollectionOrAlbum) {
-                  await handleOpenPlaylistGenres(uri);
-                  return;
-              }
-
-              let track = null;
-              if (Spicetify.URI.isLocal(uri)) {
-                  const parts = uri.split(':');
-                  if (parts.length >= 6) {
-                      track = {
-                          name: decodeURIComponent(parts[4].replace(/\+/g, ' ')),
-                          artists: [{ name: decodeURIComponent(parts[2].replace(/\+/g, ' ')) }],
-                          album: { name: decodeURIComponent(parts[3].replace(/\+/g, ' ')) },
-                          uri: uri
-                      };
-                  }
-              } else {
-                  const id = uri.split(':')[2];
-                  track = await fetchInternalTrackMetadata(id);
-              }
-              if (track) {
-                  const fetchPromise = fetchDisplayGenres(track);
-                  const artistName = track.artists?.[0]?.name || "Unknown Artist";
-                  const coverUrl = track.album?.images?.length > 1 ? (track.album.images[1]?.url || track.album.images[0]?.url) : (track.album?.images?.[0]?.url || "");
-                  showGenreDetailsModal(fetchPromise, track.name, artistName, coverUrl, track.uri, track);
-              } else {
-                  showNotification("Could not fetch track details", true);
-              }
-          },
-          (uris) => {
-              if (!uris || uris.length !== 1) return false;
-              try {
-                  const u = uris[0];
-                  return u.startsWith("spotify:track:") ||
-                         Spicetify.URI.isLocal(u) ||
-                         u.startsWith("spotify:playlist:") ||
-                         u.startsWith("spotify:album:") ||
-                         isLikedSongsPage(u) ||
-                         isLocalFilesPage(u);
-              } catch(e) { return false; }
-          },
-          "genre-tag",
-          genreTagIconSvg
-      );
-
-  }
-
-
   async function getGenreMapping() {
       return genrePlaylistsCache ??= [...genrePlaylistIds];
   }
 
 
   const nativeConceptTextDecoder = new TextDecoder();
-  const SPOTIFY_TRACK_GENRE_MIN_SCORE = 0.05;
 
   function parseNativeTrackConceptsBuffer(rawBytes) {
       if (!rawBytes) return [];
@@ -16250,311 +13899,24 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       }
   }
 
-  async function fetchDisplayGenres(track) {
-      if (!track || !track.uri) return new Map();
-
-      if (nowPlayingGenreCache.has(track.uri)) {
-          return nowPlayingGenreCache.get(track.uri);
+  function rememberPrefetchedTrack(key: string, row: SharedTrackGenreRow | null) {
+      tursoPrefetchedTrackCache.set(key, row);
+      if (tursoPrefetchedTrackCache.size > 250) {
+          tursoPrefetchedTrackCache.delete(tursoPrefetchedTrackCache.keys().next().value);
       }
-
-      if (pendingGenreFetches.has(track.uri)) {
-          return await pendingGenreFetches.get(track.uri);
-      }
-
-      const fetchPromise = (async () => {
-          try {
-              if (Spicetify.URI.isLocal(track.uri)) return new Map();
-              const trackId = track.uri.split(":")[2];
-              const genreSourcesMap = new Map();
-              const genreMap = await getGenreMapping();
-
-              const addGenres = (list, sourceLabel) => {
-                  if (!list || !Array.isArray(list)) return;
-                  list.forEach(g => {
-                      const normalized = normalizeGenre(g);
-                      if (!genreSourcesMap.has(normalized)) {
-                          genreSourcesMap.set(normalized, { name: normalized, sources: new Set<ClientData>() });
-                      }
-                      genreSourcesMap.get(normalized).sources.add(sourceLabel);
-                  });
-              };
-
-              const promises = [];
-
-              if (genreSourcesNpSpotifyTrack) {
-                  promises.push((async () => {
-                      try {
-                          const nativeGenres = await fetchNativeSpotifyTrackGenres(track.uri);
-                          const validNative = nativeGenres.filter(g => {
-                              const name = g.name.toLowerCase();
-                              return !/^\d+$/.test(name) && !isCountryOnly(name) && !isSpotifyTrackExcludedConcept(name) && isWhitelistedGenre(name, genreMap) && g.score >= SPOTIFY_TRACK_GENRE_MIN_SCORE;
-                          });
-
-                          if (validNative.length > 0) {
-                              validNative.forEach(g => {
-                                  const normalized = normalizeGenre(g.name);
-                                  if (!genreSourcesMap.has(normalized)) {
-                                      genreSourcesMap.set(normalized, { name: normalized, sources: new Set<ClientData>() });
-                                  }
-                                  const pct = Math.round(g.score * 100);
-                                  genreSourcesMap.get(normalized).sources.add(`Spotify Track (${pct}%)`);
-                              });
-                          }
-                      } catch (e) {
-                          console.warn("Native track genre fetch failed", e);
-                      }
-                  })());
-              }
-
-              const rawArtists = track.artists?.length
-                  ? track.artists
-                  : (track.metadata?.artist_uri
-                      ? [{ id: track.metadata.artist_uri.split(':')[2], uri: track.metadata.artist_uri, name: track.metadata.artist_name || "Artist" }]
-                      : []);
-              const artistsToFetch = rawArtists
-                  .map(a => ({ id: a.id || (a.uri ? a.uri.split(':')[2] : null), name: a.name || "Artist" }))
-                  .filter(a => a.id);
-              const primaryArtistId = artistsToFetch[0]?.id || null;
-              const artistName = track.artists?.[0]?.name || track.artistName || track.metadata?.artist_name || "";
-              const trackName = track.name || track.songTitle || track.metadata?.title || "";
-              const trackCacheKey = artistName && trackName ? `${artistName}|${trackName}` : null;
-              const artistNamesLower = [...new Set([artistName, ...artistsToFetch.map(a => a.name)].filter(Boolean).map(n => n.toLowerCase()))];
-              const filterEveryNoiseDisplay = (list) => (Array.isArray(list) ? list : []).filter(g => !isCountryOnly(g) && isWhitelistedGenre(g, genreMap));
-
-              const [localTrackCheck, localArtistCheck] = await Promise.all([
-                  (async () => {
-
-                      let isrc = track.metadata?.isrc || track.external_ids?.isrc || null;
-                      const needIsrc = Boolean((genreSourcesNpDeezer));
-                      if (needIsrc && !isrc) {
-                          try {
-                              const metaMap = await fetchCoreMetadataBatch([track.uri]);
-                              const coreMeta = metaMap.get(track.uri);
-                              if (coreMeta?.isrc) isrc = coreMeta.isrc;
-                              if (!isrc) {
-                                  const meta = await fetchInternalTrackMetadata(trackId);
-                                  isrc = meta?.external_ids?.isrc || null;
-                              }
-                          } catch (_) {}
-                      }
-                      let cachedDeezer = null;
-                      if (genreSourcesNpDeezer && isrc) {
-                          const dbDz = await idb.get('deezerGenres', isrc);
-                          if (Array.isArray(dbDz)) cachedDeezer = dbDz;
-                      }
-                      return { isrc, cachedDeezer };
-                  })(),
-                  (async () => {
-                      const allIds = [...new Set<ClientData>(artistsToFetch.map(a => a.id))];
-
-                      await Promise.all([
-                          (genreSourcesNpSpotify && allIds.length > 0) ? (async () => {
-                              const missingMem = allIds.filter(id => !artistGenreCache.has(id));
-                              if (missingMem.length > 0) {
-                                  const cached = await idb.getMany('artistGenres', missingMem, CACHE_EXPIRE_GENRES);
-                                  restoreSpotifyArtistGenres(artistGenreCache, cached);
-                              }
-                              const inFlight = allIds.filter(id => !artistGenreCache.has(id) && pendingSpotifyArtistFetches.has(id));
-                              if (inFlight.length > 0) await Promise.allSettled(inFlight.map(id => pendingSpotifyArtistFetches.get(id)));
-                          })() : Promise.resolve(),
-                          (genreSourcesNpEveryNoise && allIds.length > 0) ? (async () => {
-                              const missingMem = allIds.filter(id => !everyNoiseCache.has(id));
-                              if (missingMem.length > 0) {
-                                  const cached = await idb.getMany('everyNoiseArtistTags', missingMem, CACHE_EXPIRE_EVERYNOISE);
-                                  cached.forEach((val, key) => { if (Array.isArray(val)) everyNoiseCache.set(key, val); });
-                              }
-                              const inFlight = allIds.filter(id => !everyNoiseCache.has(id) && pendingEveryNoiseFetches.has(id));
-                              if (inFlight.length > 0) await Promise.allSettled(inFlight.map(id => pendingEveryNoiseFetches.get(id)));
-                          })() : Promise.resolve(),
-                          Promise.resolve()
-                      ]);
-                      const missingSpIds = genreSourcesNpSpotify ? allIds.filter(id => !artistGenreCache.has(id)) : [];
-                      const missingEnIds = genreSourcesNpEveryNoise ? allIds.filter(id => !everyNoiseCache.has(id)) : [];
-                      return {  missingSpIds, missingEnIds };
-                  })()
-              ]);
-
-
-              if (genreSourcesNpSpotify) {
-                  artistsToFetch.forEach(artist => {
-                      const genres = artistGenreCache.get(artist.id);
-                      if (Array.isArray(genres) && genres.length > 0) addGenres(genres, `Spotify Artist (${artist.name})`);
-                  });
-              }
-              if (genreSourcesNpEveryNoise) {
-                  artistsToFetch.forEach(artist => {
-                      if (everyNoiseCache.has(artist.id)) {
-                          const valid = filterEveryNoiseDisplay(everyNoiseCache.get(artist.id));
-                          if (valid.length > 0) addGenres(valid, `EveryNoise Artist (${artist.name})`);
-                      }
-                  });
-              }
-
-              const { isrc, cachedDeezer } = localTrackCheck;
-              const { missingSpIds, missingEnIds } = localArtistCheck;
-              const tursoArtistIds = [...new Set([...missingSpIds, ...missingEnIds])];
-              const needSpotifyArtistTrack = Boolean(boxsmixApi && genreSourcesNpSpotify && (missingSpIds.length > 0 || artistsToFetch.length === 0));
-              const needTrackTurso = Boolean(
-                  needSpotifyArtistTrack || (genreSourcesNpDeezer && isrc && !cachedDeezer)
-              );
-
-              const prefetchedTrackKey = isrc && tursoPrefetchedTrackCache.has(isrc)
-                  ? isrc
-                  : (tursoPrefetchedTrackCache.has(track.uri) ? track.uri : null);
-              const needFreshTrackTurso = needTrackTurso && prefetchedTrackKey === null;
-
-              let tursoArtistPromise = Promise.resolve(null);
-              let tursoTrackPromise = !needTrackTurso
-                  ? Promise.resolve(null)
-                  : (prefetchedTrackKey !== null ? Promise.resolve(tursoPrefetchedTrackCache.get(prefetchedTrackKey)) : Promise.resolve(null));
-
-              if (tursoArtistIds.length > 0 && needFreshTrackTurso) {
-                  const syncPromise = syncReadFromTurso({
-                      artistIds: tursoArtistIds,
-                      includeEveryNoise: missingEnIds.length > 0,
-
-                      includeSpotify: missingSpIds.length > 0,
-                      trackIsrcs: isrc ? [isrc] : [],
-                      trackIds: isrc ? [] : [trackId]
-                  }).catch(() => null);
-                  tursoArtistPromise = syncPromise.then(res => res?.artists || null);
-                  tursoTrackPromise = syncPromise.then(res => {
-                      const map = isrc ? res?.tracksByIsrc : res?.tracksById;
-                      const key = isrc || track.uri;
-                      const row = map?.get(key) || null;
-                      if (map?._queriedKeys?.has(key)) {
-                          tursoPrefetchedTrackCache.set(key, row);
-                          if (tursoPrefetchedTrackCache.size > 250) {
-                              tursoPrefetchedTrackCache.delete(tursoPrefetchedTrackCache.keys().next().value);
-                          }
-                      }
-                      return row;
-                  });
-              } else {
-                  if (tursoArtistIds.length > 0) {
-                      tursoArtistPromise = getArtistGenresFromTurso(tursoArtistIds, {
-                          includeEveryNoise: missingEnIds.length > 0,
-
-                          includeSpotify: missingSpIds.length > 0
-                      }).catch(() => null);
-                  }
-                  if (needFreshTrackTurso) {
-                      tursoTrackPromise = getGenresFromTurso(isrc ? [isrc] : [trackId], isrc ? 'isrcs' : 'ids')
-                          .then(m => {
-                              const key = isrc || track.uri;
-                              const row = m.get(key) || null;
-                              if (m._queriedKeys?.has(key)) {
-                                  tursoPrefetchedTrackCache.set(key, row);
-                                  if (tursoPrefetchedTrackCache.size > 250) {
-                                      tursoPrefetchedTrackCache.delete(tursoPrefetchedTrackCache.keys().next().value);
-                                  }
-                              }
-                              return row;
-                          })
-                          .catch(() => null);
-                  }
-              }
-
-              let spotifyArtistsReady = Promise.resolve();
-              if (missingSpIds.length > 0) {
-                  const spHydratePromise = tursoArtistPromise.then(async (tursoMap) => {
-                      await rememberSpotifyArtistGenres(missingSpIds, tursoMap);
-                      artistsToFetch.forEach(artist => {
-                          if (!missingSpIds.includes(artist.id)) return;
-                          const genres = artistGenreCache.get(artist.id);
-                          if (Array.isArray(genres) && genres.length > 0) addGenres(genres, `Spotify Artist (${artist.name})`);
-                      });
-                  });
-                  missingSpIds.forEach(id => pendingSpotifyArtistFetches.set(id, spHydratePromise));
-                  spotifyArtistsReady = spHydratePromise.finally(() => missingSpIds.forEach(id => pendingSpotifyArtistFetches.delete(id)));
-                  promises.push(spotifyArtistsReady);
-              }
-              if (needSpotifyArtistTrack) {
-                  promises.push(Promise.all([spotifyArtistsReady, tursoTrackPromise]).then(([, trackRow]) => {
-                      if (artistsToFetch.length === 0 || missingSpIds.some(id => !artistGenreCache.has(id))) {
-                          addGenres(readTrackSpotifyArtistGenres(trackRow?.spotify_artist_genres) ?? [], 'Spotify Artist');
-                      }
-                  }));
-              }
-
-              if (genreSourcesNpEveryNoise && missingEnIds.length > 0) {
-                  const enArtistsMissing = artistsToFetch.filter(a => missingEnIds.includes(a.id));
-                  const enTask = (async () => {
-                      const tursoMap = await tursoArtistPromise;
-                      const idbEn = [];
-                      const gwMissing = [];
-                      enArtistsMissing.forEach(artist => {
-                          const val = tursoMap?.rows.get(artist.id);
-                          if (val && Array.isArray(val.genres)) {
-                              everyNoiseCache.set(artist.id, val.genres);
-                              idbEn.push({ key: artist.id, val: val.genres });
-                              const valid = filterEveryNoiseDisplay(val.genres);
-                              if (valid.length > 0) addGenres(valid, `EveryNoise Artist (${artist.name})`);
-                          } else if (!everyNoiseCache.has(artist.id)) {
-                              gwMissing.push(artist);
-                          }
-                      });
-                      if (idbEn.length > 0 && idb.setMany) await idb.setMany('everyNoiseArtistTags', idbEn);
-                      if (gwMissing.length > 0) {
-                          const sortedIds = [...new Set(gwMissing.map(a => a.id))].sort();
-                          try {
-                              const res = await requestBackend(`${EVERYNOISE_GATEWAY_URL}${sortedIds.join(',')}`, { signal: AbortSignal.timeout(11000) });
-                              if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                              const data = await res.json();
-                              const idbGw = [];
-                              gwMissing.forEach(artist => {
-                                  const rawGenres = (sortedIds.length === 1 && Array.isArray(data)) ? data : (data?.[artist.id] || []);
-                                  everyNoiseCache.set(artist.id, rawGenres);
-                                  idbGw.push({ key: artist.id, val: rawGenres });
-                                  const valid = filterEveryNoiseDisplay(rawGenres);
-                                  if (valid.length > 0) addGenres(valid, `EveryNoise Artist (${artist.name})`);
-                              });
-                              if (idbGw.length > 0 && idb.setMany) await idb.setMany('everyNoiseArtistTags', idbGw);
-                          } catch (_) {}
-                      }
-                  })();
-                  missingEnIds.forEach(id => pendingEveryNoiseFetches.set(id, enTask));
-                  promises.push(enTask.finally(() => missingEnIds.forEach(id => pendingEveryNoiseFetches.delete(id))));
-              }
-
-              if (genreSourcesNpDeezer && isrc) {
-                  promises.push((async () => {
-                      if (cachedDeezer) {
-                          if (cachedDeezer.length > 0) addGenres(cachedDeezer, 'Deezer Album');
-                          return;
-                      }
-                      const tursoTrackRow = await tursoTrackPromise;
-                      if (Array.isArray(tursoTrackRow?.deezer_genres) && tursoTrackRow.deezer_genres.length > 0) {
-                          idb.set('deezerGenres', isrc, tursoTrackRow.deezer_genres);
-                          addGenres(tursoTrackRow.deezer_genres, 'Deezer Album');
-                          return;
-                      }
-                      try {
-                          const deezerGenres = await getDeezerGenres(isrc);
-                          const finalDz = Array.isArray(deezerGenres) ? deezerGenres : [];
-                          idb.set('deezerGenres', isrc, finalDz);
-                          if (finalDz.length > 0) {
-                              tursoPrefetchedTrackCache.delete(isrc);
-                              tursoPrefetchedTrackCache.delete(track.uri);
-                              addGenres(finalDz, 'Deezer Album');
-                          }
-                      } catch (e) {}
-                  })());
-              }
-
-              await Promise.all(promises);
-
-              nowPlayingGenreCache.set(track.uri, genreSourcesMap);
-              return genreSourcesMap;
-          } finally {
-              pendingGenreFetches.delete(track.uri);
-          }
-      })();
-
-      pendingGenreFetches.set(track.uri, fetchPromise);
-      return await fetchPromise;
   }
 
+  async function readDisplayEveryNoiseGenres(ids: Array<string>) {
+      const response = await requestBackend(EVERYNOISE_GATEWAY_URL + ids.join(','), { signal: AbortSignal.timeout(11000) });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json() as ReadonlyArray<unknown> | Record<string, unknown> | null;
+      const entries = ids.map(id => {
+          const raw: unknown = ids.length === 1 && Array.isArray(data) ? data : data?.[id];
+          const genres = Array.isArray(raw) ? raw.filter((tag): tag is string => typeof tag === 'string') : [];
+          return [id, genres] as const;
+      });
+      return new Map(entries);
+  }
 
   async function prefetchQueueTursoCache(upcomingTracks, { shouldPrefetchDisplayGenres = false, shouldPrefetchBlacklist = false } = {}) {
       const headTrack = upcomingTracks?.[0];
@@ -16562,10 +13924,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       if (tursoQueueWarmedUris.has(headTrack.uri)) return;
 
       const confSources: GenreSources = shouldPrefetchBlacklist ? (genreBlacklistConfig?.sources || {}) : {};
-      const wantSp = Boolean((shouldPrefetchDisplayGenres && genreSourcesNpSpotify) || (shouldPrefetchBlacklist && confSources.spotify_artist));
-      const wantEn = Boolean((shouldPrefetchDisplayGenres && genreSourcesNpEveryNoise) || (shouldPrefetchBlacklist && confSources.everynoise_artist));
+      const wantSp = Boolean((shouldPrefetchDisplayGenres && genreTags.settings.genreSourcesNpSpotify) || (shouldPrefetchBlacklist && confSources.spotify_artist));
+      const wantEn = Boolean((shouldPrefetchDisplayGenres && genreTags.settings.genreSourcesNpEveryNoise) || (shouldPrefetchBlacklist && confSources.everynoise_artist));
 
-      const wantDz = Boolean((shouldPrefetchDisplayGenres && genreSourcesNpDeezer) || (shouldPrefetchBlacklist && confSources.deezer));
+      const wantDz = Boolean((shouldPrefetchDisplayGenres && genreTags.settings.genreSourcesNpDeezer) || (shouldPrefetchBlacklist && confSources.deezer));
       if (((!wantSp && !wantEn)) && !wantDz) return;
 
       const batchTracks = upcomingTracks
@@ -16674,10 +14036,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           }
 
           const recordRow = (key, row, trackMeta) => {
-              tursoPrefetchedTrackCache.set(key, row || null);
-              if (tursoPrefetchedTrackCache.size > 250) {
-                  tursoPrefetchedTrackCache.delete(tursoPrefetchedTrackCache.keys().next().value);
-              }
+              rememberPrefetchedTrack(key, row || null);
               if (!row) return;
               if (wantDz && trackMeta?.isrc && Array.isArray(row.deezer_genres) && row.deezer_genres.length > 0 && !Array.isArray(cachedDzMap.get(trackMeta.isrc))) {
                   idbDz.push({ key: trackMeta.isrc, val: row.deezer_genres });
@@ -16720,7 +14079,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   async function prefetchNextTrackData() {
       if (!Spicetify.Platform?.PlayerAPI?.getQueue) return;
 
-      const shouldPrefetchDisplayGenres = Boolean(showGenreTags && showGenreTagsNowPlaying);
+      const shouldPrefetchDisplayGenres = Boolean(genreTags.settings.showGenreTags && genreTags.settings.showGenreTagsNowPlaying);
       const shouldPrefetchBlacklist = hasActiveBlacklistRules();
       const titleNeeded = Boolean(showNowPlayingData && nowPlayingConfig.title?.enabled && nowPlayingConfig.title.items?.length > 0);
       const artistNeeded = Boolean(showNowPlayingData && nowPlayingConfig.artist?.enabled && nowPlayingConfig.artist.items?.length > 0);
@@ -16774,7 +14133,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           };
 
           const displayGenresPromise = shouldPrefetchDisplayGenres
-              ? fetchDisplayGenres(mockTrackObj).catch(() => {})
+              ? genreTags.fetchDisplayGenres(mockTrackObj).catch(() => {})
               : Promise.resolve();
 
           if (shouldPrefetchBlacklist && !prefetchBlacklistMap.has(nextTrack.uri)) {
@@ -16948,570 +14307,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
               }
           }
 
-          if (showGenreTags && showGenreTagsNowPlaying && trackInfo) {
-              const genreEl = trackInfo.querySelector<HTMLElement>('.boxsmix-genre-container');
-              if (!genreEl || genreEl.dataset.uri !== track.uri) {
-                  displayGenreTags();
-              }
-          }
+          genreTags.reconcileNowPlayingTags(track.uri, trackInfo);
       }, delayMs);
-  }
-
-  async function displayGenreTags() {
-    if (!showGenreTags || !showGenreTagsNowPlaying) {
-        document.querySelectorAll<HTMLElement>('.boxsmix-genre-container').forEach(el => el.remove());
-        document.querySelectorAll<HTMLElement>('.boxsmix-track-info').forEach(el => el.classList.remove('boxsmix-track-info'));
-        return;
-    }
-
-    const MAX_RETRIES = 10;
-    let retryDelay = 200;
-
-    for (let i = 0; i < MAX_RETRIES; i++) {
-        const track = Spicetify.Player.data?.item;
-
-        if (!track || !track.uri) {
-            await wait(retryDelay);
-            retryDelay = Math.min(retryDelay * 1.5, 3000);
-            continue;
-        }
-
-        if (Spicetify.URI.isLocalTrack(track.uri)) {
-            document.querySelectorAll<HTMLElement>('.boxsmix-genre-container').forEach(el => el.remove());
-            document.querySelectorAll<HTMLElement>('.boxsmix-track-info').forEach(el => el.classList.remove('boxsmix-track-info'));
-            return;
-        }
-
-        const currentUriAtStart = track.uri;
-
-        const attachGenreContainer = (target) => {
-            if (!target) return null;
-            const gridTemplate = window.getComputedStyle(target).getPropertyValue("grid-template");
-            if (gridTemplate) {
-                const parts = gridTemplate.split("/");
-                if (parts.length >= 2) {
-                    let rows = parts[0].trim();
-                    const cols = parts.slice(1).join("/").trim();
-                    const genreRow = '"genres genres"';
-                    if (!rows.includes(genreRow)) {
-                        rows = rows.replace(/;$/, '').trim();
-                        target.style.setProperty("grid-template", `${rows} ${genreRow} / ${cols}`);
-                    }
-                }
-            }
-
-            target.classList.add('boxsmix-track-info');
-            let el = target.querySelector('.boxsmix-genre-container');
-            if (!el) {
-                el = document.createElement("div");
-                el.className = "boxsmix-genre-container ellipsis-one-line";
-                el.style.fontSize = "12px";
-                el.style.color = "var(--spice-subtext)";
-                el.style.setProperty("grid-area", "genres");
-                el.style.width = "100%";
-                el.style.minWidth = "0";
-                el.style.marginTop = "2px";
-                el.style.overflow = "hidden";
-                el.style.textOverflow = "ellipsis";
-                el.style.whiteSpace = "nowrap";
-                el.style.opacity = '1';
-                target.appendChild(el);
-
-                el.addEventListener('contextmenu', (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    if (el._genreMap && el._genreMap.size > 0) {
-                        showGenreDetailsModal(el._genreMap, el._trackName, el._artistName, el._coverUrl, el._trackUri, el._trackObj);
-                    }
-                });
-            }
-            return el;
-        };
-
-        let targetContainer = getNowPlayingBarElements().trackInfo;
-        if (!targetContainer) {
-            await wait(retryDelay);
-            retryDelay = Math.min(retryDelay * 1.5, 3000);
-            continue;
-        }
-
-        let genreContainer = attachGenreContainer(targetContainer);
-        const isCached = nowPlayingGenreCache.has(track.uri);
-
-        if (genreContainer.dataset.uri !== currentUriAtStart) {
-            genreContainer.dataset.uri = currentUriAtStart;
-            genreContainer.style.transition = 'none';
-            genreContainer.style.opacity = isCached ? '1' : '0';
-            genreContainer.innerHTML = "ㅤ";
-        }
-
-        const genreSourcesMap = await fetchDisplayGenres(track);
-
-        const liveTrack = Spicetify.Player.data?.item;
-        if (!liveTrack || liveTrack.uri !== currentUriAtStart) {
-            return;
-        }
-
-        if (!genreContainer.isConnected) {
-            targetContainer = getNowPlayingBarElements().trackInfo;
-            genreContainer = attachGenreContainer(targetContainer);
-            if (!genreContainer) return;
-            genreContainer.dataset.uri = currentUriAtStart;
-        }
-
-        genreContainer._genreMap = genreSourcesMap;
-        genreContainer._trackName = track.metadata?.title || track.name || "Unknown Track";
-        genreContainer._artistName = track.metadata?.artist_name || (track.artists && track.artists.map(a => a.name).join(", ")) || "Unknown Artist";
-        const images = track.metadata?.image_url ? null : (track.album?.images || []);
-        genreContainer._coverUrl = track.metadata?.image_url || (images && images.length > 1 ? (images[1]?.url || images[0]?.url) : (images?.[0]?.url || ""));
-        genreContainer._trackUri = track.uri;
-        genreContainer._trackObj = track;
-
-        if (genreSourcesMap.size === 0) {
-            genreContainer.innerHTML = "";
-            genreContainer.style.opacity = '1';
-            return;
-        }
-
-        const genreMap = await getGenreMapping();
-
-        const genreItems = Array.from<ClientData>(genreSourcesMap.values());
-
-        const getSpotifyTrackScore = (sources) => {
-            let maxScore = -1;
-            for (const s of sources) {
-                const match = s.match(/Spotify Track \((\d+(\.\d+)?)%\)/);
-                if (match) {
-                    const score = parseFloat(match[1]);
-                    if (score > maxScore) maxScore = score;
-                }
-            }
-            return maxScore;
-        };
-
-        let maxSpotifyScoreOverall = -1;
-        genreItems.forEach(item => {
-            const score = getSpotifyTrackScore(item.sources);
-            if (score > maxSpotifyScoreOverall) maxSpotifyScoreOverall = score;
-        });
-
-        const validGenreItems = genreItems.filter(item => {
-            let onlySpotifyTrack = true;
-            for (const s of item.sources) {
-                if (!s.startsWith('Spotify Track')) {
-                    onlySpotifyTrack = false;
-                    break;
-                }
-            }
-
-            if (onlySpotifyTrack) {
-                const score = getSpotifyTrackScore(item.sources);
-                if (maxSpotifyScoreOverall > 0 && score !== -1 && score < 5) return false;
-            }
-            return true;
-        });
-
-        const getPriorityScore = (item) => {
-            let score = 0;
-            const spScore = getSpotifyTrackScore(item.sources);
-
-            if (spScore !== -1) {
-                if (maxSpotifyScoreOverall === 0) {
-                    score += 25;
-                } else {
-                    score += spScore;
-                }
-            }
-
-            const uniqueSourceTypes = new Set<ClientData>();
-            item.sources.forEach(source => {
-                if (source.startsWith('Spotify Track')) uniqueSourceTypes.add('Spotify Track');
-                else if (source.startsWith('Deezer')) uniqueSourceTypes.add('Deezer');
-                else if (source.startsWith('Spotify Artist')) uniqueSourceTypes.add('Spotify Artist');
-                else if (source.startsWith('EveryNoise Artist')) uniqueSourceTypes.add('EveryNoise Artist');
-                else uniqueSourceTypes.add(source);
-            });
-
-            if (uniqueSourceTypes.has('Deezer')) score += 45;
-            if (uniqueSourceTypes.has('EveryNoise Artist')) score += 30;
-
-            if (uniqueSourceTypes.has('Spotify Artist')) score += 20;
-
-
-            if (uniqueSourceTypes.size > 1) {
-                score += ((uniqueSourceTypes.size - 1) * 35);
-            }
-
-            return score;
-        };
-
-        const orderedGenres = validGenreItems.sort((a, b) => getPriorityScore(b) - getPriorityScore(a));
-
-        const nonMoodGenres = orderedGenres.filter(item => !MOOD_DESCRIPTORS_SET.has(normalizeGenre(item.name)));
-        const finalDisplayGenres = nonMoodGenres.length > 0 ? nonMoodGenres : orderedGenres;
-
-        const genreLinks = finalDisplayGenres.map(item => {
-            const rawName = item.name;
-            const sources = Array.from<ClientData>(item.sources).join(' & ');
-
-            const titleCaseGenre = rawName.replace(/\b\w/g, l => l.toUpperCase());
-
-            const matchedPlaylist = useGenrePlaylistDatabase ? genreMap.find(p =>
-                normalizeGenre(p.genre) === normalizeGenre(rawName)
-            ) : null;
-
-            let href = "#";
-            let style = "color: var(--spice-subtext); text-decoration: none; cursor: pointer;";
-            let clickAction = "";
-
-            if (matchedPlaylist) {
-                try {
-                    const uriObj = Spicetify.URI.fromString(matchedPlaylist.uri);
-                    const path = uriObj.toURLPath(true);
-                    href = path;
-                    clickAction = `Spicetify.Platform.History.push('${path}')`;
-                } catch (e) {
-                    href = matchedPlaylist.uri;
-                    const id = matchedPlaylist.uri.split(":").pop();
-                    clickAction = `Spicetify.Platform.History.push('/playlist/${id}')`;
-                }
-            } else {
-                href = `/search/${encodeURIComponent(rawName)}/playlists`;
-                clickAction = `Spicetify.Platform.History.push('${href}')`;
-            }
-
-            return `<a href="${href}"\x20
-                    title="Source: ${sources}"
-                    style="${style}"\x20
-                    onmouseover="this.style.color='var(--spice-text)'"\x20
-                    onmouseout="this.style.color='var(--spice-subtext)'"
-                    data-uri="${href}"
-                    onclick="event.preventDefault(); event.stopPropagation(); ${clickAction}"
-                    >${titleCaseGenre}</a>`;
-        });
-
-        const safeSeparator = genreSeparator.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
-        const joinedLinks = genreLinks.join(genreSeparator === ',' ? '<span>, </span>' : (genreSeparator === ' ' ? '<span style="margin: 0 2px;"> </span>' : `<span style="margin: 0 4px;">${safeSeparator}</span>`));
-
-        genreContainer.innerHTML = joinedLinks;
-
-        if (!isCached) {
-            requestAnimationFrame(() => {
-                genreContainer.style.transition = 'opacity 0.1s ease-in';
-                genreContainer.style.opacity = '1';
-            });
-        } else {
-            genreContainer.style.transition = 'none';
-            genreContainer.style.opacity = '1';
-        }
-        return;
-    }
-  }
-
-  async function updateArtistPageGenres(retryCount = 0) {
-      if (!showGenreTags || !showGenreTagsArtistPage) {
-          const existing = document.querySelector<HTMLElement>('.boxsmix-artist-genres');
-          if (existing) existing.remove();
-          return;
-      }
-
-      const currentUri = getCurrentUri();
-      const isArtist = currentUri && (
-          (Spicetify.URI && Spicetify.URI.isArtist(currentUri)) ||
-          currentUri.startsWith('spotify:artist:')
-      );
-
-      if (!isArtist) return;
-
-      const artistId = currentUri.split(':')[2];
-
-      const header = document.querySelector<HTMLElement>("div.main-entityHeader-headerText")
-          || document.querySelector<HTMLElement>('[data-testid="entity-header"] [data-testid="adaptiveEntityTitle"]')?.parentElement
-          || document.querySelector<HTMLElement>('[data-testid="adaptiveEntityTitle"]')?.parentElement
-          || document.querySelector<HTMLElement>('[data-testid="entity-header"] h1')?.parentElement;
-
-      if (!header) {
-          if (retryCount < 8) {
-              setTimeout(() => {
-                  if (getCurrentUri() === currentUri) {
-                      updateArtistPageGenres(retryCount + 1);
-                  }
-              }, 150);
-          }
-          return;
-      }
-
-      let container = header.querySelector<HTMLElement>('.boxsmix-artist-genres');
-
-      if (!container) {
-          const orphaned = document.querySelector<HTMLElement>('.boxsmix-artist-genres');
-          if (orphaned) orphaned.remove();
-
-          container = document.createElement("div");
-          container.className = "main-entityHeader-detailsText boxsmix-artist-genres";
-          container.style.display = "block";
-          container.style.fontSize = "1rem";
-          container.style.color = "var(--spice-subtext)";
-          container.style.marginTop = "4px";
-          container.style.marginBottom = "4px";
-
-          container.dataset.artistId = artistId;
-          container.dataset.status = 'loading';
-          container.innerHTML = `<span>Genres : </span><span style="opacity: 0.6;">Loading...</span>`;
-
-          const titleEl = header.querySelector<HTMLElement>('[data-testid="adaptiveEntityTitle"], h1');
-          const details = header.querySelector<HTMLElement>("span.main-entityHeader-detailsText")
-              || (titleEl && titleEl.nextElementSibling !== container ? titleEl.nextElementSibling : null);
-          if (details) {
-              header.insertBefore(container, details);
-          } else {
-              header.appendChild(container);
-          }
-      }
-
-      if (container.dataset.artistId !== artistId) {
-          container.dataset.artistId = artistId;
-          container.dataset.status = 'loading';
-          container.innerHTML = `<span>Genres : </span><span style="opacity: 0.6;">Loading...</span>`;
-      }
-
-      if (container.dataset.status === 'loaded') return;
-      if (pendingArtistPageFetches.has(artistId)) return;
-
-      pendingArtistPageFetches.set(artistId, true);
-
-      try {
-          let genreSourcesMap;
-          let fetchFailed = false;
-          const genreMap = await getGenreMapping();
-
-          const renderCurrentUI = (isFinal = false) => {
-              const currentUriNow = getCurrentUri();
-              if (!currentUriNow || !currentUriNow.includes(artistId)) return;
-
-              const containerNow = document.querySelector<HTMLElement>('.boxsmix-artist-genres');
-              if (!containerNow || containerNow.dataset.artistId !== artistId) return;
-
-              if (!genreSourcesMap || genreSourcesMap.size === 0) {
-                  if (isFinal) {
-                      containerNow.innerHTML = `<span>Genres : </span><span style="opacity: 0.6;">No genres found</span>`;
-                      if (!containerNow.dataset.retried && !fetchFailed) {
-                          containerNow.dataset.retried = "true";
-                          setTimeout(() => {
-                              pendingArtistPageFetches.delete(artistId);
-                              updateArtistPageGenres();
-                          }, 2000);
-                      } else {
-                          containerNow.dataset.retried = "true";
-                      }
-                  } else {
-                      if (!containerNow.innerHTML.includes("Loading")) {
-                          containerNow.innerHTML = `<span>Genres : </span><span style="opacity: 0.6;">Loading...</span>`;
-                      }
-                  }
-                  return;
-              }
-
-              const genreItems = Array.from<ClientData>(genreSourcesMap.values());
-
-              genreItems.sort((a, b) => {
-                  const aSources = Array.from<ClientData>(a.sources);
-                  const bSources = Array.from<ClientData>(b.sources);
-
-                  const hasSpotify = (srcs) => srcs.some(s => s.startsWith('Spotify Artist'));
-                  const hasEveryNoise = (srcs) => srcs.some(s => s.startsWith('EveryNoise Artist'));
-
-
-                  const aSp = hasSpotify(aSources);
-                  const bSp = hasSpotify(bSources);
-                  const aEn = hasEveryNoise(aSources);
-                  const bEn = hasEveryNoise(bSources);
-
-                  const aBoth = false;
-                  const bBoth = false;
-                  if (aBoth && !bBoth) return -1;
-                  if (!aBoth && bBoth) return 1;
-
-                  const aMulti = aSources.length > 1;
-                  const bMulti = bSources.length > 1;
-                  if (aMulti && !bMulti) return -1;
-                  if (!aMulti && bMulti) return 1;
-                  if (aMulti && bMulti && aSources.length !== bSources.length) {
-                      return bSources.length - aSources.length;
-                  }
-
-                  if (aSp && !bSp) return -1;
-                  if (!aSp && bSp) return 1;
-
-                  if (aEn && !bEn) return -1;
-                  if (!aEn && bEn) return 1;
-
-
-                  return 0;
-              });
-
-              const genreLinks = genreItems.map(item => {
-                  const rawName = item.name;
-                  const titleCaseGenre = rawName.replace(/\b\w/g, l => l.toUpperCase());
-                  const matchedPlaylist = useGenrePlaylistDatabase ? genreMap.find(p => normalizeGenre(p.genre) === normalizeGenre(rawName)) : null;
-
-                  let href = `/search/${encodeURIComponent(rawName)}/playlists`;
-                  let clickAction = `Spicetify.Platform.History.push('${href}')`;
-
-                  if (matchedPlaylist) {
-                      try {
-                          const path = Spicetify.URI.fromString(matchedPlaylist.uri).toURLPath(true);
-                          href = path;
-                          clickAction = `Spicetify.Platform.History.push('${path}')`;
-                      } catch (e) {
-                          const id = matchedPlaylist.uri.split(":").pop();
-                          clickAction = `Spicetify.Platform.History.push('/playlist/${id}')`;
-                      }
-                  }
-
-                  return `<a class="main-entityHeader-genreLink" href="${href}" title="Source: ${Array.from<ClientData>(item.sources).join(' & ')}"
-                          style="color: var(--spice-subtext); font-size: 1rem; text-decoration: none; transition: color 0.2s;"\x20
-                          onmouseover="this.style.color='var(--spice-text)'" onmouseout="this.style.color='var(--spice-subtext)'"
-                          onclick="event.preventDefault(); event.stopPropagation(); ${clickAction}">${titleCaseGenre}</a>`;
-              }).join("<span>, </span>");
-
-              containerNow.innerHTML = `<span>Genres : </span>${genreLinks}`;
-              containerNow.dataset.status = 'loaded';
-          };
-
-          if (artistPageGenreCache.has(artistId)) {
-              genreSourcesMap = artistPageGenreCache.get(artistId);
-              renderCurrentUI(true);
-          } else {
-              genreSourcesMap = new Map();
-
-              const gqlRes = await Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.queryArtistOverview, {
-                  uri: `spotify:artist:${artistId}`,
-                  locale: Spicetify.Locale.getLocale(),
-                  includePrerelease: false
-              }).catch(() => null);
-
-              let domArtistName = gqlRes?.data?.artistUnion?.profile?.name || "";
-
-              if (!domArtistName) {
-                  let attempts = 0;
-                  while (!domArtistName && attempts < 10) {
-                      const artistNameElement = header.querySelector<HTMLElement>("h1, [data-testid='adaptiveEntityTitle'], [data-encore-id='adaptiveTitle']")
-                          || document.querySelector<HTMLElement>('[data-testid="entity-header"] [data-testid="adaptiveEntityTitle"], [data-testid="adaptiveEntityTitle"], h1');
-                      if (artistNameElement) domArtistName = artistNameElement.innerText.trim();
-                      if (!domArtistName) await wait(100);
-                      attempts++;
-                  }
-              }
-
-              const addGenres = (list, sourceLabel) => {
-                  if (!list || !Array.isArray(list)) return;
-                  let changed = false;
-                  list.forEach(g => {
-                      const normalized = normalizeGenre(g);
-                      if (!genreSourcesMap.has(normalized)) {
-                          genreSourcesMap.set(normalized, { name: normalized, sources: new Set<ClientData>() });
-                          changed = true;
-                      }
-                      genreSourcesMap.get(normalized).sources.add(sourceLabel);
-                  });
-                  if (changed) renderCurrentUI(false);
-              };
-
-              const nameLabel = domArtistName || "This Artist";
-              const filterApGenres = (list) => (Array.isArray(list) ? list : []).filter(g => !isCountryOnly(g) && isWhitelistedGenre(g, genreMap) && !MOOD_DESCRIPTORS_SET.has(normalizeGenre(g)));
-
-              await Promise.all([
-                  genreSourcesApSpotify ? (async () => {
-                      if (!artistGenreCache.has(artistId) && pendingSpotifyArtistFetches.has(artistId)) {
-                          try { await pendingSpotifyArtistFetches.get(artistId); } catch (_) {}
-                      }
-                      if (!artistGenreCache.has(artistId)) {
-                          const dbCached = await idb.get('artistGenres', artistId, CACHE_EXPIRE_GENRES);
-                          restoreSpotifyArtistGenres(artistGenreCache, new Map([[artistId, dbCached]]));
-                      }
-                      const cached = artistGenreCache.get(artistId);
-                      if (Array.isArray(cached) && cached.length > 0) addGenres(cached, `Spotify Artist (${nameLabel})`);
-                  })() : Promise.resolve(),
-                  genreSourcesApEveryNoise ? (async () => {
-                      if (!everyNoiseCache.has(artistId) && pendingEveryNoiseFetches.has(artistId)) {
-                          try { await pendingEveryNoiseFetches.get(artistId); } catch (_) {}
-                      }
-                      if (!everyNoiseCache.has(artistId)) {
-                          const dbCached = await idb.get('everyNoiseArtistTags', artistId, CACHE_EXPIRE_EVERYNOISE);
-                          if (Array.isArray(dbCached)) everyNoiseCache.set(artistId, dbCached);
-                      }
-                      if (everyNoiseCache.has(artistId)) {
-                          const valid = filterApGenres(everyNoiseCache.get(artistId));
-                          if (valid.length > 0) addGenres(valid, `EveryNoise Artist (${nameLabel})`);
-                      }
-                  })() : Promise.resolve(),
-                  Promise.resolve()
-              ]);
-
-              const needSp = Boolean(genreSourcesApSpotify && !artistGenreCache.has(artistId));
-              const needEn = Boolean(genreSourcesApEveryNoise && !everyNoiseCache.has(artistId));
-
-              const tursoArtistMap = ((needSp || needEn))
-                  ? await getArtistGenresFromTurso([artistId], { includeEveryNoise: needEn,  includeSpotify: needSp }).catch(() => null)
-                  : null;
-              const tursoRow = tursoArtistMap?.rows.get(artistId) || null;
-
-              if (needSp) {
-                  await rememberSpotifyArtistGenres([artistId], tursoArtistMap);
-                  if (tursoRow?.spotifyGenres?.length) addGenres(tursoRow.spotifyGenres, `Spotify Artist (${nameLabel})`);
-              }
-
-              const promises = [];
-
-              if (needEn) {
-                  if (tursoRow && Array.isArray(tursoRow.genres)) {
-                      everyNoiseCache.set(artistId, tursoRow.genres);
-                      idb.set('everyNoiseArtistTags', artistId, tursoRow.genres);
-                      const valid = filterApGenres(tursoRow.genres);
-                      if (valid.length > 0) addGenres(valid, `EveryNoise Artist (${nameLabel})`);
-                  } else {
-                      promises.push((async () => {
-                          const executionPromise = (async () => {
-                              try {
-                                  const res = await requestBackend(`${EVERYNOISE_GATEWAY_URL}${artistId}`, { signal: AbortSignal.timeout(11000) });
-                                  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                                  const data = await res.json();
-                                  const rawGenres = Array.isArray(data) ? data : (data?.[artistId] || []);
-                                  everyNoiseCache.set(artistId, rawGenres);
-                                  idb.set('everyNoiseArtistTags', artistId, rawGenres);
-                                  const validGenres = filterApGenres(rawGenres);
-                                  if (validGenres.length > 0) addGenres(validGenres, `EveryNoise Artist (${nameLabel})`);
-                              } catch (_) {
-                                  fetchFailed = true;
-                              } finally {
-                                  pendingEveryNoiseFetches.delete(artistId);
-                              }
-                          })();
-                          pendingEveryNoiseFetches.set(artistId, executionPromise);
-                          await executionPromise;
-                      })());
-                  }
-              }
-
-
-              await Promise.all(promises);
-
-              if (genreSourcesMap.size > 0) {
-                  artistPageGenreCache.set(artistId, genreSourcesMap);
-              }
-              renderCurrentUI(true);
-          }
-
-      } catch (e) {
-          console.error("Error in updateArtistPageGenres:", e);
-          const containerNow = document.querySelector<HTMLElement>('.boxsmix-artist-genres');
-          if (containerNow && containerNow.dataset.artistId === artistId) {
-              containerNow.innerHTML = `<span>Genres : </span><span style="opacity: 0.6;">Error loading genres</span>`;
-          }
-      } finally {
-          pendingArtistPageFetches.delete(artistId);
-      }
   }
 
   function formatItemValue(dataObj, type, format) {
@@ -30195,13 +26992,7 @@ shadowRoot.innerHTML = `
     #boxsmix-now-playing-data{cursor:pointer}
     #boxsmix-now-playing-data:hover .boxsmix-np-value{text-decoration:underline}
     button:where(.likeControl-wrapper-npv > .boxsmix-like-button){margin-inline-start:var(--sp-npv-like-ml,10px)}
-    .boxsmix-genre-container:empty{display:none!important}
-    .boxsmix-track-info:has(> .boxsmix-genre-container:not(:empty)){line-height:15px}
-    .boxsmix-track-info:has(> .boxsmix-genre-container:not(:empty)):has([data-testid="context-item-info-quality"]){gap:0px!important;row-gap:0px!important;line-height:13px!important}
-    .boxsmix-track-info:has(> .boxsmix-genre-container:not(:empty)):has([data-testid="context-item-info-quality"]) [data-encore-id="text"]{line-height:14px!important}
-    .boxsmix-track-info:has(> .boxsmix-genre-container:not(:empty)):has([data-testid="context-item-info-quality"]) [data-testid="context-item-info-quality"],.boxsmix-track-info:has(> .boxsmix-genre-container:not(:empty)):has([data-testid="context-item-info-quality"]) [data-testid="context-item-info-quality"] button{line-height:13px!important;padding-top:0px!important;padding-bottom:0px!important;min-height:0px!important;height:auto!important}
-    .boxsmix-track-info:has(> .boxsmix-genre-container:not(:empty)):has([data-testid="context-item-info-quality"]) .boxsmix-np-container > span{line-height:14px!important}
-    .boxsmix-track-info:has(> .boxsmix-genre-container:not(:empty)):has([data-testid="context-item-info-quality"]) > .boxsmix-genre-container{line-height:14px!important;margin-top:0px!important}
+${genreTagStyles}
     .boxsmix-column-header{grid-row:1;grid-column:2;justify-self:center;cursor:pointer!important;background:transparent!important;border:none!important;padding:0!important;margin:0!important;outline:none!important;box-shadow:none!important;transform:none!important;display:inline-flex;align-items:center;justify-content:center;gap:4px;color:var(--text-subdued,#b3b3b3)!important;font-size:.875rem;font-weight:400;text-align:start;max-width:100%;min-width:0;transition:color .15s ease}
     .boxsmix-column-header:hover .boxsmix-col-title,.boxsmix-column-header:hover>span:not(.boxsmix-sort-arrow),.sp-extra-col-header.sp-col-menu-open .boxsmix-col-title{color:var(--text-base,#fff)!important}
     .boxsmix-col-title{text-align:start}
@@ -52663,7 +49454,7 @@ shadowRoot.innerHTML = `
   function onPageChange() {
     likeButton_hideTooltip();
     insertButton();
-    updateArtistPageGenres();
+    genreTags.updateArtistPageGenres();
     const currentUri = getCurrentUri();
     const path = Spicetify.Platform.History.location?.pathname;
     const isSearchPage = path && path.startsWith('/search');
@@ -52910,33 +49701,19 @@ shadowRoot.innerHTML = `
       }
 
       const p1 = displayNowPlayingData();
-      const p2 = displayGenreTags();
+      const p2 = genreTags.displayGenreTags();
 
       await Promise.allSettled([p1, p2]);
 
       prefetchNextTrackData();
 
-      if (autoUpdateGenreModal) {
-          const existingModal = document.getElementById("boxsmix-genre-details-window");
-          if (existingModal && existingModal.dataset.mode !== 'playlist' && !existingModal.classList.contains('in-block-mode')) {
-              const track = Spicetify.Player.data?.item;
-              if (track && track.uri && !Spicetify.URI.isLocal(track.uri)) {
-                  const fetchPromise = fetchDisplayGenres(track);
-                  const artistName = track.metadata?.artist_name || (track.artists && track.artists.map(a => a.name).join(", ")) || "Unknown Artist";
-                  const trackName = track.metadata?.title || track.name || "Unknown Track";
-                  const images = track.metadata?.image_url ? null : (track.album?.images || []);
-                  const coverUrl = track.metadata?.image_url || (images && images.length > 1 ? (images[1]?.url || images[0]?.url) : (images?.[0]?.url || ""));
-
-                  showGenreDetailsModal(fetchPromise, trackName, artistName, coverUrl, track.uri, track);
-              }
-          }
-      }
+      genreTags.refreshOnSongChange();
   });
 
   displayNowPlayingData();
-  displayGenreTags();
+  genreTags.displayGenreTags();
   prefetchNextTrackData();
-  updateGenresContextMenu();
+  genreTags.updateGenresContextMenu();
 
   updateArtistDiscographyContextMenu();
   updateShuffleContextMenu();
