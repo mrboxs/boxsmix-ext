@@ -12,13 +12,8 @@ declare global {
 		_closeImmediate?: () => void
 		_resetHoverState?: () => void
 		_syncFromState?: () => void
-		_syncFromExternal?: () => void
-		_syncExtraColumnsSummary?: () => void
 		_updateTag?(name: string, disabled?: boolean): void
-		_spLayoutKey?: string
-		_spLayout?: ClientData
 		_anchor?: HTMLElement
-		_anchorCol?: HTMLElement
 		_activeSubMenuParent?: HTMLElement
 		_submenu?: HTMLElement
 		_dropdown?: HTMLElement
@@ -32,14 +27,6 @@ declare global {
 	}
 
 	interface Window {
-		__spViewSortOriginals?: {
-			getContents: ClientData
-			getPlaylist: ClientData
-			move: ClientData
-			playerPlay: ClientData
-		}
-		__spViewSortCleanup?: () => void
-		columnSelectorAbortController?: AbortController
 		mainMenuAbortController?: AbortController
 		BoxsmixSyncUtils?: {
 			exportAllSettings(
