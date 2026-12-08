@@ -1,4 +1,7 @@
 import type { SortTrack } from '../models.ts'
+import { firstNonempty } from '../track-format.ts'
+
+export { firstNonempty } from '../track-format.ts'
 
 type Artist = { id?: string; uri?: string; name: string }
 type Album = { id?: string; name?: string; images?: Array<{ url: string }> }
@@ -58,10 +61,6 @@ export type EscapeHtml = (
 
 export function analysisTrackId(track: AnalysisTrack) {
 	return firstNonempty(track.trackId, track.uri?.split(':')[2]) ?? null
-}
-
-export function firstNonempty(...values: Array<string | null | undefined>) {
-	return values.find((value) => Boolean(value))
 }
 
 export function spotifyImageUrl(url: string) {

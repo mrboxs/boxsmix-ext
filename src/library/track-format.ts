@@ -1,3 +1,9 @@
+export function firstNonempty<Value extends number | string>(
+	...values: Array<Value | null | undefined>
+) {
+	return values.find((value): value is Value => Boolean(value))
+}
+
 export function formatPlayCount(
 	count: number | string | null | undefined,
 	format?: string | null,

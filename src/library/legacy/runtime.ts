@@ -22,6 +22,8 @@ import { fetchMetadataWithTimeout, request, startBoxsmixScheduler, wait } from '
 import {
   calendarIconSvg, caretIconSvg, clearIconSVG, closeIcon24Svg, closeIconSmall2Svg, flameSvg, genreFilterIconSvg,
   infoIconSvg, loadIconSVG, removeIconSVG, resetIconSvg, saveIconSVG, settingsSvg, spinnerDownIconSvg,
+  closeModalIcon18Svg, copyIconSVG, createPlaylistIconSvg, pauseIconSvg, playIconSvg, threeDotsSvg,
+  LIKE_BUTTON_ICON_ISRC_LIKED, LIKE_BUTTON_ICON_LIKED, LIKE_BUTTON_ICON_NOT_LIKED,
 } from '../icons.ts';
 import { STORAGE_KEY_CF_KEY_MODE, STORAGE_KEY_CF_RELEASE_DATE_FORMAT, STORAGE_KEY_COLUMN_LAYOUT } from '../custom-filter/columns.ts';
 import { customFilterIconSvg } from '../custom-filter/icons.ts';
@@ -40,6 +42,10 @@ import type { ClientData } from '../../spotify/host.ts';
 import { recordPlaylistView, registerPhysicalPlaylistMethods, registerPlaylistPlayback } from '../../spotify/playlist-host.ts';
 import { analyzeCurrentView } from '../playlist-analysis/controller.ts';
 import { STORAGE_KEY_ANALYSIS_GENRE_SOURCES } from '../playlist-analysis/settings.ts';
+import { auditCurrentView } from '../playlist-audit/controller.ts';
+import { STORAGE_KEY_BACKUP_DUPLICATES_ON_REMOVE, STORAGE_KEY_BACKUP_UNAVAILABLE_ON_REMOVE } from '../playlist-audit/settings.ts';
+import type { AuditLikeTrack, AuditMode } from '../playlist-audit/types.ts';
+import { getTrackDisplayInfo } from '../track-details.ts';
 import { hydrateLibrarySettings, isLibrarySettingsKey } from '../settings.ts';
 import { formatPlayCount, formatReleaseDate } from '../track-format.ts';
 
@@ -162,8 +168,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
   const STORAGE_KEY_PRESERVE_DATE_ADDED = "boxsmix-preserve-date-added";
   const STORAGE_KEY_DEDICATED_OVERRIDES = "boxsmix-dedicated-overrides";
-  const STORAGE_KEY_BACKUP_UNAVAILABLE_ON_REMOVE = "boxsmix-backup-unavailable-on-remove";
-  const STORAGE_KEY_BACKUP_DUPLICATES_ON_REMOVE = "boxsmix-backup-duplicates-on-remove";
   const STORAGE_KEY_GENRE_BLACKLIST = "boxsmix-genre-blacklist";
   const STORAGE_KEY_GENRE_BLACKLIST_ENABLED = "boxsmix-genre-blacklist-enabled";
   const STORAGE_KEY_GENRE_BLACKLIST_NOTIFY = "boxsmix-genre-blacklist-notify";
@@ -1014,7 +1018,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
   const sortIconSvg = `<svg width="22px" height="22px" viewBox="0 0 24 24" fill="none"><path d="M13 12H21M13 8H21M13 16H21M6 7V17M6 17L3 14M6 17L9 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const quickFiltersIconSvg = `<svg width="22px" height="21px" viewBox="0 0 24 24" fill="none"><path d="M21 6H19M21 12H16M21 18H16M7 20V13.5612C7 13.3532 7 13.2492 6.97958 13.1497C6.96147 13.0615 6.93151 12.9761 6.89052 12.8958C6.84431 12.8054 6.77934 12.7242 6.64939 12.5617L3.35061 8.43826C3.22066 8.27583 3.15569 8.19461 3.10948 8.10417C3.06849 8.02393 3.03853 7.93852 3.02042 7.85026C3 7.75078 3 7.64677 3 7.43875V5.6C3 5.03995 3 4.75992 3.10899 4.54601C3.20487 4.35785 3.35785 4.20487 3.54601 4.10899C3.75992 4 4.03995 4 4.6 4H13.4C13.9601 4 14.2401 4 14.454 4.10899C14.6422 4.20487 14.7951 4.35785 14.891 4.54601C15 4.75992 15 5.03995 15 5.6V7.43875C15 7.64677 15 7.75078 14.9796 7.85026C14.9615 7.93852 14.9315 8.02393 14.8905 8.10417C14.8443 8.19461 14.7793 8.27583 14.6494 8.43826L11.3506 12.5617C11.2207 12.7242 11.1557 12.8054 11.1095 12.8958C11.0685 12.9761 11.0385 13.0615 11.0204 13.1497C11 13.2492 11 13.3532 11 13.5612V17L7 20Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`;
-  const createPlaylistIconSvg = `<svg width="22px" height="21px" viewBox="0 0 24 24" fill="none"><path fill="none" d="M16 5V18M16 18C16 19.1046 14.6569 20 13 20C11.3431 20 10 19.1046 10 18C10 16.8954 11.3431 16 13 16C14.6569 16 16 16.8954 16 18ZM4 5H12M4 9H12M4 13H8M16 4L20 3V7L16 8V4Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const dynamicPlaylistIconSvg = `<svg width="22px" height="21px" viewBox="0 0 24 24" fill="none"><path fill="none" d="M5.06152 12C5.55362 8.05369 8.92001 5 12.9996 5C17.4179 5 20.9996 8.58172 20.9996 13C20.9996 17.4183 17.4179 21 12.9996 21H8M13 13V9M11 3H15M3 15H8M5 18H10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const analyzeIconSvg = `<svg width="22px" height="22px" viewBox="0 0 24 24" fill="none"><path fill="none" d="M3 12H7L9 19L12 5L15 17L17 12H21" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const shuffleIconSvg = `<svg width="22px" height="22px" viewBox="0 0 24 24" fill="none"><path fill="none" d="M18 4L21 7M21 7L18 10M21 7H17C16.0707 7 15.606 7 15.2196 7.07686C13.6329 7.39249 12.3925 8.63288 12.0769 10.2196C12 10.606 12 11.0707 12 12C12 12.9293 12 13.394 11.9231 13.7804C11.6075 15.3671 10.3671 16.6075 8.78036 16.9231C8.39397 17 7.92931 17 7 17H3M18 20L21 17M21 17L18 14M21 17H17C16.0707 17 15.606 17 15.2196 16.9231C15.1457 16.9084 15.0724 16.8917 15 16.873M3 7H7C7.92931 7 8.39397 7 8.78036 7.07686C8.85435 7.09158 8.92758 7.1083 9 7.12698" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -1022,23 +1025,17 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const settingsIconSvg = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM12.9 3.06C12.7 3 12.47 3 12 3s-.7 0-.9.06c-.31.09-.57.27-.77.52-.13.16-.21.38-.39.81-.25.62-.94.94-1.57.73l-.57-.19c-.4-.14-.6-.2-.8-.22-.29-.02-.58.05-.83.2-.18.1-.33.25-.63.55-.32.32-.48.48-.58.66-.15.27-.21.58-.18.89.02.21.1.42.27.84.27.66 0 1.41-.6 1.77l-.28.17c-.42.25-.63.38-.79.55-.14.16-.24.34-.3.54-.07.22-.07.47-.07.97 0 .59 0 .89.09 1.14.09.22.22.42.4.58.2.18.47.29 1.02.51.55.22.84.83.65 1.4l-.22.65c-.15.44-.22.67-.23.89-.01.26.05.52.18.75.1.2.27.36.6.7.33.33.5.5.69.6.23.13.49.19.76.18.22-.01.44-.08.89-.23l.52-.17c.64-.21 1.33.11 1.58.73.17.43.26.65.39.81.2.25.46.43.77.52.2.06.43.06.9.06s.7 0 .9-.06c.31-.09.57-.27.77-.52.13-.16.21-.38.39-.81.25-.62.94-.94 1.57-.73l.53.17c.44.15.67.22.89.23.26.01.52-.05.75-.18.2-.1.37-.27.7-.6.33-.33.5-.5.6-.7.13-.23.19-.49.18-.76-.01-.22-.08-.44-.23-.89l-.21-.65c-.19-.57.09-1.18.65-1.4.55-.22.82-.33 1.02-.51.18-.16.31-.36.4-.58.09-.25.09-.55.09-1.14 0-.5 0-.75-.07-.97-.06-.2-.17-.38-.3-.54-.16-.17-.37-.3-.79-.55l-.28-.17c-.6-.36-.86-1.11-.59-1.77.17-.42.25-.63.27-.84.03-.31-.03-.62-.18-.89-.1-.18-.26-.34-.58-.66-.3-.3-.45-.45-.63-.55-.25-.15-.54-.22-.83-.2-.2.01-.4.08-.8.22l-.57.19c-.63.21-1.32-.11-1.57-.73-.18-.43-.26-.65-.39-.81-.2-.25-.46-.43-.77-.52-.21-.06-.44-.06-.91-.06Z"/></svg>`;
   const liveChatIconSVG = `<svg width="24px" height="24px" viewBox="0 0 24 24" fill="none"><path d="M19.4003 18C19.7837 17.2499 20 16.4002 20 15.5C20 12.4624 17.5376 10 14.5 10C11.4624 10 9 12.4624 9 15.5C9 18.5376 11.4624 21 14.5 21L21 21C21 21 20 20 19.4143 18.0292M18.85 12C18.9484 11.5153 19 11.0137 19 10.5C19 6.35786 15.6421 3 11.5 3C7.35786 3 4 6.35786 4 10.5C4 11.3766 4.15039 12.2181 4.42676 13C5.50098 16.0117 3 18 3 18H9.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const coffeeIconSVG = `<svg width="24px" height="24px" viewBox="0 0 24 24" fill="none"><path d="M18.5 7H19C19.4647 7 19.697 7 19.8902 7.03843C20.6836 7.19624 21.3038 7.81644 21.4616 8.60982C21.5 8.80302 21.5 9.03535 21.5 9.5C21.5 9.96465 21.5 10.197 21.4616 10.3902C21.3038 11.1836 20.6836 11.8038 19.8902 11.9616C19.697 12 19.4647 12 19 12H18.5M3 20H21M12 17C10.6055 17 9.90821 17 9.33277 16.8619C7.50453 16.4229 6.07707 14.9955 5.63815 13.1672C5.5 12.5918 5.5 11.8945 5.5 10.5L5.5 7.2C5.5 6.0799 5.5 5.51984 5.71799 5.09202C5.90973 4.7157 6.21569 4.40974 6.59202 4.21799C7.01984 4 7.57989 4 8.7 4L15.3 4C16.4201 4 16.9802 4 17.408 4.21799C17.7843 4.40973 18.0903 4.71569 18.282 5.09202C18.5 5.51984 18.5 6.07989 18.5 7.2V10.5C18.5 11.8945 18.5 12.5918 18.3619 13.1672C17.9229 14.9955 16.4955 16.4229 14.6672 16.8619C14.0918 17 13.3945 17 12 17Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const copyIconSVG = `<svg width="16px" height="16px" viewBox="0 0 20 20" fill="none"><path fill="currentColor" fill-rule="evenodd" d="M4 2a2 2 0 00-2 2v9a2 2 0 002 2h2v2a2 2 0 002 2h9a2 2 0 002-2V8a2 2 0 00-2-2h-2V4a2 2 0 00-2-2H4zm9 4V4H4v9h2V8a2 2 0 012-2h5zM8 8h9v9H8V8z"/></svg>`;
   const arrowRightIconSVG = `<svg width="24px" height="24px" viewBox="0 0 24 24" fill="none"><path d="M13.2328 16.4569C12.9328 16.7426 12.9212 17.2173 13.2069 17.5172C13.4926 17.8172 13.9673 17.8288 14.2672 17.5431L13.2328 16.4569ZM19.5172 12.5431C19.8172 12.2574 19.8288 11.7827 19.5431 11.4828C19.2574 11.1828 18.7827 11.1712 18.4828 11.4569L19.5172 12.5431ZM18.4828 12.5431C18.7827 12.8288 19.2574 12.8172 19.5431 12.5172C19.8288 12.2173 19.8172 11.7426 19.5172 11.4569L18.4828 12.5431ZM14.2672 6.4569C13.9673 6.17123 13.4926 6.18281 13.2069 6.48276C12.9212 6.78271 12.9328 7.25744 13.2328 7.5431L14.2672 6.4569ZM19 12.75C19.4142 12.75 19.75 12.4142 19.75 12C19.75 11.5858 19.4142 11.25 19 11.25V12.75ZM5 11.25C4.58579 11.25 4.25 11.5858 4.25 12C4.25 12.4142 4.58579 12.75 5 12.75V11.25ZM14.2672 17.5431L19.5172 12.5431L18.4828 11.4569L13.2328 16.4569L14.2672 17.5431ZM19.5172 11.4569L14.2672 6.4569L13.2328 7.5431L18.4828 12.5431L19.5172 11.4569ZM19 11.25L5 11.25V12.75L19 12.75V11.25Z" fill="currentColor"/></svg>`;
   const penIconSvg = `<svg width="16px" height="16px" viewBox="0 0 18 18" fill="currentColor"><path d="M2.25,12.9378906 L2.25,15.75 L5.06210943,15.75 L13.3559575,7.45615192 L10.5438481,4.64404249 L2.25,12.9378906 L2.25,12.9378906 L2.25,12.9378906 Z M15.5306555,5.28145396 C15.8231148,4.98899458 15.8231148,4.5165602 15.5306555,4.22410082 L13.7758992,2.46934454 C13.4834398,2.17688515 13.0110054,2.17688515 12.718546,2.46934454 L11.3462366,3.84165394 L14.1583461,6.65376337 L15.5306555,5.28145396 L15.5306555,5.28145396 L15.5306555,5.28145396 Z"></path></svg>`;
   const folderIconSvg = `<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" style="color: #b3b3b3;"><path d="M1 4a2 2 0 0 1 2-2h5.155a3 3 0 0 1 2.357 1.158L12.557 6H21a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V4z"></path></svg>`;
-  const threeDotsSvg = `<svg width="15px" height="15px" viewBox="0 0 16 16" fill="currentColor"><path d="M9.5 14a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0zm0-5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0zm0-5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z"/></svg>`;
   const PLACEHOLDER_SVG_DATA_URI = `url("data:image/svg+xml,%3csvg viewBox='0 0 24 24' fill='none' xmlns='http://www.w3.org/2000/svg'%3e%3cpath d='M12.5 8.89001V18.5M12.5 8.89001V5.57656C12.5 5.36922 12.5 5.26554 12.5347 5.17733C12.5653 5.09943 12.615 5.03047 12.6792 4.97678C12.752 4.91597 12.8503 4.88318 13.047 4.81761L17.447 3.35095C17.8025 3.23245 17.9803 3.17319 18.1218 3.20872C18.2456 3.23982 18.3529 3.31713 18.4216 3.42479C18.5 3.54779 18.5 3.73516 18.5 4.10989V7.42335C18.5 7.63069 18.5 7.73436 18.4653 7.82258C18.4347 7.90048 18.385 7.96943 18.3208 8.02313C18.248 8.08394 18.1497 8.11672 17.953 8.18229L13.553 9.64896C13.1975 9.76746 13.0197 9.82671 12.8782 9.79119C12.7544 9.76009 12.6471 9.68278 12.5784 9.57512C12.5 9.45212 12.5 9.26475 12.5 8.89001ZM12.5 18.5C12.5 19.8807 10.933 21 9 21C7.067 21 5.5 19.8807 5.5 18.5C5.5 17.1192 7.067 16 9 16C10.933 16 12.5 17.1192 12.5 18.5Z' stroke='%23555' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3e%3c/svg%3e")`;
   const LOCAL_FILES_COVER_URI = "data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3e%3crect width='24' height='24' fill='%23202D71'/%3e%3cg transform='translate(12, 12) scale(0.5)'%3e%3cpath d='M1 4a2 2 0 0 1 2-2h5.155a3 3 0 0 1 2.598 1.5l.866 1.5H21a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2z' fill='%231DD25D' transform='translate(-12, -12)'/%3e%3c/g%3e%3c/svg%3e";
   const FALLBACK_COVER_URI = "data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3e%3crect width='24' height='24' fill='%23282828'/%3e%3cg transform='translate(12, 12) scale(0.65) translate(-9, -12)'%3e%3cpath d='m18.07.169c-.148-.106-.333-.169-.532-.169-.111 0-.217.02-.316.055l.006-.002-11.077 3.938c-.361.131-.613.471-.613.869v12.84c-.534-.295-1.169-.469-1.846-.471h-.001c-.043-.002-.093-.003-.143-.003-1.904 0-3.458 1.497-3.549 3.379v.008c.091 1.89 1.645 3.388 3.549 3.388.05 0 .1-.001.15-.003h-.007c.043.002.093.003.143.003 1.904 0 3.458-1.497 3.549-3.379v-12.891l9.23-3.223v8.973c-.534-.294-1.17-.468-1.846-.47h-.001c-.043-.002-.094-.003-.144-.003-1.904 0-3.457 1.498-3.547 3.379v.008c.09 1.89 1.644 3.388 3.548 3.388.051 0 .101-.001.151-.003h-.007c.031.001.068.002.105.002 1.696 0 3.12-1.166 3.513-2.74l.005-.025c.042-.101.068-.217.069-.34v-15.754c0-.31-.153-.585-.388-.752l-.003-.002z' fill='%23b3b3b3'/%3e%3c/g%3e%3c/svg%3e";
-  const LIKE_BUTTON_ICON_NOT_LIKED = `<path d="M1.69 2A4.582 4.582 0 018 2.023 4.583 4.583 0 0111.88.817h.002a4.618 4.618 0 013.782 3.65v.003a4.543 4.543 0 01-1.011 3.84L9.35 14.629a1.765 1.765 0 01-2.093.464 1.762 1.762 0 01-.605-.463L1.348 8.309A4.582 4.582 0 011.689 2zm3.158.252A3.082 3.082 0 002.49 7.337l.005.005L7.8 13.664a.264.264 0 00.311.069.262.262 0 00.09-.069l5.312-6.33a3.043 3.043 0 00.68-2.573 3.118 3.118 0 00-2.551-2.463 3.079 3.079 0 00-2.612.816l-.007.007a1.501 1.501 0 01-2.045 0l-.009-.008a3.082 3.082 0 00-2.121-.861z"></path>`;
-  const LIKE_BUTTON_ICON_LIKED = `<path d="M15.724 4.22A4.313 4.313 0 0012.192.814a4.269 4.269 0 00-3.622 1.13.837.837 0 01-1.14 0 4.272 4.272 0 00-6.21 5.855l5.916 7.05a1.128 1.128 0 001.727 0l5.916-7.05a4.228 4.228 0 00.945-3.577z"></path>`;
-  const LIKE_BUTTON_ICON_ISRC_LIKED = `<path d="m15.92,3.56h0c-.36-1.81-1.8-3.2-3.62-3.49-1.35-.22-2.72.21-3.71,1.16-.16.15-.37.23-.58.23s-.42-.08-.58-.23c-.85-.82-1.95-1.23-3.04-1.23S2.09.45,1.23,1.33c-1.57,1.63-1.65,4.18-.17,5.9l6.06,7.22c.23.27.56.41.89.41h0c.26,0,.53-.09.74-.27.05-.04.1-.09.14-.14l6.06-7.22c.87-1.01,1.23-2.36.97-3.66h0Zm-7.91,9.39h0L2.31,6.18h0s0-.01,0-.01c-.45-.52-.68-1.18-.66-1.86s.29-1.33.77-1.82c.52-.54,1.22-.83,1.97-.83s1.39.27,1.9.77h.01s.01.02.01.02c.46.43,1.07.67,1.7.67v9.86h0Z"></path>`;
   const barsIcon = `<svg width="18px" height="18px" viewBox="0 0 16 16" fill="currentColor"><path d="M12 2a1 1 0 011 1v10a1 1 0 11-2 0V3a1 1 0 011-1zM8 6a1 1 0 011 1v6a1 1 0 11-2 0V7a1 1 0 011-1zM5 10a1 1 0 00-2 0v3a1 1 0 102 0v-3z"/></svg>`;
   const myPlaysIcon = `<svg viewBox="0 0 24 24" width="20px" height="20px" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 7C16 9.20914 14.2091 11 12 11C9.79086 11 8 9.20914 8 7C8 4.79086 9.79086 3 12 3C14.2091 3 16 4.79086 16 7Z"></path><path d="M12 14C8.13401 14 5 17.134 5 21H19C19 17.134 15.866 14 12 14Z"></path></svg>`;
   const listenersIcon = `<svg width="20px" height="20px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 20V18C13 15.2386 10.7614 13 8 13C5.23858 13 3 15.2386 3 18V20H13ZM13 20H21V19C21 16.0545 18.7614 14 16 14C14.5867 14 13.3103 14.6255 12.4009 15.6311M11 7C11 8.65685 9.65685 10 8 10C6.34315 10 5 8.65685 5 7C5 5.34315 6.34315 4 8 4C9.65685 4 11 5.34315 11 7ZM18 9C18 10.1046 17.1046 11 16 11C14.8954 11 14 10.1046 14 9C14 7.89543 14.8954 7 16 7C17.1046 7 18 7.89543 18 9Z"/></svg>`;
   const innerPlayPlusIconSvg = `<svg width="17px" height="17px" viewBox="0 0 24 24" fill="none"><path d="M6 12H18M12 6V18" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const closeModalIcon20Svg = `<svg width="20" height="20" viewBox="0 0 32 32"><path d="M31.098 29.794L16.955 15.65 31.097 1.51 29.683.093 15.54 14.237 1.4.094-.016 1.508 14.126 15.65-.016 29.795l1.414 1.414L15.54 17.065l14.144 14.143" fill="currentColor" fill-rule="evenodd"></path></svg>`;
-  const closeModalIcon18Svg = `<svg width="18" height="18" viewBox="0 0 32 32"><path d="M31.098 29.794L16.955 15.65 31.097 1.51 29.683.093 15.54 14.237 1.4.094-.016 1.508 14.126 15.65-.016 29.795l1.414 1.414L15.54 17.065l14.144 14.143" fill="currentColor" fill-rule="evenodd"></path></svg>`;
   const historyIconSvg = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M4 12C4 16.4183 7.58172 20 12 20C16.4183 20 20 16.4183 20 12C20 7.58172 16.4183 4 12 4C9.61061 4 7.46589 5.04751 6 6.70835C5.91595 6.80358 5.83413 6.90082 5.75463 7M12 8V12L14.5 14.5M5.75391 4.00391V7.00391H8.75391" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const backupRestoreIconSvg = `<svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M12 3V14M12 14L8.5 10.5M12 14L15.5 10.5M4 15V17C4 18.6569 5.34315 20 7 20H17C18.6569 20 20 18.6569 20 17V15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const addPillIconSvg = `<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0a1 1 0 0 1 1 1v6h6a1 1 0 1 1 0 2H9v6a1 1 0 1 1-2 0V9H1a1 1 0 0 1 0-2h6V1a1 1 0 0 1 1-1z"/></svg>`;
@@ -1054,8 +1051,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const externalLinkIconSvg = `<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8.636 3.5a.5.5 0 0 0-.5-.5H1.5A1.5 1.5 0 0 0 0 4.5v10A1.5 1.5 0 0 0 1.5 16h10a1.5 1.5 0 0 0 1.5-1.5V7.864a.5.5 0 0 0-1 0V14.5a.5.5 0 0 1-.5.5h-10a.5.5 0 0 1-.5-.5v-10a.5.5 0 0 1 .5-.5h6.636a.5.5 0 0 0 .5-.5z"/><path d="M16 .5a.5.5 0 0 0-.5-.5h-5a.5.5 0 0 0 0 1h3.793L6.146 9.146a.5.5 0 1 0 .708.708L15 1.707V5.5a.5.5 0 0 0 1 0v-5z"/></svg>`;
   const thumbsUpIconSvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#888" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"></path></svg>`;
   const replyIconSvg = `<svg width="13" height="13" viewBox="0 0 52 52" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M32 18l13 13-13 13M45 31H24C15 31 8 24 8 15V6"/></svg>`;
-  const playIconSvg = `<svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor"><path d="M3 1.713a.7.7 0 0 1 1.05-.607l10.89 6.288a.7.7 0 0 1 0 1.212L4.05 14.894A.7.7 0 0 1 3 14.288V1.713z"/></svg>`;
-  const pauseIconSvg = `<svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor"><path d="M2.7 1a.7.7 0 0 0-.7.7v12.6a.7.7 0 0 0 .7.7h2.6a.7.7 0 0 0 .7-.7V1.7a.7.7 0 0 0-.7-.7H2.7zm8 0a.7.7 0 0 0-.7.7v12.6a.7.7 0 0 0 .7.7h2.6a.7.7 0 0 0 .7-.7V1.7a.7.7 0 0 0-.7-.7h-2.6z"/></svg>`;
   const selectAllIconSvg = `<svg viewBox="0 0 24 24" width="18px" height="18px"><path d="M 4 2 C 2.895 2 2 2.895 2 4 L 2 16 C 2 17.105 2.895 18 4 18 L 16 18 C 17.105 18 18 17.105 18 16 L 18 4 C 18 2.895 17.105 2 16 2 L 4 2 z M 4 4 L 16 4 L 16 16 L 4 16 L 4 4 z M 20 6 L 20 20 L 6 20 L 6 22 L 20 22 C 21.105 22 22 21.105 22 20 L 22 6 L 20 6 z M 13.292969 6.2929688 L 9 10.585938 L 6.7070312 8.2929688 L 5.2929688 9.7070312 L 9 13.414062 L 14.707031 7.7070312 L 13.292969 6.2929688 z"/></svg>`;
   const searchIconSvg = `<svg class="search-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M 7 1.75 a 5.25 5.25 0 1 0 0 10.5 a 5.25 5.25 0 0 0 0 -10.5 M 0.25 7 a 6.75 6.75 0 1 1 12.096 4.12 l 3.184 3.185 a 0.75 0.75 0 1 1 -1.06 1.06 L 11.304 12.2 A 6.75 6.75 0 0 1 0.25 7"></path></svg>`;
   const plusIcon16Svg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>`;
@@ -1077,7 +1072,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const plusSvgIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>`;
   const removeSvgIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
   const checkSvgIcon = `<svg viewBox="0 0 24 24" width="14px" height="14px" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
-  const lockIconSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="4"/><path d="M7 10V8a5 5 0 0 1 10 0v2"/></svg>`;
   const banIconSvg = `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M6 18 18 6"/></svg>`;
   const tagAddIconSvg = `<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><path d="M8 2a.75.75 0 0 1 .75.75v4.5h4.5a.75.75 0 0 1 0 1.5h-4.5v4.5a.75.75 0 0 1-1.5 0v-4.5h-4.5a.75.75 0 0 1 0-1.5h4.5v-4.5A.75.75 0 0 1 8 2z"/></svg>`;
   const tagRemoveIconSvg = `<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><path d="M2.47 2.47a.75.75 0 0 1 1.06 0L8 6.94l4.47-4.47a.75.75 0 1 1 1.06 1.06L9.06 8l4.47 4.47a.75.75 0 1 1-1.06 1.06L8 9.06l-4.47 4.47a.75.75 0 0 1-1.06-1.06L6.94 8 2.47 3.53a.75.75 0 0 1 0-1.06z"/></svg>`;
@@ -19895,2855 +19889,84 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     }
   }
 
-  async function handleUnavailableTracksAudit() {
-    const currentUri = getCurrentUri();
-    if (!currentUri) {
-        showNotification("Please select a playlist, album, or artist first.", true);
-        return;
-    }
-
-    if (isLocalFilesPage(currentUri)) {
-        showNotification("Regional availability only applies to Spotify catalogue tracks.", "warning");
-        return;
-    }
-
-    startProcessing();
-
-    try {
-        let tracks = [];
-        let isOwnedPlaylist = false;
-        let playlistMetadata = null;
-
-        if (URI.isPlaylistV1OrV2(currentUri)) {
-            const playlistId = currentUri.split(":")[2];
-            tracks = await getPlaylistTracks(playlistId);
-            try {
-                const user = await Spicetify.Platform.UserAPI.getUser();
-                const userId = user?.username || user?.id;
-                playlistMetadata = await Spicetify.Platform.PlaylistAPI.getMetadata(currentUri);
-                const ownerUri = playlistMetadata?.owner?.uri || "";
-                const ownerUsername = playlistMetadata?.owner?.username || playlistMetadata?.owner?.id;
-                const isOwner = userId && (ownerUsername === userId || ownerUri.includes(userId));
-                if (isOwner || playlistMetadata?.canEdit || playlistMetadata?.canModify) {
-                    isOwnedPlaylist = true;
-                }
-            } catch (e) {}
-        } else if (URI.isArtist(currentUri)) {
-            tracks = await getArtistTracks(currentUri, false, (msg) => { mainButton.innerText = msg; });
-        } else if (isLikedSongsPage(currentUri)) {
-            tracks = await getLikedSongs();
-        } else if (URI.isAlbum(currentUri)) {
-            tracks = await getAlbumTracks(currentUri.split(":")[2]);
-        } else {
-            throw new Error("Unsupported view type for availability audit.");
-        }
-
-        if (!tracks || tracks.length === 0) {
-            showNotification("No tracks found to audit.", "warning");
-            return;
-        }
-
-        const unavailableTracks = tracks.filter(t => {
-            if (Spicetify.URI.isLocal(t.uri)) return false;
-            return t.isPlayable === false || t.is_playable === false || t.playability?.playable === false || t.track?.isPlayable === false || t.track?.is_playable === false || t.track?.playability?.playable === false;
-        });
-
-        if (unavailableTracks.length === 0) {
-            showNotification("All tracks are available in your region!");
-            return;
-        }
-
-        const { sourceName } = await fetchCleanSourceNameAndArtist(currentUri);
-        resetButtons();
-        await showUnavailableTracksModal({
-            unavailableTracks,
-            allTracks: tracks,
-            currentUri,
-            sourceName,
-            isOwnedPlaylist
-        });
-
-    } catch (err) {
-        console.error("[BoxsMix] Unavailable tracks audit failed:", err);
-        showNotification(err.message || "Failed to audit track availability.", true);
-    } finally {
-        resetButtons();
-    }
-  }
-
-  function getAuditTrackInfo(track) {
-    if (!track) return null;
-    const title = track.songTitle || track.name || "Unknown Title";
-    const artist = track.allArtists || track.artistName || (track.artists && track.artists.map(a => a.name).join(", ")) || "Unknown Artist";
-    const album = track.albumName || track.album?.name || track.track?.album?.name || "Unknown Album";
-    const uri = track.uri || "";
-    const isLocal = Boolean(uri && uri.startsWith("spotify:local:"));
-    const trackLink = (!isLocal && uri.startsWith("spotify:track:")) ? uri.replace("spotify:track:", "https://open.spotify.com/track/") : "";
-    const rawAlbumId = track.albumId || track.album?.id || track.track?.album?.id || (track.albumUri?.startsWith("spotify:album:") ? track.albumUri.split(":")[2] : (track.track?.album?.uri?.startsWith("spotify:album:") ? track.track.album.uri.split(":")[2] : null));
-    const cleanAlbumId = rawAlbumId ? String(rawAlbumId).replace(/^spotify:album:/, "") : "";
-    const albumLink = (!isLocal && cleanAlbumId && !cleanAlbumId.startsWith("spotify:")) ? `https://open.spotify.com/album/${cleanAlbumId}` : "";
-    const durationMs = track.durationMs || track.durationMilis || track.track?.duration_ms || 0;
-    const duration = formatDuration(durationMs);
-    const images = track.track?.album?.images || track.album?.images || [];
-    let coverUrl = FALLBACK_COVER_URI;
-    if (!isLocal) {
-      if (images.length > 0) coverUrl = images[images.length - 1]?.url || images[0]?.url;
-      else if (getCachedSpotifyImage(uri)) coverUrl = getCachedSpotifyImage(uri);
-    }
-    const needsCoverLoad = !isLocal && (coverUrl === FALLBACK_COVER_URI);
-    const isrc = track.isrc || track.track?.external_ids?.isrc || track.external_ids?.isrc || null;
-    const isExplicit = Boolean(track.explicit || track.track?.explicit);
-    const rawPlays = track.playCount ?? track.playcount ?? null;
-    const isPlayable = track.isPlayable !== false && track.is_playable !== false && track.playability?.playable !== false && track.track?.isPlayable !== false && track.track?.is_playable !== false && track.track?.playability?.playable !== false;
-    const isUnavailable = !isLocal && !isPlayable;
-
-    return {
-      title,
-      artist,
-      album,
-      uri,
-      isLocal,
-      trackLink,
-      albumLink,
-      durationMs,
-      duration,
-      coverUrl,
-      needsCoverLoad,
-      isrc,
-      isExplicit,
-      rawPlays,
-      isUnavailable
-    };
-  }
-
-  const SP_AUDIT_POPOVER_CSS = `
-    .sp-audit-popover-wrapper { position: relative; display: inline-flex; }
-    .sp-audit-popover-menu { position: absolute; bottom: calc(100% + 10px); left: 0; background: #282828; border: 1px solid #383838; border-radius: 8px; padding: 6px; box-shadow: 0 12px 32px rgba(0,0,0,0.7); display: none; flex-direction: column; min-width: 290px; z-index: 9999; backdrop-filter: blur(12px); }
-    .sp-audit-popover-menu.is-open { display: flex; }
-    .sp-audit-popover-item { background: transparent; border: none; border-radius: 6px; padding: 8px 10px; text-align: left; cursor: pointer; display: flex; align-items: flex-start; gap: 10px; transition: background-color 0.15s; width: 100%; box-sizing: border-box; }
-    .sp-audit-popover-item:hover { background-color: rgba(255,255,255,0.08); }
-    .sp-audit-popover-icon { width: 16px; height: 16px; flex-shrink: 0; margin-top: 2px; color: #1ed760; display: flex; align-items: center; justify-content: center; }
-    .sp-audit-popover-icon svg { width: 16px; height: 16px; }
-    .sp-audit-popover-icon svg:not([fill="none"]) { fill: currentColor; }
-    .sp-audit-popover-text { display: flex; flex-direction: column; min-width: 0; }
-    .sp-audit-popover-title { color: #ffffff; font-size: 13px; font-weight: 500; }
-    .sp-audit-popover-desc { color: #a0a0a0; font-size: 11px; margin-top: 2px; line-height: 1.3; }
-  `;
-
-  function renderAuditPopoverHtml({ itemTypeTitle, itemTypeLower, btnClass }) {
-    return `
-      <div class="sp-audit-popover-wrapper">
-        <button id="backupExportBtn" class="${btnClass}" style="display: flex; align-items: center; gap: 6px;">
-          <span id="backupExportLabel">Backup &amp; Export</span>
-          <span id="backupExportCaret" style="font-size: 9px; transition: transform 0.2s ease;">▼</span>
-        </button>
-        <div id="backupExportMenu" class="sp-audit-popover-menu">
-          <button id="menuBackupBtn" class="sp-audit-popover-item">
-            <span class="sp-audit-popover-icon">${createPlaylistIconSvg}</span>
-            <div class="sp-audit-popover-text">
-              <span class="sp-audit-popover-title">Backup ${itemTypeTitle} as Playlist</span>
-              <span class="sp-audit-popover-desc" id="menuBackupDesc">Save selected ${itemTypeLower} into a new playlist</span>
-            </div>
-          </button>
-          <button id="menuCopyBtn" class="sp-audit-popover-item">
-            <span class="sp-audit-popover-icon">${copyIconSVG}</span>
-            <div class="sp-audit-popover-text">
-              <span class="sp-audit-popover-title">Copy Tracklist Text</span>
-              <span class="sp-audit-popover-desc">Copy names, artists, and Spotify links of selected tracks to clipboard</span>
-            </div>
-          </button>
-          <button id="menuExportBtn" class="sp-audit-popover-item">
-            <span class="sp-audit-popover-icon">${saveIconSVG}</span>
-            <div class="sp-audit-popover-text">
-              <span class="sp-audit-popover-title">Export JSON Data</span>
-              <span class="sp-audit-popover-desc">Download ${itemTypeLower} metadata as a JSON file</span>
-            </div>
-          </button>
-        </div>
-      </div>
-    `;
-  }
-
-  function createAuditBackupExportController({
-    shadowRoot,
-    sourceName,
-    itemTypeName,
-    backupSuffix,
-    exportFileName,
-    getSelectedTracks,
-    closeRowMenu
-  }) {
-    const backupExportBtn = shadowRoot.querySelector("#backupExportBtn");
-    const backupExportLabel = shadowRoot.querySelector("#backupExportLabel");
-    const backupExportCaret = shadowRoot.querySelector("#backupExportCaret");
-    const backupExportMenu = shadowRoot.querySelector("#backupExportMenu");
-    const menuBackupBtn = shadowRoot.querySelector("#menuBackupBtn");
-    const menuBackupDesc = shadowRoot.querySelector("#menuBackupDesc");
-    const menuCopyBtn = shadowRoot.querySelector("#menuCopyBtn");
-    const menuExportBtn = shadowRoot.querySelector("#menuExportBtn");
-
-    let backupResetTimer = null;
-
-    const close = () => {
-      if (backupExportMenu?.classList.contains("is-open")) {
-        backupExportMenu.classList.remove("is-open");
-        backupExportBtn?.classList.remove("is-active");
-        if (backupExportCaret) backupExportCaret.style.transform = "rotate(0deg)";
-      }
-    };
-
-    const toggle = (e) => {
-      e?.stopPropagation();
-      closeRowMenu?.();
-      const isOpen = backupExportMenu?.classList.contains("is-open");
-      if (isOpen) {
-        close();
-      } else {
-        backupExportMenu?.classList.add("is-open");
-        backupExportBtn?.classList.add("is-active");
-        if (backupExportCaret) backupExportCaret.style.transform = "rotate(180deg)";
-      }
-    };
-
-    const resetButton = (count = 0) => {
-      if (backupResetTimer) {
-        clearTimeout(backupResetTimer);
-        backupResetTimer = null;
-      }
-      if (backupExportLabel?.textContent === "Saved ✓") {
-        backupExportLabel.textContent = "Backup & Export";
-        if (backupExportCaret) backupExportCaret.style.display = "";
-        if (backupExportBtn) backupExportBtn.disabled = count === 0;
-      }
-    };
-
-    const updateSelectedCount = (count) => {
-      resetButton(count);
-      const isSaving = backupExportLabel?.textContent === "Saving...";
-      if (backupExportBtn) backupExportBtn.disabled = count === 0 || isSaving;
-      if (menuBackupDesc) {
-        const plural = count === 1 ? "track" : "tracks";
-        menuBackupDesc.textContent = `Save ${count} selected ${itemTypeName.toLowerCase()} ${plural} into a new playlist`;
-      }
-    };
-
-    menuCopyBtn?.addEventListener("click", () => {
-      close();
-      const tracks = getSelectedTracks();
-      if (!tracks.length) return;
-      const list = tracks.map((t, num) => {
-        const info = getAuditTrackInfo(t);
-        const link = info.trackLink || info.uri;
-        return `${num + 1}. ${info.title} - ${info.artist} - ${info.album} - (${link})`;
-      }).join("\n");
-      navigator.clipboard.writeText(list).then(() => showNotification(`Copied selected ${itemTypeName.toLowerCase()} to clipboard!`));
-    });
-
-    menuExportBtn?.addEventListener("click", async () => {
-      close();
-      const tracks = getSelectedTracks();
-      if (!tracks.length) return;
-      const data = tracks.map(t => {
-        const info = getAuditTrackInfo(t);
-        return {
-          title: info.title,
-          artist: info.artist,
-          album: info.album,
-          uri: info.uri,
-          ...(info.isrc ? { isrc: info.isrc } : {}),
-          durationMs: info.durationMs
-        };
-      });
-      await exportJsonFile(data, exportFileName);
-    });
-
-    menuBackupBtn?.addEventListener("click", async () => {
-      close();
-      const tracks = getSelectedTracks();
-      if (!tracks.length) return;
-      const targetUris = tracks.map(t => t.uri);
-      const backupName = `${sourceName} ${backupSuffix}`;
-
-      if (backupExportBtn) backupExportBtn.disabled = true;
-      if (backupExportLabel) backupExportLabel.textContent = "Saving...";
-      if (backupExportCaret) backupExportCaret.style.display = "none";
-
-      try {
-        const newPlaylist = await createPlaylist(backupName, `Archived ${itemTypeName.toLowerCase()} from ${sourceName}. Created by BoxsMix.`);
-        await addTracksToPlaylist(newPlaylist.id, targetUris);
-        await addPlaylistToLibrary(newPlaylist.uri);
-        showNotification(`Created playlist "${backupName}" with ${targetUris.length} tracks.`);
-        if (backupExportLabel) backupExportLabel.textContent = "Saved ✓";
-        backupResetTimer = setTimeout(() => resetButton(tracks.length), 2500);
-      } catch (err) {
-        console.error("[BoxsMix] Backup playlist creation failed:", err);
-        showNotification("Failed to create backup playlist.", true);
-        if (backupExportLabel) backupExportLabel.textContent = "Backup & Export";
-        if (backupExportCaret) backupExportCaret.style.display = "";
-        if (backupExportBtn) backupExportBtn.disabled = tracks.length === 0;
-      }
-    });
-
-    backupExportBtn?.addEventListener("click", toggle);
-
-    return {
-      toggle,
-      close,
-      resetButton,
-      isOpen: () => Boolean(backupExportMenu?.classList.contains("is-open")),
-      updateSelectedCount,
-      destroy: () => {
-        if (backupResetTimer) clearTimeout(backupResetTimer);
-      }
-    };
-  }
-
-  async function executeAuditCleanCopy({
-    cleanTracks,
-    cleanName,
-    playlistDescription,
-    closeModal,
-    resolve
-  }) {
-    if (!cleanTracks.length) {
-      showNotification("No available tracks to create a clean playlist.", "warning");
-      return;
-    }
-
-    closeModal(true);
-    startProcessing("Creating...");
-
-    try {
-      const newPlaylist = await createPlaylist(cleanName, playlistDescription);
-      startProcessing("Saving...");
-      await addTracksToPlaylist(newPlaylist.id, cleanTracks.map(t => t.uri));
-      await addPlaylistToLibrary(newPlaylist.uri);
-      showNotification(`Created clean playlist "${cleanName}" with ${cleanTracks.length} tracks.`);
-      if (openPlaylistAfterSortEnabled) {
-        await navigateToPlaylist(newPlaylist);
-      }
-    } catch (err) {
-      console.error("[BoxsMix] Clean copy creation failed:", err);
-      showNotification("Failed to create clean playlist.", true);
-    } finally {
-      resetButtons();
-      resolve();
-    }
-  }
-
-  async function executeAuditTrackRemoval({
-    isLikedSongs,
-    chosenTracks,
-    sourceName,
-    itemTypeName,
-    backupSuffix,
-    storageKeyBackup,
-    currentUri,
-    closeModal,
-    resolve
-  }) {
-    if (!chosenTracks.length) return;
-    const defaultBackup = localStorage.getItem(storageKeyBackup) === "true";
-    const result = await showConfirmationModal({
-      title: isLikedSongs ? `Unlike ${itemTypeName}?` : `Remove ${itemTypeName}?`,
-      description: isLikedSongs
-        ? `Are you sure you want to unlike ${chosenTracks.length} ${itemTypeName.toLowerCase()} from your Liked Songs?`
-        : `Are you sure you want to remove ${chosenTracks.length} ${itemTypeName.toLowerCase()} from "${sourceName}"?`,
-      confirmText: isLikedSongs ? "Unlike" : "Remove",
-      cancelText: "Cancel",
-      checkboxLabel: "Create a backup playlist of these tracks first",
-      checkboxChecked: defaultBackup
-    });
-
-    if (result.action !== "confirm") return;
-
-    closeModal(true);
-    const actionLabel = isLikedSongs ? "Unliking..." : "Removing...";
-    startProcessing(result.checked ? "Backing up..." : actionLabel);
-
-    localStorage.setItem(storageKeyBackup, result.checked ? "true" : "false");
-
-    try {
-      if (result.checked) {
-        try {
-          const backupName = `${sourceName} ${backupSuffix}`;
-          const newPlaylist = await createPlaylist(backupName, `Archived ${itemTypeName.toLowerCase()} from ${sourceName}. Created by BoxsMix.`);
-          await addTracksToPlaylist(newPlaylist.id, chosenTracks.map(t => t.uri));
-          await addPlaylistToLibrary(newPlaylist.uri);
-        } catch (e) {
-          console.warn("[BoxsMix] Auto-backup failed before removal:", e);
-        }
-        startProcessing(actionLabel);
-      }
-
-      if (isLikedSongs) {
-        const toUnlike = chosenTracks.map(t => t.uri).filter(u => typeof u === "string" && u.startsWith("spotify:track:"));
-        if (toUnlike.length > 0) {
-          await unlikeTracksFromLibrary(toUnlike, (p) => { mainButton.innerText = p; });
-        }
-        const notifText = result.checked
-          ? `Unliked ${chosenTracks.length} ${itemTypeName.toLowerCase()} from Liked Songs (Backed up to "${sourceName} ${backupSuffix}").`
-          : `Unliked ${chosenTracks.length} ${itemTypeName.toLowerCase()} from Liked Songs.`;
-        showNotification(notifText);
-      } else {
-        const toRemove = chosenTracks
-          .filter(t => t.uid)
-          .map(t => ({ uri: t.uri, uid: t.uid }));
-
-        if (toRemove.length > 0) {
-          await removeTracksFromPlaylist(currentUri, toRemove);
-          if (typeof Spicetify.Platform.PlaylistAPI.resync === "function") {
-            await Spicetify.Platform.PlaylistAPI.resync(currentUri);
-          }
-        }
-
-        const notifText = result.checked
-          ? `Removed ${chosenTracks.length} ${itemTypeName.toLowerCase()} from "${sourceName}" (Backed up to "${sourceName} ${backupSuffix}").`
-          : `Removed ${chosenTracks.length} ${itemTypeName.toLowerCase()} from "${sourceName}".`;
-        showNotification(notifText);
-      }
-    } catch (err) {
-      console.error("[BoxsMix] Removal failed:", err);
-      showNotification(isLikedSongs ? `Failed to unlike ${itemTypeName.toLowerCase()}.` : `Failed to remove ${itemTypeName.toLowerCase()}.`, true);
-    } finally {
-      resetButtons();
-      resolve();
-    }
-  }
-
-  function showUnavailableTracksModal({ unavailableTracks, allTracks, currentUri, sourceName, isOwnedPlaylist }) {
-    return new Promise<void>((resolve) => {
-        const existingOverlay = document.getElementById("boxsmix-unavailable-tracks-overlay");
-        if (existingOverlay) {
-            existingOverlay._cleanup?.();
-            existingOverlay.remove();
-        }
-
-        const overlay = document.createElement("div");
-        overlay.id = "boxsmix-unavailable-tracks-overlay";
-        overlay.className = "boxsmix-font-scope";
-        overlay.style.cssText = `position: fixed; top: 0; left: 0; width: 100%; height: 100%; background-color: rgba(0, 0, 0, 0.7); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); z-index: 2002; display: flex; justify-content: center; align-items: center; opacity: 0; transition: opacity 0.2s ease;`;
-
-        const modalContainer = document.createElement("div");
-        modalContainer.className = "boxsmix-unavailable-tracks-modal boxsmix-modal-container boxsmix-font-scope";
-        modalContainer.style.cssText = `box-sizing: border-box !important; position: relative !important; z-index: 2003; width: min(1000px, 95vw) !important; max-width: 1000px !important; min-width: min(340px, 95vw) !important; min-height: 0 !important; max-height: 90vh !important; flex-shrink: 0 !important; display: flex; flex-direction: column; border-radius: 30px; overflow: hidden; background-color: #181818 !important; color: var(--spice-text, #ffffff); border: 1px solid #282828; box-shadow: 0 20px 50px rgba(0,0,0,0.6);`;
-
-        const shadowRoot = modalContainer.attachShadow({ mode: "open" });
-
-        const isLikedSongs = isLikedSongsPage(currentUri);
-        const canModifyDirectly = isOwnedPlaylist || isLikedSongs;
-        const selectedSet = new Set<ClientData>(unavailableTracks.map((_, i) => i));
-
-        const renderRows = () => unavailableTracks.map((track, idx) => {
-            const { title, artist, album, uri, duration, trackLink, albumLink, coverUrl, needsCoverLoad } = getAuditTrackInfo(track);
-
-            return `
-                <div class="track-item" data-index="${idx}">
-                    <div style="display: flex; align-items: center; gap: 12px; min-width: 0; flex-grow: 1;">
-                        <label class="sp-checkbox-hitbox"><input type="checkbox" class="sp-checkbox row-select" data-index="${idx}" ${selectedSet.has(idx) ? "checked" : ""}></label>
-                        <div class="main-image-container">
-                            <img aria-hidden="false" draggable="false" loading="eager" src="${coverUrl}" alt="" class="main-image-image2 main-trackList-rowImage track-item-cover" width="36" height="36" style="border-radius: 4px; opacity: ${needsCoverLoad ? "0" : "1"};" data-track-uri="${uri}" onerror="this.src='${FALLBACK_COVER_URI}'; this.style.opacity='1';">
-                        </div>
-                        <div class="track-text-wrapper">
-                            <span class="track-item-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
-                            <div class="track-item-artist-wrapper" title="${escapeHtml(artist)} • ${escapeHtml(album)}">
-                                <span class="track-item-artist-names">${escapeHtml(artist)}</span>
-                                <span class="track-item-album-name"><span style="margin: 0 4px;">•</span>${escapeHtml(album)}</span>
-                            </div>
-                        </div>
-                    </div>
-                    <div style="display: flex; align-items: center; gap: 24px; flex-shrink: 0;">
-                        <span class="track-badge unavailable-badge">Unavailable</span>
-                        <div style="width: 56px; text-align: center; color: #b3b3b3; font-size: 13px; font-variant-numeric: tabular-nums;">${duration}</div>
-                        <div style="display: flex; gap: 6px; justify-content: flex-end; width: 32px;">
-                            <button class="row-menu-btn" data-title="${escapeHtml(title)}" data-artist="${escapeHtml(artist)}" data-track-link="${trackLink}" data-album-link="${albumLink}" title="More options">${threeDotsSvg}</button>
-                        </div>
-                    </div>
-                </div>
-            `;
-        }).join("");
-
-        shadowRoot.innerHTML = `
-            <style>
-                :host { font-family: 'SpotifyMixUI', sans-serif !important; color: #fff; display: flex; flex-direction: column; width: 100%; }
-                *, *::before, *::after { box-sizing: border-box; font-family: 'SpotifyMixUI', sans-serif !important; }
-                .sp-ua-header { display: flex; justify-content: space-between; align-items: center; padding: 27px 32px 12px !important; border-bottom: 1px solid #282828; flex-shrink: 0; }
-                .sp-ua-title { margin: 0; }
-                .sp-ua-close-btn { background: transparent; border: 0; padding: 0; color: #b3b3b3; cursor: pointer; transition: color 0.2s ease; display: flex; align-items: center; justify-content: center; }
-                .sp-ua-close-btn:hover { color: #ffffff; }
-                .sp-ua-body { padding: 16px 24px !important; overflow: auto; flex: 1; min-height: 0; }
-                .sp-ua-footer { padding: 14px 24px !important; border-top: 1px solid #282828; flex-shrink: 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; row-gap: 10px; background-color: #181818; }
-                ${SP_AUDIT_POPOVER_CSS}
-                .summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; background-color: #282828; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
-                .summary-item { text-align: center; }
-                .summary-value { font-size: 24px; font-weight: bold; }
-                .summary-label { font-size: 12px; color: #b3b3b3; text-transform: uppercase; margin-top: 4px; font-weight: 700; letter-spacing: 0.5px; }
-                .conversion-list-container { max-height: 416px; overflow-y: auto; background-color: #282828; border-radius: 6px; padding: 8px; scrollbar-width: thin; scrollbar-color: #535353 #282828; }
-                .conversion-list-container::-webkit-scrollbar { width: 8px; }
-                .conversion-list-container::-webkit-scrollbar-track { background: #282828; }
-                .conversion-list-container::-webkit-scrollbar-thumb { background-color: #535353; border-radius: 4px; }
-                .track-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; flex: 1; min-width: 0; background-color: rgba(255,255,255,0.02); border-bottom: 1px solid rgba(255,255,255,0.03); border-radius: 4px; }
-                .track-item:hover { background-color: rgba(241, 94, 108, 0.08); }
-                .track-text-wrapper { flex-grow: 1; overflow: hidden; display: flex; flex-direction: column; padding-right: 12px; }
-                .main-image-container { width: 36px; height: 36px; min-width: 36px; min-height: 36px; border-radius: 4px; background-color: #282828; position: relative; aspect-ratio: 1 / 1; flex-shrink: 0; }
-                .main-image-image2 { position: absolute; top: 0; left: 0; width: 100%; height: 100%; transition: opacity 0.3s ease; object-fit: cover; border-radius: 4px; }
-                .track-item-title { color: #e0e0e0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
-                .track-item-artist-wrapper { display: flex; font-size: 12px; color: #b3b3b3; min-width: 0; margin-top: 2px; }
-                .track-item-artist-names { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; }
-                .track-item-album-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; max-width: 60%; }
-                .track-badge { font-size: 10px; font-weight: 700; text-transform: uppercase; padding: 3px 0; border-radius: 4px; letter-spacing: 0.5px; width: 96px; text-align: center; display: inline-block; box-sizing: border-box; }
-                .unavailable-badge { background-color: rgba(241, 94, 108, 0.15); color: #f15e6c; border: 1px solid rgba(241, 94, 108, 0.3); }
-                .row-menu-btn { background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.08); cursor: pointer; color: #b3b3b3; padding: 6px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; border-radius: 5px; width: 28px; height: 28px; transition: all 0.15s ease; }
-                .row-menu-btn:hover, .row-menu-btn.is-active { color: white; background-color: rgba(255,255,255,0.15); border-color: rgba(255,255,255,0.25); }
-                .row-menu-btn svg { width: 14px; height: 14px; flex-shrink: 0; fill: currentColor; }
-                .row-menu-btn svg * { fill: currentColor; }
-                .sp-row-menu { position: absolute; z-index: 9999; background: #282828; border: 1px solid #383838; border-radius: 6px; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,0.6); display: flex; flex-direction: column; min-width: 165px; backdrop-filter: blur(8px); }
-                .sp-row-menu-item { background: transparent; border: none; color: #e0e0e0; font-size: 12.5px; font-weight: 500; padding: 7px 10px; border-radius: 4px; cursor: pointer; display: flex; align-items: center; gap: 8px; text-align: left; width: 100%; transition: background-color 0.15s, color 0.15s; }
-                .sp-row-menu-item:hover { background-color: rgba(255,255,255,0.1); color: #ffffff; }
-                .sp-row-menu-item svg { width: 14px; height: 14px; flex-shrink: 0; }
-                .sp-ua-btn { padding: 8px 18px; border-radius: 20px; font-weight: 550; font-size: 13px; text-transform: uppercase; border: none; cursor: pointer; transition: background-color 0.2s, transform 0.1s; }
-                .sp-ua-btn:active { transform: scale(0.97); }
-                .sp-ua-btn-primary { background-color: #1ED760; color: black; }
-                .sp-ua-btn-primary:hover { background-color: #3BE377; }
-                .sp-ua-btn-danger { background-color: #e91429; color: white; }
-                .sp-ua-btn-danger:hover { background-color: #f15e6c; }
-                .sp-ua-btn-secondary { background-color: #333333; color: white; padding: 8px 18px; }
-                .sp-ua-btn-secondary:hover { background-color: #444444; }
-                .sp-ua-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-                .sp-checkbox-hitbox { display: flex; align-items: center; justify-content: center; width: 62px; height: 48px; margin: -7px -10px -7px -36px; padding: 0 10px 0 36px; box-sizing: border-box; cursor: pointer; flex-shrink: 0; z-index: 1; }
-                .sp-checkbox { accent-color: #1db954; width: 16px; height: 16px; cursor: pointer; margin: 0; flex-shrink: 0; }
-            </style>
-            <div class="sp-ua-header">
-                <h1 class="sp-ua-title"><span style="font-size: 25px;">Unavailable Tracks</span></h1>
-                <button id="closeModalX" aria-label="Close" class="sp-ua-close-btn">${closeModalIcon18Svg}</button>
-            </div>
-            <div class="sp-ua-body">
-                <div class="summary-grid">
-                    <div class="summary-item">
-                        <div class="summary-value" style="color: white;">${allTracks.length}</div>
-                        <div class="summary-label">Total Audited</div>
-                    </div>
-                    <div class="summary-item">
-                        <div class="summary-value" style="color: #f15e6c;">${unavailableTracks.length}</div>
-                        <div class="summary-label">Unavailable in Region</div>
-                    </div>
-                    <div class="summary-item">
-                        <div class="summary-value" style="color: #1ED760;">${allTracks.length - unavailableTracks.length}</div>
-                        <div class="summary-label">Available Remaining</div>
-                    </div>
-                </div>
-                <div id="uaHeaderRow" style="display: flex; justify-content: space-between; align-items: center; padding: 0 20px 8px 20px; border-bottom: 1px solid #3e3e3e; margin-bottom: 8px; box-sizing: border-box;">
-                    <div style="display: flex; align-items: center; gap: 12px;">
-                        <input type="checkbox" id="selectAllCheckbox" class="sp-checkbox" checked>
-                        <span style="color: white; font-size: 14px; font-weight: 500;">Select All (${unavailableTracks.length})</span>
-                    </div>
-                    <div style="display: flex; align-items: center; gap: 24px; flex-shrink: 0;">
-                        <span style="font-size: 12px; color: #888; text-transform: uppercase; letter-spacing: 0.5px; width: 96px; text-align: center;">Status</span>
-                        <span style="font-size: 12px; color: #888; text-transform: uppercase; letter-spacing: 0.5px; width: 56px; text-align: center;">Duration</span>
-                        <div style="width: 32px;"></div>
-                    </div>
-                </div>
-                <div class="conversion-list-container" id="tracksContainer">
-                    ${renderRows()}
-                </div>
-            </div>
-            <div class="sp-ua-footer">
-                ${renderAuditPopoverHtml({ itemTypeTitle: "Unavailable", itemTypeLower: "unavailable tracks", btnClass: "sp-ua-btn sp-ua-btn-secondary" })}
-                <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-                    <button id="closeModalBtn" class="sp-ua-btn sp-ua-btn-secondary">Close</button>
-                    ${canModifyDirectly ? `<button id="createCopyBtn" class="sp-ua-btn sp-ua-btn-secondary">Create Clean Copy (${allTracks.length - selectedSet.size})</button>` : ""}
-                    <button id="actionBtn" class="sp-ua-btn ${canModifyDirectly ? "sp-ua-btn-danger" : "sp-ua-btn-primary"}">
-                        ${isLikedSongs ? `Unlike Selected (${selectedSet.size})` : (isOwnedPlaylist ? `Remove Selected (${selectedSet.size})` : `Create Clean Copy (${allTracks.length - selectedSet.size})`)}
-                    </button>
-                </div>
-            </div>
-        `;
-
-        document.body.appendChild(overlay);
-        overlay.appendChild(modalContainer);
-
-        requestAnimationFrame(() => { overlay.style.opacity = "1"; });
-
-        const { close: closeRowMenu, open: openRowMenu, isOpen: isRowMenuOpen } = createTrackRowMenu(shadowRoot, modalContainer);
-
-        const tracksContainer = shadowRoot.querySelector<HTMLElement>("#tracksContainer");
-        const uaHeaderRow = shadowRoot.querySelector<HTMLElement>("#uaHeaderRow");
-        const selectAllCheckbox = shadowRoot.querySelector<HTMLInputElement>("#selectAllCheckbox");
-
-        const updateHeaderPadding = () => {
-            if (uaHeaderRow && tracksContainer) {
-                const scrollbarWidth = tracksContainer.offsetWidth - tracksContainer.clientWidth;
-                uaHeaderRow.style.paddingRight = `${20 + scrollbarWidth}px`;
-            }
-        };
-        requestAnimationFrame(updateHeaderPadding);
-        window.addEventListener("resize", updateHeaderPadding, { passive: true });
-
-        const actionBtn = shadowRoot.querySelector<HTMLButtonElement>("#actionBtn");
-        const createCopyBtn = shadowRoot.querySelector<HTMLButtonElement>("#createCopyBtn");
-
-        const auditBackupController = createAuditBackupExportController({
-            shadowRoot,
-            sourceName,
-            itemTypeName: "Unavailable Tracks",
-            backupSuffix: "(Unavailable)",
-            exportFileName: `boxsmix_unavailable_${sourceName.toLowerCase().replace(/[^a-z0-9]/g, "_")}.json`,
-            getSelectedTracks: () => Array.from(selectedSet).map(i => unavailableTracks[i]),
-            closeRowMenu
-        });
-
-        const imgObserver = createTrackImageObserver(tracksContainer, 32);
-
-        shadowRoot.querySelectorAll<HTMLImageElement>("img[data-track-uri]").forEach(img => {
-            if (img.style.opacity === "0") {
-                imgObserver.observe(img);
-            }
-        });
-
-        const updateActionState = () => {
-            const count = selectedSet.size;
-            const remainingCount = allTracks.length - count;
-            selectAllCheckbox.checked = count === unavailableTracks.length && count > 0;
-            selectAllCheckbox.indeterminate = count > 0 && count < unavailableTracks.length;
-            actionBtn.disabled = canModifyDirectly ? (count === 0) : (count === 0 || remainingCount === 0);
-            if (createCopyBtn) createCopyBtn.disabled = count === 0 || remainingCount === 0;
-            auditBackupController.updateSelectedCount(count);
-            if (isLikedSongs) {
-                actionBtn.textContent = `Unlike Selected (${count})`;
-                if (createCopyBtn) createCopyBtn.textContent = `Create Clean Copy (${remainingCount})`;
-            } else if (isOwnedPlaylist) {
-                actionBtn.textContent = `Remove Selected (${count})`;
-                if (createCopyBtn) createCopyBtn.textContent = `Create Clean Copy (${remainingCount})`;
-            } else {
-                actionBtn.textContent = `Create Clean Copy (${remainingCount})`;
-            }
-        };
-
-        selectAllCheckbox.addEventListener("change", (e) => {
-            closeRowMenu();
-            auditBackupController.close();
-            const checked = (e.target as HTMLInputElement).checked;
-            selectedSet.clear();
-            if (checked) {
-                unavailableTracks.forEach((_, i) => selectedSet.add(i));
-            }
-            shadowRoot.querySelectorAll<HTMLElement>(".row-select").forEach(cb => { (cb as HTMLInputElement).checked = checked; });
-            updateActionState();
-        });
-
-        tracksContainer.addEventListener("change", (e) => {
-            if ((e.target as HTMLElement).classList.contains("row-select")) {
-                const idx = parseInt((e.target as HTMLElement).dataset.index, 10);
-                if ((e.target as HTMLInputElement).checked) selectedSet.add(idx);
-                else selectedSet.delete(idx);
-                updateActionState();
-            }
-        });
-
-        tracksContainer.addEventListener("scroll", () => {
-            closeRowMenu();
-            auditBackupController.close();
-        }, { passive: true });
-
-        tracksContainer.addEventListener("click", (e) => {
-            auditBackupController.close();
-            const rowMenuBtn = (e.target as HTMLElement).closest<HTMLElement>(".row-menu-btn");
-            if (rowMenuBtn) {
-                openRowMenu(rowMenuBtn);
-                return;
-            }
-            closeRowMenu();
-        });
-
-        shadowRoot.addEventListener("click", (e) => {
-            if (!(e.target as HTMLElement).closest<HTMLElement>(".row-menu-btn, .sp-row-menu")) {
-                closeRowMenu();
-            }
-            if (!(e.target as HTMLElement).closest<HTMLElement>(".sp-audit-popover-wrapper")) {
-                auditBackupController.close();
-            }
-        });
-
-        let isClosing = false;
-        const cleanup = () => {
-            closeRowMenu();
-            auditBackupController.close();
-            auditBackupController.destroy();
-            imgObserver.disconnect();
-            window.removeEventListener("resize", updateHeaderPadding);
-            window.removeEventListener("keydown", handleKeyDown);
-        };
-        overlay._cleanup = cleanup;
-
-        const closeModal = (skipResolve = false) => {
-            if (isClosing) return;
-            isClosing = true;
-            cleanup();
-            overlay.style.pointerEvents = "none";
-            overlay.style.opacity = "0";
-            setTimeout(() => {
-                overlay.remove();
-                if (!skipResolve) resolve();
-            }, 200);
-        };
-
-        const handleKeyDown = (e) => {
-            if (e.key === "Escape") {
-                if (auditBackupController.isOpen()) {
-                    e.preventDefault();
-                    e.stopImmediatePropagation();
-                    auditBackupController.close();
-                    return;
-                }
-                if (isRowMenuOpen()) {
-                    e.preventDefault();
-                    e.stopImmediatePropagation();
-                    closeRowMenu();
-                    return;
-                }
-                if (document.getElementById("boxsmix-confirmation-overlay")) return;
-                e.preventDefault();
-                closeModal();
-            }
-        };
-        window.addEventListener("keydown", handleKeyDown);
-
-        shadowRoot.querySelector<HTMLButtonElement>("#closeModalX").addEventListener("click", () => closeModal());
-        shadowRoot.querySelector<HTMLButtonElement>("#closeModalBtn").addEventListener("click", () => closeModal());
-        overlay.addEventListener("click", (e) => {
-            if (e.target === overlay) {
-                closeRowMenu();
-                auditBackupController.close();
-                e.preventDefault();
-                e.stopPropagation();
-            }
-        });
-
-        const handleCreateCleanCopy = () => {
-            if (selectedSet.size === 0) return;
-            const chosenIndices = Array.from(selectedSet);
-            const chosenTracks = chosenIndices.map(i => unavailableTracks[i]);
-            const chosenUids = new Set(chosenTracks.map(t => t.uid).filter(Boolean));
-            const chosenUris = new Set(chosenTracks.map(t => t.uri));
-            const cleanTracks = chosenUids.size > 0
-                ? allTracks.filter(t => !chosenUids.has(t.uid))
-                : allTracks.filter(t => !chosenUris.has(t.uri));
-            executeAuditCleanCopy({
-                cleanTracks,
-                cleanName: `${sourceName} (Clean)`,
-                playlistDescription: `Clean copy of ${sourceName} without regionally unavailable tracks. Created by BoxsMix.`,
-                closeModal,
-                resolve
-            });
-        };
-
-        if (createCopyBtn) {
-            createCopyBtn.addEventListener("click", handleCreateCleanCopy);
-        }
-
-        actionBtn.addEventListener("click", async () => {
-            if (selectedSet.size === 0) return;
-            if (!canModifyDirectly) {
-                handleCreateCleanCopy();
-                return;
-            }
-            const chosenTracks = Array.from(selectedSet).map(i => unavailableTracks[i]);
-            executeAuditTrackRemoval({
-                isLikedSongs,
-                chosenTracks,
-                sourceName,
-                itemTypeName: "Unavailable Tracks",
-                backupSuffix: "(Unavailable)",
-                storageKeyBackup: STORAGE_KEY_BACKUP_UNAVAILABLE_ON_REMOVE,
-                currentUri,
-                closeModal,
-                resolve
-            });
-        });
-
-        updateActionState();
-    });
-  }
-
-  function getBigramDiceSimilarity(str1, str2) {
-      const s1 = (str1 || "").replace(/\s+/g, "").toLowerCase();
-      const s2 = (str2 || "").replace(/\s+/g, "").toLowerCase();
-      if (s1 === s2) return 1.0;
-      if (s1.length < 2 || s2.length < 2) return 0.0;
-      const bgMap = new Map();
-      for (let i = 0; i < s1.length - 1; i++) {
-          const bg = s1.substring(i, i + 2);
-          bgMap.set(bg, (bgMap.get(bg) || 0) + 1);
-      }
-      let intersection = 0;
-      for (let i = 0; i < s2.length - 1; i++) {
-          const bg = s2.substring(i, i + 2);
-          const count = bgMap.get(bg) || 0;
-          if (count > 0) {
-              bgMap.set(bg, count - 1);
-              intersection++;
-          }
-      }
-      return (2 * intersection) / (s1.length + s2.length - 2);
-  }
-
-  function getRootTitle(rawTitle) {
-      if (!rawTitle) return "";
-      let stripped = rawTitle.replace(/\(.*?\)|\[.*?\]/g, "").replace(/[-—–].*$/g, "").trim();
-      if (stripped.length < 2) stripped = rawTitle;
-      return getCleanTitle(stripped);
-  }
-
-  function getTrackArtistInfo(track) {
-      const norm = (str) => (str || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/['’ʼ]/g, "").replace(/[^a-z0-9\s]/g, "").replace(/\s+/g, ' ').trim();
-
-      let primaryRaw = track.artists?.[0]?.name || track.track?.artists?.[0]?.name || track.artistName || (track.allArtists ? track.allArtists.split(/[,;]/)[0] : "");
-      if (primaryRaw.includes(';')) primaryRaw = primaryRaw.split(';')[0].trim();
-      if (primaryRaw.includes(',')) primaryRaw = primaryRaw.split(',')[0].trim();
-      const primary = norm(primaryRaw);
-      const primaryId = track.artistUris?.[0]?.split(':')[2] || track.artists?.[0]?.id || (track.artists?.[0]?.uri ? track.artists[0].uri.split(':')[2] : null) || track.track?.artists?.[0]?.id || (track.track?.artists?.[0]?.uri ? track.track.artists[0].uri.split(':')[2] : null) || primary;
-
-      const artistSet = new Set<ClientData>();
-      const idSet = new Set<ClientData>();
-
-      if (primary) artistSet.add(primary);
-      if (primaryId) idSet.add(primaryId);
-
-      const rawArtistsList = track.artists || track.track?.artists || [];
-      if (Array.isArray(rawArtistsList)) {
-          rawArtistsList.forEach(a => {
-              if (a.name) {
-                  a.name.split(';').forEach(subName => {
-                      const cName = norm(subName);
-                      if (cName) artistSet.add(cName);
-                  });
-              }
-              const aId = a.id || (a.uri ? a.uri.split(':')[2] : null);
-              if (aId) idSet.add(aId);
-          });
-      }
-
-      if (track.allArtists && typeof track.allArtists === 'string') {
-          track.allArtists.split(/[,;]/).forEach(a => {
-              const cleaned = norm(a);
-              if (cleaned) artistSet.add(cleaned);
-          });
-      }
-
-      const rawTitle = track.songTitle || track.name || "";
-      const featMatch = rawTitle.match(/(?:\(|\[|\-\s*)\s*(?:feat\.?|ft\.?|featuring|with)\s+([^()\[\]\-]+)[)\]]?/i);
-      if (featMatch && featMatch[1]) {
-          featMatch[1].split(/[,&+/]|\band\b/i).forEach(featName => {
-              const cleaned = norm(featName);
-              if (cleaned && cleaned.length > 1) artistSet.add(cleaned);
-          });
-      }
-
-      return { primary, primaryId, artistSet, idSet };
-  }
-
-  function compareDuplicateKeepers(a, b, sortType = null) {
-      if (!a && !b) return 0;
-      if (!a) return 1;
-      if (!b) return -1;
-      if (a === b) return 0;
-
-      if (sortType === 'excludeByPlaylist') {
-          if (a._isExclusion && !b._isExclusion) return -1;
-          if (!a._isExclusion && b._isExclusion) return 1;
-      }
-
-      if (a.uri && b.uri && a.uri === b.uri && a._instanceId && b._instanceId && a._instanceId === b._instanceId) return 0;
-
-      const isPlayableA = a.isPlayable !== false && a.is_playable !== false && a.track?.isPlayable !== false && a.track?.is_playable !== false;
-      const isPlayableB = b.isPlayable !== false && b.is_playable !== false && b.track?.isPlayable !== false && b.track?.is_playable !== false;
-      if (isPlayableA !== isPlayableB) return isPlayableA ? -1 : 1;
-
-      const isLocalA = Boolean(a.uri?.startsWith("spotify:local:"));
-      const isLocalB = Boolean(b.uri?.startsWith("spotify:local:"));
-      if (isLocalA !== isLocalB) return isLocalA ? 1 : -1;
-
-      const altVersionRegex = /(?:[\(\[\-—–\u2010-\u2015\u2212]\s*.*?\b(instrumental|acoustic|live(\s+(at|in|from|on))?|karaoke|demo|a\s*cappella|acapella|sped\s*up|slowed|remix|mashup|commentary|orchestral|stripped)\b|\b(live\s+(at|in|from|on)|acoustic\s+(version|mix)|instrumental\s+(version|mix)|sped\s*up\s+version)\b)/i;
-      const rawTitleA = a.songTitle || a.name || a.track?.name || "";
-      const rawTitleB = b.songTitle || b.name || b.track?.name || "";
-      const isAltA = altVersionRegex.test(rawTitleA) ? 1 : 0;
-      const isAltB = altVersionRegex.test(rawTitleB) ? 1 : 0;
-      if (isAltA !== isAltB) return isAltA - isAltB;
-
-      const likedRankA = getTrackLikedRank(a);
-      const likedRankB = getTrackLikedRank(b);
-      if (likedRankA !== likedRankB) return likedRankB - likedRankA;
-
-      const isExpA = a.explicit || (a.track && a.track.explicit) ? 1 : 0;
-      const isExpB = b.explicit || (b.track && b.track.explicit) ? 1 : 0;
-      if (isExpA !== isExpB) return isExpB - isExpA;
-
-      const typeA = (a.albumType || a.album_type || a.track?.album?.album_type || 'album').toLowerCase();
-      const typeB = (b.albumType || b.album_type || b.track?.album?.album_type || 'album').toLowerCase();
-
-      const albumA = a._originalAlbumName || a.trueAlbumName || a.albumName || a.track?.album?.name || "";
-      const albumB = b._originalAlbumName || b.trueAlbumName || b.albumName || b.track?.album?.name || "";
-
-      const isCompA = typeA === 'compilation' || typeA === 'appears_on' || Boolean(a._isAppearsOn) || (a.allArtists || '').toLowerCase().includes('various artists');
-      const isCompB = typeB === 'compilation' || typeB === 'appears_on' || Boolean(b._isAppearsOn) || (b.allArtists || '').toLowerCase().includes('various artists');
-
-      if (sortType === 'filterSingles' || sortType === 'filterSinglesEPs') {
-          const isSingleA = (typeA === 'single' || (sortType === 'filterSinglesEPs' && typeA === 'ep')) ? 1 : 0;
-          const isSingleB = (typeB === 'single' || (sortType === 'filterSinglesEPs' && typeB === 'ep')) ? 1 : 0;
-          if (isSingleA !== isSingleB) return isSingleB - isSingleA;
-      } else if (sortType === 'filterEPs') {
-          const isEpA = typeA === 'ep' ? 1 : 0;
-          const isEpB = typeB === 'ep' ? 1 : 0;
-          if (isEpA !== isEpB) return isEpB - isEpA;
-      } else if (sortType === 'filterCompilations') {
-          const cA = isCompA ? 1 : 0;
-          const cB = isCompB ? 1 : 0;
-          if (cA !== cB) return cB - cA;
-      }
-
-      const ostRegex = /\b(soundtrack|ost|motion picture|music from|original score)\b/i;
-      const isGenericCompA = isCompA && !ostRegex.test(albumA);
-      const isGenericCompB = isCompB && !ostRegex.test(albumB);
-
-      const popA = a.popularity ?? 0;
-      const popB = b.popularity ?? 0;
-
-      const getRank = (type, isGenComp, isComp) => {
-          if (isGenComp) return 5;
-          if (isComp) return 4;
-          if (type === 'single') return 3;
-          if (type === 'ep') return 2;
-          if (type === 'album') return 1;
-          return 3;
-      };
-
-      const rankA = getRank(typeA, isGenericCompA, isCompA);
-      const rankB = getRank(typeB, isGenericCompB, isCompB);
-
-      if (rankA !== rankB) {
-          if (isGenericCompA && !isGenericCompB) {
-              return (popA - popB >= 20) ? -1 : 1;
-          }
-          if (!isGenericCompA && isGenericCompB) {
-              return (popB - popA >= 20) ? 1 : -1;
-          }
-          if (rankA < rankB) {
-              return (popB - popA >= 20) ? 1 : -1;
-          }
-          if (rankA > rankB) {
-              return (popA - popB >= 20) ? -1 : 1;
-          }
-      }
-
-      const cleanAlbum = (name) => (name || "").trim()
-          .replace(/\s+\d{1,2}(?:th|nd|rd|st)?\s+(?:anniversary|deluxe|super deluxe)(?:\s+edition)?$/i, '')
-          .replace(/\s+(10|15|20|25|30|35|40|45|50)$/, '')
-          .replace(/\s*(?:[\(\[\-:\u2010-\u2015\u2212]\s*.*?(deluxe|expanded|anniversary|special|bonus|tour|definitive|complete|remaster|international|gold|platinum|diamond|scary hours|edition|version|commentary)\b.*|(?:\s+(deluxe|deluxe edition|scary hours edition|bonus tracks|extended version)\b.*))$/i, '')
-          .replace(/\s+\d{1,2}(?:th|nd|rd|st)?\s+(?:anniversary|deluxe|super deluxe)(?:\s+edition)?$/i, '')
-          .replace(/\s+(10|15|20|25|30|35|40|45|50)$/, '')
-          .replace(/\s*\+$/, '');
-
-      const baseA = getNormalizedTitle(cleanAlbum(albumA));
-      const baseB = getNormalizedTitle(cleanAlbum(albumB));
-
-      const dateA = a.trueReleaseDate || a.releaseDate;
-      const dateB = b.trueReleaseDate || b.releaseDate;
-      const msA = dateA ? new Date(dateA).getTime() : Infinity;
-      const msB = dateB ? new Date(dateB).getTime() : Infinity;
-
-      if (baseA && baseB && baseA === baseB) {
-          if (!isNaN(msA) && !isNaN(msB) && msA !== msB) return msA - msB;
-          if (albumA.length !== albumB.length) return albumA.length - albumB.length;
-      }
-
-      const playsA = (a.playCount !== "N/A" && a.playCount != null) ? Number(a.playCount) : -1;
-      const playsB = (b.playCount !== "N/A" && b.playCount != null) ? Number(b.playCount) : -1;
-      if (playsA !== playsB && playsA !== -1 && playsB !== -1) return playsB - playsA;
-
-      if (popB !== popA) return popB - popA;
-
-      if (!isNaN(msA) && !isNaN(msB) && msA !== msB) return msA - msB;
-
-      if (albumA.length !== albumB.length) return albumA.length - albumB.length;
-
-      return (a.uri || "").localeCompare(b.uri || "");
-  }
-
-  function calculatePossibleDuplicateScore(keeper, candidate) {
-      const rawK = keeper.songTitle || keeper.name || "";
-      const rawC = candidate.songTitle || candidate.name || "";
-      const cleanK = getCleanTitle(rawK);
-      const cleanC = getCleanTitle(rawC);
-      const rootK = getRootTitle(rawK);
-      const rootC = getRootTitle(rawC);
-
-      const durK = keeper.durationMs || keeper.durationMilis || keeper.track?.duration_ms || 0;
-      const durC = candidate.durationMs || candidate.durationMilis || candidate.track?.duration_ms || 0;
-      const durDiffMs = Math.abs(durC - durK);
-      const durDiffSec = Math.round(durDiffMs / 1000);
-
-      let titleScore = 10;
-      if (cleanK && cleanC && cleanK === cleanC) {
-          titleScore = 45;
-      } else if (rootK && rootC && rootK === rootC) {
-          titleScore = 40;
-      } else {
-          const dice = getBigramDiceSimilarity(cleanK, cleanC);
-          if (dice >= 0.85) titleScore = 32;
-          else if (dice >= 0.70) titleScore = 22;
-      }
-
-      let durScore = 0;
-      if (durDiffSec <= 2) durScore = 40;
-      else if (durDiffSec <= 5) durScore = 30;
-      else if (durDiffSec <= 12) durScore = 18;
-      else if (durDiffSec <= 30) durScore = 8;
-
-      const VERSION_TAGS = [
-          { pattern: /\b(acapella|a\s*cappella)\b/i, label: "Acapella" },
-          { pattern: /\b(instrumental)\b/i, label: "Instrumental" },
-          { pattern: /\b(acoustic|stripped)\b/i, label: "Acoustic" },
-          { pattern: /\b(sing[\s-]along)\b/i, label: "Sing-Along" },
-          { pattern: /\b(sped\s*up|speed\s*up)\b/i, label: "Sped Up" },
-          { pattern: /\b(slowed(\s*[\+\&]\s*reverb)?|slowed\s*down)\b/i, label: "Slowed" },
-          { pattern: /\b(remix|mashup)\b/i, label: "Remix" },
-          { pattern: /(?:[\(\[\-—–\u2010-\u2015\u2212]\s*.*?\blive\b|\blive\s+(at|in|from|on)\b)/i, label: "Live" },
-          { pattern: /\b(karaoke)\b/i, label: "Karaoke" },
-          { pattern: /\b(demo)\b/i, label: "Demo" },
-          { pattern: /\b(vocals?)\b/i, label: "Vocal" },
-          { pattern: /\b(orchestral|symphonic)\b/i, label: "Orchestral" },
-          { pattern: /\b(piano\s*(version|mix)?)\b/i, label: "Piano" },
-          { pattern: /\b(extended(\s*(mix|version))?)\b/i, label: "Extended" }
-      ];
-
-      const getVersionTag = (str) => {
-          const match = VERSION_TAGS.find(v => v.pattern.test(str));
-          return match ? match.label : null;
-      };
-
-      const kTag = getVersionTag(rawK);
-      const cTag = getVersionTag(rawC);
-
-      let versionPenalty = 15;
-      let versionLabel = "";
-      if (cTag && (!kTag || cTag !== kTag)) {
-          versionPenalty = -25;
-          versionLabel = cTag;
-      } else if (!cTag && kTag) {
-          versionPenalty = -25;
-      }
-
-      const isrcK = keeper.isrc || keeper.track?.external_ids?.isrc || null;
-      const isrcC = candidate.isrc || candidate.track?.external_ids?.isrc || null;
-      let isrcBonus = 0;
-      if (isrcK && isrcC && isrcK === isrcC) {
-          isrcBonus = 10;
-      }
-
-      const kPlays = keeper.playCount !== "N/A" && keeper.playCount != null ? Number(keeper.playCount) : null;
-      const cPlays = candidate.playCount !== "N/A" && candidate.playCount != null ? Number(candidate.playCount) : null;
-      const playCountBonus = (kPlays !== null && cPlays !== null && kPlays === cPlays && kPlays > 0) ? 40 : 0;
-
-      const totalScore = Math.max(10, Math.min(99, titleScore + durScore + versionPenalty + isrcBonus + playCountBonus));
-
-      let reason = "";
-      if (versionLabel) {
-          reason = versionLabel.replace(/\s+version$/i, "");
-      } else {
-          const kType = (keeper.albumType || keeper.album_type || keeper.track?.album?.album_type || '').toLowerCase();
-          const cType = (candidate.albumType || candidate.album_type || candidate.track?.album?.album_type || '').toLowerCase();
-          const cIsComp = cType === 'compilation' || cType === 'appears_on' || Boolean(candidate._isAppearsOn) || (candidate.allArtists || '').toLowerCase().includes('various artists');
-          const kIsComp = kType === 'compilation' || kType === 'appears_on' || Boolean(keeper._isAppearsOn) || (keeper.allArtists || '').toLowerCase().includes('various artists');
-          if (cIsComp && !kIsComp) {
-              reason = "Compilation";
-          } else {
-              const kInfo = getTrackArtistInfo(keeper);
-              const cInfo = getTrackArtistInfo(candidate);
-              const isSamePrimary = (kInfo.primaryId && cInfo.primaryId && kInfo.primaryId === cInfo.primaryId) || (kInfo.primary && kInfo.primary === cInfo.primary);
-              if (!isSamePrimary) {
-                  const primaryKInC = (kInfo.primaryId && cInfo.idSet.has(kInfo.primaryId)) || (kInfo.primary && cInfo.artistSet.has(kInfo.primary));
-                  const primaryCInK = (cInfo.primaryId && kInfo.idSet.has(cInfo.primaryId)) || (cInfo.primary && kInfo.artistSet.has(cInfo.primary));
-                  if (primaryKInC && primaryCInK) {
-                      reason = "Swapped Artists";
-                  } else if (primaryKInC || primaryCInK) {
-                      reason = "Shared Artist";
-                  }
-              }
-          }
-      }
-
-      return { score: totalScore, reason };
-  }
-
-  function calculateConfidentSuspicionScore(keeper, candidate) {
-      if (!keeper || !candidate) return 0;
-      if (candidate.uri && keeper.uri && candidate.uri === keeper.uri) return -1000;
-
-      const isrcK = keeper.isrc || keeper.track?.external_ids?.isrc || null;
-      const isrcC = candidate.isrc || candidate.track?.external_ids?.isrc || null;
-      const hasBothIsrc = Boolean(isrcK && isrcC);
-      const isIsrcDiff = hasBothIsrc && isrcK !== isrcC;
-
-      let score = 0;
-      if (isIsrcDiff) score += 35;
-      else if (!hasBothIsrc) score += 10;
-
-      const durK = keeper.durationMs || keeper.durationMilis || keeper.track?.duration_ms || 0;
-      const durC = candidate.durationMs || candidate.durationMilis || candidate.track?.duration_ms || 0;
-      const durDiffSec = (durK > 0 && durC > 0) ? Math.round(Math.abs(durC - durK) / 1000) : 0;
-      if (durDiffSec > 3) score += 25;
-      else if (durDiffSec > 1) score += 15;
-      else if (durDiffSec > 0) score += 5;
-
-      const rawK = keeper.songTitle || keeper.name || "";
-      const rawC = candidate.songTitle || candidate.name || "";
-      const featRegex = /(?:[\(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s+([^\)\]]+)[\)\]]|\-\s*(?:feat\.?|ft\.?|featuring|with)\s+(.*?)(?:\s+-\s+|$))/i;
-      const matchK = rawK.match(featRegex);
-      const matchC = rawC.match(featRegex);
-      const infoK = getTrackArtistInfo(keeper);
-      const infoC = getTrackArtistInfo(candidate);
-
-      const stripThe = (s) => (s || "").replace(/^the\s+/, "");
-      const norm = (str) => (str || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/['’ʼ]/g, "").replace(/[^a-z0-9\s]/g, "").replace(/\s+/g, ' ').trim();
-      const hasArtist = (set, name) => set.has(name) || [...set].some(a => stripThe(a) === stripThe(name));
-
-      const hasForeignFeat = (match, otherInfo) => {
-          const featStr = match?.[1] || match?.[2];
-          if (!featStr) return false;
-          const names = featStr.split(/[,&+/]|\band\b/i).map(norm).filter(s => s.length > 1);
-          return names.some(n => !hasArtist(otherInfo.artistSet, n));
-      };
-
-      const isTitleFeatAsymmetric = hasForeignFeat(matchC, infoK) || hasForeignFeat(matchK, infoC);
-
-      if (isTitleFeatAsymmetric) {
-          score += isIsrcDiff ? 45 : 25;
-      } else {
-          const isMetaDiff = stripThe(infoK.primary) !== stripThe(infoC.primary) || [...infoC.artistSet].some(a => !hasArtist(infoK.artistSet, a)) || [...infoK.artistSet].some(a => !hasArtist(infoC.artistSet, a));
-          if (isMetaDiff) score += 15;
-      }
-
-      const cleanK = getCleanTitle(rawK);
-      const cleanC = getCleanTitle(rawC);
-      if (rawK.toLowerCase().trim() !== rawC.toLowerCase().trim()) {
-          score += (cleanK === cleanC) ? 10 : 15;
-      }
-
-      return Math.max(0, score);
-  }
-
-  async function handleDuplicateAudit() {
-    const currentUri = getCurrentUri();
-    if (!currentUri) {
-        showNotification("Please select a playlist, album, or artist first.", true);
-        return;
-    }
-
-    startProcessing();
-
-    try {
-        let tracks = [];
-        let isOwnedPlaylist = false;
-        let isArtistPage = false;
-        let playlistMetadata = null;
-
-        if (URI.isPlaylistV1OrV2(currentUri)) {
-            const playlistId = currentUri.split(":")[2];
-            tracks = await getPlaylistTracks(playlistId);
-            try {
-                const user = await Spicetify.Platform.UserAPI.getUser();
-                const userId = user?.username || user?.id;
-                playlistMetadata = await Spicetify.Platform.PlaylistAPI.getMetadata(currentUri);
-                const ownerUri = playlistMetadata?.owner?.uri || "";
-                const ownerUsername = playlistMetadata?.owner?.username || playlistMetadata?.owner?.id;
-                const isOwner = userId && (ownerUsername === userId || ownerUri.includes(userId));
-                if (isOwner || playlistMetadata?.canEdit || playlistMetadata?.canModify) {
-                    isOwnedPlaylist = true;
-                }
-            } catch (e) {}
-        } else if (URI.isArtist(currentUri)) {
-            tracks = await getArtistTracks(currentUri, false, (msg) => { mainButton.innerText = msg; });
-            isArtistPage = true;
-        } else if (isLikedSongsPage(currentUri)) {
-            tracks = await getLikedSongs();
-        } else if (isLocalFilesPage(currentUri)) {
-            tracks = await getLocalFilesTracks();
-        } else if (URI.isAlbum(currentUri)) {
-            tracks = await getAlbumTracks(currentUri.split(":")[2]);
-        } else {
-            throw new Error("Unsupported view type for duplicate audit.");
-        }
-
-        if (!tracks || tracks.length === 0) {
-            showNotification("No tracks found to audit.", "warning");
-            return;
-        }
-
-        tracks.forEach((t, idx) => {
-            t._instanceId = t.uid || `inst_${idx}_${t.uri || t.id || Math.random()}`;
-        });
-
-        let tracksChecked = tracks;
-        if (!isLocalFilesPage(currentUri)) {
-            mainButton.innerText = "Plays...";
-            const tracksWithPlayCounts = await enrichTracksWithPlayCounts(tracks, (p) => {
-                mainButton.innerText = `Plays ${Math.floor(p)}%`;
-            });
-
-            mainButton.innerText = "Checking...";
-            tracksChecked = await refreshTrackAlbumInfo(tracksWithPlayCounts, (p) => {
-                mainButton.innerText = `${Math.floor(p)}%`;
-            });
-
-            const collidingIds = new Set<ClientData>();
-            const uriBuckets = new Map();
-            const isrcBuckets = new Map();
-            const playBuckets = new Map();
-            const artistBuckets = new Map();
-            const titleBuckets = new Map();
-            const trackMetaCache = new Map();
-
-            for (const t of tracksChecked) {
-                t.isrc = t.isrc || t.track?.external_ids?.isrc || null;
-                if (t.isrc && t.track) {
-                    if (!t.track.external_ids) t.track.external_ids = {};
-                    t.track.external_ids.isrc = t.isrc;
-                }
-
-                const uri = t.uri;
-                if (uri) {
-                    if (!uriBuckets.has(uri)) uriBuckets.set(uri, []);
-                    uriBuckets.get(uri).push(t);
-                }
-
-                if (t.isrc) {
-                    if (!isrcBuckets.has(t.isrc)) isrcBuckets.set(t.isrc, []);
-                    isrcBuckets.get(t.isrc).push(t);
-                }
-
-                const pc = t.playCount;
-                if (pc !== "N/A" && pc != null && Number(pc) > 0) {
-                    const numPc = Number(pc);
-                    if (!playBuckets.has(numPc)) playBuckets.set(numPc, []);
-                    playBuckets.get(numPc).push(t);
-                }
-
-                const rawTitle = t.songTitle || t.name || "";
-                const clean = getCleanTitle(rawTitle);
-                const root = getRootTitle(rawTitle);
-                const base = rawTitle.split(/[-(\[\/\u2010-\u2015\u2212]/)[0].trim().toLowerCase();
-                const dur = t.durationMs || t.durationMilis || t.track?.duration_ms || 0;
-                const artInfo = getTrackArtistInfo(t);
-
-                trackMetaCache.set(t, { clean, root, base, dur, artInfo });
-
-                if (clean) {
-                    if (!titleBuckets.has(clean)) titleBuckets.set(clean, []);
-                    titleBuckets.get(clean).push(t);
-                }
-                if (root && root !== clean) {
-                    if (!titleBuckets.has(root)) titleBuckets.set(root, []);
-                    titleBuckets.get(root).push(t);
-                }
-                if (base && base.length > 2 && base !== clean && base !== root) {
-                    if (!titleBuckets.has(base)) titleBuckets.set(base, []);
-                    titleBuckets.get(base).push(t);
-                }
-
-                const primaryArt = artInfo.primary || (t.artistName || "").toLowerCase().trim() || "unknown";
-                if (!artistBuckets.has(primaryArt)) artistBuckets.set(primaryArt, []);
-                artistBuckets.get(primaryArt).push(t);
-            }
-
-            for (const group of uriBuckets.values()) {
-                if (group.length > 1) group.forEach(t => { const id = t.trackId || t.uri?.split(':')[2]; if (id) collidingIds.add(id); });
-            }
-
-            for (const group of isrcBuckets.values()) {
-                if (group.length > 1) group.forEach(t => { const id = t.trackId || t.uri?.split(':')[2]; if (id) collidingIds.add(id); });
-            }
-
-            for (const group of playBuckets.values()) {
-                if (group.length > 1) {
-                    for (let i = 0; i < group.length; i++) {
-                        const a = group[i];
-                        const metaA = trackMetaCache.get(a);
-                        for (let j = i + 1; j < group.length; j++) {
-                            const b = group[j];
-                            const metaB = trackMetaCache.get(b);
-                            if (Math.abs(metaA.dur - metaB.dur) <= 3500) {
-                                const idA = a.trackId || a.uri?.split(':')[2];
-                                const idB = b.trackId || b.uri?.split(':')[2];
-                                if (idA) collidingIds.add(idA);
-                                if (idB) collidingIds.add(idB);
-                            }
-                        }
-                    }
-                }
-            }
-
-            for (const group of artistBuckets.values()) {
-                if (group.length > 1) {
-                    for (let i = 0; i < group.length; i++) {
-                        const a = group[i];
-                        const metaA = trackMetaCache.get(a);
-                        if (!metaA.clean) continue;
-
-                        for (let j = i + 1; j < group.length; j++) {
-                            const b = group[j];
-                            const metaB = trackMetaCache.get(b);
-                            if (!metaB.clean) continue;
-
-                            const isExactMatch = metaA.clean === metaB.clean;
-                            const isRootMatch = metaA.root && metaB.root && metaA.root === metaB.root;
-                            const isBaseMatch = metaA.base && metaB.base && metaA.base === metaB.base && metaA.base.length > 2;
-
-                            if (isExactMatch || isRootMatch || isBaseMatch || getBigramDiceSimilarity(metaA.clean, metaB.clean) >= 0.70) {
-                                const idA = a.trackId || a.uri?.split(':')[2];
-                                const idB = b.trackId || b.uri?.split(':')[2];
-                                if (idA) collidingIds.add(idA);
-                                if (idB) collidingIds.add(idB);
-                            }
-                        }
-                    }
-                }
-            }
-
-            for (const group of titleBuckets.values()) {
-                if (group.length > 1) {
-                    for (let i = 0; i < group.length; i++) {
-                        const a = group[i];
-                        const infoA = trackMetaCache.get(a).artInfo;
-                        for (let j = i + 1; j < group.length; j++) {
-                            const b = group[j];
-                            const infoB = trackMetaCache.get(b).artInfo;
-                            const primaryAInB = (infoA.primaryId && infoB.idSet.has(infoA.primaryId)) || (infoA.primary && infoB.artistSet.has(infoA.primary));
-                            const primaryBInA = (infoB.primaryId && infoA.idSet.has(infoB.primaryId)) || (infoB.primary && infoA.artistSet.has(infoB.primary));
-                            const hasArtistOverlap = primaryAInB || primaryBInA || [...infoA.artistSet].some(art => infoB.artistSet.has(art));
-                            if (hasArtistOverlap) {
-                                const idA = a.trackId || a.uri?.split(':')[2];
-                                const idB = b.trackId || b.uri?.split(':')[2];
-                                if (idA) collidingIds.add(idA);
-                                if (idB) collidingIds.add(idB);
-                            }
-                        }
-                    }
-                }
-            }
-
-            const skipNetworkForIds = new Set<ClientData>();
-            for (const t of tracksChecked) {
-                const id = t.trackId || (t.uri ? t.uri.split(':')[2] : null);
-                if (id && !collidingIds.has(id)) {
-                    skipNetworkForIds.add(id);
-                }
-            }
-
-            mainButton.innerText = "Popularity...";
-            tracksChecked = await fetchPopularityForMultipleTracks(
-                tracksChecked,
-                (p) => { mainButton.innerText = `Pop ${Math.floor(p)}%`; },
-                1,
-                skipNetworkForIds
-            );
-        }
-
-        mainButton.innerText = "Dedup...";
-        const { unique, removed } = await deduplicateTracks(
-            tracksChecked,
-            true,
-            isArtistPage,
-            (p) => { mainButton.innerText = `Dedup ${p}%`; },
-            'deduplicateOnly'
-        );
-
-        const allIds = tracksChecked.map(t => (t.uri && t.uri.startsWith("spotify:local:")) ? null : t.uri.split(':')[2]).filter(Boolean);
-        const metaMap = await idb.getMany('trackMetadata', allIds);
-        tracksChecked.forEach(t => {
-            const id = (t.uri && t.uri.startsWith("spotify:local:")) ? null : t.uri.split(':')[2];
-            const meta = id ? metaMap.get(id) : null;
-            t.isrc = t.isrc || t.track?.external_ids?.isrc || meta?.external_ids?.isrc || null;
-            if (t.isrc && t.track) {
-                if (!t.track.external_ids) t.track.external_ids = {};
-                t.track.external_ids.isrc = t.isrc;
-            }
-        });
-
-        const familiesMap = new Map();
-        const trackToFamilyMap = new Map();
-
-        const uniqueUriMap = new Map();
-        unique.forEach(t => {
-            if (!uniqueUriMap.has(t.uri)) uniqueUriMap.set(t.uri, t);
-        });
-
-        removed.forEach(dupTrack => {
-            let keeper = dupTrack._keptTrack;
-            if (!keeper && dupTrack.uri) {
-                keeper = uniqueUriMap.get(dupTrack.uri) || null;
-                if (keeper) dupTrack._keptTrack = keeper;
-            }
-            if (!keeper) return;
-            const familyKey = keeper._instanceId;
-            if (!familiesMap.has(familyKey)) {
-                const newFam = {
-                    familyId: familyKey,
-                    keeper: keeper,
-                    confidentDuplicates: [],
-                    possibleDuplicates: []
-                };
-                familiesMap.set(familyKey, newFam);
-                trackToFamilyMap.set(keeper._instanceId, newFam);
-            }
-            const family = familiesMap.get(familyKey);
-            family.confidentDuplicates.push(dupTrack);
-            trackToFamilyMap.set(dupTrack._instanceId, family);
-        });
-
-        const genericStructuralTitles = new Set(['intro', 'outro', 'interlude', 'prelude', 'skit']);
-        const artistBuckets = new Map();
-
-        unique.forEach(uTrack => {
-            const artistKey = getTrackArtistInfo(uTrack).primary || (uTrack.artistName || "").toLowerCase().trim() || "unknown";
-            if (!artistBuckets.has(artistKey)) artistBuckets.set(artistKey, []);
-            artistBuckets.get(artistKey).push(uTrack);
-        });
-
-        const linkDuplicatePair = (trackA, trackB) => {
-            let familyA = trackToFamilyMap.get(trackA._instanceId);
-            let familyB = trackToFamilyMap.get(trackB._instanceId);
-
-            if (familyA && familyB) {
-                return;
-            }
-
-            let targetFamily = familyA || familyB;
-            let targetCandidate = familyA ? trackB : trackA;
-
-            if (!targetFamily) {
-                const comp = compareDuplicateKeepers(trackA, trackB);
-                const keeper = comp <= 0 ? trackA : trackB;
-                targetCandidate = comp <= 0 ? trackB : trackA;
-
-                targetFamily = {
-                    familyId: keeper._instanceId,
-                    keeper: keeper,
-                    confidentDuplicates: [],
-                    possibleDuplicates: []
-                };
-                familiesMap.set(targetFamily.familyId, targetFamily);
-                trackToFamilyMap.set(keeper._instanceId, targetFamily);
-            } else if (targetFamily.confidentDuplicates.length === 0 && compareDuplicateKeepers(targetCandidate, targetFamily.keeper) < 0) {
-                const oldKeeper = targetFamily.keeper;
-                familiesMap.delete(oldKeeper._instanceId);
-                targetFamily.keeper = targetCandidate;
-                targetFamily.familyId = targetCandidate._instanceId;
-                familiesMap.set(targetFamily.familyId, targetFamily);
-                trackToFamilyMap.set(targetFamily.familyId, targetFamily);
-                targetCandidate = oldKeeper;
-
-                targetFamily.possibleDuplicates.forEach(pd => {
-                    const scoreObj = calculatePossibleDuplicateScore(targetFamily.keeper, pd);
-                    pd._possibleScore = scoreObj.score;
-                    pd._possibleReason = scoreObj.reason;
-                });
-            }
-
-            if (targetCandidate._instanceId === targetFamily.keeper._instanceId) return;
-
-            if (!targetFamily.confidentDuplicates.some(cd => cd._instanceId === targetCandidate._instanceId) &&
-                !targetFamily.possibleDuplicates.some(pd => pd._instanceId === targetCandidate._instanceId)) {
-                const scoreObj = calculatePossibleDuplicateScore(targetFamily.keeper, targetCandidate);
-                targetCandidate._possibleScore = scoreObj.score;
-                targetCandidate._possibleReason = scoreObj.reason;
-                targetFamily.possibleDuplicates.push(targetCandidate);
-                trackToFamilyMap.set(targetCandidate._instanceId, targetFamily);
-            }
-        };
-
-        artistBuckets.forEach(artistTracks => {
-            if (artistTracks.length < 2) return;
-
-            for (let a = 0; a < artistTracks.length; a++) {
-                const trackA = artistTracks[a];
-                const rawA = trackA.songTitle || trackA.name || "";
-                const cleanA = getCleanTitle(rawA);
-                const rootA = getRootTitle(rawA);
-                if (!cleanA) continue;
-
-                for (let b = a + 1; b < artistTracks.length; b++) {
-                    const trackB = artistTracks[b];
-                    const rawB = trackB.songTitle || trackB.name || "";
-                    const cleanB = getCleanTitle(rawB);
-                    const rootB = getRootTitle(rawB);
-                    if (!cleanB) continue;
-
-                    let isMatch = false;
-                    if (cleanA === cleanB) {
-                        isMatch = true;
-                    } else if (rootA && rootB && rootA === rootB) {
-                        isMatch = true;
-                    } else if (getBigramDiceSimilarity(cleanA, cleanB) >= 0.70) {
-                        isMatch = true;
-                    }
-
-                    if (!isMatch) continue;
-
-                    if (genericStructuralTitles.has(rootA || cleanA)) {
-                        const albumA = (trackA.albumName || trackA.album?.name || "").toLowerCase();
-                        const albumB = (trackB.albumName || trackB.album?.name || "").toLowerCase();
-                        const durDiff = Math.abs((trackA.durationMs || 0) - (trackB.durationMs || 0));
-                        if (albumA !== albumB && durDiff > 10000) continue;
-                    }
-
-                    linkDuplicatePair(trackA, trackB);
-                }
-            }
-        });
-
-        const titleBuckets = new Map();
-        const isrcBuckets = new Map();
-
-        unique.forEach(uTrack => {
-            const raw = uTrack.songTitle || uTrack.name || "";
-            const root = getRootTitle(raw);
-            const clean = getCleanTitle(raw);
-            const titleKeys = new Set<ClientData>();
-            if (root) titleKeys.add(root);
-            if (clean) titleKeys.add(clean);
-            titleKeys.forEach(k => {
-                if (!titleBuckets.has(k)) titleBuckets.set(k, []);
-                titleBuckets.get(k).push(uTrack);
-            });
-            const isrc = uTrack.isrc || uTrack.track?.external_ids?.isrc;
-            if (isrc) {
-                if (!isrcBuckets.has(isrc)) isrcBuckets.set(isrc, []);
-                isrcBuckets.get(isrc).push(uTrack);
-            }
-        });
-
-        isrcBuckets.forEach(isrcTracks => {
-            if (isrcTracks.length < 2) return;
-            for (let a = 0; a < isrcTracks.length; a++) {
-                const trackA = isrcTracks[a];
-                for (let b = a + 1; b < isrcTracks.length; b++) {
-                    linkDuplicatePair(trackA, isrcTracks[b]);
-                }
-            }
-        });
-
-        titleBuckets.forEach((bucketTracks, rootTitleKey) => {
-            if (bucketTracks.length < 2) return;
-            const isGeneric = genericStructuralTitles.has(rootTitleKey);
-
-            for (let a = 0; a < bucketTracks.length; a++) {
-                const trackA = bucketTracks[a];
-                const infoA = getTrackArtistInfo(trackA);
-
-                for (let b = a + 1; b < bucketTracks.length; b++) {
-                    const trackB = bucketTracks[b];
-                    const infoB = getTrackArtistInfo(trackB);
-                    const isSamePrimary = (infoA.primaryId && infoB.primaryId && infoA.primaryId === infoB.primaryId) || (infoA.primary && infoA.primary === infoB.primary);
-                    if (isSamePrimary) continue;
-
-                    const isrcA = trackA.isrc || trackA.track?.external_ids?.isrc;
-                    const isrcB = trackB.isrc || trackB.track?.external_ids?.isrc;
-                    const hasSameIsrc = isrcA && isrcB && isrcA === isrcB;
-
-                    const pcA = trackA.playCount !== "N/A" && trackA.playCount != null ? Number(trackA.playCount) : null;
-                    const pcB = trackB.playCount !== "N/A" && trackB.playCount != null ? Number(trackB.playCount) : null;
-                    const hasSamePlays = pcA !== null && pcB !== null && pcA === pcB && pcA > 0;
-
-                    if (isGeneric && !hasSameIsrc && !hasSamePlays) continue;
-
-                    const primaryAInB = (infoA.primaryId && infoB.idSet.has(infoA.primaryId)) || (infoA.primary && infoB.artistSet.has(infoA.primary));
-                    const primaryBInA = (infoB.primaryId && infoA.idSet.has(infoB.primaryId)) || (infoB.primary && infoA.artistSet.has(infoB.primary));
-
-                    const durA = trackA.durationMs || trackA.durationMilis || trackA.track?.duration_ms || 0;
-                    const durB = trackB.durationMs || trackB.durationMilis || trackB.track?.duration_ms || 0;
-                    const durDiffSec = Math.abs(durA - durB) / 1000;
-
-                    const isSwapped = primaryAInB && primaryBInA;
-                    const isOneWay = primaryAInB || primaryBInA;
-
-                    let shouldLink = false;
-                    if (hasSameIsrc) {
-                        shouldLink = true;
-                    } else if (hasSamePlays && isOneWay) {
-                        shouldLink = true;
-                    } else if (isSwapped) {
-                        shouldLink = true;
-                    } else if (isOneWay && durDiffSec <= 3.5) {
-                        shouldLink = true;
-                    }
-
-                    if (shouldLink) {
-                        linkDuplicatePair(trackA, trackB);
-                    }
-                }
-            }
-        });
-
-        familiesMap.forEach(f => {
-            f._maxPossibleScore = f.possibleDuplicates.length > 0
-                ? Math.max(0, ...f.possibleDuplicates.map(pd => pd._possibleScore || 0))
-                : 0;
-            f.possibleDuplicates.sort((a, b) => (b._possibleScore || 0) - (a._possibleScore || 0));
-        });
-
-        const allFamilies = Array.from(familiesMap.values());
-        const totalConfidentCount = allFamilies.reduce((sum, f) => sum + f.confidentDuplicates.length, 0);
-        const totalPossibleCount = allFamilies.reduce((sum, f) => sum + f.possibleDuplicates.length, 0);
-
-        if (totalConfidentCount === 0 && totalPossibleCount === 0) {
-            showNotification(isLocalFilesPage(currentUri) ? "No duplicate tracks found in Local Files!" : "No duplicate tracks found in this playlist!");
-            return;
-        }
-
-        const { sourceName } = await fetchCleanSourceNameAndArtist(currentUri);
-        resetButtons();
-
-        await showDuplicateAuditModal({
-            families: allFamilies,
-            allTracks: tracksChecked,
-            currentUri,
-            sourceName,
-            isOwnedPlaylist
-        });
-
-    } catch (err) {
-        console.error("[BoxsMix] Duplicate audit failed:", err);
-        showNotification(err.message || "Failed to audit duplicates.", true);
-    } finally {
-        resetButtons();
-    }
-  }
-
-  function showDuplicateAuditModal({ families, allTracks, currentUri, sourceName, isOwnedPlaylist }) {
-    return new Promise<void>((resolve) => {
-        const existingOverlay = document.getElementById("boxsmix-duplicate-audit-overlay");
-        if (existingOverlay) {
-            existingOverlay._cleanup?.();
-            existingOverlay.remove();
-        }
-
-        const overlay = document.createElement("div");
-        overlay.id = "boxsmix-duplicate-audit-overlay";
-        overlay.className = "boxsmix-font-scope";
-        overlay.style.cssText = `position: fixed; top: 0; left: 0; width: 100%; height: 100%; background-color: rgba(0, 0, 0, 0.7); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); z-index: 2002; display: flex; justify-content: center; align-items: center; opacity: 0; transition: opacity 0.2s ease;`;
-
-        const modalContainer = document.createElement("div");
-        modalContainer.className = "boxsmix-duplicate-audit-modal boxsmix-modal-container boxsmix-font-scope";
-        modalContainer.style.cssText = `box-sizing: border-box !important; position: relative !important; z-index: 2003; width: min(1150px, 95vw) !important; max-width: 1150px !important; min-width: min(340px, 95vw) !important; min-height: 0 !important; max-height: 90vh !important; flex-shrink: 0 !important; display: flex; flex-direction: column; border-radius: 30px; overflow: hidden; background-color: #181818 !important; color: var(--spice-text, #ffffff); border: 1px solid #282828; box-shadow: 0 20px 50px rgba(0,0,0,0.6);`;
-
-        const shadowRoot = modalContainer.attachShadow({ mode: "open" });
-        const abortController = new AbortController();
-
-        const familiesState = families.map(f => {
-            const confidentDuplicates = f.confidentDuplicates.map(t => {
-                const cd = { ...t };
-                cd._suspicionScore = calculateConfidentSuspicionScore(f.keeper, cd);
-                return cd;
-            });
-            confidentDuplicates.sort((a, b) => (b._suspicionScore ?? 0) - (a._suspicionScore ?? 0));
-            const maxSusp = confidentDuplicates.length > 0
-                ? Math.max(...confidentDuplicates.map(cd => cd._suspicionScore ?? -1000))
-                : -1000;
-            return {
-                familyId: f.familyId,
-                keeper: { ...f.keeper },
-                confidentDuplicates,
-                possibleDuplicates: f.possibleDuplicates.map(t => ({ ...t })),
-                _maxPossibleScore: f._maxPossibleScore || 0,
-                _maxSuspicionScore: maxSusp
-            };
-        });
-        familiesState.sort((a, b) => (b._maxSuspicionScore ?? -1000) - (a._maxSuspicionScore ?? -1000));
-
-        const totalConfidentCount = familiesState.reduce((sum, f) => sum + f.confidentDuplicates.length, 0);
-        const totalPossibleCount = familiesState.reduce((sum, f) => sum + f.possibleDuplicates.length, 0);
-
-        let activeTab = totalConfidentCount > 0 ? 'confident' : 'possible';
-        let searchQuery = "";
-        let currentlyPlayingUri = Spicetify.Player.data?.item?.uri || null;
-        const tabScrollPositions = { confident: 0, possible: 0 };
-
-        const isLikedSongs = isLikedSongsPage(currentUri);
-        const canModifyDirectly = isOwnedPlaylist || isLikedSongs;
-        const selectedSet = new Set<ClientData>();
-        familiesState.forEach(f => {
-            f.confidentDuplicates.forEach(t => selectedSet.add(t._instanceId));
-        });
-        let isDraggingCheckboxes = false;
-        let dragTargetState = false;
-        let lastDraggedInstanceId = null;
-
-        shadowRoot.innerHTML = `
-            <style>
-                :host { font-family: 'SpotifyMixUI', sans-serif !important; color: #fff; display: flex; flex-direction: column; width: 100%; height: 100%; }
-                *, *::before, *::after { box-sizing: border-box; font-family: 'SpotifyMixUI', sans-serif !important; }
-                .sp-da-header { display: flex; justify-content: space-between; align-items: center; padding: 24px 32px 12px !important; border-bottom: 1px solid #282828; flex-shrink: 0; }
-                .sp-da-title { margin: 0; }
-                .sp-da-close-btn { background: transparent; border: 0; padding: 0; color: #b3b3b3; cursor: pointer; transition: color 0.2s ease; display: flex; align-items: center; justify-content: center; }
-                .sp-da-close-btn:hover { color: #ffffff; }
-                .sp-da-body { padding: 15px 24px 8px !important; overflow-y: auto; flex: 1; display: flex; flex-direction: column; min-height: 0; }
-                .sp-da-footer { padding: 14px 24px !important; border-top: 1px solid #282828; flex-shrink: 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; row-gap: 10px; background-color: #181818; }
-                ${SP_AUDIT_POPOVER_CSS}
-                .sp-da-audit-pill-group { display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-radius: 7px; padding: 4px 10px; height: 30px; box-sizing: border-box; flex-shrink: 0; user-select: none; }
-                .sp-da-audit-chip { display: flex; align-items: baseline; gap: 5px; font-size: 13px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
-                .sp-da-audit-chip-label { font-size: 10px; text-transform: uppercase; color: #888888; letter-spacing: 0.5px; font-weight: 700; }
-                .sp-da-audit-divider { width: 1px; height: 12px; background: rgba(255,255,255,0.1); }
-                .sp-mini-player-right-slot { max-width: calc(50% - 215px); }
-                @media (max-width: 950px) { .sp-da-audit-chip-label { display: none; } }
-                .toolbar-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px 12px; margin-bottom: 12px; flex-shrink: 0; }
-                .tabs-wrapper { display: inline-flex; align-items: center; gap: 2px; background-color: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08); border-radius: 20px; box-sizing: border-box; height: 34px; }
-                .tab-btn { background: transparent; border: none; color: #b3b3b3; padding: 0 16px; border-radius: 16px; font-size: 13px; font-weight: 600; cursor: pointer; transition: background-color 0.18s ease, color 0.18s ease; display: inline-flex; align-items: center; gap: 6px; height: 100%; white-space: nowrap; user-select: none; }
-                .tab-btn:not(.active):not(.is-disabled):hover { color: #ffffff; }
-                .tab-btn.active { background-color: #ffffff; color: #000000; }
-                .tab-btn.is-disabled { opacity: 0.38; cursor: not-allowed; }
-                .tab-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; font-size: 11px; font-weight: 700; border-radius: 9px; background-color: rgba(255,255,255,0.12); color: #ffffff; font-variant-numeric: tabular-nums; cursor: help; transition: background-color 0.18s ease, color 0.18s ease; }
-                .tab-btn.active .tab-badge { background-color: rgba(0,0,0,0.15); color: #000000; }
-                .search-input { background: #222222; border: 1px solid #383838; border-radius: 20px; color: #ffffff; padding: 0 14px; font-size: 13px; width: 220px; height: 34px; box-sizing: border-box; outline: none; transition: border-color 0.2s ease; }
-                .search-input:focus { border-color: #1ed760; }
-                .tab-subtitle { font-size: 12px; color: #a0a0a0; margin: 0 0 13px 4px; line-height: 1.4; display: none; }
-                .sp-da-unified-frame { display: flex; flex-direction: column; flex: 1; min-height: 180px; background-color: #222222; border: 1px solid #2e2e2e; border-radius: 8px; overflow: hidden; position: relative; }
-                .table-header-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 17px; border-bottom: 1px solid rgba(255,255,255,0.06); background-color: rgba(255,255,255,0.02); margin-bottom: 0; flex-shrink: 0; box-sizing: border-box; }
-                .list-container { flex: 1; overflow-y: auto; background-color: transparent; border-radius: 0; padding: 6px; min-height: 140px; scrollbar-width: thin; scrollbar-color: #535353 transparent; position: relative; }
-                .list-container::-webkit-scrollbar { width: 8px; }
-                .list-container::-webkit-scrollbar-track { background: transparent; }
-                .list-container::-webkit-scrollbar-thumb { background-color: #535353; border-radius: 4px; }
-                .sp-da-virtual-wrap { position: relative; width: 100%; min-height: 100%; contain: layout; }
-                .family-card { position: absolute; left: 0; width: 100%; box-sizing: border-box; background-color: rgba(255,255,255,0.02); border: 1px solid #2e2e2e; border-radius: 8px; margin: 0; overflow: hidden; display: flex; flex-direction: column; }
-                .track-row { height: 48px; box-sizing: border-box; display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; flex: 1; min-width: 0; user-select: none; cursor: default; }
-                .track-row.kept-row { position: relative; background-color: rgba(30, 215, 96, 0.06); border-bottom: 1px solid rgba(255,255,255,0.04); }
-                .track-row.kept-row::after { content: ''; position: absolute; left: 18px; top: 50%; bottom: 0; border-left: 2px solid #444444; }
-                .tree-root-slot { width: 16px; height: 16px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; z-index: 1; }
-                .tree-root-dot { width: 7px; height: 7px; background-color: #1ed760; border-radius: 50%; box-shadow: 0 0 5px rgba(30, 215, 96, 0.5); }
-                .track-row.candidate-row { background-color: transparent; border-bottom: 1px solid rgba(255,255,255,0.02); padding-left: 36px; position: relative; }
-                .track-row.candidate-row:hover { background-color: rgba(241, 94, 108, 0.08); }
-                .track-row.candidate-row:last-child { border-bottom: none; }
-                .track-row.candidate-row::before { content: ''; position: absolute; left: 18px; top: 0; bottom: 50%; width: 12px; border-left: 2px solid #444444; border-bottom: 2px solid #444444; border-bottom-left-radius: 6px; }
-                .track-row.candidate-row:not(:last-child)::after { content: ''; position: absolute; left: 18px; top: 50%; bottom: 0; border-left: 2px solid #444444; }
-                .track-row.ghost-row { background-color: rgba(255,255,255,0.015); }
-                .track-row.ghost-row:hover { background-color: rgba(255,255,255,0.04); }
-                .track-row.ghost-row > div:first-child > :not(.ghost-lock-icon), .track-row.ghost-row .plays-col, .track-row.ghost-row .date-col, .track-row.ghost-row .dur-col, .track-row.ghost-row .copy-btn { opacity: 0.4; transition: opacity 0.2s ease; }
-                .track-row.ghost-row:hover > div:first-child > :not(.ghost-lock-icon), .track-row.ghost-row:hover .plays-col, .track-row.ghost-row:hover .date-col, .track-row.ghost-row:hover .dur-col, .track-row.ghost-row:hover .copy-btn { opacity: 0.6; }
-                .ghost-lock-icon { display: flex; align-items: center; justify-content: center; width: 16px; height: 16px; color: #b3b3b3; cursor: help; flex-shrink: 0; opacity: 0.7; transition: opacity 0.2s ease; }
-                .ghost-lock-icon:hover { opacity: 1; }
-                .ghost-lock-icon svg { width: 16px; height: 16px; pointer-events: none; }
-                .sp-lock-tooltip { position: fixed; background-color: #282828; color: #ffffff; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 500; box-shadow: 0 4px 12px rgba(0,0,0,0.5); border: 1px solid #383838; pointer-events: none; white-space: nowrap; opacity: 0; visibility: hidden; transition: opacity 0.1s ease; z-index: 99999; }
-                .sp-lock-tooltip.visible { opacity: 1; visibility: visible; }
-                .jump-exact-btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; color: #b3b3b3; font-size: 11px; padding: 2px 8px; cursor: pointer; transition: all 0.15s ease; white-space: nowrap; }
-                .jump-exact-btn:hover { background: rgba(30, 215, 96, 0.2); border-color: #1ed760; color: #1ed760; }
-                @keyframes spCardPulse { 0% { border-color: rgba(30, 215, 96, 0.9); box-shadow: 0 0 16px rgba(30, 215, 96, 0.4); } 70% { border-color: rgba(30, 215, 96, 0.9); box-shadow: 0 0 16px rgba(30, 215, 96, 0.4); } 100% { border-color: #2e2e2e; box-shadow: none; } }
-                .family-card.jump-highlight { animation: spCardPulse 1.4s ease-out forwards; }
-                .track-text-wrapper { flex-grow: 1; overflow: hidden; display: flex; flex-direction: column; padding-right: 10px; min-width: 0; }
-                .main-image-container { width: 34px; height: 34px; min-width: 34px; min-height: 34px; border-radius: 4px; background-color: #282828; position: relative; aspect-ratio: 1 / 1; flex-shrink: 0; }
-                .main-image-image2 { position: absolute; top: 0; left: 0; width: 100%; height: 100%; transition: opacity 0.3s ease; object-fit: cover; border-radius: 4px; }
-                .track-title { color: #ffffff; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; display: flex; align-items: center; gap: 6px; }
-                .track-explicit-tag { background: rgba(255,255,255,0.2); color: #fff; font-size: 9px; font-weight: 700; padding: 1px 4px; border-radius: 2px; height: 13px; line-height: 12px; flex-shrink: 0; }
-                .track-artist-line { display: flex; font-size: 12px; color: #b3b3b3; min-width: 0; margin-top: 2px; }
-                .track-artist-names { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; }
-                .track-album-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; max-width: 55%; }
-                .track-badge { font-size: 10px; font-weight: 700; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; letter-spacing: 0.5px; text-align: center; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-                .kept-badge { background-color: rgba(30, 215, 96, 0.15); color: #1ED760; border: 1px solid rgba(30, 215, 96, 0.3); }
-                .dup-badge { background-color: rgba(241, 94, 108, 0.15); color: #f15e6c; border: 1px solid rgba(241, 94, 108, 0.3); }
-                .reason-badge { background-color: rgba(232, 160, 57, 0.15); color: #e8a039; border: 1px solid rgba(232, 160, 57, 0.3); }
-                .unavailable-badge { background-color: rgba(255, 255, 255, 0.06); color: #888888; border: 1px solid rgba(255, 255, 255, 0.15); }
-                .sp-da-like-btn { background: transparent; border: none; padding: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-                .sp-da-like-btn.is-unliked { opacity: 0; }
-                .track-row:hover .sp-da-like-btn.is-unliked, .sp-da-like-btn.is-unliked:focus-visible { opacity: 1; }
-                .sp-da-like-btn:hover svg { filter: brightness(1.1); }
-                .sp-da-like-btn.is-unliked:hover svg { fill: #ffffff !important; }
-                .isrc-tag { font-size: 10px; color: #888888; background: rgba(255,255,255,0.06); padding: 2px 6px; border-radius: 3px; cursor: pointer; transition: all 0.15s ease; }
-                .isrc-tag:hover { color: #ffffff; background: rgba(255,255,255,0.12); }
-                .isrc-tag.isrc-match { background-color: rgba(30, 215, 96, 0.15); color: #1ed760; border: 1px solid rgba(30, 215, 96, 0.3); font-weight: 600; }
-                .isrc-tag.isrc-match:hover { background-color: rgba(30, 215, 96, 0.25); color: #3be377; }
-                .isrc-tag.isrc-diff { background-color: rgba(232, 160, 57, 0.15); color: #e8a039; border: 1px solid rgba(232, 160, 57, 0.3); }
-                .isrc-tag.isrc-diff:hover { background-color: rgba(232, 160, 57, 0.25); }
-                .track-cover-btn { position: relative; width: 34px; height: 34px; border-radius: 4px; border: none; padding: 0; background: transparent; cursor: pointer; flex-shrink: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; }
-                .track-play-overlay { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.55); display: flex; align-items: center; justify-content: center; opacity: 0; border-radius: 4px; color: #ffffff; pointer-events: none; z-index: 2; }
-                .track-play-overlay svg { width: 14px; height: 14px; fill: currentColor; }
-                .track-row:hover .track-play-overlay { opacity: 1; }
-                .track-row.is-playing .track-play-overlay { color: #1ed760; }
-                .track-row.is-active .track-title { color: #1ed760; }
-                .swap-btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; color: #b3b3b3; font-size: 11px; padding: 2px 8px; cursor: pointer; transition: all 0.15s ease; white-space: nowrap; }
-                .swap-btn:hover { background: rgba(30, 215, 96, 0.2); border-color: #1ed760; color: #1ed760; }
-                .row-menu-btn { background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.08); cursor: pointer; color: #b3b3b3; padding: 6px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; border-radius: 5px; width: 28px; height: 28px; transition: all 0.15s ease; }
-                .row-menu-btn:hover, .row-menu-btn.is-active { color: white; background-color: rgba(255,255,255,0.15); border-color: rgba(255,255,255,0.25); }
-                .row-menu-btn svg, .row-menu-btn svg * { width: 14px; height: 14px; fill: currentColor; }
-                .sp-row-menu { position: absolute; z-index: 9999; background: #282828; border: 1px solid #383838; border-radius: 6px; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,0.6); display: flex; flex-direction: column; min-width: 165px; backdrop-filter: blur(8px); }
-                .sp-row-menu-item { background: transparent; border: none; color: #e0e0e0; font-size: 12.5px; font-weight: 500; padding: 7px 10px; border-radius: 4px; cursor: pointer; display: flex; align-items: center; gap: 8px; text-align: left; width: 100%; transition: background-color 0.15s, color 0.15s; }
-                .sp-row-menu-item:hover { background-color: rgba(255,255,255,0.1); color: #ffffff; }
-                .sp-row-menu-item svg { width: 14px; height: 14px; flex-shrink: 0; }
-                .sp-da-btn { padding: 8px 18px; border-radius: 20px; font-weight: 550; font-size: 13px; text-transform: uppercase; border: none; cursor: pointer; transition: background-color 0.2s, transform 0.1s; }
-                .sp-da-btn:active { transform: scale(0.97); }
-                .sp-da-btn-primary { background-color: #1ED760; color: black; }
-                .sp-da-btn-primary:hover { background-color: #3BE377; }
-                .sp-da-btn-danger { background-color: #e91429; color: white; }
-                .sp-da-btn-danger:hover { background-color: #f15e6c; }
-                .sp-da-btn-secondary { background-color: #333333; color: white; padding: 8px 18px; }
-                .sp-da-btn-secondary:hover, .sp-da-btn-secondary.is-active { background-color: #444444; }
-                .sp-da-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-                .sp-checkbox-hitbox { display: flex; align-items: center; justify-content: center; width: 62px; height: 48px; margin: -7px -10px -7px -36px; padding: 0 10px 0 36px; box-sizing: border-box; cursor: pointer; flex-shrink: 0; z-index: 1; }
-                .sp-checkbox { accent-color: #1db954; width: 16px; height: 16px; cursor: pointer; margin: 0; flex-shrink: 0; }
-                .date-col { width: 55px; text-align: center; color: #b3b3b3; font-size: 12.5px; font-variant-numeric: tabular-nums; cursor: help; }
-                .plays-col { width: 55px; text-align: center; color: #b3b3b3; font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-                .plays-col.plays-match { color: #1ed760; font-weight: 600; }
-                .plays-col.plays-diff { color: #e8a039; }
-                .dur-col { width: 50px; text-align: center; position: relative; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-                .dur-main { color: #b3b3b3; font-size: 12.5px; font-variant-numeric: tabular-nums; line-height: 1; }
-                .dur-main.dur-match { color: #1ed760; font-weight: 600; }
-                .dur-diff { position: absolute; top: calc(50% + 10px); left: 50%; transform: translateX(-50%); font-size: 10px; font-variant-numeric: tabular-nums; font-weight: 500; color: #888888; white-space: nowrap; line-height: 1; pointer-events: none; }
-                .dur-diff.dur-diff-amber { color: #e8a039; }
-            </style>
-
-            <div class="sp-da-header">
-                <h1 class="sp-da-title"><span style="font-size: 24px;">Duplicate Tracks Manager</span></h1>
-                <button id="closeModalX" aria-label="Close" class="sp-da-close-btn">${closeModalIcon18Svg}</button>
-            </div>
-
-            <div class="sp-da-body">
-                <div class="toolbar-row">
-                    <div class="tabs-wrapper">
-                        <button class="tab-btn ${activeTab === 'confident' ? 'active' : ''} ${totalConfidentCount === 0 ? 'is-disabled' : ''}" id="tabConfidentBtn" data-tab="confident" ${totalConfidentCount === 0 ? 'aria-disabled="true" tabindex="-1"' : ''}>
-                            <span>Exact Duplicates</span>
-                            <span class="tab-badge" data-tooltip="Total verified exact duplicate tracks detected in this playlist">${totalConfidentCount}</span>
-                        </button>
-                        <button class="tab-btn ${activeTab === 'possible' ? 'active' : ''} ${totalPossibleCount === 0 ? 'is-disabled' : ''}" id="tabPossibleBtn" data-tab="possible" ${totalPossibleCount === 0 ? 'aria-disabled="true" tabindex="-1"' : ''}>
-                            <span>Possible Duplicates</span>
-                            <span class="tab-badge" data-tooltip="Total potential duplicate tracks detected in this playlist">${totalPossibleCount}</span>
-                        </button>
-                    </div>
-                    <input type="text" class="search-input" id="searchBox" placeholder="Filter tracks or artists...">
-                </div>
-
-                <div class="tab-subtitle" id="exactSubtitle" style="display: ${activeTab === 'confident' ? 'block' : 'none'};">
-                    Verified duplicates pre-selected for removal, ordered from highest review priority down to 100% identical matches.
-                </div>
-                <div class="tab-subtitle" id="possibleSubtitle" style="display: ${activeTab === 'possible' ? 'block' : 'none'};">
-                    These tracks share the same title and artist, but have different play counts, durations, or recordings (ISRC). Ranked from most likely duplicate to least.
-                </div>
-
-                <div class="sp-da-unified-frame">
-                    <div class="table-header-row" id="tableHeaderRow">
-                        <div style="display: flex; align-items: center; gap: 12px;">
-                            <input type="checkbox" id="selectAllCheckbox" class="sp-checkbox">
-                            <span id="selectAllLabel" style="color: #ffffff; font-size: 13px; font-weight: 500;">Select All</span>
-                        </div>
-                        <div style="display: flex; align-items: center; gap: 16px; flex-shrink: 0; padding-left: 6px;">
-                            <span style="font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.5px; width: 55px; text-align: center;">Plays</span>
-                            <span style="font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.5px; width: 55px; text-align: center;">Year</span>
-                            <span style="font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.5px; width: 50px; text-align: center;">Duration</span>
-                            <div style="width: 95px;"></div>
-                        </div>
-                    </div>
-
-                    <div class="list-container" id="listContainer"></div>
-                </div>
-            </div>
-
-            <div id="miniPlayerSlot" style="flex-shrink: 0;"></div>
-
-            <div class="sp-da-footer">
-                ${renderAuditPopoverHtml({ itemTypeTitle: "Duplicates", itemTypeLower: "duplicate tracks", btnClass: "sp-da-btn sp-da-btn-secondary" })}
-                <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-                    <button id="closeModalBtn" class="sp-da-btn sp-da-btn-secondary">Close</button>
-                    ${canModifyDirectly ? `<button id="createCopyBtn" class="sp-da-btn sp-da-btn-secondary">Create Clean Copy (${allTracks.length - selectedSet.size})</button>` : ""}
-                    <button id="actionBtn" class="sp-da-btn ${canModifyDirectly ? "sp-da-btn-danger" : "sp-da-btn-primary"}">
-                        ${isLikedSongs ? `Unlike Selected (${selectedSet.size})` : (isOwnedPlaylist ? `Remove Selected (${selectedSet.size})` : `Create Clean Copy (${allTracks.length - selectedSet.size})`)}
-                    </button>
-                </div>
-            </div>
-        `;
-
-        document.body.appendChild(overlay);
-        overlay.appendChild(modalContainer);
-
-        requestAnimationFrame(() => { overlay.style.opacity = "1"; });
-
-        function updatePlaybackIcons() {
-            const isPlaying = Spicetify.Player?.isPlaying ? Spicetify.Player.isPlaying() : false;
-            shadowRoot.querySelectorAll<HTMLElement>(".track-row").forEach(row => {
-                const uri = row.dataset.trackUri;
-                const isCurrent = uri && uri === currentlyPlayingUri;
-                const showPause = isCurrent && isPlaying;
-                row.classList.toggle("is-active", isCurrent);
-                row.classList.toggle("is-playing", showPause);
-                const overlay = row.querySelector<HTMLElement>(".track-play-overlay");
-                if (overlay) overlay.innerHTML = showPause ? pauseIconSvg : playIconSvg;
-            });
-        }
-
-        function onPlayerStateChange() {
-            const item = Spicetify.Player.data?.item;
-            if (item?.uri) currentlyPlayingUri = item.uri;
-            updatePlaybackIcons();
-        }
-
-        Spicetify.Player.addEventListener("onplaypause", onPlayerStateChange);
-        Spicetify.Player.addEventListener("songchange", onPlayerStateChange);
-
-        const summaryPillGroup = document.createElement("div");
-        summaryPillGroup.className = "sp-da-audit-pill-group";
-        summaryPillGroup.innerHTML = `
-            <div class="sp-da-audit-chip" title="Total tracks in playlist"><span class="sp-da-audit-chip-label">Total</span><span id="summaryTotal" style="color: #ffffff;">${allTracks.length}</span></div>
-            <div class="sp-da-audit-divider"></div>
-            <div class="sp-da-audit-chip" title="${isLikedSongs ? "Selected duplicates to unlike" : "Selected duplicates to remove"}"><span class="sp-da-audit-chip-label">${isLikedSongs ? "Unlike" : "Remove"}</span><span id="summarySelected" style="color: #f15e6c;">${selectedSet.size}</span></div>
-            <div class="sp-da-audit-divider"></div>
-            <div class="sp-da-audit-chip" title="Remaining tracks after cleanup"><span class="sp-da-audit-chip-label">Kept</span><span id="summaryRemaining" style="color: #1ED760;">${allTracks.length - selectedSet.size}</span></div>
-        `;
-        const summarySelectedEl = summaryPillGroup.querySelector<HTMLElement>("#summarySelected");
-        const summaryRemainingEl = summaryPillGroup.querySelector<HTMLElement>("#summaryRemaining");
-
-        const miniPlayer = createMiniPlayerController({
-            root: shadowRoot,
-            rightSlotContent: summaryPillGroup,
-            signal: abortController.signal,
-            onTrackChange: (uri) => {
-                currentlyPlayingUri = uri;
-                updatePlaybackIcons();
-            }
-        });
-
-        shadowRoot.querySelector<HTMLElement>("#miniPlayerSlot").appendChild(miniPlayer.element);
-
-        const listContainer = shadowRoot.querySelector<HTMLElement>("#listContainer");
-        const tableHeaderRow = shadowRoot.querySelector<HTMLElement>("#tableHeaderRow");
-        const selectAllCheckbox = shadowRoot.querySelector<HTMLInputElement>("#selectAllCheckbox");
-        const selectAllLabel = shadowRoot.querySelector<HTMLElement>("#selectAllLabel");
-        const actionBtn = shadowRoot.querySelector<HTMLButtonElement>("#actionBtn");
-        const createCopyBtn = shadowRoot.querySelector<HTMLButtonElement>("#createCopyBtn");
-        const searchBox = shadowRoot.querySelector<HTMLInputElement>("#searchBox");
-        const tabConfidentBtn = shadowRoot.querySelector<HTMLButtonElement>("#tabConfidentBtn");
-        const tabPossibleBtn = shadowRoot.querySelector<HTMLButtonElement>("#tabPossibleBtn");
-        const exactSubtitle = shadowRoot.querySelector<HTMLElement>("#exactSubtitle");
-        const possibleSubtitle = shadowRoot.querySelector<HTMLElement>("#possibleSubtitle");
-        const lockTooltip = document.createElement("div");
-        lockTooltip.className = "sp-lock-tooltip";
-        shadowRoot.appendChild(lockTooltip);
-
-        const positionAndShowTooltip = (targetEl, text) => {
-            lockTooltip.textContent = text;
-            const rect = targetEl.getBoundingClientRect();
-            const xCenter = rect.left + rect.width / 2;
-            const halfTip = (lockTooltip.offsetWidth || 340) / 2;
-            lockTooltip.style.left = `${Math.max(halfTip + 12, Math.min(window.innerWidth - halfTip - 12, xCenter))}px`;
-            if (rect.top < 65) {
-                lockTooltip.style.top = `${rect.bottom + 6}px`;
-                lockTooltip.style.transform = "translate(-50%, 0)";
-            } else {
-                lockTooltip.style.top = `${rect.top - 6}px`;
-                lockTooltip.style.transform = "translate(-50%, -100%)";
-            }
-            lockTooltip.classList.add("visible");
-        };
-
-        let badgeTooltipTimer = null;
-        const tabsWrapper = shadowRoot.querySelector<HTMLElement>(".tabs-wrapper");
-        if (tabsWrapper) {
-            tabsWrapper.addEventListener("mouseover", (e) => {
-                const badge = (e.target as HTMLElement).closest<HTMLElement>(".tab-badge");
-                if (!badge || !badge.dataset.tooltip) return;
-                if (badgeTooltipTimer) clearTimeout(badgeTooltipTimer);
-                badgeTooltipTimer = setTimeout(() => {
-                    if (badge.isConnected) {
-                        positionAndShowTooltip(badge, badge.dataset.tooltip);
-                    }
-                }, 400);
-            });
-
-            tabsWrapper.addEventListener("mouseout", (e) => {
-                const badge = (e.target as HTMLElement).closest<HTMLElement>(".tab-badge");
-                if (badge && (!e.relatedTarget || !badge.contains((e.relatedTarget as Node)))) {
-                    if (badgeTooltipTimer) {
-                        clearTimeout(badgeTooltipTimer);
-                        badgeTooltipTimer = null;
-                    }
-                    lockTooltip.classList.remove("visible");
-                }
-            });
-
-            tabsWrapper.addEventListener("click", () => {
-                if (badgeTooltipTimer) {
-                    clearTimeout(badgeTooltipTimer);
-                    badgeTooltipTimer = null;
-                }
-                lockTooltip.classList.remove("visible");
-            });
-        }
-
-        listContainer.addEventListener("mouseover", (e) => {
-            if (badgeTooltipTimer) {
-                clearTimeout(badgeTooltipTimer);
-                badgeTooltipTimer = null;
-            }
-            const icon = (e.target as HTMLElement).closest<HTMLElement>(".ghost-lock-icon");
-            if (!icon) return;
-            positionAndShowTooltip(icon, "Exact duplicate queued for removal in Exact Duplicates tab");
-        });
-
-        listContainer.addEventListener("mouseout", (e) => {
-            const icon = (e.target as HTMLElement).closest<HTMLElement>(".ghost-lock-icon");
-            if (icon && (!e.relatedTarget || !icon.contains((e.relatedTarget as Node)))) {
-                lockTooltip.classList.remove("visible");
-            }
-        });
-
-        listContainer.addEventListener("scroll", () => {
-            lockTooltip.classList.remove("visible");
-        }, { passive: true });
-
-        const { close: closeRowMenu, open: openRowMenu, isOpen: isRowMenuOpen } = createTrackRowMenu(shadowRoot, modalContainer, () => shadowRoot.querySelector<HTMLElement>("#miniPlayerSlot")?.offsetHeight || 0);
-
-        const auditBackupController = createAuditBackupExportController({
-            shadowRoot,
-            sourceName,
-            itemTypeName: "Duplicate Tracks",
-            backupSuffix: "(Duplicates Backup)",
-            exportFileName: `boxsmix_duplicates_${sourceName.toLowerCase().replace(/[^a-z0-9]/g, "_")}.json`,
-            getSelectedTracks: () => allTracks.filter(t => selectedSet.has(t._instanceId)),
-            closeRowMenu
-        });
-
-        const updateSummary = () => {
-            const count = selectedSet.size;
-            const remainingCount = allTracks.length - count;
-            if (summarySelectedEl) summarySelectedEl.textContent = String(count);
-            if (summaryRemainingEl) summaryRemainingEl.textContent = String(remainingCount);
-            actionBtn.disabled = count === 0;
-            if (createCopyBtn) createCopyBtn.disabled = count === 0 || remainingCount === 0;
-            auditBackupController.updateSelectedCount(count);
-            if (isLikedSongs) {
-                actionBtn.textContent = `Unlike Selected (${count})`;
-                if (createCopyBtn) createCopyBtn.textContent = `Create Clean Copy (${remainingCount})`;
-            } else if (isOwnedPlaylist) {
-                actionBtn.textContent = `Remove Selected (${count})`;
-                if (createCopyBtn) createCopyBtn.textContent = `Create Clean Copy (${remainingCount})`;
-            } else {
-                actionBtn.textContent = `Create Clean Copy (${remainingCount})`;
-            }
-        };
-
-        const renderTrackRowHtml = (track, isKept, familyId, candidateType, keeperTrack = null) => {
-            const { title, artist, album, uri, isrc, isExplicit, durationMs, duration, rawPlays, isLocal, coverUrl, needsCoverLoad, trackLink, albumLink, isUnavailable } = getAuditTrackInfo(track);
-            const keeperIsrc = keeperTrack ? (keeperTrack.isrc || keeperTrack.track?.external_ids?.isrc || keeperTrack.external_ids?.isrc || null) : null;
-            const plays = formatPlayCount(rawPlays, "rounded_abbreviated", !isUnavailable && !isLocal);
-
-            const releaseDate = track.trueReleaseDate || track.releaseDate || track.track?.album?.release_date || null;
-            const year = formatReleaseDate(releaseDate, "YYYY");
-            const fullDate = formatReleaseDate(releaseDate, "MMM D, YYYY");
-            const hoverDateTitle = (fullDate && fullDate !== "―") ? `Released: ${fullDate}` : "Release Date Unavailable";
-
-            const isChecked = selectedSet.has(track._instanceId);
-            const isPlaying = Spicetify.Player?.isPlaying ? Spicetify.Player.isPlaying() : false;
-            const isCurrent = uri && uri === currentlyPlayingUri;
-            const showPause = isCurrent && isPlaying;
-
-            let badgeHtml = '';
-            if (isKept) {
-                badgeHtml = `<span class="track-badge kept-badge">Kept</span>`;
-            } else if (candidateType === 'confident') {
-                badgeHtml = `<span class="track-badge dup-badge">Duplicate</span>`;
-            } else if (candidateType === 'ghost') {
-                badgeHtml = `<span class="track-badge dup-badge" style="opacity: 0.85;" title="Managed in Exact Duplicates tab">Exact Duplicate</span>`;
-            } else if (track._possibleReason) {
-                badgeHtml = `<span class="track-badge reason-badge">${escapeHtml(track._possibleReason)}</span>`;
-            }
-            if (isUnavailable) {
-                badgeHtml += `<span class="track-badge unavailable-badge" title="This track is unavailable in your region">Unavailable</span>`;
-            }
-
-            const targetFamily = familiesState.find(f => f.familyId === familyId);
-            const activePool = targetFamily ? (candidateType === 'confident' ? targetFamily.confidentDuplicates : [...targetFamily.confidentDuplicates, ...targetFamily.possibleDuplicates]) : [];
-            const keeperUri = keeperTrack?.uri || null;
-            const isSameUri = !isKept && uri && keeperUri && uri === keeperUri;
-            const hasSharedMatchInFamily = activePool.some(d => (uri && d.uri === uri) || (isrc && (d.isrc || d.track?.external_ids?.isrc) === isrc));
-
-            let isrcBadgeHtml = '';
-            if (isSameUri) {
-                const sameUriTitle = isLocal ? `Identical Local File (URI: ${uri} • Click to copy)` : `Identical Spotify Track (URI: ${uri} • Click to copy)`;
-                isrcBadgeHtml = `<span class="isrc-tag isrc-match" data-copy-text="${uri}" title="${sameUriTitle}">Same URI</span>`;
-            } else if (isLocal) {
-                isrcBadgeHtml = `<span class="isrc-tag isrc-diff" data-copy-text="${uri}" title="Local Audio File (URI: ${uri} • Click to copy)">Local File</span>`;
-            } else if (isKept && isrc) {
-                const keeperClass = hasSharedMatchInFamily ? "isrc-tag isrc-match" : "isrc-tag";
-                isrcBadgeHtml = `<span class="${keeperClass}" data-copy-text="${isrc}" data-isrc="${isrc}" title="ISRC: ${isrc} (Click to copy)">ISRC</span>`;
-            } else if (!isKept && keeperIsrc && isrc && isrc === keeperIsrc) {
-                isrcBadgeHtml = `<span class="isrc-tag isrc-match" data-copy-text="${isrc}" data-isrc="${isrc}" title="Shared Recording Master (ISRC: ${isrc} • Click to copy)">Same ISRC</span>`;
-            } else if (!isKept && keeperIsrc && isrc && isrc !== keeperIsrc) {
-                isrcBadgeHtml = `<span class="isrc-tag isrc-diff" data-copy-text="${isrc}" data-isrc="${isrc}" title="Different Recording Master (ISRC: ${isrc} • Click to copy)">Diff ISRC</span>`;
-            } else if (isrc) {
-                isrcBadgeHtml = `<span class="isrc-tag" data-copy-text="${isrc}" data-isrc="${isrc}" title="ISRC: ${isrc} (Click to copy)">ISRC</span>`;
-            }
-
-            const rawKeeperPlays = keeperTrack ? (keeperTrack.playCount || keeperTrack.playcount) : null;
-            const hasBothPlays = !isKept && rawPlays && rawKeeperPlays && rawPlays !== "N/A" && rawKeeperPlays !== "N/A";
-            const isPlaysMatch = hasBothPlays && Number(rawPlays) === Number(rawKeeperPlays) && Number(rawPlays) > 0;
-            const isPlaysDiff = hasBothPlays && Number(rawPlays) !== Number(rawKeeperPlays);
-
-            let playsClass = "";
-            let playsTitle = `Stream Count: ${rawPlays || 'N/A'}`;
-            if (isPlaysMatch) {
-                playsClass = "plays-match";
-                playsTitle = `Shared Spotify stream count: ${Number(rawPlays).toLocaleString()}`;
-            } else if (isPlaysDiff) {
-                playsClass = "plays-diff";
-                playsTitle = `Different stream count (Candidate: ${plays} vs Kept: ${formatPlayCount(rawKeeperPlays, "rounded_abbreviated", isTrackItemPlayable(keeperTrack) && !Spicetify.URI.isLocal(keeperTrack?.uri || ''))})`;
-            }
-
-            const durK = keeperTrack ? (keeperTrack.durationMs || keeperTrack.durationMilis || keeperTrack.track?.duration_ms || 0) : 0;
-            const keeperDuration = keeperTrack ? formatDuration(durK) : null;
-            const isDurationMatch = !isKept && keeperDuration && duration === keeperDuration;
-            const durDiffSec = !isKept && durK > 0 ? Math.round((durationMs - durK) / 1000) : 0;
-
-            let durDiffHtml = '';
-            if (!isKept && durK > 0 && !isDurationMatch) {
-                const absSec = Math.abs(durDiffSec);
-                const isLonger = durDiffSec > 0;
-                let formattedDiff = '';
-                if (absSec >= 60) {
-                    const m = Math.floor(absSec / 60);
-                    const s = absSec % 60;
-                    formattedDiff = `${isLonger ? '+' : '-'}${m}:${s.toString().padStart(2, '0')}`;
-                } else {
-                    formattedDiff = `${isLonger ? '+' : '-'}${absSec}s`;
-                }
-
-                const diffColorClass = absSec >= 3 ? 'dur-diff-amber' : '';
-                durDiffHtml = `<span class="dur-diff ${diffColorClass}">${formattedDiff}</span>`;
-            }
-
-            const durTitle = isDurationMatch
-                ? `Duration matches keeper (${duration})`
-                : (!isKept && durK > 0
-                    ? `Duration: ${duration} (${durDiffSec > 0 ? '+' : ''}${durDiffSec}s vs keeper)`
-                    : `Duration: ${duration}`);
-
-            const isGhost = candidateType === 'ghost';
-            const showSwapBtn = !isKept && !isGhost && (candidateType === 'confident' || (targetFamily && targetFamily.confidentDuplicates.length === 0));
-
-            const isDirectlyLiked = isTrackDirectlyLiked(track);
-            const isIsrcLiked = !isDirectlyLiked && Boolean(isrc && activeLikedIsrcSet?.has(isrc));
-            const likeTitle = isDirectlyLiked
-                ? "In your Liked Songs (Click to unlike)"
-                : (isIsrcLiked
-                    ? "Another version in Liked Songs (Same ISRC) • Click to like"
-                    : "Add to Liked Songs");
-            const likeSvg = isDirectlyLiked
-                ? LIKE_BUTTON_ICON_LIKED
-                : (isIsrcLiked ? LIKE_BUTTON_ICON_ISRC_LIKED : LIKE_BUTTON_ICON_NOT_LIKED);
-            const likeColor = isDirectlyLiked || isIsrcLiked ? "#1ed760" : "#b3b3b3";
-            const likeTransform = (isIsrcLiked && !isDirectlyLiked) ? "transform: translateY(1px);" : "";
-            const likeBtnClass = isDirectlyLiked ? "is-liked" : (isIsrcLiked ? "is-isrc-liked" : "is-unliked");
-            const likeBtnHtml = `<button class="sp-da-like-btn ${likeBtnClass}" data-track-uri="${uri}" data-isrc="${isrc || ''}" title="${likeTitle}"><svg role="img" height="16" width="16" viewBox="0 0 16 16" style="fill: ${likeColor}; ${likeTransform}">${likeSvg}</svg></button>`;
-
-            return `
-                <div class="track-row ${isKept ? 'kept-row' : (isGhost ? 'candidate-row ghost-row' : 'candidate-row')} ${isCurrent ? 'is-active' : ''} ${showPause ? 'is-playing' : ''}" data-instance-id="${track._instanceId}" data-family-id="${familyId}" data-track-uri="${uri}">
-                    <div style="display: flex; align-items: center; gap: 10px; min-width: 0; flex-grow: 1;">
-                        ${isKept ? `<div class="tree-root-slot"><div class="tree-root-dot"></div></div>` : (isGhost ? `<div class="ghost-lock-icon">${lockIconSvg}</div>` : `<label class="sp-checkbox-hitbox"><input type="checkbox" class="sp-checkbox row-checkbox" data-instance-id="${track._instanceId}" ${isChecked ? 'checked' : ''}></label>`)}
-                        <button class="track-cover-btn" data-track-uri="${uri}" data-track-title="${escapeHtml(title)}" data-track-artist="${escapeHtml(artist)}" title="Play preview">
-                            <div class="main-image-container">
-                                <img aria-hidden="false" draggable="false" loading="eager" src="${coverUrl}" alt="" class="main-image-image2 main-trackList-rowImage track-cover" width="34" height="34" style="border-radius: 4px; opacity: ${needsCoverLoad ? '0' : '1'};" data-track-uri="${uri}">
-                            </div>
-                            <div class="track-play-overlay">${showPause ? pauseIconSvg : playIconSvg}</div>
-                        </button>
-                        <div class="track-text-wrapper">
-                            <span class="track-title" title="${escapeHtml(title)}">
-                                ${escapeHtml(title)}
-                                ${isExplicit ? `<span class="track-explicit-tag">E</span>` : ''}
-                            </span>
-                            <div class="track-artist-line" title="${escapeHtml(artist)} • ${escapeHtml(album)}">
-                                <span class="track-artist-names">${escapeHtml(artist)}</span>
-                                <span class="track-album-name"><span style="margin: 0 4px;">•</span>${escapeHtml(album)}</span>
-                            </div>
-                        </div>
-                        <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0; margin-left: 8px;">
-                            ${badgeHtml}
-                            ${isrcBadgeHtml}
-                        </div>
-                        <div style="display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-left: 2px; margin-right: 6px;">
-                            ${likeBtnHtml}
-                        </div>
-                    </div>
-                    <div style="display: flex; align-items: center; gap: 16px; flex-shrink: 0; padding-left: 6px;">
-                        <span class="plays-col ${playsClass}" title="${playsTitle}">${plays}</span>
-                        <span class="date-col" title="${hoverDateTitle}">${year}</span>
-                        <div class="dur-col" title="${durTitle}">
-                            <span class="dur-main ${isDurationMatch ? 'dur-match' : ''}">${duration}</span>
-                            ${durDiffHtml}
-                        </div>
-                        <div style="display: flex; gap: 6px; justify-content: flex-end; width: 95px; align-items: center;">
-                            ${!isKept ? (isGhost ? `<button class="jump-exact-btn" data-family-id="${familyId}" title="View in Exact Duplicates tab to manage or keep this version">Manage</button>` : (showSwapBtn ? `<button class="swap-btn" data-instance-id="${track._instanceId}" data-family-id="${familyId}" title="Make this track the kept version">Keep ⇄</button>` : '')) : ''}
-                            <button class="row-menu-btn" data-title="${escapeHtml(title)}" data-artist="${escapeHtml(artist)}" data-track-link="${trackLink}" data-album-link="${albumLink}" title="More options">${threeDotsSvg}</button>
-                        </div>
-                    </div>
-                </div>
-            `;
-        };
-
-        let currentFilteredFamilies = [];
-        let familyOffsets = [];
-        let familyHeights = [];
-        let totalListHeight = 0;
-        const renderedCardsMap = new Map();
-
-        const imgObserver = createTrackImageObserver(listContainer, 34);
-
-        const renderVisibleWindow = () => {
-            const virtualWrap = listContainer.querySelector<HTMLElement>("#virtualWrap");
-            if (!virtualWrap || currentFilteredFamilies.length === 0) return;
-
-            const scrollTop = listContainer.scrollTop;
-            const clientHeight = listContainer.clientHeight || 500;
-            const bufferPx = 1000;
-
-            let startIndex = 0;
-            while (startIndex < currentFilteredFamilies.length && (familyOffsets[startIndex] + familyHeights[startIndex]) < (scrollTop - bufferPx)) {
-                startIndex++;
-            }
-
-            let endIndex = startIndex;
-            while (endIndex < currentFilteredFamilies.length && familyOffsets[endIndex] <= (scrollTop + clientHeight + bufferPx)) {
-                endIndex++;
-            }
-            endIndex = Math.min(currentFilteredFamilies.length - 1, endIndex);
-
-            const visibleFamilyIds = new Set<ClientData>();
-            for (let i = startIndex; i <= endIndex; i++) {
-                visibleFamilyIds.add(currentFilteredFamilies[i].familyId);
-            }
-
-            for (const [fId, cardEl] of renderedCardsMap.entries()) {
-                if (!visibleFamilyIds.has(fId)) {
-                    cardEl.querySelectorAll("img.track-cover[data-track-uri]").forEach(img => imgObserver.unobserve(img));
-                    cardEl.remove();
-                    renderedCardsMap.delete(fId);
-                }
-            }
-
-            for (let i = startIndex; i <= endIndex; i++) {
-                const f = currentFilteredFamilies[i];
-                if (!renderedCardsMap.has(f.familyId)) {
-                    let cardInnerHtml = '';
-                    if (activeTab === "confident") {
-                        cardInnerHtml = `
-                            ${renderTrackRowHtml(f.keeper, true, f.familyId, 'confident', f.keeper)}
-                            ${f.confidentDuplicates.map(t => renderTrackRowHtml(t, false, f.familyId, 'confident', f.keeper)).join("")}
-                        `;
-                    } else {
-                        cardInnerHtml = `
-                            ${renderTrackRowHtml(f.keeper, true, f.familyId, 'possible', f.keeper)}
-                            ${f.confidentDuplicates.map(t => renderTrackRowHtml(t, false, f.familyId, 'ghost', f.keeper)).join("")}
-                            ${f.possibleDuplicates.map(t => renderTrackRowHtml(t, false, f.familyId, 'possible', f.keeper)).join("")}
-                        `;
-                    }
-                    const cardHtml = `
-                        <div class="family-card" data-family-id="${f.familyId}" style="position: absolute; top: ${familyOffsets[i]}px; left: 0; width: 100%; height: ${familyHeights[i]}px; box-sizing: border-box;">
-                            ${cardInnerHtml}
-                        </div>
-                    `;
-                    virtualWrap.insertAdjacentHTML("beforeend", cardHtml);
-                    const cardEl = virtualWrap.lastElementChild;
-                    renderedCardsMap.set(f.familyId, cardEl);
-                    cardEl.querySelectorAll<HTMLImageElement>("img.track-cover[data-track-uri]").forEach(img => {
-                        if (img.style.opacity === "0") imgObserver.observe(img);
-                    });
-                }
-            }
-        };
-
-        const renderList = (resetScroll = false) => {
-            const q = searchQuery.toLowerCase().trim();
-            currentFilteredFamilies = familiesState.filter(f => {
-                const candidates = activeTab === "confident" ? f.confidentDuplicates : f.possibleDuplicates;
-                if (candidates.length === 0) return false;
-                if (!q) return true;
-                const matchTrack = (t) => {
-                    const title = (t.songTitle || t.name || "").toLowerCase();
-                    const artist = (t.allArtists || t.artistName || "").toLowerCase();
-                    const album = (t.albumName || "").toLowerCase();
-                    return title.includes(q) || artist.includes(q) || album.includes(q);
-                };
-                return matchTrack(f.keeper) || candidates.some(matchTrack) || (activeTab === "possible" && f.confidentDuplicates.some(matchTrack));
-            });
-
-            if (activeTab === "possible") {
-                currentFilteredFamilies.sort((a, b) => (b._maxPossibleScore || 0) - (a._maxPossibleScore || 0));
-                currentFilteredFamilies.forEach(f => {
-                    f.possibleDuplicates.sort((a, b) => (b._possibleScore || 0) - (a._possibleScore || 0));
-                });
-            }
-
-            if (currentFilteredFamilies.length === 0) {
-                for (const cardEl of renderedCardsMap.values()) {
-                    cardEl.querySelectorAll("img.track-cover[data-track-uri]").forEach(img => imgObserver.unobserve(img));
-                }
-                renderedCardsMap.clear();
-                listContainer.innerHTML = `<div style="text-align: center; padding: 40px 10px; color: #888888; font-size: 14px;">No ${activeTab === "confident" ? "exact duplicates" : "possible duplicates"} found${q ? " matching your filter" : ""}.</div>`;
-                updateSelectAllState();
-                return;
-            }
-
-            familyHeights = new Array(currentFilteredFamilies.length);
-            familyOffsets = new Array(currentFilteredFamilies.length);
-            let runningTop = 0;
-            for (let i = 0; i < currentFilteredFamilies.length; i++) {
-                const f = currentFilteredFamilies[i];
-                const candCount = (activeTab === "confident" ? f.confidentDuplicates : f.possibleDuplicates).length;
-                const ghostCount = activeTab === "possible" ? f.confidentDuplicates.length : 0;
-                const h = (candCount + ghostCount + 1) * 48 + 2;
-                familyHeights[i] = h;
-                familyOffsets[i] = runningTop;
-                runningTop += h + 8;
-            }
-            totalListHeight = runningTop;
-
-            for (const cardEl of renderedCardsMap.values()) {
-                cardEl.querySelectorAll("img.track-cover[data-track-uri]").forEach(img => imgObserver.unobserve(img));
-            }
-            renderedCardsMap.clear();
-
-            let virtualWrap = listContainer.querySelector<HTMLElement>("#virtualWrap");
-            if (!virtualWrap) {
-                listContainer.innerHTML = '<div class="sp-da-virtual-wrap" id="virtualWrap"></div>';
-                virtualWrap = listContainer.querySelector<HTMLElement>("#virtualWrap");
-            } else {
-                virtualWrap.innerHTML = "";
-            }
-            virtualWrap.style.height = `${totalListHeight}px`;
-
-            if (resetScroll) {
-                tabScrollPositions[activeTab] = 0;
-                listContainer.scrollTop = 0;
-            } else {
-                const maxScroll = Math.max(0, totalListHeight - (listContainer.clientHeight || 500));
-                const targetScroll = Math.min(tabScrollPositions[activeTab] || 0, maxScroll);
-                listContainer.scrollTop = targetScroll;
-            }
-
-            renderVisibleWindow();
-
-            requestAnimationFrame(() => {
-                if (tableHeaderRow && listContainer) {
-                    const scrollbarWidth = listContainer.offsetWidth - listContainer.clientWidth;
-                    tableHeaderRow.style.paddingRight = `${17 + scrollbarWidth}px`;
-                }
-            });
-
-            updateSelectAllState();
-            updatePlaybackIcons();
-        };
-
-        const updateSelectAllState = () => {
-            let totalCandidates = 0;
-            let selectedCandidates = 0;
-            for (let i = 0; i < currentFilteredFamilies.length; i++) {
-                const candidates = activeTab === "confident" ? currentFilteredFamilies[i].confidentDuplicates : currentFilteredFamilies[i].possibleDuplicates;
-                for (let j = 0; j < candidates.length; j++) {
-                    totalCandidates++;
-                    if (selectedSet.has(candidates[j]._instanceId)) {
-                        selectedCandidates++;
-                    }
-                }
-            }
-
-            if (totalCandidates === 0) {
-                selectAllCheckbox.checked = false;
-                selectAllCheckbox.indeterminate = false;
-                selectAllCheckbox.disabled = true;
-                selectAllLabel.textContent = "Select All (0)";
-                return;
-            }
-            selectAllCheckbox.disabled = false;
-            selectAllCheckbox.checked = selectedCandidates === totalCandidates;
-            selectAllCheckbox.indeterminate = selectedCandidates > 0 && selectedCandidates < totalCandidates;
-            selectAllLabel.textContent = `Select All (${totalCandidates})`;
-        };
-
-        tabConfidentBtn.addEventListener("click", () => {
-            if (totalConfidentCount === 0 || activeTab === "confident") return;
-            closeRowMenu();
-            auditBackupController.close();
-            auditBackupController.resetButton(selectedSet.size);
-            tabScrollPositions[activeTab] = listContainer.scrollTop;
-            activeTab = "confident";
-            tabConfidentBtn.classList.add("active");
-            tabPossibleBtn.classList.remove("active");
-            if (exactSubtitle) exactSubtitle.style.display = "block";
-            if (possibleSubtitle) possibleSubtitle.style.display = "none";
-            renderList(false);
-        });
-
-        tabPossibleBtn.addEventListener("click", () => {
-            if (totalPossibleCount === 0 || activeTab === "possible") return;
-            closeRowMenu();
-            auditBackupController.close();
-            auditBackupController.resetButton(selectedSet.size);
-            tabScrollPositions[activeTab] = listContainer.scrollTop;
-            activeTab = "possible";
-            tabPossibleBtn.classList.add("active");
-            tabConfidentBtn.classList.remove("active");
-            if (exactSubtitle) exactSubtitle.style.display = "none";
-            if (possibleSubtitle) possibleSubtitle.style.display = "block";
-            renderList(false);
-        });
-
-        let searchDebounceTimer = null;
-        searchBox.addEventListener("input", (e) => {
-            closeRowMenu();
-            auditBackupController.close();
-            searchQuery = (e.target as HTMLInputElement).value;
-            clearTimeout(searchDebounceTimer);
-            searchDebounceTimer = setTimeout(() => {
-                renderList(true);
-            }, 120);
-        });
-
-        selectAllCheckbox.addEventListener("change", (e) => {
-            closeRowMenu();
-            auditBackupController.close();
-            const checked = (e.target as HTMLInputElement).checked;
-            for (let i = 0; i < currentFilteredFamilies.length; i++) {
-                const candidates = activeTab === "confident" ? currentFilteredFamilies[i].confidentDuplicates : currentFilteredFamilies[i].possibleDuplicates;
-                for (let j = 0; j < candidates.length; j++) {
-                    const id = candidates[j]._instanceId;
-                    if (checked) selectedSet.add(id);
-                    else selectedSet.delete(id);
-                }
-            }
-            listContainer.querySelectorAll<HTMLElement>(".row-checkbox").forEach(cb => {
-                (cb as HTMLInputElement).checked = checked;
-            });
-            updateSummary();
-            updateSelectAllState();
-        });
-
-        let scrollTicking = false;
-        listContainer.addEventListener("scroll", () => {
-            closeRowMenu();
-            auditBackupController.close();
-            if (!scrollTicking) {
-                requestAnimationFrame(() => {
-                    renderVisibleWindow();
-                    scrollTicking = false;
-                });
-                scrollTicking = true;
-            }
-        }, { passive: true });
-
-        const onResize = () => {
-            renderVisibleWindow();
-            if (tableHeaderRow && listContainer) {
-                const scrollbarWidth = listContainer.offsetWidth - listContainer.clientWidth;
-                tableHeaderRow.style.paddingRight = `${17 + scrollbarWidth}px`;
-            }
-        };
-        window.addEventListener("resize", onResize, { passive: true });
-        window.addEventListener("mouseup", () => { isDraggingCheckboxes = false; lastDraggedInstanceId = null; }, { signal: abortController.signal });
-        window.addEventListener("blur", () => { isDraggingCheckboxes = false; lastDraggedInstanceId = null; }, { signal: abortController.signal });
-
-        listContainer.addEventListener("mousedown", (e) => {
-            if (e.button !== 0) return;
-            if ((e.target as HTMLElement).closest<HTMLElement>(".sp-da-like-btn")) return;
-            const hitbox = (e.target as HTMLElement).closest<HTMLInputElement>(".sp-checkbox-hitbox");
-            if (!hitbox) return;
-            const cb = hitbox.querySelector<HTMLInputElement>(".row-checkbox");
-            if (!cb) return;
-            const id = cb.dataset.instanceId;
-            if (!id) return;
-            e.preventDefault();
-            dragTargetState = !selectedSet.has(id);
-            isDraggingCheckboxes = true;
-            lastDraggedInstanceId = id;
-            if (dragTargetState) selectedSet.add(id);
-            else selectedSet.delete(id);
-            cb.checked = dragTargetState;
-            updateSummary();
-            updateSelectAllState();
-        });
-
-        listContainer.addEventListener("mouseover", (e) => {
-            if (!isDraggingCheckboxes) return;
-            const hitbox = (e.target as HTMLElement).closest<HTMLInputElement>(".sp-checkbox-hitbox");
-            if (!hitbox) return;
-            const cb = hitbox.querySelector<HTMLInputElement>(".row-checkbox");
-            if (!cb) return;
-            const id = cb.dataset.instanceId;
-            if (!id || id === lastDraggedInstanceId) return;
-            lastDraggedInstanceId = id;
-            if (selectedSet.has(id) !== dragTargetState) {
-                if (dragTargetState) selectedSet.add(id);
-                else selectedSet.delete(id);
-                cb.checked = dragTargetState;
-                updateSummary();
-                updateSelectAllState();
-            }
-        });
-
-        listContainer.addEventListener("change", (e) => {
-            if ((e.target as HTMLElement).classList.contains("row-checkbox")) {
-                const id = (e.target as HTMLElement).dataset.instanceId;
-                if ((e.target as HTMLInputElement).checked) selectedSet.add(id);
-                else selectedSet.delete(id);
-                updateSummary();
-                updateSelectAllState();
-            }
-        });
-
-        listContainer.addEventListener("click", (e) => {
-            const hitbox = (e.target as HTMLElement).closest<HTMLInputElement>(".sp-checkbox-hitbox");
-            if (hitbox && e.detail > 0) {
-                e.preventDefault();
-                return;
-            }
-            if (!(e.target as HTMLElement).closest<HTMLElement>(".row-menu-btn")) closeRowMenu();
-            auditBackupController.close();
-
-            const likeBtn = (e.target as HTMLElement).closest<HTMLElement>(".sp-da-like-btn");
-            if (likeBtn) {
-                e.stopPropagation();
-                closeRowMenu();
-                const uri = likeBtn.dataset.trackUri;
-                if (!uri) return;
-                const row = likeBtn.closest<HTMLElement>(".track-row");
-                const familyId = row?.dataset.familyId;
-                const isCurrentlyLiked = isTrackDirectlyLiked({ uri });
-
-                (async () => {
-                    try {
-                        if (isCurrentlyLiked) {
-                            await Spicetify.Platform.LibraryAPI.remove({ uris: [uri] });
-                            if (activeLikedUriSet) {
-                                activeLikedUriSet.delete(uri);
-                                const id = uri.startsWith("spotify:track:") ? uri.split(":")[2] : uri;
-                                activeLikedUriSet.delete(id);
-                            }
-                            if (typeof likeButton_removeLikedTrack === 'function') {
-                                const id = uri.startsWith("spotify:local:") ? uri : uri.replace("spotify:track:", "");
-                                likeButton_removeLikedTrack(id);
-                            }
-                            const trackIsrc = likeBtn.dataset.isrc;
-                            if (trackIsrc && activeLikedIsrcSet) {
-                                const hasOther = typeof likeButton_likedTracksByIsrc !== 'undefined' && likeButton_likedTracksByIsrc?.has(trackIsrc) && (likeButton_likedTracksByIsrc.get(trackIsrc)?.size || 0) > 0;
-                                if (!hasOther) {
-                                    activeLikedIsrcSet.delete(trackIsrc);
-                                }
-                            }
-                        } else {
-                            await Spicetify.Platform.LibraryAPI.add({ uris: [uri] });
-                            if (activeLikedUriSet) {
-                                activeLikedUriSet.add(uri);
-                                const id = uri.startsWith("spotify:track:") ? uri.split(":")[2] : uri;
-                                activeLikedUriSet.add(id);
-                            }
-                            const trackIsrc = likeBtn.dataset.isrc;
-                            if (trackIsrc && activeLikedIsrcSet) {
-                                activeLikedIsrcSet.add(trackIsrc);
-                            }
-                            if (typeof likeButton_addLikedTrack === 'function') {
-                                const id = uri.startsWith("spotify:local:") ? uri : uri.replace("spotify:track:", "");
-                                likeButton_addLikedTrack({ trackId: id, uri, name: row?.querySelector<HTMLElement>(".track-title")?.textContent?.trim() || "Track", albumId: null, albumName: "Album", isrc: trackIsrc || null, artistIds: [] }, true);
-                            }
-                        }
-                        invalidateLikedSongsCache();
-                        try {
-                            if (typeof Spicetify.Platform?.PlaylistAPI?.resync === 'function') {
-                                Spicetify.Platform.PlaylistAPI.resync("spotify:user:@me:collection");
-                            }
-                        } catch (_) {}
-                        document.dispatchEvent(new CustomEvent('likeButton_likedTracksChange'));
-
-                        if (familyId && renderedCardsMap.has(familyId)) {
-                            const oldCardEl = renderedCardsMap.get(familyId);
-                            if (oldCardEl) {
-                                oldCardEl.querySelectorAll("img.track-cover[data-track-uri]").forEach(img => imgObserver.unobserve(img));
-                                oldCardEl.remove();
-                                renderedCardsMap.delete(familyId);
-                            }
-                            renderVisibleWindow();
-                        }
-                        showNotification(isCurrentlyLiked ? "Removed from Liked Songs." : "Added to Liked Songs.");
-                    } catch (err) {
-                        showNotification(isCurrentlyLiked ? "Failed to unlike track." : "Failed to like track.", true);
-                    }
-                })();
-                return;
-            }
-
-            const coverBtn = (e.target as HTMLElement).closest<HTMLElement>(".track-cover-btn");
-            if (coverBtn) {
-                const uri = coverBtn.dataset.trackUri;
-                if (currentlyPlayingUri === uri && Spicetify.Player.isPlaying()) {
-                    Spicetify.Player.pause();
-                } else if (currentlyPlayingUri === uri && !Spicetify.Player.isPlaying()) {
-                    Spicetify.Player.play();
-                } else {
-                    const row = coverBtn.closest<HTMLElement>(".track-row");
-                    const title = coverBtn.dataset.trackTitle || row.querySelector<HTMLElement>(".track-title")?.textContent?.trim() || "";
-                    const artist = coverBtn.dataset.trackArtist || row.querySelector<HTMLElement>(".track-artist-names")?.textContent?.trim() || "";
-                    const img = row.querySelector<HTMLImageElement>(".track-cover")?.src || null;
-                    miniPlayer.playTrack(uri, { uri, name: title, songTitle: title, artistName: artist, allArtists: artist, images: img ? [{ url: img }] : [] });
-                }
-                return;
-            }
-
-            const jumpBtn = (e.target as HTMLElement).closest<HTMLElement>(".jump-exact-btn");
-            if (jumpBtn) {
-                const targetFamilyId = jumpBtn.dataset.familyId;
-                if (!targetFamilyId) return;
-
-                tabScrollPositions[activeTab] = listContainer.scrollTop;
-                searchQuery = "";
-                searchBox.value = "";
-
-                activeTab = "confident";
-                tabConfidentBtn.classList.add("active");
-                tabPossibleBtn.classList.remove("active");
-                if (exactSubtitle) exactSubtitle.style.display = "block";
-                if (possibleSubtitle) possibleSubtitle.style.display = "none";
-
-                renderList(false);
-
-                const targetIndex = currentFilteredFamilies.findIndex(f => f.familyId === targetFamilyId);
-                if (targetIndex !== -1) {
-                    const targetTop = familyOffsets[targetIndex] || 0;
-                    const containerHeight = listContainer.clientHeight || 500;
-                    const cardHeight = familyHeights[targetIndex] || 100;
-                    const centeredTop = Math.max(0, targetTop - Math.floor((containerHeight - cardHeight) / 2));
-
-                    listContainer.scrollTop = centeredTop;
-                    tabScrollPositions["confident"] = centeredTop;
-                    renderVisibleWindow();
-
-                    const targetCardEl = renderedCardsMap.get(targetFamilyId);
-                    if (targetCardEl) {
-                        targetCardEl.classList.remove("jump-highlight");
-                        void targetCardEl.offsetWidth;
-                        targetCardEl.classList.add("jump-highlight");
-                        setTimeout(() => targetCardEl.classList.remove("jump-highlight"), 1500);
-                    }
-                }
-                return;
-            }
-
-            const swapBtn = (e.target as HTMLElement).closest<HTMLElement>(".swap-btn");
-            if (swapBtn) {
-                closeRowMenu();
-                const familyId = swapBtn.dataset.familyId;
-                const targetInstanceId = swapBtn.dataset.instanceId;
-                const family = familiesState.find(f => f.familyId === familyId);
-                if (!family) return;
-
-                const isConfident = activeTab === 'confident';
-                const candidatePool = isConfident ? family.confidentDuplicates : family.possibleDuplicates;
-                const candidateIndex = candidatePool.findIndex(t => t._instanceId === targetInstanceId);
-                if (candidateIndex === -1) return;
-
-                const oldKeeper = family.keeper;
-                const newKeeper = candidatePool[candidateIndex];
-
-                selectedSet.delete(newKeeper._instanceId);
-                selectedSet.add(oldKeeper._instanceId);
-
-                family.keeper = newKeeper;
-                candidatePool[candidateIndex] = oldKeeper;
-
-                if (isConfident) {
-                    family.confidentDuplicates.forEach(cand => {
-                        cand._suspicionScore = calculateConfidentSuspicionScore(family.keeper, cand);
-                    });
-                    family.confidentDuplicates.sort((a, b) => (b._suspicionScore ?? 0) - (a._suspicionScore ?? 0));
-                    family._maxSuspicionScore = family.confidentDuplicates.length > 0
-                        ? Math.max(...family.confidentDuplicates.map(cd => cd._suspicionScore ?? -1000))
-                        : -1000;
-                } else {
-                    family.possibleDuplicates.forEach(cand => {
-                        const scoreObj = calculatePossibleDuplicateScore(family.keeper, cand);
-                        cand._possibleScore = scoreObj.score;
-                        cand._possibleReason = scoreObj.reason;
-                    });
-                    family._maxPossibleScore = family.possibleDuplicates.length > 0
-                        ? Math.max(0, ...family.possibleDuplicates.map(pd => pd._possibleScore || 0))
-                        : 0;
-                    family.possibleDuplicates.sort((a, b) => (b._possibleScore || 0) - (a._possibleScore || 0));
-                }
-                const oldCardEl = renderedCardsMap.get(familyId);
-                if (oldCardEl) {
-                    oldCardEl.querySelectorAll("img.track-cover[data-track-uri]").forEach(img => imgObserver.unobserve(img));
-                    oldCardEl.remove();
-                    renderedCardsMap.delete(familyId);
-                }
-                updateSummary();
-                updateSelectAllState();
-                renderVisibleWindow();
-                return;
-            }
-
-            const isrcTag = (e.target as HTMLElement).closest<HTMLElement>(".isrc-tag");
-            if (isrcTag) {
-                const textToCopy = isrcTag.dataset.copyText || isrcTag.dataset.isrc || "";
-                const showCopied = () => {
-                    const original = isrcTag.textContent;
-                    isrcTag.textContent = "Copied!";
-                    setTimeout(() => { isrcTag.textContent = original; }, 1000);
-                };
-                const fallbackCopy = () => {
-                    try {
-                        const ta = document.createElement("textarea");
-                        ta.value = textToCopy;
-                        ta.style.cssText = "position:fixed;opacity:0;pointer-events:none;";
-                        document.body.appendChild(ta);
-                        ta.select();
-                        document.execCommand("copy");
-                        ta.remove();
-                        showCopied();
-                    } catch (err) {}
-                };
-                if (navigator.clipboard?.writeText) {
-                    navigator.clipboard.writeText(textToCopy).then(showCopied, fallbackCopy);
-                } else {
-                    fallbackCopy();
-                }
-                return;
-            }
-
-            const rowMenuBtn = (e.target as HTMLElement).closest<HTMLElement>(".row-menu-btn");
-            if (rowMenuBtn) {
-                openRowMenu(rowMenuBtn);
-                return;
-            }
-        });
-
-        listContainer.addEventListener("dblclick", (e) => {
-            if ((e.target as HTMLElement).closest<HTMLInputElement>(".sp-checkbox-hitbox, .row-checkbox, .swap-btn, .jump-exact-btn, .row-menu-btn, .isrc-tag, .sp-da-like-btn")) return;
-            const row = (e.target as HTMLElement).closest<HTMLElement>(".track-row");
-            if (!row) return;
-            e.preventDefault();
-            window.getSelection()?.removeAllRanges();
-            const uri = row.dataset.trackUri;
-            if (!uri) return;
-            if (currentlyPlayingUri === uri && Spicetify.Player.isPlaying()) {
-                Spicetify.Player.pause();
-            } else if (currentlyPlayingUri === uri && !Spicetify.Player.isPlaying()) {
-                Spicetify.Player.play();
-            } else {
-                const coverBtn = row.querySelector<HTMLElement>(".track-cover-btn");
-                const title = coverBtn?.dataset.trackTitle || row.querySelector<HTMLElement>(".track-title")?.textContent?.trim() || "";
-                const artist = coverBtn?.dataset.trackArtist || row.querySelector<HTMLElement>(".track-artist-names")?.textContent?.trim() || "";
-                const img = row.querySelector<HTMLImageElement>(".track-cover")?.src || null;
-                miniPlayer.playTrack(uri, { uri, name: title, songTitle: title, artistName: artist, allArtists: artist, images: img ? [{ url: img }] : [] });
-            }
-        });
-
-        shadowRoot.addEventListener("click", (e) => {
-            if (!(e.target as HTMLElement).closest<HTMLElement>(".row-menu-btn, .sp-row-menu")) {
-                closeRowMenu();
-            }
-            if (!(e.target as HTMLElement).closest<HTMLElement>(".sp-audit-popover-wrapper")) {
-                auditBackupController.close();
-            }
-        });
-
-        let isClosing = false;
-        const cleanup = () => {
-            closeRowMenu();
-            auditBackupController.close();
-            auditBackupController.destroy();
-            abortController.abort();
-            clearTimeout(searchDebounceTimer);
-            clearTimeout(badgeTooltipTimer);
-            miniPlayer.destroy();
-            if (imgObserver) imgObserver.disconnect();
-            window.removeEventListener("resize", onResize);
-            Spicetify.Player.removeEventListener("onplaypause", onPlayerStateChange);
-            Spicetify.Player.removeEventListener("songchange", onPlayerStateChange);
-            window.removeEventListener("keydown", handleKeyDown);
-        };
-        overlay._cleanup = cleanup;
-
-        const closeModal = (skipResolve = false) => {
-            if (isClosing) return;
-            isClosing = true;
-            cleanup();
-            overlay.style.pointerEvents = "none";
-            overlay.style.opacity = "0";
-            setTimeout(() => {
-                overlay.remove();
-                if (!skipResolve) resolve();
-            }, 200);
-        };
-
-        const handleKeyDown = (e) => {
-            if (e.key === "Escape") {
-                if (auditBackupController.isOpen()) {
-                    e.preventDefault();
-                    e.stopImmediatePropagation();
-                    auditBackupController.close();
-                    return;
-                }
-                if (isRowMenuOpen()) {
-                    e.preventDefault();
-                    e.stopImmediatePropagation();
-                    closeRowMenu();
-                    return;
-                }
-                if (document.getElementById("boxsmix-confirmation-overlay")) return;
-                e.preventDefault();
-                closeModal();
-            }
-        };
-        window.addEventListener("keydown", handleKeyDown);
-
-        shadowRoot.querySelector<HTMLButtonElement>("#closeModalX").addEventListener("click", () => closeModal());
-        shadowRoot.querySelector<HTMLButtonElement>("#closeModalBtn").addEventListener("click", () => closeModal());
-        overlay.addEventListener("click", (e) => {
-            if (e.target === overlay) {
-                closeRowMenu();
-                auditBackupController.close();
-                e.preventDefault();
-                e.stopPropagation();
-            }
-        });
-
-        const handleCreateCleanCopy = () => {
-            if (selectedSet.size === 0) return;
-            const cleanTracks = allTracks.filter(t => !selectedSet.has(t._instanceId));
-            executeAuditCleanCopy({
-                cleanTracks,
-                cleanName: `${sourceName} (Deduplicated)`,
-                playlistDescription: `Deduplicated copy of ${sourceName}. Created by BoxsMix.`,
-                closeModal,
-                resolve
-            });
-        };
-
-        if (createCopyBtn) {
-            createCopyBtn.addEventListener("click", handleCreateCleanCopy);
-        }
-
-        actionBtn.addEventListener("click", async () => {
-            if (selectedSet.size === 0) return;
-            if (!canModifyDirectly) {
-                handleCreateCleanCopy();
-                return;
-            }
-            const chosenTracks = allTracks.filter(t => selectedSet.has(t._instanceId));
-            executeAuditTrackRemoval({
-                isLikedSongs,
-                chosenTracks,
-                sourceName,
-                itemTypeName: "Duplicate Tracks",
-                backupSuffix: "(Duplicates Backup)",
-                storageKeyBackup: STORAGE_KEY_BACKUP_DUPLICATES_ON_REMOVE,
-                currentUri,
-                closeModal,
-                resolve
-            });
-        });
-
-        renderList();
-        updateSummary();
+  const trackDisplay = {
+    fallbackCover: FALLBACK_COVER_URI,
+    formatDuration,
+    getCachedSpotifyImage,
+  };
+
+  function handlePlaylistAudit(mode: AuditMode) {
+    return auditCurrentView(mode, {
+      uri: URI,
+      source: {
+        getCurrentUri,
+        isLikedSongsPage,
+        isLocalFilesPage,
+        getPlaylistTracks,
+        getArtistTracks: (uri, progress) => getArtistTracks(uri, false, progress),
+        getAlbumTracks,
+        getLikedSongs,
+        getLocalFiles: getLocalFilesTracks,
+        getUser: () => Platform.UserAPI.getUser(),
+        getPlaylistMetadata: (uri) => PlaylistAPI.getMetadata(uri),
+        getSourceName: async (uri) => (await fetchCleanSourceNameAndArtist(uri)).sourceName,
+      },
+      duplicates: {
+        enrichTracksWithPlayCounts,
+        refreshTrackAlbumInfo,
+        fetchPopularity: (tracks, progress, skipNetwork) =>
+          fetchPopularityForMultipleTracks(tracks, progress, 1, skipNetwork),
+        deduplicate: (tracks, isArtistPage, progress) =>
+          deduplicateTracks(tracks, true, isArtistPage, progress, 'deduplicateOnly'),
+        getCachedTrackMetadata: (ids) => idb.getMany('trackMetadata', ids),
+        getCleanTitle,
+        compareKeepers: compareDuplicateKeepers,
+      },
+      playlists: {
+        createPlaylist,
+        addTracksToPlaylist,
+        addPlaylistToLibrary,
+        navigateToPlaylist,
+        removeTracksFromPlaylist,
+        resyncPlaylist: async (uri) => {
+          if (typeof PlaylistAPI.resync === 'function') await PlaylistAPI.resync(uri);
+        },
+        unlikeTracksFromLibrary,
+      },
+      playback: {
+        getCurrentTrackUri: () => Spicetify.Player.data?.item?.uri || null,
+        isPlaying: () => Spicetify.Player.isPlaying?.() || false,
+        play: () => Spicetify.Player.play(),
+        pause: () => Spicetify.Player.pause(),
+        subscribe: (listener) => {
+          Spicetify.Player.addEventListener('onplaypause', listener);
+          Spicetify.Player.addEventListener('songchange', listener);
+          return () => {
+            Spicetify.Player.removeEventListener('onplaypause', listener);
+            Spicetify.Player.removeEventListener('songchange', listener);
+          };
+        },
+        createMiniPlayer: createMiniPlayerController,
+      },
+      likes: {
+        isDirectlyLiked: isTrackDirectlyLiked,
+        isIsrcLiked: (isrc) => activeLikedIsrcSet?.has(isrc) ?? false,
+        setTrackLiked: setTrackLibraryMembership,
+      },
+      ui: {
+        showNotification,
+        confirm: showConfirmationModal,
+        startProcessing,
+        resetButtons,
+        setProgress: (label) => { mainButton.innerText = label; },
+        escapeHtml,
+        exportJsonFile,
+        createTrackRowMenu,
+        createTrackImageObserver,
+      },
+      trackDisplay,
+      isTrackItemPlayable,
+      storage: localStorage,
     });
   }
 
@@ -33215,6 +30438,32 @@ shadowRoot.innerHTML = `
     return 0;
   }
 
+  async function setTrackLibraryMembership({ uri, name, isrc }: AuditLikeTrack, liked: boolean) {
+    const id = uri.startsWith("spotify:track:") ? uri.split(":")[2] : uri;
+    if (liked) {
+      await Platform.LibraryAPI.add({ uris: [uri] });
+      activeLikedUriSet?.add(uri);
+      activeLikedUriSet?.add(id);
+      if (isrc) activeLikedIsrcSet?.add(isrc);
+      if (typeof likeButton_addLikedTrack === 'function') {
+        likeButton_addLikedTrack({ trackId: id, uri, name, albumId: null, albumName: "Album", isrc: isrc || null, artistIds: [] }, true);
+      }
+    } else {
+      await Platform.LibraryAPI.remove({ uris: [uri] });
+      activeLikedUriSet?.delete(uri);
+      activeLikedUriSet?.delete(id);
+      if (typeof likeButton_removeLikedTrack === 'function') likeButton_removeLikedTrack(id);
+      if (isrc && !likeButton_likedTracksByIsrc?.get(isrc)?.size) activeLikedIsrcSet?.delete(isrc);
+    }
+    invalidateLikedSongsCache();
+    if (typeof PlaylistAPI.resync === 'function') {
+      try {
+        void Promise.resolve(PlaylistAPI.resync("spotify:user:@me:collection")).catch(() => {});
+      } catch (error) {}
+    }
+    document.dispatchEvent(new CustomEvent('likeButton_likedTracksChange'));
+  }
+
   async function getLocalFilesTracks() {
     try {
         const localTracksData = await Spicetify.Platform.LocalFilesAPI.getTracks();
@@ -35787,12 +33036,12 @@ shadowRoot.innerHTML = `
              { backgroundColor: "transparent", color: "white", text: "Remove Duplicates...", sortType: "deduplicateOnly", onClick: async function(event) {
                 event.stopPropagation();
                 closeAllMenus();
-                await handleDuplicateAudit();
+                await handlePlaylistAudit('duplicates');
              }},
              { backgroundColor: "transparent", color: "white", text: "Remove Unavailable...", sortType: "unavailableTracks", onClick: async function(event) {
                 event.stopPropagation();
                 closeAllMenus();
-                await handleUnavailableTracksAudit();
+                await handlePlaylistAudit('unavailable');
              }},
              { backgroundColor: "transparent", color: "white", text: "One Track per Artist", sortType: "filterOnePerArtist" },
              ...( (localStorage.getItem("TrashSongList") || (Spicetify.LocalStorage && Spicetify.LocalStorage.get("TrashSongList"))) ? [
@@ -46546,7 +43795,7 @@ shadowRoot.innerHTML = `
     });
 
     const renderTrackRow = (track, type, indexText = "", isLast = false, isStandalone = false) => {
-        const { title, artist, album, uri, duration, trackLink, albumLink, coverUrl, needsCoverLoad, rawPlays } = getAuditTrackInfo(track);
+        const { title, artist, album, uri, duration, trackLink, albumLink, coverUrl, needsCoverLoad, rawPlays } = getTrackDisplayInfo(track, trackDisplay);
         const playCount = (rawPlays === undefined || rawPlays === null || rawPlays === "N/A" || rawPlays === "")
             ? "N/A"
             : Number(rawPlays).toLocaleString();
@@ -46772,7 +44021,7 @@ shadowRoot.innerHTML = `
         let trackListText = "";
         let groupNum = 1;
         for (const group of groups.values()) {
-            const kInfo = getAuditTrackInfo(group.keptTrack);
+            const kInfo = getTrackDisplayInfo(group.keptTrack, trackDisplay);
             const kLink = kInfo?.trackLink || kInfo?.uri || '';
             const label = isExclusion ? 'MATCHED SOURCE' : 'KEPT';
             trackListText += `${groupNum}. [${label}] ${kInfo.title} - ${kInfo.artist} - ${kInfo.album} - (${kLink})\n`;
@@ -46780,7 +44029,7 @@ shadowRoot.innerHTML = `
             group.removed.forEach((r, idx) => {
                 const isLast = idx === group.removed.length - 1;
                 const branch = isLast ? '└──' : '├──';
-                const rInfo = getAuditTrackInfo(r);
+                const rInfo = getTrackDisplayInfo(r, trackDisplay);
                 const rLink = rInfo?.trackLink || rInfo?.uri || '';
                 const rLabel = isExclusion ? 'EXCLUDED' : 'REMOVED';
                 trackListText += `    ${branch} [${rLabel}] ${rInfo.title} - ${rInfo.artist} - ${rInfo.album} - (${rLink})\n`;
@@ -46791,7 +44040,7 @@ shadowRoot.innerHTML = `
 
         if (unknownGroup.length > 0) {
             unknownGroup.forEach((r, idx) => {
-                const rInfo = getAuditTrackInfo(r);
+                const rInfo = getTrackDisplayInfo(r, trackDisplay);
                 const rLink = rInfo?.trackLink || rInfo?.uri || '';
                 const rLabel = isExclusion ? 'EXCLUDED' : 'REMOVED';
                 trackListText += `${groupNum + idx}. [${rLabel}] ${rInfo.title} - ${rInfo.artist} - ${rInfo.album} - (${rLink})\n\n`;
@@ -46826,7 +44075,7 @@ shadowRoot.innerHTML = `
 
     modalContainer.querySelector<HTMLButtonElement>("#exportRemovedData").addEventListener("click", async () => {
         const formatTrackData = (track) => {
-            const info = getAuditTrackInfo(track);
+            const info = getTrackDisplayInfo(track, trackDisplay);
             if (!info) return null;
             return {
                 title: info.title,
@@ -46898,6 +44147,133 @@ shadowRoot.innerHTML = `
             e.stopPropagation();
         }
     });
+  }
+
+  function compareDuplicateKeepers(a, b, sortType = null) {
+      if (!a && !b) return 0;
+      if (!a) return 1;
+      if (!b) return -1;
+      if (a === b) return 0;
+
+      if (sortType === 'excludeByPlaylist') {
+          if (a._isExclusion && !b._isExclusion) return -1;
+          if (!a._isExclusion && b._isExclusion) return 1;
+      }
+
+      if (a.uri && b.uri && a.uri === b.uri && a._instanceId && b._instanceId && a._instanceId === b._instanceId) return 0;
+
+      const isPlayableA = a.isPlayable !== false && a.is_playable !== false && a.track?.isPlayable !== false && a.track?.is_playable !== false;
+      const isPlayableB = b.isPlayable !== false && b.is_playable !== false && b.track?.isPlayable !== false && b.track?.is_playable !== false;
+      if (isPlayableA !== isPlayableB) return isPlayableA ? -1 : 1;
+
+      const isLocalA = Boolean(a.uri?.startsWith("spotify:local:"));
+      const isLocalB = Boolean(b.uri?.startsWith("spotify:local:"));
+      if (isLocalA !== isLocalB) return isLocalA ? 1 : -1;
+
+      const altVersionRegex = /(?:[\(\[\-—–\u2010-\u2015\u2212]\s*.*?\b(instrumental|acoustic|live(\s+(at|in|from|on))?|karaoke|demo|a\s*cappella|acapella|sped\s*up|slowed|remix|mashup|commentary|orchestral|stripped)\b|\b(live\s+(at|in|from|on)|acoustic\s+(version|mix)|instrumental\s+(version|mix)|sped\s*up\s+version)\b)/i;
+      const rawTitleA = a.songTitle || a.name || a.track?.name || "";
+      const rawTitleB = b.songTitle || b.name || b.track?.name || "";
+      const isAltA = altVersionRegex.test(rawTitleA) ? 1 : 0;
+      const isAltB = altVersionRegex.test(rawTitleB) ? 1 : 0;
+      if (isAltA !== isAltB) return isAltA - isAltB;
+
+      const likedRankA = getTrackLikedRank(a);
+      const likedRankB = getTrackLikedRank(b);
+      if (likedRankA !== likedRankB) return likedRankB - likedRankA;
+
+      const isExpA = a.explicit || (a.track && a.track.explicit) ? 1 : 0;
+      const isExpB = b.explicit || (b.track && b.track.explicit) ? 1 : 0;
+      if (isExpA !== isExpB) return isExpB - isExpA;
+
+      const typeA = (a.albumType || a.album_type || a.track?.album?.album_type || 'album').toLowerCase();
+      const typeB = (b.albumType || b.album_type || b.track?.album?.album_type || 'album').toLowerCase();
+
+      const albumA = a._originalAlbumName || a.trueAlbumName || a.albumName || a.track?.album?.name || "";
+      const albumB = b._originalAlbumName || b.trueAlbumName || b.albumName || b.track?.album?.name || "";
+
+      const isCompA = typeA === 'compilation' || typeA === 'appears_on' || Boolean(a._isAppearsOn) || (a.allArtists || '').toLowerCase().includes('various artists');
+      const isCompB = typeB === 'compilation' || typeB === 'appears_on' || Boolean(b._isAppearsOn) || (b.allArtists || '').toLowerCase().includes('various artists');
+
+      if (sortType === 'filterSingles' || sortType === 'filterSinglesEPs') {
+          const isSingleA = (typeA === 'single' || (sortType === 'filterSinglesEPs' && typeA === 'ep')) ? 1 : 0;
+          const isSingleB = (typeB === 'single' || (sortType === 'filterSinglesEPs' && typeB === 'ep')) ? 1 : 0;
+          if (isSingleA !== isSingleB) return isSingleB - isSingleA;
+      } else if (sortType === 'filterEPs') {
+          const isEpA = typeA === 'ep' ? 1 : 0;
+          const isEpB = typeB === 'ep' ? 1 : 0;
+          if (isEpA !== isEpB) return isEpB - isEpA;
+      } else if (sortType === 'filterCompilations') {
+          const cA = isCompA ? 1 : 0;
+          const cB = isCompB ? 1 : 0;
+          if (cA !== cB) return cB - cA;
+      }
+
+      const ostRegex = /\b(soundtrack|ost|motion picture|music from|original score)\b/i;
+      const isGenericCompA = isCompA && !ostRegex.test(albumA);
+      const isGenericCompB = isCompB && !ostRegex.test(albumB);
+
+      const popA = a.popularity ?? 0;
+      const popB = b.popularity ?? 0;
+
+      const getRank = (type, isGenComp, isComp) => {
+          if (isGenComp) return 5;
+          if (isComp) return 4;
+          if (type === 'single') return 3;
+          if (type === 'ep') return 2;
+          if (type === 'album') return 1;
+          return 3;
+      };
+
+      const rankA = getRank(typeA, isGenericCompA, isCompA);
+      const rankB = getRank(typeB, isGenericCompB, isCompB);
+
+      if (rankA !== rankB) {
+          if (isGenericCompA && !isGenericCompB) {
+              return (popA - popB >= 20) ? -1 : 1;
+          }
+          if (!isGenericCompA && isGenericCompB) {
+              return (popB - popA >= 20) ? 1 : -1;
+          }
+          if (rankA < rankB) {
+              return (popB - popA >= 20) ? 1 : -1;
+          }
+          if (rankA > rankB) {
+              return (popA - popB >= 20) ? -1 : 1;
+          }
+      }
+
+      const cleanAlbum = (name) => (name || "").trim()
+          .replace(/\s+\d{1,2}(?:th|nd|rd|st)?\s+(?:anniversary|deluxe|super deluxe)(?:\s+edition)?$/i, '')
+          .replace(/\s+(10|15|20|25|30|35|40|45|50)$/, '')
+          .replace(/\s*(?:[\(\[\-:\u2010-\u2015\u2212]\s*.*?(deluxe|expanded|anniversary|special|bonus|tour|definitive|complete|remaster|international|gold|platinum|diamond|scary hours|edition|version|commentary)\b.*|(?:\s+(deluxe|deluxe edition|scary hours edition|bonus tracks|extended version)\b.*))$/i, '')
+          .replace(/\s+\d{1,2}(?:th|nd|rd|st)?\s+(?:anniversary|deluxe|super deluxe)(?:\s+edition)?$/i, '')
+          .replace(/\s+(10|15|20|25|30|35|40|45|50)$/, '')
+          .replace(/\s*\+$/, '');
+
+      const baseA = getNormalizedTitle(cleanAlbum(albumA));
+      const baseB = getNormalizedTitle(cleanAlbum(albumB));
+
+      const dateA = a.trueReleaseDate || a.releaseDate;
+      const dateB = b.trueReleaseDate || b.releaseDate;
+      const msA = dateA ? new Date(dateA).getTime() : Infinity;
+      const msB = dateB ? new Date(dateB).getTime() : Infinity;
+
+      if (baseA && baseB && baseA === baseB) {
+          if (!isNaN(msA) && !isNaN(msB) && msA !== msB) return msA - msB;
+          if (albumA.length !== albumB.length) return albumA.length - albumB.length;
+      }
+
+      const playsA = (a.playCount !== "N/A" && a.playCount != null) ? Number(a.playCount) : -1;
+      const playsB = (b.playCount !== "N/A" && b.playCount != null) ? Number(b.playCount) : -1;
+      if (playsA !== playsB && playsA !== -1 && playsB !== -1) return playsB - playsA;
+
+      if (popB !== popA) return popB - popA;
+
+      if (!isNaN(msA) && !isNaN(msB) && msA !== msB) return msA - msB;
+
+      if (albumA.length !== albumB.length) return albumA.length - albumB.length;
+
+      return (a.uri || "").localeCompare(b.uri || "");
   }
 
   async function deduplicateTracks(tracks, force = false, isArtistPageContext = false, updateProgress: ProgressCallback = () => {}, sortType = null) {
