@@ -69,7 +69,7 @@ export function defaultNowPlayingSettings() {
 export function createNowPlayingItem(
 	type: string,
 	format: string,
-	separator = '•'
+	separator = DEFAULT_NOW_PLAYING_STORAGE_VALUES[separatorKey]
 ) {
 	return {
 		id:
@@ -125,9 +125,12 @@ export function isDefaultNowPlayingConfig(value: string) {
 		config !== undefined &&
 		!config.title.enabled &&
 		!config.artist.enabled &&
+		config.artist.items.length === 0 &&
 		config.title.items.length === 1 &&
 		config.title.items[0].type === 'releaseDate' &&
-		config.title.items[0].format === 'YYYY-MM-DD'
+		config.title.items[0].format === 'YYYY-MM-DD' &&
+		config.title.items[0].separator ===
+			DEFAULT_NOW_PLAYING_STORAGE_VALUES[separatorKey]
 	)
 }
 

@@ -367,7 +367,9 @@ export function createNowPlayingBar(
 			applyStyles(textWrapper, modifiedMarqueeClass, {
 				'min-width': '0',
 				'max-width': '100%',
-				flex: '0 1 auto',
+				'flex-grow': '0',
+				'flex-shrink': '1',
+				'flex-basis': 'auto',
 				width: 'auto',
 				...(typeof CSS !== 'undefined' && CSS.supports('overflow-x', 'clip')
 					? { 'overflow-x': 'clip' }

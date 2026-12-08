@@ -164,6 +164,21 @@ describe('Now Playing settings', () => {
 		expect(isDefaultNowPlayingConfig(JSON.stringify(config))).toBe(true)
 	})
 
+	it.each(['|', '', null])(
+		'preserves a customized separator %j in backups while disabled',
+		(separator) => {
+			const { config } = loadNowPlayingSettings(memoryStorage())
+			config.title.items[0].separator = separator
+			expect(isDefaultNowPlayingConfig(JSON.stringify(config))).toBe(false)
+		}
+	)
+
+	it('preserves saved artist items in backups while both sections are disabled', () => {
+		const { config } = loadNowPlayingSettings(memoryStorage())
+		config.artist.items.push({ type: 'tempo', format: 'raw' })
+		expect(isDefaultNowPlayingConfig(JSON.stringify(config))).toBe(false)
+	})
+
 	it.each([
 		['trueReleaseDate', 'boxsmix-now-playing-data-format', 'MMM D, YYYY'],
 		['playCount', 'boxsmix-now-playing-play-count-format', 'abbreviated'],

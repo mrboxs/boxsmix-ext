@@ -140,6 +140,7 @@ export function createNowPlayingSettingsModal(
 
 		function render() {
 			clearTimeout(removalAnimation)
+			removalAnimation = undefined
 			removeDropdownListener()
 			const animate =
 				editing.section !== lastEditing.section ||
@@ -177,6 +178,7 @@ export function createNowPlayingSettingsModal(
 			}
 			for (const pill of root.querySelectorAll<HTMLElement>('.np-pill')) {
 				pill.addEventListener('click', () => {
+					if (removalAnimation !== undefined) return
 					const section = sectionOf(pill)
 					const index = Number(pill.dataset.index)
 					editing =
@@ -191,7 +193,7 @@ export function createNowPlayingSettingsModal(
 			const { section, index } = editing
 			const { items } = draft[section]
 			const item = items[index]
-			const panel = root.querySelector('.item-settings-panel')
+			const panel = root.querySelector<HTMLElement>('.item-settings-panel')
 			if (!panel) return
 			const typeSelect =
 				panel.querySelector<HTMLSelectElement>('.item-type-select')
@@ -273,11 +275,13 @@ export function createNowPlayingSettingsModal(
 				.querySelector('.move-right')
 				?.addEventListener('click', () => moveItem(index + 1))
 			panel.querySelector('.delete-btn')?.addEventListener('click', () => {
+				if (removalAnimation !== undefined) return
 				items.splice(index, 1)
 				editing = { section: null, index: -1 }
 				commit(draft, !fromSettings)
 				panel.classList.add('exiting')
 				removalAnimation = setTimeout(render, 190)
+				panel.inert = true
 			})
 		}
 
