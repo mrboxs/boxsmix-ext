@@ -10,34 +10,13 @@ declare global {
 	interface HTMLElement {
 		_cleanup?: () => void
 		_closeImmediate?: () => void
-		_closeModal?: () => void
-		_bindEvents?: () => void
 		_resetHoverState?: () => void
 		_syncFromState?: () => void
 		_syncFromExternal?: () => void
 		_syncExtraColumnsSummary?: () => void
-		_refreshPlaylistGenres?: () => void
-		_refreshWindowDisplay?: () => void
 		_updateTag?(name: string, disabled?: boolean): void
-		_renderContentHtml?(genres: ClientData, animate: boolean): string
-		_updateSkipStatus?(
-			genres: ClientData,
-			trackUri?: string,
-			trackId?: string
-		): void
-		_handleGenreClickForBlocking?(genre: string): void
-		_playlistGenreScrollHandler?: EventListener
-		_playlistGenreResizeHandler?: EventListener
-		_playlistEventsBound?: boolean
 		_spLayoutKey?: string
 		_spLayout?: ClientData
-		_genreMap?: ClientData
-		_trackObj?: ClientData
-		_currentPlaylistGenreData?: ClientData
-		_trackUri?: string
-		_trackName?: string
-		_artistName?: string
-		_coverUrl?: string
 		_anchor?: HTMLElement
 		_anchorCol?: HTMLElement
 		_activeSubMenuParent?: HTMLElement
