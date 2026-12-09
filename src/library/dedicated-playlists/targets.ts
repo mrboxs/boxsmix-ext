@@ -199,8 +199,12 @@ export function createDedicatedTargets(
 	) {
 		const result = await getOrCreateDedicatedPlaylist(type, description)
 		onSaving?.()
-		await playlists.writeTracks(result.playlist.id, uris, result.wasUpdated)
-		return result
+		const trackCount = await playlists.writeTracks(
+			result.playlist.id,
+			uris,
+			result.wasUpdated
+		)
+		return { ...result, trackCount }
 	}
 
 	return { getActiveUserPlaylistUris, setCover, savePlaylist }

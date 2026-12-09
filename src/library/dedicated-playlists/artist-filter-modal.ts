@@ -8,10 +8,7 @@ import { firstNonempty } from '../track-format.ts'
 import type { DedicatedSettings } from './settings.ts'
 
 export function showArtistFilterModal(
-	{
-		preferences: { followedReleasesConfig },
-		save: saveSettings,
-	}: DedicatedSettings,
+	{ preferences, save: saveSettings }: DedicatedSettings,
 	{
 		ui,
 		tracks: { getAllFollowedArtists },
@@ -60,8 +57,10 @@ export function showArtistFilterModal(
 
 	const shadowRoot = modalContainer.attachShadow({ mode: 'open' })
 
-	let tempMode = followedReleasesConfig.artistFilterMode
-	const tempSelected = new Set(followedReleasesConfig.selectedArtists)
+	let tempMode = preferences.followedReleasesConfig.artistFilterMode
+	const tempSelected = new Set(
+		preferences.followedReleasesConfig.selectedArtists
+	)
 	let rightPaneIds = new Set(tempSelected)
 	let allArtists: Array<FollowedArtist> = []
 	let leftArtists: Array<FollowedArtist> = []
@@ -526,8 +525,8 @@ export function showArtistFilterModal(
 			activeIds.has(id)
 		)
 
-		followedReleasesConfig.artistFilterMode = tempMode
-		followedReleasesConfig.selectedArtists = finalSelected
+		preferences.followedReleasesConfig.artistFilterMode = tempMode
+		preferences.followedReleasesConfig.selectedArtists = finalSelected
 		saveSettings()
 		closeModal()
 	})

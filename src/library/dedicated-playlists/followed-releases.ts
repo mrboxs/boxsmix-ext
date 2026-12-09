@@ -2,6 +2,7 @@ import { wait } from '../effects.ts'
 import { firstNonempty } from '../track-format.ts'
 import type {
 	DedicatedPlaylistDependencies,
+	DedicatedTrackSources,
 	GeneratorOptions,
 	ReleaseAlbum,
 } from './dependencies.ts'
@@ -33,20 +34,53 @@ type ReleaseTrack = {
 	_effectiveReleasePrecision?: string
 }
 
+function getRecordingKey(track: ReleaseTrack) {
+	const title = track.name
+		?.normalize('NFKC')
+		.trim()
+		.replace(/\s+/g, ' ')
+		.toLowerCase()
+	const duration = Math.round((track.duration_ms ?? 0) / 1000)
+	const artistIds = track.artists.map((artist) => artist.id)
+	if (
+		!title ||
+		!Number.isFinite(duration) ||
+		duration <= 0 ||
+		artistIds.length === 0 ||
+		artistIds.some((id) => !id)
+	) {
+		return undefined
+	}
+	return JSON.stringify([
+		title,
+		duration,
+		artistIds.toSorted((a, b) =>
+			a === b ? 0 : String(a) < String(b) ? -1 : 1
+		),
+	])
+}
+
 export async function generateFollowedReleasesChronological(
 	options: GeneratorOptions,
 	deps: Pick<
 		DedicatedPlaylistDependencies,
-		| 'tracks'
 		| 'ui'
 		| 'playlists'
 		| 'escapeRegExp'
 		| 'inferDatePrecision'
 		| 'isStrictlyEarlierDate'
 		| 'versionPatterns'
-	>,
+	> & {
+		tracks: Pick<
+			DedicatedTrackSources,
+			| 'getAllFollowedArtists'
+			| 'getArtistReleases'
+			| 'getAlbumTracks'
+			| 'processTrueReleaseDates'
+		>
+	},
 	preferences: DedicatedPreferences,
-	targets: DedicatedTargets
+	targets: Pick<DedicatedTargets, 'savePlaylist'>
 ) {
 	const {
 		tracks: {
@@ -421,27 +455,23 @@ export async function generateFollowedReleasesChronological(
 		}
 
 		updateProgress('Deduplicating...')
-		const trackGroups = new Map<string, Array<ReleaseTrack>>()
-
-		const getFirstWord = (title: string | undefined) => {
-			if (!title) return ''
-			const match = /[a-z0-9]+/.exec(title.toLowerCase())
-			return match ? match[0] : ''
-		}
+		const trackGroups: Array<Array<ReleaseTrack>> = []
+		const groupsByUri = new Map<string, Array<ReleaseTrack>>()
+		const groupsByRecording = new Map<string, Array<ReleaseTrack>>()
 
 		for (const track of verifiedNewTracks) {
-			const duration = Math.round((track.duration_ms ?? NaN) / 1000)
-			const artistIds = track.artists
-				.map((artist) => artist.id)
-				.toSorted((a, b) => (a === b ? 0 : String(a) < String(b) ? -1 : 1))
-				.join(',')
-			const firstWord = getFirstWord(track.name)
-
-			const key = `${duration}|${artistIds}|${firstWord}`
-
-			const group = trackGroups.get(key)
-			if (group) group.push(track)
-			else trackGroups.set(key, [track])
+			let group = groupsByUri.get(track.uri)
+			if (!group) {
+				const recordingKey = getRecordingKey(track)
+				group = recordingKey ? groupsByRecording.get(recordingKey) : undefined
+				if (!group) {
+					group = []
+					trackGroups.push(group)
+					if (recordingKey) groupsByRecording.set(recordingKey, group)
+				}
+				groupsByUri.set(track.uri, group)
+			}
+			group.push(track)
 		}
 
 		const finalDeduplicatedTracks: Array<ReleaseTrack> = []
@@ -454,7 +484,7 @@ export async function generateFollowedReleasesChronological(
 			return 0
 		}
 
-		for (const group of trackGroups.values()) {
+		for (const group of trackGroups) {
 			if (group.length === 1) {
 				finalDeduplicatedTracks.push(group[0])
 				continue
@@ -680,7 +710,11 @@ export async function generateFollowedReleasesChronological(
 		playlistDescription += ` Created by BoxsMix.`
 
 		updateProgress('Creating...')
-		const { playlist: newPlaylist, wasUpdated } = await targets.savePlaylist(
+		const {
+			playlist: newPlaylist,
+			wasUpdated,
+			trackCount,
+		} = await targets.savePlaylist(
 			'followedReleasesChronological',
 			playlistDescription,
 			trackUris,
@@ -688,10 +722,11 @@ export async function generateFollowedReleasesChronological(
 		)
 
 		showNotification(
-			`Playlist "${playlistName}" ${wasUpdated ? 'updated' : 'created'} with ${trackUris.length} tracks!`
+			`Playlist "${playlistName}" ${wasUpdated ? 'updated' : 'created'} with ${trackCount} tracks!`
 		)
 
 		if (!isHeadless) await navigateToPlaylist(newPlaylist)
+		return true
 	} catch (error) {
 		console.error('Error generating Chronological Followed Releases:', error)
 		const message = error instanceof Error ? error.message : String(error)
@@ -700,6 +735,7 @@ export async function generateFollowedReleasesChronological(
 			message.includes('No genuinely new tracks found') ||
 			message.includes('not following any artists')
 		showNotification(message, isNotFound ? 'warning' : true)
+		return false
 	} finally {
 		if (!isHeadless) {
 			resetButtons()

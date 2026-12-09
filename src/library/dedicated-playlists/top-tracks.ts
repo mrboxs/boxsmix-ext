@@ -63,7 +63,7 @@ export async function generateTopTracks(
 		)
 		if (topTracks.length === 0) {
 			ui.showNotification(`No top tracks found for "${name}".`, true)
-			return
+			return false
 		}
 		const trackUris = topTracks.map((track) => track.uri)
 		updateProgress('Creating...')
@@ -77,9 +77,11 @@ export async function generateTopTracks(
 			`Playlist "My Top Tracks: ${name}" ${wasUpdated ? 'updated' : 'created'} successfully!`
 		)
 		if (!isHeadless) await playlists.navigateToPlaylist(playlist)
+		return true
 	} catch (error) {
 		console.error('Error creating top tracks playlist:', error)
 		ui.showNotification('Failed to create top tracks playlist.', true)
+		return false
 	} finally {
 		if (showProcessing) ui.resetButtons()
 	}

@@ -324,12 +324,14 @@ export async function generateRandomGenrePlaylist(
 			`Playlist "${playlistName}" ${wasUpdated ? 'updated' : 'created'}!`
 		)
 		if (!isHeadless) await playlists.navigateToPlaylist(newPlaylist)
+		return true
 	} catch (error) {
 		console.error('Error in Random Genre Explorer:', error)
 		showNotification(
 			error instanceof Error ? error.message : String(error),
 			true
 		)
+		return false
 	} finally {
 		if (!isHeadless) {
 			resetButtons()

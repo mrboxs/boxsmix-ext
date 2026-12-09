@@ -22,30 +22,37 @@ export function createDedicatedPlaylists(
 	const store = createDedicatedJobStore(deps.storage)
 	const targets = createDedicatedTargets(deps, settings.preferences)
 	const coverBackup = createDedicatedCoverBackup(deps.storage, deps.cache)
-	const running = new Set<DedicatedType>()
+	const running = new Set<string>()
 
 	async function run(
 		type: DedicatedType,
 		options: GeneratorOptions,
 		fromCard = false
 	) {
-		if (running.has(type)) return false
+		if (running.has(type)) {
+			if (!options.isHeadless) {
+				deps.ui.showNotification(
+					'This playlist is already updating.',
+					'warning'
+				)
+			}
+			return false
+		}
 		running.add(type)
 		try {
-			if (fromCard) {
-				const job = store
-					.getJobs()
-					.find((saved) => saved.dedicatedType === type)
-				if (job) store.updateJob(job.id, { lastRun: Date.now() })
-			}
+			const job = fromCard
+				? store.getJobs().find((saved) => saved.dedicatedType === type)
+				: undefined
 			const args = [options, deps, settings.preferences, targets] as const
-			if (isTopTracksType(type)) await generateTopTracks(type, ...args)
+			let saved: boolean
+			if (isTopTracksType(type)) saved = await generateTopTracks(type, ...args)
 			else if (type === 'followedReleasesChronological') {
-				await generateFollowedReleasesChronological(...args)
+				saved = await generateFollowedReleasesChronological(...args)
 			} else if (type === 'randomGenreExplorer') {
-				await generateRandomGenrePlaylist(...args)
-			} else await generateDiscovery(type, ...args)
-			return true
+				saved = await generateRandomGenrePlaylist(...args)
+			} else saved = await generateDiscovery(type, ...args)
+			if (saved && job) store.updateJob(job.id, { lastRun: Date.now() })
+			return saved
 		} finally {
 			running.delete(type)
 		}
@@ -59,7 +66,8 @@ export function createDedicatedPlaylists(
 				throw new Error(`No runner found for dedicated job type: ${type}`)
 			}
 			return run(type, { isHeadless: true })
-		}
+		},
+		(type) => running.has(type)
 	)
 
 	return {

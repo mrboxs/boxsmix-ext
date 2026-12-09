@@ -18841,6 +18841,7 @@ ${genreTagStyles}
         append: batch => PlaylistAPI.add(playlistUri, batch, { after: 'end' }),
         readUris: async () => (await readCompletePlaylistRows(playlistUri)).map(row => row.uri),
     });
+    return uris.length;
   }
 
   async function addTracksToPlaylist(playlistId, trackUris, maxRetries = 10, initialDelay = 2000) {

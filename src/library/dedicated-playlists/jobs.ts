@@ -49,12 +49,19 @@ const brokenTypes = new Set<string>(
 export function createDedicatedJobRunner(
 	store: DedicatedJobStore,
 	showNotification: DedicatedUi['showNotification'],
-	runDedicatedJob: (type: string) => Promise<boolean>
+	runDedicatedJob: (type: string) => Promise<boolean>,
+	isRunning: (type: string) => boolean
 ) {
 	return async function checkAndRunJobs() {
 		const now = Date.now()
-		const due = store.getJobs().filter((job) => isJobDue(job, now, brokenTypes))
+		const due = store
+			.getJobs()
+			.filter(
+				(job) =>
+					!isRunning(job.dedicatedType) && isJobDue(job, now, brokenTypes)
+			)
 		if (due.length === 0) return
+		let updated = 0
 		const notice = showNotification(
 			`Starting Dedicated Updates (0/${due.length})...`,
 			'sticky'
@@ -62,13 +69,18 @@ export function createDedicatedJobRunner(
 		try {
 			for (const [index, queued] of due.entries()) {
 				const job = store.getJobs().find((current) => current.id === queued.id)
-				if (job && isJobDue(job, Date.now(), brokenTypes)) {
+				if (
+					job &&
+					!isRunning(job.dedicatedType) &&
+					isJobDue(job, Date.now(), brokenTypes)
+				) {
 					notice.update(
 						`Updating Dedicated Playlists (${index + 1}/${due.length}): ${job.targetPlaylistName}`
 					)
 					try {
 						if (await runDedicatedJob(job.dedicatedType)) {
 							store.updateJob(job.id, { lastRun: Date.now() })
+							updated++
 						}
 					} catch (error) {
 						console.error(
@@ -79,14 +91,17 @@ export function createDedicatedJobRunner(
 							`Failed to update dedicated playlist: ${job.targetPlaylistName}`,
 							true
 						)
-						store.updateJob(job.id, { lastRun: now })
 					}
 				}
 				if (index < due.length - 1) await wait(1500)
 			}
 		} finally {
 			notice.remove()
-			showNotification(`Finished updating ${due.length} dedicated playlists.`)
+			if (updated > 0) {
+				showNotification(
+					`Finished updating ${updated} dedicated playlist${updated === 1 ? '' : 's'}.`
+				)
+			}
 		}
 	}
 }

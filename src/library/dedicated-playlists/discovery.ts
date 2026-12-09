@@ -5,6 +5,7 @@ import type {
 	DiscoverySources,
 	DedicatedTrackSources,
 } from './dependencies.ts'
+import { filterLikedAlbums } from './discovery-albums.ts'
 import { isTrackAvailable } from './track-availability.ts'
 
 async function getComprehensiveKnownArtistsSet(
@@ -67,7 +68,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 	try {
 		if (!isHeadless) setProgress('Get library...')
 		const allLikedSongs = await getLikedSongs()
-		const completeLikedSongUrisSet = new Set<ClientData>(
+		const completeLikedSongUrisSet = new Set(
 			allLikedSongs.map((song) => song.uri)
 		)
 
@@ -81,7 +82,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 			discovery.metadataMaxAge
 		)
 
-		const albumFingerprintMap = new Map()
+		const albumFingerprintMap = new Map<string, Map<string, string>>()
 		const likedSongsFingerprintMap = new Map()
 
 		allLikedSongs.forEach((song) => {
@@ -111,6 +112,15 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				albumFingerprintMap.get(fingerprint).set(trackIdentifier, song.uri)
 			}
 		})
+
+		const likedAlbumFilter = {
+			strict: discoveryStrictAlbumExclusion,
+			likedTrackUris: completeLikedSongUrisSet,
+			likedByAlbumFingerprint: albumFingerprintMap,
+			likedMetadata: cachedLikedMetadata,
+			getCleanTitle,
+			fetchAlbumTrackUrisBatch,
+		}
 
 		const fetchRadioTracks = async (
 			seedUris,
@@ -1206,7 +1216,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				`Playlist "${playlistName}" ${wasUpdated ? 'updated' : 'created'} successfully!`
 			)
 			if (!isHeadless) await navigateToPlaylist(newPlaylist)
-			return
+			return true
 		}
 
 		if (vibeType === 'recommendRecentVibe') {
@@ -1761,92 +1771,10 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				return true
 			})
 
-			const excludedAlbumIds = new Set<ClientData>()
-			const albumsToCheck = new Set<ClientData>()
-
-			preFilteredTracks.forEach((track) => {
-				const albumId = track.album?.id || track.album?.uri?.split(':')[2]
-				if (!albumId) return
-
-				if (track.album?.name) {
-					const cleanAlbum = getCleanTitle(track.album.name)
-					const primaryArtistUri =
-						track.artists?.[0]?.uri || track.artists?.[0]?.name || 'Unknown'
-					const fingerprint = `${cleanAlbum}|${primaryArtistUri}`
-
-					const likedOnAlbum = albumFingerprintMap.get(fingerprint)
-					if (likedOnAlbum) {
-						if (discoveryStrictAlbumExclusion && likedOnAlbum.size >= 1) {
-							excludedAlbumIds.add(albumId)
-							return
-						} else if (
-							!discoveryStrictAlbumExclusion &&
-							likedOnAlbum.size >= 2
-						) {
-							excludedAlbumIds.add(albumId)
-							return
-						} else if (
-							!discoveryStrictAlbumExclusion &&
-							likedOnAlbum.size === 1
-						) {
-							const likedUri = likedOnAlbum.values().next().value
-							const likedId = likedUri ? likedUri.split(':')[2] : null
-							const meta = likedId ? cachedLikedMetadata.get(likedId) : null
-							if (
-								meta &&
-								meta.popularity !== undefined &&
-								meta.popularity !== null &&
-								meta.popularity < 75
-							) {
-								excludedAlbumIds.add(albumId)
-								return
-							}
-						}
-					}
-				}
-				albumsToCheck.add(albumId)
-			})
-
-			const albumIdsArray = Array.from(albumsToCheck).filter(
-				(id) => !excludedAlbumIds.has(id)
+			const cleanCandidatePool = await filterLikedAlbums(
+				preFilteredTracks,
+				likedAlbumFilter
 			)
-			const albumTrackUrisMap = await fetchAlbumTrackUrisBatch(albumIdsArray)
-
-			for (const [albumId, uris] of albumTrackUrisMap.entries()) {
-				let likedCount = 0
-				let singleLikedUri = null
-				for (const uri of uris) {
-					if (completeLikedSongUrisSet.has(uri)) {
-						likedCount++
-						singleLikedUri = uri
-						if (discoveryStrictAlbumExclusion || likedCount >= 2) {
-							excludedAlbumIds.add(albumId)
-							break
-						}
-					}
-				}
-				if (
-					!discoveryStrictAlbumExclusion &&
-					likedCount === 1 &&
-					singleLikedUri
-				) {
-					const likedId = singleLikedUri.split(':')[2]
-					const meta = cachedLikedMetadata.get(likedId)
-					if (
-						meta &&
-						meta.popularity !== undefined &&
-						meta.popularity !== null &&
-						meta.popularity < 75
-					) {
-						excludedAlbumIds.add(albumId)
-					}
-				}
-			}
-
-			const cleanCandidatePool = preFilteredTracks.filter((track) => {
-				const albumId = track.album?.id || track.album?.uri?.split(':')[2]
-				return !albumId || !excludedAlbumIds.has(albumId)
-			})
 
 			if (cleanCandidatePool.length === 0)
 				throw new Error(
@@ -2161,7 +2089,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				`Playlist "${playlistName}" ${wasUpdated ? 'updated' : 'created'} successfully!`
 			)
 			if (!isHeadless) await navigateToPlaylist(newPlaylist)
-			return
+			return true
 		}
 
 		if (vibeType === 'recommendAllTime') {
@@ -2633,92 +2561,10 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				return true
 			})
 
-			const excludedAlbumIds = new Set<ClientData>()
-			const albumsToCheck = new Set<ClientData>()
-
-			preFilteredTracks.forEach((track) => {
-				const albumId = track.album?.id || track.album?.uri?.split(':')[2]
-				if (!albumId) return
-
-				if (track.album?.name) {
-					const cleanAlbum = getCleanTitle(track.album.name)
-					const primaryArtistUri =
-						track.artists?.[0]?.uri || track.artists?.[0]?.name || 'Unknown'
-					const fingerprint = `${cleanAlbum}|${primaryArtistUri}`
-
-					const likedOnAlbum = albumFingerprintMap.get(fingerprint)
-					if (likedOnAlbum) {
-						if (discoveryStrictAlbumExclusion && likedOnAlbum.size >= 1) {
-							excludedAlbumIds.add(albumId)
-							return
-						} else if (
-							!discoveryStrictAlbumExclusion &&
-							likedOnAlbum.size >= 2
-						) {
-							excludedAlbumIds.add(albumId)
-							return
-						} else if (
-							!discoveryStrictAlbumExclusion &&
-							likedOnAlbum.size === 1
-						) {
-							const likedUri = likedOnAlbum.values().next().value
-							const likedId = likedUri ? likedUri.split(':')[2] : null
-							const meta = likedId ? cachedLikedMetadata.get(likedId) : null
-							if (
-								meta &&
-								meta.popularity !== undefined &&
-								meta.popularity !== null &&
-								meta.popularity < 75
-							) {
-								excludedAlbumIds.add(albumId)
-								return
-							}
-						}
-					}
-				}
-				albumsToCheck.add(albumId)
-			})
-
-			const albumIdsArray = Array.from(albumsToCheck).filter(
-				(id) => !excludedAlbumIds.has(id)
+			const cleanCandidatePool = await filterLikedAlbums(
+				preFilteredTracks,
+				likedAlbumFilter
 			)
-			const albumTrackUrisMap = await fetchAlbumTrackUrisBatch(albumIdsArray)
-
-			for (const [albumId, uris] of albumTrackUrisMap.entries()) {
-				let likedCount = 0
-				let singleLikedUri = null
-				for (const uri of uris) {
-					if (completeLikedSongUrisSet.has(uri)) {
-						likedCount++
-						singleLikedUri = uri
-						if (discoveryStrictAlbumExclusion || likedCount >= 2) {
-							excludedAlbumIds.add(albumId)
-							break
-						}
-					}
-				}
-				if (
-					!discoveryStrictAlbumExclusion &&
-					likedCount === 1 &&
-					singleLikedUri
-				) {
-					const likedId = singleLikedUri.split(':')[2]
-					const meta = cachedLikedMetadata.get(likedId)
-					if (
-						meta &&
-						meta.popularity !== undefined &&
-						meta.popularity !== null &&
-						meta.popularity < 75
-					) {
-						excludedAlbumIds.add(albumId)
-					}
-				}
-			}
-
-			const cleanCandidatePool = preFilteredTracks.filter((track) => {
-				const albumId = track.album?.id || track.album?.uri?.split(':')[2]
-				return !albumId || !excludedAlbumIds.has(albumId)
-			})
 
 			if (cleanCandidatePool.length === 0)
 				throw new Error(
@@ -3017,8 +2863,9 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				`Playlist "${playlistName}" ${wasUpdated ? 'updated' : 'created'} successfully!`
 			)
 			if (!isHeadless) await navigateToPlaylist(newPlaylist)
-			return
+			return true
 		}
+		return false
 	} catch (error) {
 		console.error(
 			`Error in generateSpotifyRecommendations (${vibeType}):`,
@@ -3028,6 +2875,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 			error instanceof Error ? error.message : String(error),
 			true
 		)
+		return false
 	} finally {
 		if (!isHeadless) {
 			resetButtons()

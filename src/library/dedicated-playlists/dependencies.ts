@@ -32,7 +32,7 @@ export type DedicatedPlaylistOperations = {
 		id: string,
 		trackUris: Array<string>,
 		replace: boolean
-	) => Promise<void>
+	) => Promise<number>
 	navigateToPlaylist: (playlist: PlaylistTarget) => Promise<void>
 }
 
@@ -154,7 +154,7 @@ export type DedicatedCache = {
 			{
 				external_ids?: { isrc?: string }
 				artists?: Array<{ id?: string; uri?: string }>
-				popularity?: number
+				popularity?: number | null
 			}
 		>
 	>
@@ -216,7 +216,7 @@ export type DiscoverySources = {
 	isLocal: (uri: string) => boolean
 	fetchAlbumTrackUrisBatch: (
 		ids: Array<string>
-	) => Promise<ReadonlyMap<string, ClientData>>
+	) => Promise<ReadonlyMap<string, ReadonlyArray<string>>>
 	fetchCoreMetadataBatch: (
 		uris: Array<string>
 	) => Promise<ReadonlyMap<string, ClientData>>
@@ -303,4 +303,4 @@ export type DiscoveryGenerator = (
 	>,
 	preferences: DedicatedPreferences,
 	targets: DedicatedTargets
-) => Promise<void>
+) => Promise<boolean>
