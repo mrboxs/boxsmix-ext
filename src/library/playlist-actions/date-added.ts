@@ -10,7 +10,9 @@ type StorageAccess = Pick<Storage, 'getItem' | 'setItem'>
 
 export function getHardwareTierLimit(storage: StorageAccess) {
 	const saved = storage.getItem('boxsmix-hardware-limit')
-	if (saved) return Number.parseInt(saved, 10)
+	if (saved === '200' || saved === '400' || saved === '800') {
+		return Number(saved)
+	}
 
 	let rows = Array.from({ length: 2000 }, (_, index) => ({
 		uid: `uid_${index}`,

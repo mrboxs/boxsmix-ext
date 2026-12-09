@@ -26,6 +26,14 @@ const MOVE_TIMEOUT =
 	'Spotify took too long to move tracks. Process aborted to prevent client freezing.'
 export { MOVE_TIMEOUT }
 
+export class PlaylistOrderChangedError extends Error {
+	constructor(
+		message = 'The playlist changed while sorting. Check its order before sorting again.'
+	) {
+		super(message)
+	}
+}
+
 function identifiedRows(tracks: ReadonlyArray<PlaylistRow>) {
 	const ids = new Set<string>()
 	return tracks.map(({ uri, uid }) => {
@@ -103,21 +111,31 @@ export function createPlaylistReorder({
 		for (const { uid, uri: trackUri } of originals.values()) {
 			const index = indices.get(uid)
 			if (index === undefined || physical[index]?.uri !== trackUri) {
-				throw new Error('The playlist changed before sorting could be saved.')
+				throw new PlaylistOrderChangedError(
+					'The playlist changed before sorting could be saved.'
+				)
 			}
 		}
-		const retained = new Set<string>()
 		const desired = identifiedRows(sorted).map((row) => {
 			const prior = originals.get(row.uid)
 			if (!prior) {
 				throw new Error('Could not identify a sorted track in the playlist.')
 			}
-			if (isLocal(prior.uri) && !isLocal(row.uri)) return { add: row.uri }
-			retained.add(row.uid)
+			if (isLocal(prior.uri) && !isLocal(row.uri)) {
+				return { row: prior, replacementUri: row.uri }
+			}
 			return { row: prior }
 		})
+		const expected = desired.map(({ row, replacementUri }): PlaylistRow =>
+			replacementUri ? { uri: replacementUri } : row
+		)
+		const retained = new Set(expected.map(({ uid }) => uid))
+		const replaced = desired.flatMap(({ row, replacementUri }) =>
+			replacementUri ? [row] : []
+		)
+		const selected = new Set(desired.map(({ row }) => row.uid))
 		const toRemove = [...originals.values()].filter(
-			({ uid }) => !retained.has(uid)
+			({ uid }) => !selected.has(uid)
 		)
 		playlists.preparePlaylistReplacement(uri)
 		if (toRemove.length > 0) {
@@ -130,7 +148,7 @@ export function createPlaylistReorder({
 		)
 		let pending = desired.length
 		for (let i = remaining.length - 1; i >= 0; i--) {
-			if (desired[pending - 1].row?.uid !== remaining[i]?.uid) break
+			if (expected[pending - 1]?.uid !== remaining[i]?.uid) break
 			pending--
 		}
 		const total = pending
@@ -159,21 +177,24 @@ export function createPlaylistReorder({
 			// Each prepend must finish before the next one, even when Spotify resolves requests out of order.
 			while (pending > 0) {
 				const next = desired[--pending]
-				if (next.add) {
-					await moveWithTimeout(() => playlists.prependTracks(uri, [next.add]))
-				} else if (next.row) {
+				if (next.replacementUri) {
+					const replacement = next.replacementUri
+					await moveWithTimeout(() =>
+						playlists.prependTracks(uri, [replacement])
+					)
+				} else {
 					const group = [next.row]
 					let index = indices.get(next.row.uid) ?? -1
 					while (pending > 0) {
-						const previous = desired[pending - 1].row
+						const previous = desired[pending - 1]
 						if (
-							!previous ||
-							indices.get(previous.uid) !== index - 1 ||
+							previous.replacementUri ||
+							indices.get(previous.row.uid) !== index - 1 ||
 							group.length === 1500
 						) {
 							break
 						}
-						group.unshift(previous)
+						group.unshift(previous.row)
 						index--
 						pending--
 					}
@@ -193,9 +214,57 @@ export function createPlaylistReorder({
 				await wait(500)
 			}
 		}
+		const verified = await verifyOrder(
+			uri,
+			expected,
+			indices,
+			toRemove,
+			progress
+		)
+		if (replaced.length > 0) {
+			progress('Removing...')
+			await removeRows(uri, replaced)
+			await verifyOrder(
+				uri,
+				verified,
+				indices,
+				[...toRemove, ...replaced],
+				progress
+			)
+		}
+	}
+
+	async function verifyOrder(
+		uri: string,
+		expected: ReadonlyArray<PlaylistRow>,
+		originalIndices: ReadonlyMap<string, number>,
+		removed: ReadonlyArray<IdentifiedRow>,
+		progress: SetProgress
+	) {
 		progress('Syncing...')
 		await playlists.resync(uri)
 		await wait(1000)
+		const selected = new Set(expected.map(({ uid }) => uid))
+		const removedUids = new Set(removed.map(({ uid }) => uid))
+		const rows: Array<IdentifiedRow> = []
+		for (const row of await playlists.readPhysicalRows(uri)) {
+			if (!row?.uid) continue
+			if (removedUids.has(row.uid)) throw new PlaylistOrderChangedError()
+			if (selected.has(row.uid) || !originalIndices.has(row.uid)) rows.push(row)
+		}
+		const matches =
+			rows.length === expected.length &&
+			expected.every(({ uid, uri: trackUri }, index) => {
+				const actual = rows[index]
+				return (
+					actual.uri === trackUri &&
+					(uid ? actual.uid === uid : !originalIndices.has(actual.uid))
+				)
+			})
+		if (!matches || new Set(rows.map(({ uid }) => uid)).size !== rows.length) {
+			throw new PlaylistOrderChangedError()
+		}
+		return rows
 	}
 
 	async function moveGroup(

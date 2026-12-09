@@ -7,15 +7,20 @@ import type { Notify, PlaylistRow, PlaylistTarget } from './types.ts'
 
 type Placement = { before: 'start' } | { after: { uri: string } }
 type Attributes = { name?: string; description?: string }
+type RootlistItem = {
+	type: string
+	name?: string
+	uri: string
+	items?: Array<RootlistItem>
+}
+type NewPlaylist = string | { uri: string } | null
 type Rootlist = {
-	getContents(): Promise<{
-		items: Array<{ type: string; name?: string; uri: string }>
-	}>
+	getContents(): Promise<{ items: Array<RootlistItem> }>
 	createFolder(
 		name: string,
 		position: Placement
 	): Promise<{ uri?: string } | null>
-	createPlaylist(name: string, position: Placement): Promise<string>
+	createPlaylist(name: string, position: Placement): Promise<NewPlaylist>
 }
 type RootlistRequests = {
 	post(
@@ -68,6 +73,84 @@ type PlaylistDependencies = {
 }
 
 export const PLAYLIST_LIMIT = 10000
+const CREATION_RETRY_DELAYS = [1000, 3000, 5000]
+
+class UnconfirmedPlaylistCreation extends Error {}
+
+function createdPlaylistUri(created: NewPlaylist) {
+	return typeof created === 'string' ? created : created?.uri
+}
+
+async function readNamedPlaylistUris(root: Rootlist, name: string) {
+	try {
+		const pending = [...(await root.getContents()).items]
+		const uris = new Set<string>()
+		for (const item of pending) {
+			if (item.type === 'playlist' && item.name === name) uris.add(item.uri)
+			if (item.items) pending.push(...item.items)
+		}
+		return uris
+	} catch (error) {
+		console.warn('Could not check the library for the created playlist:', error)
+		return null
+	}
+}
+
+async function createPlaylistWithRetry(
+	root: Rootlist,
+	name: string,
+	position: Placement
+) {
+	const before = await readNamedPlaylistUris(root, name)
+	for (let attempt = 0; ; attempt++) {
+		try {
+			const uri = createdPlaylistUri(await root.createPlaylist(name, position))
+			if (uri) return uri
+			throw new Error('Playlist creation returned no URI.')
+		} catch (cause) {
+			const response = cause as {
+				status?: number
+				headers?: Record<string, string> | Headers
+			} | null
+			if (response?.status === 429) {
+				if (attempt === CREATION_RETRY_DELAYS.length) throw cause
+				const headers = response.headers
+				const retryAfter =
+					headers instanceof Headers
+						? headers.get('retry-after')
+						: headers?.['retry-after']
+				const seconds = Number.parseInt(retryAfter ?? '', 10)
+				await wait(
+					Number.isFinite(seconds) && seconds >= 0
+						? seconds * 1000
+						: CREATION_RETRY_DELAYS[attempt]
+				)
+				continue
+			}
+			const status = response?.status
+			if (
+				status !== undefined &&
+				status >= 400 &&
+				status < 500 &&
+				status !== 408
+			) {
+				throw cause
+			}
+
+			await wait(500)
+			const after = await readNamedPlaylistUris(root, name)
+			const appeared =
+				before && after && [...after].some((uri) => !before.has(uri))
+			// A matching name can also come from another client, so it cannot identify this write.
+			throw new UnconfirmedPlaylistCreation(
+				appeared
+					? `A new playlist named “${name}” appeared in Your Library. Check it before trying again.`
+					: 'Could not confirm playlist creation. Check Your Library before trying again.',
+				{ cause }
+			)
+		}
+	}
+}
 
 export function createPlaylistWrites(deps: PlaylistDependencies) {
 	const { api, contents, getSettings, notify } = deps
@@ -155,7 +238,8 @@ export function createPlaylistWrites(deps: PlaylistDependencies) {
 
 	async function createPlaylist(
 		name = 'Sorted by Play Count',
-		description = 'Created with Spotify Playlist Sorter'
+		description = 'Created with Spotify Playlist Sorter',
+		{ retryIfRejected = false } = {}
 	): Promise<PlaylistTarget> {
 		if (!deps.getRootlistRequests()) {
 			console.error('Spicetify APIs not available.')
@@ -164,15 +248,19 @@ export function createPlaylistWrites(deps: PlaylistDependencies) {
 		const finalDescription = getSettings().changeDescriptionOnCreate
 			? description
 			: ''
-		let uri: string
+		let uri: string | undefined
 		try {
 			const root = deps.getRootlist()
 			if (!root) {
 				throw new Error('RootlistAPI not available for folder creation.')
 			}
-			uri = await root.createPlaylist(name, await placement(true))
+			const position = await placement(true)
+			uri = retryIfRejected
+				? await createPlaylistWithRetry(root, name, position)
+				: createdPlaylistUri(await root.createPlaylist(name, position))
 		} catch (error) {
 			console.error('Internal playlist creation failed:', error)
+			if (error instanceof UnconfirmedPlaylistCreation) throw error
 			throw new Error('Failed to create playlist.', { cause: error })
 		}
 		if (!uri) throw new Error('Failed to create playlist after all attempts.')
@@ -348,7 +436,11 @@ export function createPlaylistWrites(deps: PlaylistDependencies) {
 		return uris.length
 	}
 
-	async function addTracksToPlaylist(id: string, uris: Array<string>) {
+	async function addTracksToPlaylist(
+		id: string,
+		uris: Array<string>,
+		{ knownEmpty = false } = {}
+	) {
 		const valid = validTrackUris(uris)
 		if (valid.length === 0) return
 		const uri = `spotify:playlist:${id}`
@@ -356,7 +448,7 @@ export function createPlaylistWrites(deps: PlaylistDependencies) {
 		const readUris = async () =>
 			(await readCompletePlaylistRows(uri)).map((row) => row.uri)
 		await writePlaylistTracks(valid, {
-			existingUris: await readUris(),
+			existingUris: knownEmpty ? [] : await readUris(),
 			append: (batch) => api.add(uri, batch, { after: 'end' }),
 			readUris,
 		})

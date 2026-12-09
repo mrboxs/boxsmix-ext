@@ -1,5 +1,6 @@
 import { wait } from '../effects.ts'
 import { PLAYLIST_LIMIT } from './playlists.ts'
+import type { createPlaylistWrites } from './playlists.ts'
 import { errorMessage } from './types.ts'
 import type {
 	ActionTrack,
@@ -263,23 +264,22 @@ export function createLocalTrackActions({
 		return { convertedTracks, unconvertedCount }
 	}
 
-	async function convertLocalPlaylistToSpotify(deps: {
-		getLocalFilesTracks: () => Promise<Array<ActionTrack>>
-		createPlaylist: (
-			name: string,
-			description: string
-		) => Promise<PlaylistTarget>
-		addTracksToPlaylist: (id: string, uris: Array<string>) => Promise<void>
-		addPlaylistToLibrary: (uri: string) => Promise<void>
-		startProcessing: () => void
-		resetButtons: () => void
-		progress: SetProgress
-		notify: Notify
-		showReport: (
-			report: ConversionReport,
-			playlist: PlaylistTarget | null
-		) => void
-	}) {
+	async function convertLocalPlaylistToSpotify(
+		deps: Pick<
+			ReturnType<typeof createPlaylistWrites>,
+			'createPlaylist' | 'addTracksToPlaylist' | 'addPlaylistToLibrary'
+		> & {
+			getLocalFilesTracks: () => Promise<Array<ActionTrack>>
+			startProcessing: () => void
+			resetButtons: () => void
+			progress: SetProgress
+			notify: Notify
+			showReport: (
+				report: ConversionReport,
+				playlist: PlaylistTarget | null
+			) => void
+		}
+	) {
 		deps.startProcessing()
 		const retryStats = { totalRetries: 0, rateLimitHits: 0, networkErrors: 0 }
 		const report: ConversionReport = {
@@ -327,9 +327,10 @@ export function createLocalTrackActions({
 				return
 			}
 			deps.progress('Creating...')
-			const target = await deps.createPlaylist(
+			playlist = await deps.createPlaylist(
 				'Local Files (Spotify Version)',
-				`Converted ${found} of ${localTracks.length} local tracks to Spotify tracks. Created by BoxsMix.`
+				`Converted ${found} of ${localTracks.length} local tracks to Spotify tracks. Created by BoxsMix.`,
+				{ retryIfRejected: true }
 			)
 			deps.progress('Saving...')
 			if (found > PLAYLIST_LIMIT) {
@@ -339,13 +340,13 @@ export function createLocalTrackActions({
 				)
 			}
 			await deps.addTracksToPlaylist(
-				target.id,
+				playlist.id,
 				report.foundTracks
 					.slice(0, PLAYLIST_LIMIT)
-					.map(({ spotifyTrack }) => spotifyTrack.uri)
+					.map(({ spotifyTrack }) => spotifyTrack.uri),
+				{ knownEmpty: true }
 			)
-			await deps.addPlaylistToLibrary(target.uri)
-			playlist = target
+			await deps.addPlaylistToLibrary(playlist.uri)
 		} catch (error) {
 			console.error('Error converting local playlist:', error)
 			deps.notify(errorMessage(error), true)

@@ -8591,7 +8591,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                   const start = i * PLAYLIST_LIMIT;
                   const end = start + PLAYLIST_LIMIT;
                   const batchUris = trackUris.slice(start, end);
-                  await addTracksToPlaylist(newPlaylist.id, batchUris);
+                  await addTracksToPlaylist(newPlaylist.id, batchUris, { knownEmpty: i === 0 });
               }
 
               await addPlaylistToLibrary(newPlaylist.uri);
@@ -8834,7 +8834,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                     Platform.History.push(path);
                 },
                 createPlaylist,
-                addTracksToPlaylist,
+                addTracksToPlaylist: (id, uris) => addTracksToPlaylist(id, uris, { knownEmpty: true }),
                 addPlaylistToLibrary,
                 navigateToPlaylist,
             },
@@ -8905,7 +8905,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       },
       playlists: {
         createPlaylist,
-        addTracksToPlaylist,
+        addTracksToPlaylist: (id, uris) => addTracksToPlaylist(id, uris, { knownEmpty: true }),
         getPlaylistTrackUris: async (uri) => {
           const rows = await fetchAllRawPlaylistItems(uri, null, undefined, { forceRefresh: true, requireComplete: true });
           return rows.map((row) => row.uri);
@@ -12111,7 +12111,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                 if (mainButton) mainButton.innerText = "Saving...";
 
                 const trackUris = sortedTracks.map((track) => track.uri);
-                await addTracksToPlaylist(newPlaylist.id, trackUris);
+                await addTracksToPlaylist(newPlaylist.id, trackUris, { knownEmpty: true });
 
                 await addPlaylistToLibrary(newPlaylist.uri);
 

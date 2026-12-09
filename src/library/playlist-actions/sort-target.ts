@@ -3,7 +3,7 @@ import { wait } from '../effects.ts'
 import type { SortDependencies } from './dependencies.ts'
 import type { SortResult } from './filters.ts'
 import { PLAYLIST_LIMIT } from './playlists.ts'
-import { MOVE_TIMEOUT } from './reorder.ts'
+import { MOVE_TIMEOUT, PlaylistOrderChangedError } from './reorder.ts'
 import {
 	FILTER_ONLY_TYPES,
 	getSortTypeInfo,
@@ -110,33 +110,6 @@ async function modifyPlaylist(
 	} = input
 	const id = target.uri.split(':').at(-1) ?? ''
 	const uri = `spotify:playlist:${id}`
-	const preferences = settings.getTargets()
-	const attrs: { name?: string; description?: string } = {}
-	if (
-		preferences.changeDescriptionOnModify &&
-		(preferences.overwriteCustomDescription ||
-			!(await playlists.readCustomDescription(target.uri)))
-	) {
-		attrs.description = description
-	}
-	if (preferences.changeTitleOnModify) attrs.name = name
-	if (Object.keys(attrs).length > 0) {
-		try {
-			await playlists.setAttributes(uri, attrs)
-		} catch (error) {
-			if (
-				!(
-					error instanceof SyntaxError &&
-					error.message.includes('Unexpected end of JSON input')
-				)
-			) {
-				console.warn(
-					'An unexpected error occurred while updating playlist details. Proceeding with track replacement.',
-					error
-				)
-			}
-		}
-	}
 	progress('Saving...')
 	if (isFilterOnly(sortType, ascending)) {
 		await reorder.retainFilteredRows(uri, originalTracks, result.tracks)
@@ -159,6 +132,30 @@ async function modifyPlaylist(
 				id,
 				result.tracks.map((track) => track.uri)
 			)
+		}
+	}
+	const preferences = settings.getTargets()
+	const attrs: { name?: string; description?: string } = {}
+	if (
+		preferences.changeDescriptionOnModify &&
+		(preferences.overwriteCustomDescription ||
+			!(await playlists.readCustomDescription(target.uri)))
+	) {
+		attrs.description = description
+	}
+	if (preferences.changeTitleOnModify) attrs.name = name
+	if (Object.keys(attrs).length > 0) {
+		try {
+			await playlists.setAttributes(uri, attrs)
+		} catch (error) {
+			if (
+				!(
+					error instanceof SyntaxError &&
+					error.message.includes('Unexpected end of JSON input')
+				)
+			) {
+				console.warn('Could not update playlist details after sorting:', error)
+			}
 		}
 	}
 	showReport(input, deps)
@@ -203,7 +200,8 @@ async function createSortedPlaylists(
 		}
 		await playlists.addTracksToPlaylist(
 			playlist.id,
-			uris.slice(part * PLAYLIST_LIMIT, (part + 1) * PLAYLIST_LIMIT)
+			uris.slice(part * PLAYLIST_LIMIT, (part + 1) * PLAYLIST_LIMIT),
+			{ knownEmpty: true }
 		)
 		await playlists.addPlaylistToLibrary(playlist.uri)
 		if (part === 0) {
@@ -299,7 +297,8 @@ export async function saveSortedPlaylist(
 		if (target) {
 			console.error('Error modifying current playlist:', error)
 			ui.notify(
-				error instanceof Error && error.message === MOVE_TIMEOUT
+				error instanceof PlaylistOrderChangedError ||
+					(error instanceof Error && error.message === MOVE_TIMEOUT)
 					? error.message
 					: 'An error occurred while modifying the current playlist.',
 				true,

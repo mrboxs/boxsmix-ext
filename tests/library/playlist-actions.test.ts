@@ -4,7 +4,11 @@ import type { PlaylistQuery } from '../../src/spotify/playlist-contents.ts'
 import { registerPhysicalPlaylistMethods } from '../../src/spotify/playlist-host.ts'
 import type { PlaylistAPI } from '../../src/spotify/spicetify.ts'
 import { createSortAction } from '../../src/library/playlist-actions/controller.ts'
-import { chooseDateAddedBehavior } from '../../src/library/playlist-actions/date-added.ts'
+import {
+	chooseDateAddedBehavior,
+	getHardwareTierLimit,
+	massivePlaylistThreshold,
+} from '../../src/library/playlist-actions/date-added.ts'
 import type { SortDependencies } from '../../src/library/playlist-actions/dependencies.ts'
 import { createLocalTrackActions } from '../../src/library/playlist-actions/local-tracks.ts'
 import { createPlaylistWrites } from '../../src/library/playlist-actions/playlists.ts'
@@ -173,7 +177,16 @@ function setup(rows = originalRows) {
 		getContents: vi.fn(() =>
 			Promise.resolve({
 				items: [
-					{ name: 'Boxsmix', type: 'folder', uri: 'spotify:folder:boxsmix' },
+					{
+						name: 'Boxsmix',
+						type: 'folder',
+						uri: 'spotify:folder:boxsmix',
+						items: [...playlists].map(([uri, { name }]) => ({
+							type: 'playlist',
+							uri,
+							name,
+						})),
+					},
 				],
 			})
 		),
@@ -461,8 +474,13 @@ test('quick filtering removes the losing UID when two rows have the same URI', a
 })
 
 test('fast sort clears the original playlist after a remembered prompt and keeps unavailable tracks at the end', async () => {
-	const fixture = setup()
-	fixture.stored.setItem('boxsmix-hardware-limit', '1')
+	const otherTracks = Array.from({ length: 198 }, (_, index) => ({
+		uri: trackUri(`track-${index}`),
+		uid: `track-${index}`,
+		playCount: 30,
+	}))
+	const fixture = setup([...originalRows, ...otherTracks])
+	fixture.stored.setItem('boxsmix-hardware-limit', '200')
 	fixture.preferDates.mockReturnValue('ask')
 	fixture.confirmDateAdded.mockResolvedValueOnce({
 		action: 'neutral',
@@ -483,8 +501,44 @@ test('fast sort clears the original playlist after a remembered prompt and keeps
 	expect(fixture.api.move).not.toHaveBeenCalled()
 	expect(fixture.api.add).toHaveBeenCalledExactlyOnceWith(
 		sourceUri,
-		[trackUri('repeat'), trackUri('repeat'), trackUri('unavailable')],
+		[
+			trackUri('repeat'),
+			trackUri('repeat'),
+			...otherTracks.map(({ uri }) => uri),
+			trackUri('unavailable'),
+		],
 		{ after: 'end' }
+	)
+})
+
+test('recomputes a corrupt hardware tier before deciding whether to prompt for Date Added', async () => {
+	vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValue(51)
+	const preferences = storage({ 'boxsmix-hardware-limit': 'corrupt' })
+	const hardwareLimit = getHardwareTierLimit(preferences)
+	expect(preferences.getItem('boxsmix-hardware-limit')).toBe('200')
+	const confirm = vi.fn(() =>
+		Promise.resolve({ action: 'cancel', checked: false })
+	)
+	const oldTracks = Array.from({ length: 1000 }, () => ({
+		...originalRows[0],
+		addedAt: '2021-01-01T00:00:00Z',
+	}))
+	await expect(
+		chooseDateAddedBehavior(
+			oldTracks,
+			hardwareLimit,
+			massivePlaylistThreshold(hardwareLimit),
+			{
+				storage: preferences,
+				confirm,
+				getPreference: () => 'ask',
+				setPreference: vi.fn(),
+				warningIcon: '',
+			}
+		)
+	).resolves.toBe('cancel')
+	expect(confirm).toHaveBeenCalledWith(
+		expect.objectContaining({ title: 'Massive Playlist' })
 	)
 })
 
@@ -569,6 +623,8 @@ test('failed clear does not append, notify success, or navigate, and queue keeps
 	fixture.api.clear.mockRejectedValueOnce(new Error('write denied'))
 	await finish(fixture.runSort('playCount'))
 	expect(fixture.api.add).not.toHaveBeenCalled()
+	expect(fixture.api.setAttributes).not.toHaveBeenCalled()
+	expect(fixture.current(sourceUri).name).toBe('Source List')
 	expect(fixture.notify).toHaveBeenCalledExactlyOnceWith(
 		'An error occurred while modifying the current playlist.',
 		true,
@@ -577,6 +633,23 @@ test('failed clear does not append, notify success, or navigate, and queue keeps
 	expect(fixture.queue).toHaveBeenCalledWith(expect.any(Array), sourceUri)
 	expect(fixture.pushPath).not.toHaveBeenCalled()
 	expect(fixture.resetButtons).toHaveBeenCalledOnce()
+})
+
+test('failed attribute updates leave the successful track write in place', async () => {
+	const fixture = setup()
+	fixture.preferDates.mockReturnValue('fast')
+	fixture.api.setAttributes.mockRejectedValueOnce(
+		new Error('attribute write denied')
+	)
+	await finish(fixture.runSort('playCount'))
+	expect(fixture.api.clear).toHaveBeenCalledOnce()
+	expect(fixture.api.add).toHaveBeenCalledOnce()
+	expect(fixture.api.setAttributes.mock.invocationCallOrder[0]).toBeGreaterThan(
+		fixture.api.add.mock.invocationCallOrder[0]
+	)
+	expect(fixture.notify).toHaveBeenCalledExactlyOnceWith(
+		'Playlist sorted by play count!'
+	)
 })
 
 test('append verifies the full physical prefix after a committed request reports an error', async () => {
@@ -743,14 +816,78 @@ test('preserve sort serializes moves and replaces a converted local row once', a
 		[converted.uri],
 		{ before: 'start' }
 	)
+	expect(fixture.api.remove.mock.invocationCallOrder[0]).toBeGreaterThan(
+		fixture.api.add.mock.invocationCallOrder[0]
+	)
 	expect(fixture.current(sourceUri).rows.map(({ uid }) => uid)).toEqual([
 		'new',
 		'inserted-1',
 		'old',
 		'middle',
 	])
-	expect(fixture.api.resync).toHaveBeenCalledExactlyOnceWith(sourceUri)
+	expect(fixture.api.resync).toHaveBeenCalledTimes(2)
 	expect(fixture.pushPath).not.toHaveBeenCalled()
+})
+
+test.each(['rejected', 'unverified'])(
+	'preserve sort retains the original local row when its replacement is %s',
+	async (outcome) => {
+		const local = { uid: 'local', uri: 'spotify:local:Artist:Album:Song:200' }
+		const existing = originalRows[0]
+		const original = [local, existing]
+		const fixture = setup(original)
+		if (outcome === 'rejected') {
+			fixture.api.add.mockRejectedValueOnce(new Error('prepend rejected'))
+		} else fixture.api.add.mockResolvedValueOnce(undefined)
+		const pending = fixture.reorder.reorderPlaylistTracks(
+			sourceUri,
+			original,
+			[{ ...local, uri: existing.uri }, existing],
+			{ progress: fixture.progress, massiveThreshold: 3, isHeadless: true }
+		)
+		const assertion = expect(pending).rejects.toThrow(
+			outcome === 'rejected'
+				? 'prepend rejected'
+				: 'The playlist changed while sorting.'
+		)
+		await vi.runAllTimersAsync()
+		await assertion
+		expect(fixture.api.remove).not.toHaveBeenCalled()
+		expect(fixture.api.add).toHaveBeenCalledOnce()
+		expect(fixture.current(sourceUri).rows).toEqual(original)
+	}
+)
+
+test('a concurrently reordered suffix fails verification even when its rows share a URI', async () => {
+	const rows = [
+		{ ...originalRows[1], playCount: 10 },
+		{ ...originalRows[0], playCount: 30 },
+		{ ...originalRows[2], playCount: 2 },
+		{ ...originalRows[2], uid: 'last', playCount: 1 },
+	]
+	const fixture = setup(rows)
+	fixture.api.resync.mockImplementationOnce(() => {
+		const playlist = fixture.current(sourceUri)
+		playlist.rows = [
+			...playlist.rows.slice(0, 2),
+			...playlist.rows.slice(2).toReversed(),
+		]
+		return Promise.resolve()
+	})
+	await finish(fixture.runSort('playCount'))
+	expect(fixture.current(sourceUri).rows.map(({ uid }) => uid)).toEqual([
+		'old',
+		'middle',
+		'last',
+		'new',
+	])
+	expect(fixture.api.setAttributes).not.toHaveBeenCalled()
+	expect(fixture.pushPath).not.toHaveBeenCalled()
+	expect(fixture.notify).toHaveBeenCalledExactlyOnceWith(
+		'The playlist changed while sorting. Check its order before sorting again.',
+		true,
+		8000
+	)
 })
 
 test('a timed-out move restores the previous view and leaves subsequent moves unissued', async () => {
@@ -873,6 +1010,10 @@ test.each([false, true])(
 				fixture.current(uri).rows.push({ uri: tracks[0], uid: 'partial' })
 				return Promise.reject(new Error('partial write'))
 			})
+		} else {
+			fixture.api.getContents.mockRejectedValue(
+				new Error('contents unavailable')
+			)
 		}
 		await finish(
 			convertLocalPlaylistToSpotify({
@@ -921,10 +1062,95 @@ test.each([false, true])(
 					networkErrors: 0,
 				},
 			}),
-			failed ? null : { id: 'new-1', uri: 'spotify:playlist:new-1' }
+			{ id: 'new-1', uri: 'spotify:playlist:new-1' }
 		)
 		if (failed) expect(fixture.notify).toHaveBeenCalledOnce()
-		else expect(fixture.notify).not.toHaveBeenCalled()
+		else {
+			expect(fixture.api.getContents).not.toHaveBeenCalled()
+			expect(fixture.notify).not.toHaveBeenCalled()
+		}
+	}
+)
+
+test('local conversion retries a rate-limited creation and writes to the resulting playlist once', async () => {
+	const fixture = setup()
+	const failedAt = Date.now()
+	fixture.rootlist.createPlaylist.mockRejectedValueOnce(
+		Object.assign(new Error('rate limited'), {
+			status: 429,
+			headers: { 'retry-after': '3' },
+		})
+	)
+	const showReport = vi.fn()
+	const { convertLocalPlaylistToSpotify } = createLocalTrackActions({
+		isLocal,
+		search: () => Promise.resolve([catalogTrack]),
+	})
+	const result = convertLocalPlaylistToSpotify({
+		...fixture.writes,
+		getLocalFilesTracks: () => Promise.resolve([localRow]),
+		progress: fixture.progress,
+		notify: fixture.notify,
+		startProcessing: fixture.startProcessing,
+		resetButtons: fixture.resetButtons,
+		showReport,
+	})
+	await vi.advanceTimersByTimeAsync(2999)
+	expect(fixture.rootlist.createPlaylist).toHaveBeenCalledOnce()
+	await finish(result)
+	expect(Date.now() - failedAt).toBeGreaterThanOrEqual(3000)
+	expect(fixture.rootlist.createPlaylist).toHaveBeenCalledTimes(2)
+	expect(fixture.api.add).toHaveBeenCalledExactlyOnceWith(
+		'spotify:playlist:new-1',
+		[catalogTrack.uri],
+		{ after: 'end' }
+	)
+	expect(showReport).toHaveBeenCalledWith(
+		expect.objectContaining({
+			foundTracks: [expect.objectContaining({ spotifyTrack: catalogTrack })],
+		}),
+		{ id: 'new-1', uri: 'spotify:playlist:new-1' }
+	)
+})
+
+test.each([false, true])(
+	'checks the rootlist before stopping after an ambiguous creation (committed=%s)',
+	async (committed) => {
+		const fixture = setup()
+		const name = 'Local Files (Spotify Version)'
+		fixture.current(sourceUri).name = name
+		const create = fixture.rootlist.createPlaylist.getMockImplementation()
+		if (!create) throw new Error('Expected playlist creation mock.')
+		fixture.rootlist.createPlaylist.mockImplementationOnce(async (...args) => {
+			if (committed) await create(...args)
+			throw new Error('creation response lost')
+		})
+		const showReport = vi.fn()
+		const { convertLocalPlaylistToSpotify } = createLocalTrackActions({
+			isLocal,
+			search: () => Promise.resolve([catalogTrack]),
+		})
+		await finish(
+			convertLocalPlaylistToSpotify({
+				...fixture.writes,
+				getLocalFilesTracks: () => Promise.resolve([localRow]),
+				progress: fixture.progress,
+				notify: fixture.notify,
+				startProcessing: fixture.startProcessing,
+				resetButtons: fixture.resetButtons,
+				showReport,
+			})
+		)
+		expect(fixture.rootlist.getContents).toHaveBeenCalledTimes(3)
+		expect(fixture.rootlist.createPlaylist).toHaveBeenCalledOnce()
+		expect(fixture.api.add).not.toHaveBeenCalled()
+		expect(fixture.notify).toHaveBeenCalledExactlyOnceWith(
+			committed
+				? `A new playlist named “${name}” appeared in Your Library. Check it before trying again.`
+				: 'Could not confirm playlist creation. Check Your Library before trying again.',
+			true
+		)
+		expect(showReport).toHaveBeenCalledWith(expect.any(Object), null)
 	}
 )
 
