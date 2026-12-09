@@ -4,6 +4,7 @@ type PlaylistWrites = {
 	clear?: () => Promise<void>
 	append: (batch: Array<string>) => Promise<void>
 	readUris: () => Promise<ReadonlyArray<string>>
+	existingUris?: ReadonlyArray<string>
 }
 
 const BATCH_SIZE = 1500
@@ -38,7 +39,7 @@ async function readAfterAppendError(readUris: PlaylistWrites['readUris']) {
 
 export async function writePlaylistTracks(
 	trackUris: Array<string>,
-	{ clear, append, readUris }: PlaylistWrites
+	{ clear, append, readUris, existingUris = [] }: PlaylistWrites
 ) {
 	try {
 		await clear?.()
@@ -46,20 +47,22 @@ export async function writePlaylistTracks(
 		throw new Error('Could not clear the target playlist.', { cause })
 	}
 
+	const expected = [...existingUris, ...trackUris]
 	for (let offset = 0; offset < trackUris.length; offset += BATCH_SIZE) {
 		const batch = trackUris.slice(offset, offset + BATCH_SIZE)
-		const end = offset + batch.length
+		const start = existingUris.length + offset
+		const end = start + batch.length
 		for (let attempt = 0; ; attempt++) {
 			try {
 				await append(batch)
 				break
 			} catch (cause) {
 				const actual = await readAfterAppendError(readUris)
-				const matches = actual.every((uri, index) => uri === trackUris[index])
+				const matches = actual.every((uri, index) => uri === expected[index])
 				if (matches && actual.length === end) break
 
 				// Retrying an ambiguous partial write could append duplicate tracks.
-				if (!matches || actual.length !== offset || attempt === MAX_RETRIES) {
+				if (!matches || actual.length !== start || attempt === MAX_RETRIES) {
 					throw new Error(
 						'Could not finish adding tracks to the target playlist.',
 						{ cause }

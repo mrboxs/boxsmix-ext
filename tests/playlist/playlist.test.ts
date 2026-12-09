@@ -67,7 +67,8 @@ function moved(
 ) {
 	const moving = new Set(rows.map(({ uid }) => uid))
 	const ordered = current.filter(({ uid }) => !moving.has(uid))
-	const index = ordered.findIndex(({ uid }) => uid === before)
+	const index =
+		before === 'start' ? 0 : ordered.findIndex(({ uid }) => uid === before)
 	ordered.splice(index, 0, ...current.filter(({ uid }) => moving.has(uid)))
 	return ordered
 }
@@ -204,8 +205,9 @@ function setup(
 	const copiedSpeeds = new Map<string, number>()
 	const move = vi.fn<NonNullable<PlaylistAPI['move']>>(
 		(uri, batch, location) => {
-			if (uri === copyUri) copied = moved(copied, batch, location.before.uid)
-			else current = moved(current, batch, location.before.uid)
+			const before = location.before === 'start' ? 'start' : location.before.uid
+			if (uri === copyUri) copied = moved(copied, batch, before)
+			else current = moved(current, batch, before)
 			return Promise.resolve()
 		}
 	)

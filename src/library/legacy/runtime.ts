@@ -60,7 +60,18 @@ import { ARTIST_DISCOGRAPHY_MAP_KEY, ARTIST_DISCOGRAPHY_SETTINGS_KEYS, DEFAULT_A
 import { customCoverKey } from '../dedicated-playlists/cover-backup.ts';
 import { generateSpotifyRecommendations } from '../dedicated-playlists/discovery.ts';
 import { DEDICATED_BACKUP_KEYS, DEDICATED_KEYS, DEDICATED_SYNC_KEYS, DEFAULT_DEDICATED_STORAGE_VALUES } from '../dedicated-playlists/settings.ts';
-import { writePlaylistTracks } from '../playlist-writes.ts';
+import type { ArtistCatalogMetadata } from '../artist-discography/catalog.ts';
+import { createSortAction } from '../playlist-actions/controller.ts';
+import { STORAGE_KEY_PRESERVE_DATE_ADDED } from '../playlist-actions/date-added.ts';
+import type { PlaylistSources, SortMetadata, TrackSorting } from '../playlist-actions/dependencies.ts';
+import { createLocalTrackActions } from '../playlist-actions/local-tracks.ts';
+import type { ConversionReport } from '../playlist-actions/local-tracks.ts';
+import { createPlaylistWrites } from '../playlist-actions/playlists.ts';
+import { createPlaylistQueue } from '../playlist-actions/queue.ts';
+import { createPlaylistReorder } from '../playlist-actions/reorder.ts';
+import { createShuffleAndPlay, getShuffleArtistTracks } from '../playlist-actions/shuffle.ts';
+import { GROUPING_SORT_TYPES, getSortTypeInfo as sortTypeInfo } from '../playlist-actions/sort-types.ts';
+import type { PlaylistTarget } from '../playlist-actions/types.ts';
 import {
   DYNAMIC_PLAYLIST_PREFERENCE_KEYS, STORAGE_KEY_DYNAMIC_PLAYLIST_JOBS, STORAGE_KEY_DYNAMIC_SORT_TYPE,
   STORAGE_KEY_DYNAMIC_SORT_DIRECTION, STORAGE_KEY_DYNAMIC_SCHEDULE, STORAGE_KEY_DYNAMIC_UPDATE_SOURCE,
@@ -118,8 +129,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const STORAGE_KEY_LOCAL_FILES_HANDLING = "boxsmix-local-files-handling";
   const STORAGE_KEY_TASTE_PROFILE = "boxsmix-taste-profile";
 
-
-  const STORAGE_KEY_PRESERVE_DATE_ADDED = "boxsmix-preserve-date-added";
 
   const SYNCABLE_SETTINGS_KEYS = [
     ...GENRE_TAG_SETTINGS_KEYS,
@@ -3296,9 +3305,52 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
   const idb = createBoxsmixCache<BoxsmixStoreValues>();
 
-  const artistDiscography = createArtistDiscography({
-    storage: localStorage,
-    metadata: {
+  const setPlaylistActionProgress = (message: string) => { mainButton.innerText = message; };
+  const pushPlaylistPath = (path: string) => Platform.History.push(path);
+  const playlistActions = createPlaylistWrites({
+    api: PlaylistAPI,
+    contents: {
+      fetchAll: (...args) => extraColumns.playlist.fetchAll(...args),
+      invalidate: uri => extraColumns.playlist.invalidate(uri),
+    },
+    clearViewSort: (uri, refresh) => extraColumns.clearPlaylistViewSort(uri, refresh),
+    getRootlist: () => Platform.RootlistAPI,
+    getRootlistRequests: () => Spicetify.CosmosAsync,
+    getPlatformRootlistRequests: () => Platform.CosmosAsync,
+    setPermission: async (uri, permission) => Platform.PlaylistPermissionsAPI.setBasePermission(uri, permission),
+    getSettings: () => ({
+      privatePlaylist: createPlaylistPrivate, changeDescriptionOnCreate, placeInFolder: placePlaylistsInFolder,
+      folderName: boxsmixFolderName, openAfterSort: openPlaylistAfterSortEnabled,
+    }),
+    isLocal: uri => URI.isLocal(uri),
+    toPlaylistPath: uri => URI.fromString(uri)?.toURLPath(true),
+    pushPath: pushPlaylistPath,
+    decodeDescription: description => {
+      const textArea = document.createElement("textarea");
+      textArea.innerHTML = description;
+      return textArea.value;
+    },
+    notify: showNotification,
+  });
+  const {
+    createPlaylist, addTracksToPlaylist, replacePlaylistTracks, replaceManagedPlaylistTracks,
+    removeTracksFromPlaylist, getReplacementTrackUris, writeManagedPlaylistTracks,
+    addPlaylistToLibrary, movePlaylistToTop, navigateToPlaylist,
+  } = playlistActions;
+  const localTrackActions = createLocalTrackActions({
+    isLocal: uri => URI.isLocal(uri),
+    search: async (query, limit) => (await searchTracks(query, limit)).tracks.items,
+  });
+  const { convertLocalTracksToSpotify } = localTrackActions;
+  const setQueueFromTracks = createPlaylistQueue({
+    getPlayerAPI: () => Platform.PlayerAPI,
+    player: Spicetify.Player,
+    getEnergyWaveShuffle: () => useEnergyWaveShuffle,
+    notify: showNotification,
+  });
+
+
+  const artistCatalogReads: Omit<ArtistCatalogMetadata, 'refreshTrackAlbumInfo'> = {
       getCatalogArtistName: async uri => {
         const result = await GraphQL.Request(GraphQL.Definitions.queryArtistOverview, {
           uri, locale: Spicetify.Locale.getLocale(), includePrerelease: false,
@@ -3318,7 +3370,14 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         const result = await GraphQL.Request(GraphQL.Definitions.searchTracks, query);
         return result?.data?.searchV2?.tracksV2?.items || [];
       },
-      getAlbumTracks, refreshTrackAlbumInfo, enrichTracksWithPlayCounts, getCleanTitle,
+      getAlbumTracks,
+  };
+
+  const artistDiscography = createArtistDiscography({
+    storage: localStorage,
+    metadata: {
+      ...artistCatalogReads,
+      refreshTrackAlbumInfo, enrichTracksWithPlayCounts, getCleanTitle,
       fetchPopularity: (tracks, progress, skip) => fetchPopularityForMultipleTracks(tracks, progress, 1, skip),
       deduplicateArtistTracks: async (tracks, progress, sortType) =>
         (await deduplicateTracks(tracks, true, true, progress, sortType)).unique,
@@ -3332,7 +3391,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       toBase64, setPlaylistImage,
     },
     getEnergyWaveShuffle: () => useEnergyWaveShuffle,
-    runSort: handleSortAndCreatePlaylist,
+    runSort: (sortType, options) => handleSortAndCreatePlaylist(sortType, options),
     ui: {
       isProcessing: () => isProcessing,
       setButtonProcessing: () => setButtonProcessing(true),
@@ -3531,6 +3590,135 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     escapeRegExp, inferDatePrecision, isStrictlyEarlierDate,
     versionPatterns: { live: STRICT_LIVE_REGEX, remix: STRICT_REMIX_REGEX, acoustic: STRICT_ACOUSTIC_REGEX, instrumental: STRICT_INSTRUMENTAL_REGEX },
   }, generateSpotifyRecommendations);
+
+  const playlistSources: PlaylistSources = {
+    uri: URI,
+    getCurrentUri, isLikedSongsPage, isLocalFilesPage, getPlaylistTracks, getLikedSongs,
+    getLocalFilesTracks, getAlbumTracks, getTracksFromFolder,
+  };
+  const playlistSortMetadata: SortMetadata = {
+    enrichPlayCounts: enrichTracksWithPlayCounts,
+    fetchPopularity: fetchPopularityForMultipleTracks,
+    getReleaseDates: (tracks, progress) => processReleaseDatesConcurrently(tracks, progress, getTrackDetailsWithReleaseDate),
+    getTrueReleaseDates: processTrueReleaseDatesConcurrently,
+    enrichArtistListeners: enrichTracksWithArtistMonthlyListeners,
+    refreshTrackAlbumInfo, getBatchTrackStats,
+    getAlbumColors: (ids, onProgress) => fetchAlbumColorsBatch(ids, { onProgress }),
+    getAlbumColor: getAlbumColorAnalysis,
+    getTasteGenres: async (tracks, progress) => (await fetchAllTrackGenres(tracks, progress, null, { spotify_track: true })).trackGenreMap,
+    getLikedIsrcsSet, fetchCoreMetadataBatch, getAllFollowedArtists,
+  };
+  const playlistSorting: TrackSorting = {
+    deduplicateTracks, applyStandardSort, getCamelotSortValue, randomizedEnergyWaveSort,
+    energyWaveSort: (tracks, reverse) => energyWaveSort(tracks, 'wave', { reverse }),
+    shuffleArray, evaluateTasteMatch,
+  };
+  const executeShuffleAndPlay = createShuffleAndPlay({
+    sources: playlistSources,
+    getArtistTracks: (uri, progress) => getShuffleArtistTracks(uri, artistCatalogReads, progress),
+    metadata: playlistSortMetadata,
+    sorting: playlistSorting,
+    getSettings: () => ({ useEnergyWaveShuffle, energyWaveShuffleLimit }),
+    setQueueFromTracks,
+    progress: setPlaylistActionProgress,
+  });
+  const reorderPlaylist = createPlaylistReorder({
+    playlists: playlistActions,
+    isLocal: uri => URI.isLocal(uri),
+    getFastMove: () => {
+      const PlaylistService = getWebpackService("spotify.playlist_esperanto.proto.PlaylistService");
+      if (!PlaylistService) return undefined;
+      const transport = Platform.ProductStateAPI?.productStateApi?.transport || Platform.Transport || Platform.PlayerAPI?._queue?._client?._transport;
+      if (!transport) return undefined;
+      const client = new PlaylistService(transport);
+      return (uri, rows) => client.modify({
+        uri,
+        request: {
+          operation: "move", before: "start", after: "", name: "", playlist: false,
+          uris: [], rows, contents: false, itemId: "", attributesToClear: [], createItemKind: 0,
+        },
+      });
+    },
+    getPath: () => Platform.History.location.pathname,
+    pushPath: pushPlaylistPath,
+    notify: showNotification,
+  });
+  const handleSortAndCreatePlaylist = createSortAction({
+    sources: playlistSources,
+    metadata: playlistSortMetadata,
+    sorting: playlistSorting,
+    artistDiscography: {
+      ...artistDiscography,
+      prepareTracks: (tracks, options) => artistDiscography.prepareTracks(tracks, options),
+    },
+    playlists: {
+      ...playlistActions,
+      getFastPlaylistMetadata: uri => getFastPlaylistMetadata(uri),
+      getAlbumCover: async uri => {
+        const result = await GraphQL.Request(GraphQL.Definitions.getAlbum, { uri, locale: "en", offset: 0, limit: 1 });
+        return result.data.albumUnion.coverArt.sources[0].url;
+      },
+      getUser: () => Platform.UserAPI.getUser(),
+      fetchSourceNameAndArtist, stripSortSuffixes, isDefaultMosaicCover,
+      copyCover: async (id, url) => setPlaylistImage(id, await imageUrlToBase64(url)),
+    },
+    reorder: reorderPlaylist,
+    convertLocalTracks: convertLocalTracksToSpotify,
+    setQueueFromTracks,
+    runDedicatedSort: dedicatedPlaylists.runSort,
+    settings: {
+      storage: localStorage,
+      getTargets: () => ({
+        addToQueue: addToQueueEnabled, createPlaylist: createPlaylistAfterSort, sortCurrentPlaylist: sortCurrentPlaylistEnabled,
+        openAfterSort: openPlaylistAfterSortEnabled, changeTitleOnCreate, changeTitleOnModify, changeDescriptionOnModify, overwriteCustomDescription,
+      }),
+      isReversed: sortType => !!sortOrderState[sortType],
+      getPreserveDateBehavior: () => preserveDateBehavior,
+      setPreserveDateBehavior: choice => { preserveDateBehavior = choice; },
+      getLocalFilesHandling: () => localFilesHandling,
+      getEnergyWaveShuffle: () => useEnergyWaveShuffle,
+      getColorSortMode: () => colorSortMode,
+      readTrash: () => {
+        let songs = {};
+        let artists = {};
+        try {
+          const savedSongs = Spicetify.LocalStorage.get("TrashSongList");
+          const savedArtists = Spicetify.LocalStorage.get("TrashArtistList");
+          if (savedSongs) songs = JSON.parse(savedSongs);
+          if (savedArtists) artists = JSON.parse(savedArtists);
+        } catch {
+          try {
+            songs = JSON.parse(localStorage.getItem("TrashSongList") || "{}");
+            artists = JSON.parse(localStorage.getItem("TrashArtistList") || "{}");
+          } catch {}
+        }
+        return { songs, artists };
+      },
+    },
+    ui: {
+      getPath: () => Platform.History.location.pathname,
+      pushPath: pushPlaylistPath,
+      startProcessing, resetButtons, notify: showNotification,
+      setProgress: setPlaylistActionProgress,
+      showLoader: () => { mainButton.innerHTML = '<div class="loader"></div>'; },
+      confirmModify: showConfirmationModal,
+      confirmDateAdded: showConfirmationModal,
+      warningIcon,
+      selectExclusionSources: () => new Promise((resolve, reject) => {
+        showChangeSourceModal(
+          "Select Playlists to Exclude", fetchUserLibrary(), sources => resolve(sources || []), true,
+          "Tracks in the selected playlists will be removed from your current list.", () => resolve([])
+        ).catch(reject);
+      }),
+      showFilterReport: showFilterReportModal,
+    },
+  });
+  const convertLocalPlaylistToSpotify = () => localTrackActions.convertLocalPlaylistToSpotify({
+    getLocalFilesTracks, createPlaylist, addTracksToPlaylist, addPlaylistToLibrary,
+    startProcessing, resetButtons, progress: setPlaylistActionProgress,
+    notify: showNotification, showReport: showConversionReportModal,
+  });
+
 
   const likeButtonSpotify = createLikeButtonSpotify(Spicetify, () => extraColumns.isSyntheticPlaylistUpdate());
   const likeButton = createLikeButtonFeature({
@@ -7020,172 +7208,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       }
   }
 
-  async function setQueueFromTracks(tracks, contextUri, source = 'default') {
-    const { PlayerAPI } = Spicetify.Platform;
-
-    if (!PlayerAPI || !PlayerAPI._queue || !PlayerAPI._queue._client || !PlayerAPI._state || !Spicetify.Player) {
-        showNotification("Player API components missing for queue operation.", true);
-        console.error("Player API components missing for queue operation.");
-        return;
-    }
-
-    const currentTrackUri = PlayerAPI._state?.item?.uri;
-    let tracksToPlay = [...tracks];
-
-    if (source === 'shuffle') {
-        if (currentTrackUri && tracksToPlay.length > 1 && tracksToPlay[0].uri === currentTrackUri) {
-            const currentTrack = tracksToPlay.shift();
-            tracksToPlay.push(currentTrack);
-        }
-    } else {
-        if (currentTrackUri) {
-            tracksToPlay = tracksToPlay.filter(t => t.uri !== currentTrackUri);
-        }
-    }
-
-    if (!tracksToPlay || !tracksToPlay.length) {
-        showNotification("No tracks to add to the queue.", false, 3000);
-        return;
-    }
-
-    try {
-        const expectedNextUri = tracksToPlay[0]?.uri;
-        const trackUris = tracksToPlay.map(t => t.uri);
-        trackUris.push("spotify:delimiter");
-
-        const { _queue, _client } = PlayerAPI._queue;
-        const { queueRevision } = _queue;
-
-        const nextTracks = trackUris.map((uri) => ({
-            contextTrack: { uri, uid: "", metadata: { is_queued: "false" } },
-            removed: [], blocked: [], provider: "context",
-        }));
-
-        const setQueuePromise = _client.setQueue({ nextTracks, prevTracks: [], queueRevision });
-        const updateContextPromise = (contextUri && PlayerAPI._state?.sessionId)
-            ? PlayerAPI.updateContext(PlayerAPI._state.sessionId, { uri: contextUri, url: "context://" + contextUri })
-            : Promise.resolve();
-
-        await Promise.all([setQueuePromise, updateContextPromise]);
-
-        const waitForQueueUpdate = async (expectedUri, timeout = 15000) => {
-            const startTime = Date.now();
-            while (Date.now() - startTime < timeout) {
-                const currentFirstTrack = PlayerAPI._queue?._queue?.nextTracks?.[0];
-                if (currentFirstTrack?.contextTrack?.uri === expectedUri) return true;
-                await wait(100);
-            }
-            return false;
-        };
-
-        const queueUpdated = await waitForQueueUpdate(expectedNextUri);
-        if (!queueUpdated) {
-            console.warn("[BoxsMix] Timed out waiting for queue to update. Playback may not start automatically.");
-        }
-
-        Spicetify.Player.next();
-
-        const count = tracksToPlay.length;
-        const trackWord = count === 1 ? 'track' : 'tracks';
-        const message = source === 'shuffle'
-            ? `Shuffled ${count} ${trackWord}${useEnergyWaveShuffle ? ' with Vibe & Flow' : ''} and added to queue.`
-            : `Sorted tracks added to queue.`;
-        showNotification(message);
-
-    } catch (error) {
-        console.error("Error setting queue with internal method:", error);
-        showNotification("Failed to set the playback queue.", true);
-        throw error;
-    }
-  }
-
-  function isDirectSortType(sortType) {
-     const directSortTypes = [
-          "tasteMatch",
-          "playCount",
-          "popularity",
-          "artistMonthlyListeners",
-          "releaseDate",
-          "trueReleaseDate",
-          "artistReleaseDate",
-
-          "shuffle",
-          "averageColor",
-          "deduplicateOnly",
-          "filterLiked",
-          "keepLiked",
-          "sortByLiked",
-          "filterSinglesEPs",
-          "filterSingles",
-          "filterEPs",
-          "filterAlbumsEPs",
-          "filterAlbumsCompilations",
-          "filterAlbumsEPsCompilations",
-          "filterAlbumsEPsSingles",
-          "filterAlbums",
-          "filterCompilations",
-          "removeTrashed",
-          "excludeByPlaylist",
-          "energyWave",
-          "tempo",
-          "energy",
-          "danceability",
-          "valence",
-          "acousticness",
-          "instrumentalness",
-          "key",
-          "filterFollowedMain",
-          "filterFollowedAny",
-          "removeFollowed",
-          "filterOnePerArtist"
-      ];
-      return directSortTypes.includes(sortType);
-  }
-
-  function getSortTypeInfo(sortType) {
-      const infoMap = {
-          playCount: { fullName: "play count", shortName: "PlayCount" },
-          popularity: { fullName: "popularity", shortName: "Popularity" },
-          artistMonthlyListeners: { fullName: "artist monthly listeners", shortName: "Monthly Listeners" },
-          releaseDate: { fullName: "release date", shortName: "ReleaseDate" },
-          trueReleaseDate: { fullName: "true release date", shortName: "True Date" },
-          artistReleaseDate: { fullName: "artist & release date", shortName: "Artist & Date" },
-
-          shuffle: { fullName: useEnergyWaveShuffle ? "random order with Vibe & Flow" : "random order", shortName: "Shuffle" },
-          averageColor: { fullName: "album color", shortName: "Color" },
-          deduplicateOnly: { fullName: "removing duplicates", shortName: "Deduplicated" },
-          filterLiked: { fullName: "excluding Liked Songs", shortName: "Unliked" },
-          keepLiked: { fullName: "keeping only Liked Songs", shortName: "Liked Only" },
-          sortByLiked: { fullName: "liked status", shortName: "Liked" },
-          filterSingles: { fullName: "keeping only singles", shortName: "Singles" },
-          filterEPs: { fullName: "keeping only EPs", shortName: "EPs" },
-          filterSinglesEPs: { fullName: "keeping only singles & EPs", shortName: "Singles & EPs" },
-          filterAlbumsEPs: { fullName: "keeping only albums & EPs", shortName: "Albums & EPs" },
-          filterAlbumsCompilations: { fullName: "keeping only albums & compilations", shortName: "Albums & Compilations" },
-          filterAlbumsEPsCompilations: { fullName: "keeping only albums, EPs & compilations", shortName: "Albums, EPs & Compilations" },
-          filterAlbumsEPsSingles: { fullName: "keeping only albums, EPs & singles", shortName: "Albums, EPs & Singles" },
-          filterCompilations: { fullName: "keeping only compilations", shortName: "Compilations" },
-          filterAlbums: { fullName: "keeping only albums", shortName: "Albums" },
-          removeTrashed: { fullName: "removing trashed songs", shortName: "Clean" },
-          excludeByPlaylist: { fullName: "excluding playlist tracks", shortName: "Filtered" },
-          filterFollowedMain: { fullName: "keeping only main followed artists", shortName: "Followed Main" },
-          filterFollowedAny: { fullName: "keeping only followed artists", shortName: "Followed Any" },
-          removeFollowed: { fullName: "excluding unfollowed artists", shortName: "Unfollowed" },
-          filterOnePerArtist: { fullName: "keeping one track per artist", shortName: "One per Artist" },
-          energyWave: { fullName: "energy wave", shortName: "Energy Wave" },
-          tempo: { fullName: "tempo (BPM)", shortName: "Tempo" },
-          energy: { fullName: "energy", shortName: "Energy" },
-          danceability: { fullName: "danceability", shortName: "Danceability" },
-          valence: { fullName: "valence", shortName: "Valence" },
-          acousticness: { fullName: "acousticness", shortName: "Acousticness" },
-          instrumentalness: { fullName: "instrumentalness", shortName: "Instrumentalness" },
-          key: { fullName: "key (Camelot)", shortName: "Key" },
-          tasteMatch: { fullName: "taste profile match", shortName: "Taste Match" },
-          default: { fullName: "default order", shortName: "Default" },
-          current: { fullName: "current order", shortName: "Current" }
-      };
-
-      return infoMap[sortType] || { fullName: sortType, shortName: sortType };
+  function getSortTypeInfo(sortType: string) {
+    return sortTypeInfo(sortType, useEnergyWaveShuffle);
   }
 
   async function fetchSourceNameAndArtist(uri) {
@@ -7228,13 +7252,17 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     return { sourceName, artistName };
   }
 
-  async function fetchCleanSourceNameAndArtist(uri) {
-    let { sourceName, artistName } = await fetchSourceNameAndArtist(uri);
+  function stripSortSuffixes(sourceName: string) {
     let suffixPattern = new RegExp(`\\s*(${possibleSuffixes.join("|")})\\s*`);
     while (suffixPattern.test(sourceName)) {
         sourceName = sourceName.replace(suffixPattern, "");
     }
-    return { sourceName, artistName };
+    return sourceName;
+  }
+
+  async function fetchCleanSourceNameAndArtist(uri) {
+    const { sourceName, artistName } = await fetchSourceNameAndArtist(uri);
+    return { sourceName: stripSortSuffixes(sourceName), artistName };
   }
 
   function rgbToHsl(r, g, b) {
@@ -8925,152 +8953,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       isTrackItemPlayable,
       storage: localStorage,
     });
-  }
-
-  async function convertLocalTracksToSpotify(tracks, updateProgress: (progress: string) => void = () => {}, mode = 'convert_keep') {
-    const localTracks = tracks.filter(track => Spicetify.URI.isLocal(track.uri));
-    const spotifyTracks = tracks.filter(track => !Spicetify.URI.isLocal(track.uri));
-
-    if (localTracks.length === 0) {
-        return { convertedTracks: spotifyTracks, unconvertedCount: 0 };
-    }
-
-    updateProgress("Converting...");
-
-    const foundSpotifyTracks = [];
-    let unconvertedLocalCount = 0;
-    const BATCH_SIZE = 50;
-    const DELAY_BETWEEN_BATCHES = 100;
-    const MAX_RETRIES = 3;
-    const RETRY_DELAYS = [1000, 2000, 4000];
-
-    async function retryOperation(operation, context = "", maxRetries = MAX_RETRIES) {
-        for (let attempt = 0; attempt <= maxRetries; attempt++) {
-            try {
-                return await operation();
-            } catch (error) {
-                if (attempt === maxRetries) throw error;
-                let delay = RETRY_DELAYS[attempt] || RETRY_DELAYS[RETRY_DELAYS.length - 1];
-                console.warn(`[BoxsMix] Retry ${attempt + 1}/${maxRetries} for ${context} after ${delay}ms. Error:`, error.message);
-                await wait(delay);
-            }
-        }
-    }
-
-    for (let i = 0; i < localTracks.length; i += BATCH_SIZE) {
-        const batch = localTracks.slice(i, i + BATCH_SIZE);
-        updateProgress(`${Math.min(i + BATCH_SIZE, localTracks.length)}/${localTracks.length}`);
-
-        const searchPromises = batch.map(async (track, idx) => {
-            const artistQuery = track.artistName || "";
-            const uniqueArtists = [...new Set<ClientData>(artistQuery.split(/[;,]/).map(a => a.trim()).filter(Boolean))];
-            const artistSearchTerm = uniqueArtists.join(' ');
-
-            const lenientQuery = `${track.name} ${artistSearchTerm}`;
-            const strictQuery = `track:"${track.name}" artist:"${artistSearchTerm}"`;
-
-            try {
-                let result = { tracks: { items: [] } };
-
-                const getFirstWord = (title) => {
-                    if (!title) return "";
-                    const match = title.toLowerCase().match(/[a-z0-9]+/);
-                    return match ? match[0] : "";
-                };
-                const localFirstWord = getFirstWord(track.name);
-                const localArtistWords = (track.artistName || "").toLowerCase().split(/\s+/).filter(w => w.length > 1);
-
-                const verifyTrack = (spotifyTrack) => {
-                    if (!spotifyTrack || !spotifyTrack.name) return false;
-                    if (localFirstWord !== getFirstWord(spotifyTrack.name)) return false;
-                    const spotifyArtistString = spotifyTrack.artists.map(a => a.name).join(' ').toLowerCase();
-                    return localArtistWords.some(word => spotifyArtistString.includes(word));
-                };
-
-                const lenientResult = await retryOperation(
-                    () => searchTracks(lenientQuery, 5),
-                    `track ${i + idx + 1} (lenient)`
-                );
-
-                let verifiedTrack = null;
-                if (lenientResult.tracks && lenientResult.tracks.items.length > 0) {
-                    verifiedTrack = lenientResult.tracks.items.find(verifyTrack);
-                }
-
-                if (!verifiedTrack) {
-                    const strictResult = await retryOperation(
-                        () => searchTracks(strictQuery, 5),
-                        `track ${i + idx + 1} (strict)`
-                    );
-                    if (strictResult.tracks && strictResult.tracks.items.length > 0) {
-                        verifiedTrack = strictResult.tracks.items.find(verifyTrack);
-                    }
-                }
-
-                if (verifiedTrack) {
-                    result = { tracks: { items: [verifiedTrack] } };
-                }
-
-                return { success: true, result, originalTrack: track };
-            } catch (err) {
-                return { success: false, error: err, originalTrack: track };
-            }
-        });
-
-        const searchResults = await Promise.all(searchPromises);
-
-        searchResults.forEach(res => {
-            if (res.success && res.result.tracks && res.result.tracks.items.length > 0) {
-                const spotifyTrack = res.result.tracks.items[0];
-                const convertedTrack: SortTrack & Record<string, ClientData> = {
-                    uri: spotifyTrack.uri, uid: res.originalTrack.uid, name: spotifyTrack.name,
-                    is_playable: spotifyTrack.is_playable,
-                    explicit: (spotifyTrack.explicit),
-                    artists: spotifyTrack.artists,
-                    albumUri: spotifyTrack.album.uri, albumName: spotifyTrack.album.name,
-                    artistUris: spotifyTrack.artists.map(a => a.uri),
-                    allArtists: spotifyTrack.artists.map(a => a.name).join(", "),
-                    artistName: spotifyTrack.artists[0].name,
-                    durationMilis: spotifyTrack.duration_ms,
-                    durationMs: spotifyTrack.duration_ms,
-                    playCount: "N/A", popularity: null, releaseDate: null,
-                    trackNumber: spotifyTrack.trackNumber || 0,
-                    discNumber: spotifyTrack.discNumber || 1,
-                    track: {
-                        album: { id: spotifyTrack.album.id, name: spotifyTrack.album.name },
-                        name: spotifyTrack.name, duration_ms: spotifyTrack.duration_ms, id: spotifyTrack.id,
-                        explicit: (spotifyTrack.explicit),
-                        artists: spotifyTrack.artists,
-                        trackNumber: spotifyTrack.trackNumber || 0,
-                        discNumber: spotifyTrack.discNumber || 1
-                    }
-                };
-
-                if (mode === 'preserve_local') {
-                    convertedTrack._originalLocalUri = res.originalTrack.uri;
-                }
-
-                foundSpotifyTracks.push(convertedTrack);
-            } else {
-                unconvertedLocalCount++;
-                if (mode === 'convert_keep' || mode === 'preserve_local') {
-                    foundSpotifyTracks.push({
-                        ...res.originalTrack,
-                        _isUnmatchedLocal: true
-                    });
-                }
-            }
-        });
-
-        if (i + BATCH_SIZE < localTracks.length) {
-            await wait(DELAY_BETWEEN_BATCHES);
-        }
-    }
-
-    return {
-        convertedTracks: [...spotifyTracks, ...foundSpotifyTracks],
-        unconvertedCount: unconvertedLocalCount
-    };
   }
 
   function createKeywordTag(keyword, container, keywordSet, onUpdateCallback = () => {}) {
@@ -14940,301 +14822,6 @@ ${genreTagStyles}
     }
   }
 
-  async function getArtistTracksForShuffle(artistUri) {
-    const { Locale, GraphQL, CosmosAsync } = Spicetify;
-
-    try {
-      const artistData = await GraphQL.Request(GraphQL.Definitions.queryArtistOverview, {
-        uri: artistUri,
-        locale: Locale.getLocale(),
-        includePrerelease: false,
-      });
-
-      if (artistData.errors) throw new Error(artistData.errors[0].message);
-      const artistName = artistData.data.artistUnion.profile.name;
-
-      const allAlbumMetadata = new Map();
-
-      const fetchAlbumIdsGQL = async () => {
-          let offset = 0;
-          let limit = 100;
-          let total = null;
-          while (total === null || offset < total) {
-              try {
-                  const res = await GraphQL.Request(GraphQL.Definitions.queryArtistDiscographyAll, {
-                      uri: artistUri,
-                      offset: offset,
-                      limit: limit
-                  });
-                  const disc = res?.data?.artistUnion?.discography?.all;
-                  if (!disc) break;
-                  total = disc.totalCount;
-                  disc.items.forEach(group => {
-                      if (group.releases && group.releases.items) {
-                          group.releases.items.forEach(rel => {
-                              const id = rel.uri.split(':')[2];
-                              allAlbumMetadata.set(id, {
-                                  type: rel.type || 'album',
-                                  date: rel.date?.isoString || rel.date?.year,
-                                  name: rel.name
-                              });
-                          });
-                      }
-                  });
-                  offset += limit;
-              } catch (e) {
-                  console.warn("fetchAlbumIdsGQL failed for shuffle", e);
-                  break;
-              }
-          }
-      };
-
-      const fetchAppearsOnIdsGQL = async () => {
-          let offset = 0;
-          let limit = 100;
-          let total = null;
-          while (total === null || offset < total) {
-              try {
-                  const res = await GraphQL.Request(GraphQL.Definitions.queryArtistAppearsOn, {
-                      uri: artistUri,
-                      offset: offset,
-                      limit: limit
-                  });
-                  const appearsOn = res?.data?.artistUnion?.relatedContent?.appearsOn;
-                  if (!appearsOn) break;
-
-                  total = appearsOn.totalCount;
-
-                  if (appearsOn.items) {
-                      appearsOn.items.forEach(item => {
-                          const release = item.releases?.items?.[0];
-                          if (release) {
-                              const id = release.uri.split(':')[2];
-                              if (!allAlbumMetadata.has(id)) {
-                                  allAlbumMetadata.set(id, {
-                                      type: 'appears_on',
-                                      name: release.name
-                                  });
-                              }
-                          }
-                      });
-                  }
-                  offset += limit;
-              } catch (e) {
-                  break;
-              }
-          }
-      };
-
-      const fetchAppearsOnViaSearch = async () => {
-          if (artistName.toLowerCase() === "various artists") return;
-
-          const currentYear = new Date().getFullYear();
-          const timeSlices = ["0-1989", "1990-1999"];
-          for (let y = 2000; y <= currentYear + 1; y++) {
-              timeSlices.push(y.toString());
-          }
-
-          const safeArtistName = artistName.replace(/"/g, '\\"');
-          const BATCH_SIZE = 30;
-          const targetArtistId = artistUri.split(':')[2];
-
-          for (let i = 0; i < timeSlices.length; i += BATCH_SIZE) {
-              const batch = timeSlices.slice(i, i + BATCH_SIZE);
-              await Promise.all(batch.map(async (slice) => {
-                  let offset = 0;
-                  let limit = 50;
-                  while (offset < 1000) {
-                      try {
-                          const res = await GraphQL.Request(GraphQL.Definitions.searchTracks, {
-                              searchTerm: `artist:"${safeArtistName}" year:${slice}`,
-                              offset: offset,
-                              limit: limit,
-                              numberOfTopResults: limit,
-                              includePreReleases: false
-                          });
-
-                          const tracks = res?.data?.searchV2?.tracksV2?.items || [];
-                          if (tracks.length === 0) break;
-
-                          tracks.forEach(tNode => {
-                              const t = tNode.item?.data;
-                              if (t && t.albumOfTrack && t.albumOfTrack.uri) {
-                                  const trackArtists = t.artists?.items || [];
-                                  const hasTargetArtist = trackArtists.some(a => a.uri && a.uri.includes(targetArtistId));
-
-                                  if (hasTargetArtist) {
-                                      const id = t.albumOfTrack.uri.split(':')[2];
-                                      if (!allAlbumMetadata.has(id)) {
-                                          allAlbumMetadata.set(id, {
-                                              type: 'appears_on',
-                                              name: t.albumOfTrack.name
-                                          });
-                                      }
-                                  }
-                              }
-                          });
-
-                          if (tracks.length < limit) break;
-                          offset += limit;
-                      } catch (e) {
-                          break;
-                      }
-                  }
-              }));
-              await wait(50);
-          }
-      };
-
-      await Promise.all([fetchAlbumIdsGQL(), fetchAppearsOnIdsGQL()]);
-      const searchPromise = fetchAppearsOnViaSearch();
-
-      const allTracks = [];
-      let isHeavyweight = false;
-      let fetchedAlbumsCount = 0;
-
-      const fetchTracks = async (albumIdsToProcess) => {
-          const targetArtistId = artistUri.split(':')[2];
-
-          if (!isHeavyweight && albumIdsToProcess.length > 1000) {
-              isHeavyweight = true;
-          }
-
-          let startIndex = 0;
-          const incrementAlbumCount = () => {
-              fetchedAlbumsCount++;
-              mainButton.innerText = `Rel. ${fetchedAlbumsCount}`;
-          };
-
-          if (!isHeavyweight && albumIdsToProcess.length > 0) {
-              const sniffBatchSize = Math.min(50, albumIdsToProcess.length);
-              const sniffBatch = albumIdsToProcess.slice(0, sniffBatchSize);
-              startIndex = sniffBatchSize;
-
-              const promises = sniffBatch.map(async (id) => {
-                  const meta = allAlbumMetadata.get(id);
-                  try {
-                      const tracks = await getAlbumTracks(id, meta.date, false, meta.name);
-
-                      const filtered = tracks.filter(track => track.artistUris && track.artistUris.some(uri => uri && uri.includes(targetArtistId)))
-                          .map(track => ({ ...track, album_type: meta.type || 'album', _isAppearsOn: meta.type === 'appears_on' }));
-                      return { filtered, totalInAlbum: tracks.length };
-                  } finally {
-                      incrementAlbumCount();
-                  }
-              });
-
-              const results = await Promise.all(promises);
-              let sniffTotalTracks = 0;
-              results.forEach(res => {
-                  allTracks.push(...res.filtered);
-                  sniffTotalTracks += res.totalInAlbum;
-              });
-
-              const avgTracksPerAlbum = sniffTotalTracks / sniffBatchSize;
-              const estimatedTotalTracks = avgTracksPerAlbum * albumIdsToProcess.length;
-
-              if (estimatedTotalTracks > 12000) {
-                  isHeavyweight = true;
-              }
-          }
-
-          const remainingIds = albumIdsToProcess.slice(startIndex);
-          if (remainingIds.length === 0) return;
-
-          if (isHeavyweight) {
-              const CONCURRENCY_LIMIT = 30;
-              const queue = [...remainingIds];
-              let currentIndex = 0;
-              const worker = async () => {
-                  while (currentIndex < queue.length) {
-                      const id = queue[currentIndex++];
-                      const meta = allAlbumMetadata.get(id);
-                      try {
-                          const tracks = await getAlbumTracks(id, meta.date, true, meta.name);
-                          const filteredTracks = tracks.filter(track => track.artistUris && track.artistUris.some(uri => uri && uri.includes(targetArtistId)))
-                              .map(track => ({ ...track, album_type: meta.type || 'album', _isAppearsOn: meta.type === 'appears_on' }));
-                          allTracks.push(...filteredTracks);
-                      } catch (e) {
-                          console.warn(`[BoxsMix] Failed to process album ${id} in shuffle queue`, e);
-                      } finally {
-                          incrementAlbumCount();
-                      }
-                  }
-              };
-              const workers = Array(Math.min(CONCURRENCY_LIMIT, remainingIds.length)).fill(null).map(() => worker());
-              await Promise.all(workers);
-          } else {
-              const BATCH_SIZE = 50;
-              for (let i = 0; i < remainingIds.length; i += BATCH_SIZE) {
-                  const batch = remainingIds.slice(i, i + BATCH_SIZE);
-                  const promises = batch.map(async (id) => {
-                      const meta = allAlbumMetadata.get(id);
-                      try {
-                          const tracks = await getAlbumTracks(id, meta.date, false, meta.name);
-                          return tracks.filter(track => track.artistUris && track.artistUris.some(uri => uri && uri.includes(targetArtistId)))
-                              .map(track => ({ ...track, album_type: meta.type || 'album', _isAppearsOn: meta.type === 'appears_on' }));
-                      } finally {
-                          incrementAlbumCount();
-                      }
-                  });
-                  const results = await Promise.all(promises);
-                  results.forEach(tracks => { if (tracks) allTracks.push(...tracks); });
-              }
-          }
-      };
-
-      const initialAlbumIds = Array.from(allAlbumMetadata.keys());
-      await fetchTracks(initialAlbumIds);
-
-      await searchPromise;
-
-      const newAlbumIds = Array.from(allAlbumMetadata.keys()).filter(id => !initialAlbumIds.includes(id));
-      if (newAlbumIds.length > 0) {
-          await fetchTracks(newAlbumIds);
-      }
-
-      const uniqueTracksMap = new Map();
-      const isCoreDiscography = (track) =>
-          track.album_type === 'album' || track.album_type === 'single' || track.album_type === 'ep';
-
-      for (const track of allTracks) {
-        const title = (track.name || "").toLowerCase().trim();
-        const duration = Math.round(track.durationMilis / 1000);
-        const artistKey = (track.artistUris || []).sort().join(',');
-        const compositeKey = `${title}|${duration}|${artistKey}`;
-
-        const existingTrack = uniqueTracksMap.get(compositeKey);
-
-        if (!existingTrack) {
-            uniqueTracksMap.set(compositeKey, track);
-        } else {
-            const trackIsCore = isCoreDiscography(track);
-            const existIsCore = isCoreDiscography(existingTrack);
-
-            if (trackIsCore && !existIsCore) {
-                uniqueTracksMap.set(compositeKey, track);
-            } else if (trackIsCore === existIsCore) {
-                const existingName = existingTrack.trueAlbumName || existingTrack.albumName || existingTrack.track?.album?.name || "";
-                const trackName = track.trueAlbumName || track.albumName || track.track?.album?.name || "";
-
-                if (trackName.length < existingName.length) {
-                    uniqueTracksMap.set(compositeKey, track);
-                }
-            }
-        }
-      }
-
-      const uniqueTracks = Array.from(uniqueTracksMap.values());
-
-      return uniqueTracks;
-
-    } catch (error) {
-      console.error("Error fetching artist tracks for shuffle:", error);
-      throw error;
-    }
-  }
-
   async function getArtistImageUrl(artistId) {
     const fetchGQL = async () => {
         const res = await Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.queryArtistOverview, {
@@ -16202,14 +15789,6 @@ ${genreTagStyles}
     }
   }
 
-
-  const GROUPING_SORT_TYPES = new Set([
-    'filterAlbums',
-    'filterAlbumsEPs',
-    'filterAlbumsCompilations',
-    'filterAlbumsEPsCompilations',
-    'filterAlbumsEPsSingles'
-  ]);
 
   const INNER_BUTTON_TOOLTIP_MAP = {
     playCount: ["Most Played First", "Least Played First"],
@@ -17940,38 +17519,6 @@ ${genreTagStyles}
     return results;
   }
 
-  async function removeTracksFromPlaylist(playlistUri, itemsToRemove, { maxRetries = 5, initialDelay = 1000, notifyOnFailure = true } = {}) {
-    invalidateRawPlaylistItems(playlistUri);
-    const REMOVE_BATCH_SIZE = 1500;
-    let removedCount = 0;
-    let failedCount = 0;
-    for (let i = 0; i < itemsToRemove.length; i += REMOVE_BATCH_SIZE) {
-        const batch = itemsToRemove.slice(i, i + REMOVE_BATCH_SIZE);
-        let retries = 0;
-        let success = false;
-        let currentDelay = initialDelay;
-
-        while (!success && retries <= maxRetries) {
-            try {
-                await Spicetify.Platform.PlaylistAPI.remove(playlistUri, batch);
-                removedCount += batch.length;
-                success = true;
-            } catch (error) {
-                console.error(`[BoxsMix] Platform API Error removing batch (Attempt ${retries + 1}):`, error);
-                if (retries === maxRetries) {
-                    failedCount += batch.length;
-                    if (notifyOnFailure) showNotification("Failed to remove some tracks.", 'warning');
-                    break;
-                }
-                retries++;
-                await wait(currentDelay);
-                currentDelay *= 2;
-            }
-        }
-    }
-    return { removedCount, failedCount };
-  }
-
   async function unlikeTracksFromLibrary(trackUris, updateProgress: (progress: string) => void = () => {}, batchSize = 100) {
     if (!Spicetify.Platform?.LibraryAPI?.remove) {
       throw new Error("LibraryAPI.remove is not available in this Spicetify version.");
@@ -18022,287 +17569,9 @@ ${genreTagStyles}
     return { unlikedCount, failedCount };
   }
 
-  function getReplacementTrackUris(trackUris: Array<string>) {
-    const validUris = trackUris.filter(uri => typeof uri === 'string' && (uri.startsWith("spotify:track:") || Spicetify.URI.isLocal(uri)));
-    if (validUris.length > 10000) {
-        validUris.length = 10000;
-        console.warn("[BoxsMix] Truncated to 10,000 tracks (Spotify API limit).");
-    }
-    return validUris;
-  }
-
-  function preparePlaylistReplacement(playlistUri: string) {
-    invalidateRawPlaylistItems(playlistUri);
-    extraColumns.clearPlaylistViewSort(playlistUri, false);
-  }
-
-  async function readCompletePlaylistRows(playlistUri: string) {
-    const rows = await fetchAllRawPlaylistItems(playlistUri, {}, undefined, { forceRefresh: true, requireComplete: true });
-    if (!rows || rows.some(row => !row?.uri)) {
-        throw new Error("Could not read the full playlist contents.");
-    }
-    return rows;
-  }
-
-  async function clearPlaylistTracks(playlistUri: string, maxRetries: number, initialDelay: number, requireComplete = false) {
-    if (typeof PlaylistAPI.clear === 'function') {
-        await PlaylistAPI.clear(playlistUri);
-        return;
-    }
-    const items = requireComplete
-        ? await readCompletePlaylistRows(playlistUri)
-        : (await getRawPlaylistContentsMinimal(playlistUri, 'uid'))?.items ?? [];
-    if (items.length === 0) return;
-    if (requireComplete && items.some(item => !item.uid)) {
-        throw new Error("Could not identify all tracks to remove from the target playlist.");
-    }
-    const toRemove = items.map(item => ({ uri: item.uri, uid: item.uid }));
-    const { failedCount } = await removeTracksFromPlaylist(playlistUri, toRemove, {
-        maxRetries, initialDelay, notifyOnFailure: !requireComplete,
-    });
-    if (requireComplete && failedCount > 0) {
-        throw new Error("Some existing tracks could not be removed from the target playlist.");
-    }
-  }
-
-  async function replacePlaylistTracks(playlistId, trackUris, maxRetries = 10, initialDelay = 2000) {
-    const validUris = getReplacementTrackUris(trackUris);
-    const playlistUri = `spotify:playlist:${playlistId}`;
-    preparePlaylistReplacement(playlistUri);
-    try {
-        await clearPlaylistTracks(playlistUri, maxRetries, initialDelay);
-    } catch (e) {
-        console.warn("[BoxsMix] Error while clearing playlist:", e);
-    }
-    await addTracksToPlaylist(playlistId, validUris, maxRetries, initialDelay);
-  }
-
-  async function replaceManagedPlaylistTracks(playlistId: string, trackUris: Array<string>) {
-    const validUris = getReplacementTrackUris(trackUris);
-    if (validUris.length === 0) throw new Error("No valid tracks to add to the target playlist.");
-    await writeManagedPlaylistTracks(playlistId, validUris, true);
-  }
-
-  async function writeManagedPlaylistTracks(playlistId: string, uris: Array<string>, replace: boolean) {
-    const playlistUri = `spotify:playlist:${playlistId}`;
-    if (replace) preparePlaylistReplacement(playlistUri);
-    else invalidateRawPlaylistItems(playlistUri);
-    await writePlaylistTracks(uris, {
-        clear: replace ? () => clearPlaylistTracks(playlistUri, 10, 2000, true) : undefined,
-        append: batch => PlaylistAPI.add(playlistUri, batch, { after: 'end' }),
-        readUris: async () => (await readCompletePlaylistRows(playlistUri)).map(row => row.uri),
-    });
-    return uris.length;
-  }
-
-  async function addTracksToPlaylist(playlistId, trackUris, maxRetries = 10, initialDelay = 2000) {
-    const playlistUri = `spotify:playlist:${playlistId}`;
-    invalidateRawPlaylistItems(playlistUri);
-    const validUris = trackUris.filter(uri => typeof uri === "string" && (Spicetify.URI.isLocal(uri) || uri.startsWith("spotify:track:")));
-    const ADD_BATCH_SIZE = 1500;
-
-    for (let i = 0; i < validUris.length; i += ADD_BATCH_SIZE) {
-        const batch = validUris.slice(i, i + ADD_BATCH_SIZE);
-
-        let retries = 0;
-        let success = false;
-        let currentDelay = initialDelay;
-
-        while (!success && retries <= maxRetries) {
-            try {
-                await Spicetify.Platform.PlaylistAPI.add(playlistUri, batch, { after: 'end' });
-                success = true;
-            } catch (error) {
-                console.error(`[BoxsMix] Platform API Error adding batch (Attempt ${retries + 1}):`, error);
-
-                try {
-                    await wait(2000);
-                    const content = await getRawPlaylistContentsMinimal(playlistUri, 'uid');
-                    if (content && content.items) {
-                        const currentTrackUris = content.items.map(item => item.uri);
-                        const expectedLastUris = currentTrackUris.slice(-batch.length);
-
-                        let matchCount = 0;
-                        for (let j = 0; j < batch.length; j++) {
-                            if (expectedLastUris[j] === batch[j]) {
-                                matchCount++;
-                            }
-                        }
-
-                        if (matchCount > batch.length * 0.8) {
-                            console.log("[BoxsMix] Batch was actually added despite error. Skipping retry.");
-                            success = true;
-                            break;
-                        }
-                    }
-                } catch (checkError) {
-                    console.warn("Could not verify if batch was added:", checkError);
-                }
-
-                if (retries === maxRetries) {
-                    showNotification("Failed to add some tracks.", 'warning');
-                    break;
-                }
-                retries++;
-                await wait(currentDelay);
-                currentDelay *= 2;
-            }
-        }
-    }
-  }
-
-  async function setPlaylistVisibility(playlist, visibleForAll) {
-    await Spicetify.Platform.PlaylistPermissionsAPI.setBasePermission(
-        playlist,
-        visibleForAll ? "VIEWER" : "BLOCKED"
-    );
-  }
-
-  async function movePlaylistToTop(playlistUri) {
-    const { CosmosAsync } = Spicetify.Platform;
-    if (!CosmosAsync) return;
-
-    try {
-        let moveRequestBody: { operation: string; uris: Array<string>; after?: { uri: string }; before?: string } = {
-            operation: "move",
-            uris: [playlistUri],
-        };
-
-        if (placePlaylistsInFolder) {
-            const folderUri = await findOrCreatePlaylistFolder(boxsmixFolderName);
-            if (folderUri) {
-                moveRequestBody.after = { uri: folderUri };
-            } else {
-                moveRequestBody.before = "start";
-            }
-        } else {
-            moveRequestBody.before = "start";
-        }
-
-        await CosmosAsync.post("sp://core-playlist/v1/rootlist", moveRequestBody);
-    } catch (error) {
-        console.warn(`Could not move playlist ${playlistUri}.`, error);
-    }
-  }
-
-
   function isDefaultMosaicCover(url) {
     if (!url) return false;
     return url.startsWith("spotify:mosaic:") || url.includes("mosaic.scdn.co") || url.includes("ab67616d");
-  }
-
-  async function addPlaylistToLibrary(playlistUri) {
-    const { CosmosAsync } = Spicetify;
-    if (!playlistUri) return;
-
-    try {
-        await wait(250);
-
-        let moveRequestBody: { operation: string; uris: Array<string>; after?: { uri: string }; before?: string } = {
-            operation: "move",
-            uris: [playlistUri],
-        };
-
-        if (placePlaylistsInFolder) {
-            const folderUri = await findOrCreatePlaylistFolder(boxsmixFolderName);
-            if (folderUri) {
-                moveRequestBody.after = { uri: folderUri };
-            } else {
-                moveRequestBody.before = "start";
-            }
-        } else {
-            moveRequestBody.before = "start";
-        }
-
-        await CosmosAsync.post("sp://core-playlist/v1/rootlist", moveRequestBody);
-
-    } catch (error) {
-    }
-  }
-
-  async function executeShuffleAndPlay(uri) {
-    if (!uri) {
-      throw new Error("No context URI provided for shuffling.");
-    }
-
-    let tracks;
-    const isArtistPage = URI.isArtist(uri);
-    let contextUri = uri;
-
-    if (URI.isPlaylistV1OrV2(uri)) {
-        tracks = await getPlaylistTracks(uri.split(":")[2]);
-    } else if (isArtistPage) {
-        tracks = await getArtistTracksForShuffle(uri);
-    } else if (isLikedSongsPage(uri)) {
-        tracks = await getLikedSongs();
-        contextUri = null;
-    } else if (isLocalFilesPage(uri)) {
-        tracks = await getLocalFilesTracks();
-        contextUri = null;
-    } else if (URI.isAlbum(uri)) {
-        tracks = await getAlbumTracks(uri.split(":")[2]);
-    } else {
-        throw new Error('Invalid context for shuffling');
-    }
-
-    if (!tracks || tracks.length === 0) {
-      throw new Error('No tracks found to shuffle');
-    }
-
-    let tracksToProcess;
-
-    if (isArtistPage) {
-      const refreshedTracks = await refreshTrackAlbumInfo(tracks);
-      const tracksWithPlayCounts = await enrichTracksWithPlayCounts(refreshedTracks);
-      const tracksWithPopularity = await fetchPopularityForMultipleTracks(tracksWithPlayCounts, () => {});
-      const { unique: uniqueTracks } = await deduplicateTracks(
-          tracksWithPopularity,
-          false,
-          true,
-          (progress) => { mainButton.innerText = `Dedup ${progress}%`; },
-          'shuffle'
-      );
-      tracksToProcess = uniqueTracks;
-    } else {
-      tracksToProcess = tracks;
-    }
-
-    let finalSortedTracks;
-
-    if (useEnergyWaveShuffle) {
-        const queueLimit = energyWaveShuffleLimit === 'all' ? Infinity : (parseInt(energyWaveShuffleLimit, 10) || Infinity);
-        if (queueLimit < tracksToProcess.length) {
-            tracksToProcess = shuffleArray(tracksToProcess).slice(0, queueLimit);
-        }
-
-        mainButton.innerText = "Audio...";
-        const trackIds = tracksToProcess.map(t => Spicetify.URI.isLocal(t.uri) ? null : (t.trackId || (t.uri ? t.uri.split(":")[2] : null))).filter(Boolean);
-        const allStats = await getBatchTrackStats(trackIds, (p) => {
-            mainButton.innerText = `Audio ${Math.floor(p)}%`;
-        });
-
-        const tracksWithAudioFeatures = tracksToProcess.map(track => {
-            const id = Spicetify.URI.isLocal(track.uri) ? null : (track.trackId || (track.uri ? track.uri.split(":")[2] : null));
-            const stats = id ? (allStats[id] || {}) : {};
-            return { ...track, ...stats, features: stats };
-        });
-
-        mainButton.innerText = "Vibe...";
-        const tracksWithData = tracksWithAudioFeatures.filter(track => track.features && track.features.energy != null);
-        const tracksWithoutData = tracksWithAudioFeatures.filter(track => !track.features || track.features.energy == null);
-
-        if (tracksWithData.length < 3) {
-            finalSortedTracks = shuffleArray(tracksToProcess);
-        } else {
-            const waveSorted = await randomizedEnergyWaveSort(tracksWithData);
-            finalSortedTracks = [...waveSorted, ...shuffleArray(tracksWithoutData)];
-        }
-    } else {
-        finalSortedTracks = shuffleArray(tracksToProcess);
-    }
-
-    mainButton.innerText = "Queue...";
-    await setQueueFromTracks(finalSortedTracks, contextUri, 'shuffle');
   }
 
   function shouldShowShufflePlayOption(uris) {
@@ -18343,214 +17612,7 @@ ${genreTagStyles}
       );
   }
 
-  async function convertLocalPlaylistToSpotify() {
-    const BATCH_SIZE = 50;
-    const DELAY_BETWEEN_BATCHES = 100;
-    const MAX_RETRIES = 3;
-    const RETRY_DELAYS = [1000, 3000, 5000];
-
-    startProcessing();
-
-    const logData = {
-        summary: {},
-        foundTracks: [],
-        notFoundTracks: [],
-        tracksWithMissingData: [],
-        retryStats: {
-            totalRetries: 0,
-            rateLimitHits: 0,
-            networkErrors: 0,
-        },
-    };
-
-    async function retryOperation(operation, context = "", maxRetries = MAX_RETRIES) {
-        for (let attempt = 0; attempt <= maxRetries; attempt++) {
-            try {
-                return await operation();
-            } catch (error) {
-                const isLastAttempt = attempt === maxRetries;
-                const isRateLimit = error.status === 429 || error.message?.includes('429');
-                const isNetworkError = !error.status || error.message?.includes('network') || error.message?.includes('fetch');
-
-                if (isRateLimit) {
-                    logData.retryStats.rateLimitHits++;
-                } else if (isNetworkError) {
-                    logData.retryStats.networkErrors++;
-                }
-
-                if (isLastAttempt) {
-                    throw error;
-                }
-
-                logData.retryStats.totalRetries++;
-
-                let delay = RETRY_DELAYS[attempt] || RETRY_DELAYS[RETRY_DELAYS.length - 1];
-                if (isRateLimit && error.headers?.['retry-after']) {
-                    delay = parseInt(error.headers['retry-after']) * 1000;
-                }
-
-                console.log(`[BoxsMix] Retry ${attempt + 1}/${maxRetries} for ${context} after ${delay}ms. Error:`, error.message);
-
-                await wait(delay);
-            }
-        }
-    }
-
-    let newPlaylist = null;
-
-    try {
-        mainButton.innerText = "Reading...";
-        const allLocalTracks = await getLocalFilesTracks();
-        if (!allLocalTracks || allLocalTracks.length === 0) {
-            throw new Error("No local tracks found to convert.");
-        }
-
-        const localTracksToSearch = allLocalTracks.filter(track => {
-            if (!track.name || !track.artistName) {
-                logData.tracksWithMissingData.push({
-                    reason: "Missing track name or artist name",
-                    track: track,
-                });
-                return false;
-            }
-            return true;
-        });
-
-        for (let i = 0; i < localTracksToSearch.length; i += BATCH_SIZE) {
-            const batch = localTracksToSearch.slice(i, i + BATCH_SIZE);
-            mainButton.innerText = `${i}/${localTracksToSearch.length}`;
-
-            const searchPromises = batch.map(async (track, idx) => {
-                const artistQuery = track.artistName || "";
-                const uniqueArtists = [...new Set<ClientData>(artistQuery.split(/[;,]/).map(a => a.trim()).filter(Boolean))];
-                const artistSearchTerm = uniqueArtists.join(' ');
-
-                const safeTrackName = (track.name || "").replace(/"/g, '\\"');
-                const safeArtistTerm = artistSearchTerm.replace(/"/g, '\\"');
-
-                const lenientQuery = `${track.name} ${artistSearchTerm}`;
-                const strictQuery = `track:"${safeTrackName}" artist:"${safeArtistTerm}"`;
-
-                try {
-                    let result = { tracks: { items: [] } };
-
-                    const getFirstWord = (title) => {
-                        if (!title) return "";
-                        const match = title.toLowerCase().match(/[a-z0-9]+/);
-                        return match ? match[0] : "";
-                    };
-                    const localFirstWord = getFirstWord(track.name);
-                    const localArtistWords = (track.artistName || "").toLowerCase().split(/\s+/).filter(w => w.length > 1);
-
-                    const verifyTrack = (spotifyTrack) => {
-                        if (!spotifyTrack || !spotifyTrack.name) return false;
-                        if (localFirstWord !== getFirstWord(spotifyTrack.name)) return false;
-                        const spotifyArtistString = spotifyTrack.artists.map(a => a.name).join(' ').toLowerCase();
-                        return localArtistWords.some(word => spotifyArtistString.includes(word));
-                    };
-
-                    const lenientResult = await retryOperation(
-                        () => searchTracks(lenientQuery, 5),
-                        `track ${i + idx + 1} (lenient)`
-                    );
-
-                    let verifiedTrack = null;
-                    if (lenientResult.tracks && lenientResult.tracks.items.length > 0) {
-                        verifiedTrack = lenientResult.tracks.items.find(verifyTrack);
-                    }
-
-                    if (!verifiedTrack) {
-                        const strictResult = await retryOperation(
-                            () => searchTracks(strictQuery, 5),
-                            `track ${i + idx + 1} (strict)`
-                        );
-                        if (strictResult.tracks && strictResult.tracks.items.length > 0) {
-                            verifiedTrack = strictResult.tracks.items.find(verifyTrack);
-                        }
-                    }
-
-                    if (verifiedTrack) {
-                        result = { tracks: { items: [verifiedTrack] } };
-                    }
-
-                    return { success: true, result, originalTrack: track };
-                } catch (err) {
-                    return { success: false, error: err, originalTrack: track };
-                }
-            });
-
-            const searchResults = await Promise.all(searchPromises);
-
-            searchResults.forEach(res => {
-                if (res.success && res.result.tracks && res.result.tracks.items.length > 0) {
-                    logData.foundTracks.push({
-                        localTrack: res.originalTrack,
-                        spotifyTrack: res.result.tracks.items[0],
-                    });
-                } else {
-                    logData.notFoundTracks.push({
-                        reason: res.success ? "No items in search result" : `API Error: ${res.error.message}`,
-                        track: res.originalTrack,
-                    });
-                }
-            });
-
-            if (i + BATCH_SIZE < localTracksToSearch.length) {
-                await wait(DELAY_BETWEEN_BATCHES);
-            }
-        }
-
-        logData.summary = {
-            totalLocalTracks: allLocalTracks.length,
-            tracksWithMissingData: logData.tracksWithMissingData.length,
-            tracksSearched: localTracksToSearch.length,
-            tracksFound: logData.foundTracks.length,
-            tracksNotFound: logData.notFoundTracks.length,
-            totalRetries: logData.retryStats.totalRetries,
-            rateLimitHits: logData.retryStats.rateLimitHits,
-            networkErrors: logData.retryStats.networkErrors,
-        };
-
-        if (logData.foundTracks.length > 0) {
-            mainButton.innerText = "Creating...";
-            newPlaylist = await retryOperation(
-                () => createPlaylist(
-                    "Local Files (Spotify Version)",
-                    `Converted ${logData.foundTracks.length} of ${allLocalTracks.length} local tracks to Spotify tracks. Created by BoxsMix.`
-                ),
-                "playlist creation"
-            );
-
-            mainButton.innerText = "Saving...";
-            const trackUris = logData.foundTracks.map(item => item.spotifyTrack.uri);
-
-            if (trackUris.length > 10000) {
-                trackUris.length = 10000;
-                showNotification("Truncated to 10,000 tracks (Spotify API limit).", 'warning');
-            }
-
-            await retryOperation(
-                () => addTracksToPlaylist(newPlaylist.id, trackUris),
-                "adding tracks"
-            );
-            await retryOperation(
-                () => addPlaylistToLibrary(newPlaylist.uri),
-                "adding to library"
-            );
-        } else {
-             showNotification("Could not find any matching tracks on Spotify.", 'warning');
-        }
-
-    } catch (error) {
-        console.error("Error converting local playlist:", error);
-        showNotification(error.message, true);
-    } finally {
-        resetButtons();
-        showConversionReportModal(logData, newPlaylist);
-    }
-  }
-
-  function showConversionReportModal(logData, playlistToNavigate) {
+  function showConversionReportModal(logData: ConversionReport, playlistToNavigate: PlaylistTarget | null) {
     const existingOverlay = document.getElementById("boxsmix-conversion-report-overlay");
     if (existingOverlay) {
         existingOverlay._cleanup?.();
@@ -18895,134 +17957,6 @@ ${genreTagStyles}
             e.stopPropagation();
         }
     });
-  }
-
-  async function createPlaylist(
-    name = "Sorted by Play Count",
-    description = "Created with Spotify Playlist Sorter",
-    _maxRetries?: number,
-    _initialDelay?: number,
-  ) {
-    const { CosmosAsync, Platform } = Spicetify;
-    if (!CosmosAsync || !Platform) {
-        console.error("Spicetify APIs not available.");
-        throw new Error("Spicetify APIs not available.");
-    }
-
-    const finalDescription = changeDescriptionOnCreate ? description : "";
-
-    let newPlaylist;
-    try {
-        const { RootlistAPI } = Platform;
-        if (!RootlistAPI) throw new Error("RootlistAPI not available for folder creation.");
-
-        if (placePlaylistsInFolder) {
-            const folderUri = await findOrCreatePlaylistFolder(boxsmixFolderName);
-            if (folderUri) {
-                const uri = await RootlistAPI.createPlaylist(name, { after: { uri: folderUri } });
-                newPlaylist = { uri: uri };
-            } else {
-                showNotification("Failed to find/create folder. Creating playlist at the top.", true);
-                const uri = await RootlistAPI.createPlaylist(name, { before: "start" });
-                newPlaylist = { uri: uri };
-            }
-        } else {
-            const uri = await RootlistAPI.createPlaylist(name, { before: "start" });
-            newPlaylist = { uri: uri };
-        }
-
-    } catch (error) {
-        console.error("Internal playlist creation failed:", error);
-        throw new Error("Failed to create playlist.");
-    }
-
-    if (!newPlaylist || !newPlaylist.uri) {
-        throw new Error("Failed to create playlist after all attempts.");
-    }
-
-    const playlistId = newPlaylist.uri.split(':')[2];
-
-    await wait(500);
-
-    const promises: Array<Promise<void> | void> = [setPlaylistVisibility(newPlaylist.uri, !createPlaylistPrivate)];
-    if (finalDescription) {
-        promises.push(updatePlaylistDescription(playlistId, finalDescription));
-    }
-
-    await Promise.all(promises);
-
-    return { ...newPlaylist, id: newPlaylist.uri.split(':')[2] };
-  }
-
-  function updatePlaylistDescription(playlistId, description, maxRetries = 12, retryInterval = 5000) {
-    (async () => {
-        const playlistUri = `spotify:playlist:${playlistId}`;
-
-        for (let attempt = 1; attempt <= maxRetries; attempt++) {
-            try {
-                await Spicetify.Platform.PlaylistAPI.setAttributes(playlistUri, { description: description });
-
-                await wait(1000);
-
-                const meta = await Spicetify.Platform.PlaylistAPI.getMetadata(playlistUri);
-
-                if (meta && meta.description === description) {
-                    return;
-                }
-
-                throw new Error("Verification failed: Description not updated on Spotify's side yet.");
-
-            } catch (error) {
-                if (attempt < maxRetries) {
-                    await wait(retryInterval);
-                } else {
-                    console.error(`[BoxsMix] Failed to set and verify playlist description for ${playlistId} after ${maxRetries} attempts.`, error);
-                }
-            }
-        }
-    })();
-  }
-
-  async function navigateToPlaylist(playlistObject, force = false) {
-    if ((openPlaylistAfterSortEnabled || force) && playlistObject && playlistObject.uri) {
-        const tempPath = "/library";
-        Spicetify.Platform.History.push(tempPath);
-        await wait(500);
-        const newPlaylistPath = Spicetify.URI.fromString(playlistObject.uri).toURLPath(true);
-        if (newPlaylistPath) {
-          Spicetify.Platform.History.push(newPlaylistPath);
-        } else {
-          console.warn("Could not determine path for new playlist URI:", playlistObject.uri);
-        }
-    }
-  }
-
-  async function findOrCreatePlaylistFolder(folderName) {
-      const { RootlistAPI } = Spicetify.Platform;
-      if (!RootlistAPI) {
-          console.error("Spicetify.Platform.RootlistAPI is not available.");
-          showNotification("Error: Cannot manage folders.", true);
-          return null;
-      }
-      try {
-          const rootlist = await RootlistAPI.getContents();
-          const existingFolder = rootlist.items.find(
-              item => item.type === 'folder' && item.name === folderName
-          );
-          if (existingFolder) {
-              return existingFolder.uri;
-          }
-          const newFolder = await RootlistAPI.createFolder(folderName, { before: "start" });
-          if (newFolder && newFolder.uri) {
-              return newFolder.uri;
-          } else {
-              throw new Error("Folder creation did not return a valid URI.");
-          }
-      } catch (error) {
-          console.error(`Error in findOrCreatePlaylistFolder for "${folderName}":`, error);
-          showNotification(`Error managing folder: ${folderName}`, true);
-          return null;
-      }
   }
 
   async function getTopItems(type, time_range, totalLimit) {
@@ -20923,1656 +19857,6 @@ ${genreTagStyles}
       return maxWeightedScore >= strictness;
   }
 
-  function getHardwareTierLimit() {
-      let limit = localStorage.getItem('boxsmix-hardware-limit');
-      if (limit) return parseInt(limit, 10);
-
-      let mockVirtualDOM = [];
-      for (let i = 0; i < 2000; i++) {
-          mockVirtualDOM.push({ uid: `uid_${i}`, props: { track: { name: `Track ${i}` }, renderState: { isSelected: false } } });
-      }
-      const start = performance.now();
-      let operations = 0;
-      while (performance.now() - start < 50) {
-          const moveFrom = Math.floor(Math.random() * mockVirtualDOM.length);
-          const item = mockVirtualDOM[moveFrom];
-          let newState = [...mockVirtualDOM];
-          newState.splice(moveFrom, 1);
-          newState.unshift({ ...item, props: { ...item.props, renderState: { isSelected: true } } });
-          mockVirtualDOM = newState;
-          operations++;
-      }
-      if (operations >= 300) limit = 800;
-      else if (operations >= 120) limit = 400;
-      else limit = 200;
-
-      localStorage.setItem('boxsmix-hardware-limit', limit.toString());
-      return limit;
-  }
-
-  async function handleSortAndCreatePlaylist(sortType, options: { isHeadless?: boolean; progressCallback?: (message: string) => void; sortDirection?: string; sourceUri?: string; rangeConfig?: RangeConfig } = {}) {
-    const { isHeadless = false, progressCallback = null } = options;
-    const isAscending = options.sortDirection ? options.sortDirection === 'reversed' : !!sortOrderState[sortType];
-
-    const updateProgressText = (msg) => {
-        if (progressCallback) progressCallback(msg);
-        else if (!isHeadless) mainButton.innerText = msg;
-    };
-
-    if (sortType === "sortByParent" || sortType === "createNewPlaylist") {
-      return;
-    }
-
-    const dedicatedSort = dedicatedPlaylists.runSort(sortType, options);
-    if (dedicatedSort) {
-        await dedicatedSort;
-        return;
-    }
-
-    if (!isHeadless && !progressCallback) {
-        startProcessing();
-    }
-
-    const initialPagePath = Spicetify.Platform.History.location.pathname;
-
-    try {
-      const currentUriAtStart = options.sourceUri || getCurrentUri();
-      if (!currentUriAtStart) {
-        if (!isHeadless && !progressCallback) resetButtons();
-        showNotification("Please select a playlist or artist first");
-        return;
-      }
-
-      let isArtistPage = URI.isArtist(currentUriAtStart);
-      let targetPlaylistUriToReplace = null;
-
-      const quickFilterTypes = [
-          'deduplicateOnly', 'filterOnePerArtist', 'filterLiked', 'keepLiked', 'filterSingles', 'filterEPs',
-          'filterSinglesEPs', 'filterAlbumsEPs', 'filterAlbums', 'filterAlbumsCompilations',
-          'filterAlbumsEPsCompilations', 'filterAlbumsEPsSingles', 'filterCompilations',
-          'removeTrashed', 'excludeByPlaylist', 'filterFollowedMain', 'filterFollowedAny',
-          'removeFollowed'
-      ];
-
-      if (isDirectSortType(sortType) && !quickFilterTypes.includes(sortType) && isArtistPage && createPlaylistAfterSort && !isHeadless) {
-          const target = await artistDiscography.chooseTarget(currentUriAtStart, updateProgressText);
-          if (target?.action === 'cancel') {
-              if (!progressCallback) resetButtons();
-              return;
-          }
-          if (target?.action === 'replace') targetPlaylistUriToReplace = target.uri;
-          if (target) {
-              if (progressCallback) progressCallback("Processing...");
-              else mainButton.innerHTML = '<div class="loader"></div>';
-          }
-      }
-
-      let tracks;
-      let isAlbumPage = false;
-      let currentPlaylistDetails = null;
-      let sourcePlaylistCoverUrl = null;
-      let user = null;
-      let tracksPromise = null;
-      let isPlaylistFetchCancelled = false;
-
-      if (URI.isPlaylistV1OrV2(currentUriAtStart)) {
-        const playlistId = currentUriAtStart.split(":")[2];
-        const [meta, currentUser] = await Promise.all([
-            getFastPlaylistMetadata(currentUriAtStart).catch((e) => {
-                console.warn("Could not fetch current playlist details for ownership check/dialog", e);
-                return null;
-            }),
-            Spicetify.Platform.UserAPI.getUser()
-        ]);
-        user = currentUser;
-        if (meta) {
-            const ownerId = meta.owner?.uri ? meta.owner.uri.split(':')[2] : (meta.owner?.username || null);
-            currentPlaylistDetails = { name: meta.name, owner: { id: ownerId, display_name: meta.owner?.displayName || meta.owner?.name }, images: meta.images };
-            if (currentPlaylistDetails?.images?.length > 0) {
-                sourcePlaylistCoverUrl = currentPlaylistDetails.images[0].url;
-            }
-            if (typeof meta.totalLength === 'number' && meta.totalLength === 0) {
-                showNotification('No tracks found to sort');
-                if (!isHeadless && !progressCallback) resetButtons();
-                return;
-            }
-        }
-        tracksPromise = getPlaylistTracks(playlistId, { isCancelled: () => isPlaylistFetchCancelled });
-        tracksPromise.catch(() => {});
-      } else if (isArtistPage) {
-        tracks = await artistDiscography.getTracks(currentUriAtStart, { isHeadless, progress: updateProgressText });
-      } else if (isLikedSongsPage(currentUriAtStart)) {
-        tracks = await getLikedSongs();
-      } else if (isLocalFilesPage(currentUriAtStart)) {
-        tracks = await getLocalFilesTracks();
-      } else if (URI.isAlbum(currentUriAtStart)) {
-        const albumId = currentUriAtStart.split(":")[2];
-        tracks = await getAlbumTracks(albumId);
-        isAlbumPage = true;
-        try {
-            let albumDetails;
-            const res = await Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.getAlbum, { uri: currentUriAtStart, locale: "en", offset: 0, limit: 1 });
-            const u = res.data.albumUnion;
-            albumDetails = { name: u.name, images: [{ url: u.coverArt.sources[0].url }] };
-            if (albumDetails?.images?.length > 0) {
-                sourcePlaylistCoverUrl = albumDetails.images[0].url;
-            }
-        } catch (e) {
-            console.warn("Could not fetch current album details", e);
-        }
-      } else {
-        throw new Error('Invalid page for sorting');
-      }
-
-      if (!tracksPromise && (!tracks || tracks.length === 0)) {
-          showNotification('No tracks found to sort');
-          if (!isHeadless && !progressCallback) resetButtons();
-          return;
-      }
-
-      const directSortsToConvertLocalTracks = [
-        'tasteMatch', 'playCount', 'popularity', 'artistMonthlyListeners', 'releaseDate', 'trueReleaseDate', 'artistReleaseDate', 'averageColor',
-        'energyWave', 'tempo', 'energy', 'danceability', 'valence',
-        'acousticness', 'instrumentalness', 'deduplicateOnly', 'filterOnePerArtist',
-        'excludeByPlaylist'
-      ];
-
-      if (!user) user = await Spicetify.Platform.UserAPI.getUser();
-      let canModifyCurrentPlaylist = sortCurrentPlaylistEnabled &&
-                                       createPlaylistAfterSort &&
-                                       isDirectSortType(sortType) &&
-                                       URI.isPlaylistV1OrV2(currentUriAtStart) &&
-                                       !isArtistPage &&
-                                       !isAlbumPage &&
-                                       !isLikedSongsPage(currentUriAtStart) &&
-                                       currentPlaylistDetails &&
-                                       currentPlaylistDetails.owner &&
-                                       currentPlaylistDetails.owner.id === user.username;
-
-      let useMoveOperation = false;
-
-      const hardwareLimit = getHardwareTierLimit();
-      let massiveThreshold = 2500;
-      if (hardwareLimit <= 400) massiveThreshold = 1500;
-      if (hardwareLimit <= 200) massiveThreshold = 800;
-
-      if (canModifyCurrentPlaylist && !isHeadless && !targetPlaylistUriToReplace) {
-        const userChoice = await showConfirmationModal({
-            title: "Sort Current Playlist?",
-            description: `This replaces all tracks in the playlist with the sorted version, overwriting the original order.`,
-            confirmText: "Modify Current",
-            cancelText: "Cancel",
-            neutralText: "Create New",
-        });
-
-        if (userChoice === 'cancel') {
-            isPlaylistFetchCancelled = true;
-            showNotification("Sorting cancelled.");
-            if (!isHeadless && !progressCallback) resetButtons();
-            return;
-        }
-        if (tracksPromise) {
-            tracks = await tracksPromise;
-            tracksPromise = null;
-        }
-        if (!tracks || tracks.length === 0) {
-            showNotification('No tracks found to sort');
-            if (!isHeadless && !progressCallback) resetButtons();
-            return;
-        }
-        if (userChoice === 'neutral') {
-            canModifyCurrentPlaylist = false;
-        } else if (userChoice === 'confirm') {
-            await wait(100);
-            const trackCount = tracks.length;
-            let extremeIgnored = localStorage.getItem('boxsmix-ignore-extreme-warning') === 'true';
-            let finalChoice = null;
-
-            const isGrouping = ['filterAlbums', 'filterAlbumsEPs', 'filterAlbumsCompilations', 'filterAlbumsEPsCompilations', 'filterAlbumsEPsSingles'].includes(sortType);
-            const isFilterOnly = ['deduplicateOnly', 'filterOnePerArtist', 'filterLiked', 'keepLiked', 'filterSingles', 'filterEPs', 'filterSinglesEPs', 'filterAlbumsEPs', 'filterAlbums', 'filterAlbumsCompilations', 'filterAlbumsEPsCompilations', 'filterAlbumsEPsSingles', 'filterCompilations', 'removeTrashed', 'excludeByPlaylist', 'filterFollowedMain', 'filterFollowedAny', 'removeFollowed'].includes(sortType) && !(isGrouping && isAscending);
-
-            if (isFilterOnly) {
-                finalChoice = 'preserve';
-            } else if (preserveDateBehavior === 'fast') {
-                finalChoice = 'fast';
-            } else if (preserveDateBehavior === 'preserve') {
-                if (trackCount >= massiveThreshold) {
-                    const savedMassiveAction = localStorage.getItem('boxsmix-massive-playlist-action');
-                    if (savedMassiveAction === 'fast' || savedMassiveAction === 'preserve') {
-                        finalChoice = savedMassiveAction;
-                    } else if (!extremeIgnored) {
-                        const extremeChoice = await showConfirmationModal({
-                            title: `${warningIcon}Massive Playlist`,
-                            description: `Preserving 'Date Added' for ${trackCount} tracks requires heavy background processing to prevent freezing. Fast Sort is instant but resets dates to now.`,
-                            confirmText: "Keep 'Date Added'",
-                            neutralText: "Fast Sort",
-                            cancelText: "Cancel",
-                            checkboxLabel: "Don't warn me again for massive playlists"
-                        });
-                        if (extremeChoice.action === 'cancel') {
-                            showNotification("Sorting cancelled.");
-                            if (!isHeadless && !progressCallback) resetButtons();
-                            return;
-                        }
-                        finalChoice = extremeChoice.action === 'confirm' ? 'preserve' : 'fast';
-                        if (extremeChoice.checked) {
-                            localStorage.setItem('boxsmix-massive-playlist-action', finalChoice);
-                            if (finalChoice === 'preserve') {
-                                localStorage.setItem('boxsmix-ignore-extreme-warning', 'true');
-                            }
-                        }
-                    } else {
-                        finalChoice = 'preserve';
-                    }
-                } else if (trackCount > hardwareLimit) {
-                    const savedLargeAction = localStorage.getItem('boxsmix-large-playlist-action');
-                    if (savedLargeAction === 'fast' || savedLargeAction === 'preserve') {
-                        finalChoice = savedLargeAction;
-                    } else {
-                        const promptChoice = await showConfirmationModal({
-                            title: `${warningIcon}Preserve 'Date Added'?`,
-                            description: `Preserving 'Date Added' for ${trackCount} tracks takes longer due to in-place moves. Fast Sort is instant but resets timestamps to now.`,
-                            confirmText: "Keep 'Date Added'",
-                            neutralText: "Fast Sort",
-                            cancelText: "Cancel",
-                            checkboxLabel: "Remember my choice for large playlists"
-                        });
-                        if (promptChoice.action === 'cancel') {
-                            showNotification("Sorting cancelled.");
-                            if (!isHeadless && !progressCallback) resetButtons();
-                            return;
-                        }
-                        finalChoice = promptChoice.action === 'confirm' ? 'preserve' : 'fast';
-                        if (promptChoice.checked) {
-                            localStorage.setItem('boxsmix-large-playlist-action', finalChoice);
-                        }
-                    }
-                } else {
-                    finalChoice = 'preserve';
-                }
-            } else {
-                const validDates = [];
-                for (let i = 0; i < trackCount; i++) {
-                    const addedAt = tracks[i].addedAt;
-                    if (addedAt) {
-                        const d = new Date(addedAt).getTime();
-                        if (!isNaN(d)) validDates.push(d);
-                    }
-                }
-                validDates.sort((a, b) => a - b);
-
-                let isFreshBatch = false;
-                if (validDates.length >= 2 && (validDates.length / trackCount) >= 0.8) {
-                    const now = Date.now();
-                    const newestDate = validDates[validDates.length - 1];
-                    const FORTY_EIGHT_HOURS = 172800000;
-                    const TWO_HOURS = 7200000;
-
-                    if ((now - newestDate) <= FORTY_EIGHT_HOURS) {
-                        let maxInWindow = 0;
-                        let left = 0;
-                        for (let right = 0; right < validDates.length; right++) {
-                            while (validDates[right] - validDates[left] > TWO_HOURS) {
-                                left++;
-                            }
-                            const count = right - left + 1;
-                            if (count > maxInWindow) maxInWindow = count;
-                        }
-                        if ((maxInWindow / validDates.length) >= 0.98) {
-                            isFreshBatch = true;
-                        }
-                    }
-                }
-
-                if (isFreshBatch) {
-                    finalChoice = 'fast';
-                } else {
-                    let isCurated = true;
-                    if (validDates.length >= 2) {
-                        const spanMs = validDates[validDates.length - 1] - validDates[0];
-                        const ONE_HOUR = 3600000;
-                        const ONE_DAY = 86400000;
-
-                        if (spanMs < ONE_HOUR) {
-                            isCurated = false;
-                        } else {
-                            let maxInHour = 0;
-                            let left = 0;
-                            for (let right = 0; right < validDates.length; right++) {
-                                while (validDates[right] - validDates[left] > ONE_HOUR) {
-                                    left++;
-                                }
-                                const count = right - left + 1;
-                                if (count > maxInHour) maxInHour = count;
-                            }
-                            if (maxInHour / validDates.length >= 0.95 && spanMs < ONE_DAY) {
-                                isCurated = false;
-                            } else {
-                                isCurated = true;
-                            }
-                        }
-                    } else {
-                        isCurated = true;
-                    }
-
-                    if (trackCount <= hardwareLimit) {
-                        finalChoice = isCurated ? 'preserve' : 'fast';
-                    } else {
-                        const isExtreme = trackCount >= massiveThreshold;
-                        const askChoice = await showConfirmationModal({
-                            title: isExtreme ? `${warningIcon}Massive Playlist` : `${warningIcon}Keep 'Date Added'?`,
-                            description: isExtreme
-                                ? `Preserving 'Date Added' for ${trackCount} tracks requires heavy background processing to prevent freezing. Fast Sort is instant but resets dates to now.`
-                                : `Preserving 'Date Added' for ${trackCount} tracks takes longer due to in-place moves. Fast Sort is instant but resets timestamps to now.`,
-                            confirmText: "Keep 'Date Added'",
-                            neutralText: "Fast Sort",
-                            cancelText: "Cancel",
-                            checkboxLabel: "Remember my choice"
-                        });
-
-                        if (askChoice.action === 'cancel') {
-                            showNotification("Sorting cancelled.");
-                            if (!isHeadless && !progressCallback) resetButtons();
-                            return;
-                        }
-
-                        finalChoice = askChoice.action === 'confirm' ? 'preserve' : 'fast';
-                        if (askChoice.checked) {
-                            preserveDateBehavior = finalChoice;
-                            localStorage.setItem(STORAGE_KEY_PRESERVE_DATE_ADDED, finalChoice);
-                            localStorage.setItem('boxsmix-large-playlist-action', finalChoice);
-                            if (isExtreme) {
-                                localStorage.setItem('boxsmix-massive-playlist-action', finalChoice);
-                                if (finalChoice === 'preserve') {
-                                    localStorage.setItem('boxsmix-ignore-extreme-warning', 'true');
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (finalChoice === 'preserve') {
-                useMoveOperation = true;
-            }
-        }
-      }
-
-      if (tracksPromise) {
-          tracks = await tracksPromise;
-          tracksPromise = null;
-      }
-      if (!tracks || tracks.length === 0) {
-          showNotification('No tracks found to sort');
-          if (!isHeadless && !progressCallback) resetButtons();
-          return;
-      }
-
-      let originalTracksForRemoval = [...tracks];
-      let unconvertedLocalCount = 0;
-
-      if (directSortsToConvertLocalTracks.includes(sortType)) {
-        const { convertedTracks, unconvertedCount } = await convertLocalTracksToSpotify(
-            tracks,
-            (progress) => { updateProgressText(progress); },
-            localFilesHandling
-        );
-        tracks = convertedTracks;
-        unconvertedLocalCount = unconvertedCount;
-      }
-
-      if (unconvertedLocalCount > 0 && !isHeadless) {
-          const plural = unconvertedLocalCount === 1 ? "track" : "tracks";
-          showNotification(`${unconvertedLocalCount} local ${plural} not found on Spotify and were skipped.`, 'warning');
-      }
-
-      let sortedTracks;
-      let uniqueTracks;
-      let removedTracks = [];
-      let playlistUriForQueue = currentUriAtStart;
-      let playlistWasModifiedOrCreated = false;
-      let newPlaylistObjectForNavigation = null;
-      let modifiedPlaylistOriginalPath = null;
-      let missingDataCount = 0;
-
-      {
-        updateProgressText("0%");
-
-        let tracksWithPopularity;
-
-        if (isArtistPage) {
-            tracksWithPopularity = await artistDiscography.prepareTracks(tracks, { isHeadless, sortType, progress: progressCallback });
-        }
-        else if (sortType === 'excludeByPlaylist' || sortType === 'filterOnePerArtist' || sortType === 'tasteMatch') {
-            updateProgressText("Enriching...");
-
-            const tracksWithPlayCounts = await enrichTracksWithPlayCounts(
-              tracks, (progress) => { updateProgressText(`${Math.floor(progress * (sortType === 'excludeByPlaylist' || sortType === 'tasteMatch' ? 1.0 : 0.40))}%`); }
-            );
-
-            tracksWithPopularity = (sortType === 'excludeByPlaylist' || sortType === 'tasteMatch')
-              ? tracksWithPlayCounts
-              : await fetchPopularityForMultipleTracks(
-                  tracksWithPlayCounts,
-                  (progress) => { updateProgressText(`${40 + Math.floor(progress * 0.60)}%`); }
-                );
-
-        } else if (sortType === 'playCount') {
-            updateProgressText("0%");
-            tracksWithPopularity = await enrichTracksWithPlayCounts(
-                tracks, (progress) => { updateProgressText(`${Math.floor(progress * 0.80)}%`); }
-            );
-
-        } else if (sortType === 'popularity') {
-            updateProgressText("0%");
-            tracksWithPopularity = await fetchPopularityForMultipleTracks(
-              tracks,
-              (progress) => { updateProgressText(`${10 + Math.floor(progress * 0.90)}%`); }
-            );
-
-        } else {
-            tracksWithPopularity = tracks.map(track => ({
-                ...track,
-                trackId: Spicetify.URI.isLocal(track.uri) ? null : track.uri.split(":")[2],
-                songTitle: track.name,
-                artistName: track.artistName || (track.artists && track.artists[0]?.name),
-                allArtists: track.allArtists || (track.artists?.map(a => a.name).join(", ")),
-                albumName: track.albumName || track.album?.name,
-                playCount: "N/A",
-                popularity: null,
-            }));
-        }
-
-        if (BASIC_SORT_TYPES.includes(sortType)) {
-          let tracksForDeduplication;
-          if (sortType === "releaseDate" || sortType === "artistReleaseDate") {
-            const tracksWithReleaseDates = await processReleaseDatesConcurrently(
-              tracksWithPopularity, (progress) => { updateProgressText(`${Math.floor(progress * 0.80)}%`); }, getTrackDetailsWithReleaseDate
-            );
-            tracksForDeduplication = tracksWithReleaseDates;
-          } else if (sortType === "trueReleaseDate") {
-            const tracksWithTrueReleaseDates = await processTrueReleaseDatesConcurrently(
-              tracksWithPopularity, (progress) => { updateProgressText(`${Math.floor(progress * 0.80)}%`); }
-            );
-            tracksForDeduplication = tracksWithTrueReleaseDates;
-          } else if (sortType === "artistMonthlyListeners") {
-            tracksForDeduplication = await enrichTracksWithArtistMonthlyListeners(
-              tracksWithPopularity,
-              (progress) => { updateProgressText(`${Math.floor(progress * 0.85)}%`); }
-            );
-          } else if (sortType === "averageColor") {
-              const resolveTrackAlbumId = (t) => t.albumId || t.track?.album?.id
-                  || (t.albumUri?.startsWith("spotify:album:") ? t.albumUri.split(":")[2] : null)
-                  || (t.album?.uri?.startsWith("spotify:album:") ? t.album.uri.split(":")[2] : null);
-              const uniqueAlbumIds = [...new Set<ClientData>(tracksWithPopularity.map(t => Spicetify.URI.isLocal(t.uri) ? null : resolveTrackAlbumId(t)).filter(Boolean))];
-              const paletteMap = await fetchAlbumColorsBatch(uniqueAlbumIds, {
-                  onProgress: (p) => updateProgressText(`${Math.min(90, Math.floor(p * 0.90))}%`)
-              });
-
-              const fallbackAlbumIds = uniqueAlbumIds.filter(id => !paletteMap.has(id));
-              if (fallbackAlbumIds.length > 0) {
-                  const fallbackResults = await processBatchesWithDelay(
-                      fallbackAlbumIds, 15, 1500,
-                      (progress) => updateProgressText(`${90 + Math.floor(progress * 0.10)}%`),
-                      async (aid) => ({ aid, analysis: await getAlbumColorAnalysis(aid) })
-                  );
-                  for (const item of fallbackResults) {
-                      if (item?.aid) paletteMap.set(item.aid, item.analysis ?? null);
-                  }
-              } else {
-                  updateProgressText("100%");
-              }
-
-              tracksForDeduplication = tracksWithPopularity.map(track => {
-                  if (Spicetify.URI.isLocal(track.uri)) return { ...track, averageColor: null };
-                  const albumId = resolveTrackAlbumId(track);
-                  return { ...track, averageColor: albumId ? (paletteMap.get(albumId) ?? null) : null };
-              });
-          } else {
-            tracksForDeduplication = tracksWithPopularity;
-          }
-          if (["filterSingles", "filterAlbums", "filterEPs", "filterSinglesEPs", "filterAlbumsEPs", "filterAlbumsCompilations", "filterAlbumsEPsCompilations", "filterAlbumsEPsSingles", "filterCompilations"].includes(sortType)) {
-            updateProgressText("Checking...");
-            if (!isArtistPage) {
-                tracksForDeduplication = await refreshTrackAlbumInfo(tracksForDeduplication, (progress) => {
-                    updateProgressText(`${Math.floor(progress * 0.50)}%`);
-                });
-            }
-         }
-
-          const deduplicationResult = sortType === "excludeByPlaylist"
-              ? { unique: tracksForDeduplication, removed: [] }
-              : await deduplicateTracks(
-                  tracksForDeduplication,
-                  sortType === "filterOnePerArtist",
-                  isArtistPage,
-                  (progress) => { updateProgressText(`Dedup ${progress}%`); },
-                  sortType
-              );
-          uniqueTracks = deduplicationResult.unique;
-          removedTracks = deduplicationResult.removed;
-
-          if (sortType === "playCount" || sortType === "popularity" || sortType === "artistMonthlyListeners" || sortType === "releaseDate" || sortType === "trueReleaseDate" || sortType === "artistReleaseDate") {
-            if (sortType === "artistMonthlyListeners") {
-              missingDataCount = uniqueTracks.filter(t => !t._isUnmatchedLocal && (!Array.isArray(t._artistListenerProfile) || t._artistListenerProfile.length === 0)).length;
-            }
-            sortedTracks = applyStandardSort(uniqueTracks, sortType, isAscending);
-            if (sortType === "artistMonthlyListeners") {
-              updateProgressText("100%");
-            }
-          } else if (sortType === "tasteMatch") {
-              const { trackGenreMap } = await fetchAllTrackGenres(uniqueTracks, updateProgressText, null, { spotify_track: true });
-
-              updateProgressText("Audio...");
-              const trackIds = uniqueTracks.map(t => Spicetify.URI.isLocal(t.uri) ? null : (t.trackId || t.uri.split(":")[2])).filter(Boolean);
-              const allStats = await getBatchTrackStats(trackIds, p => updateProgressText(`Audio ${Math.floor(p)}%`));
-
-              const tracksWithAllData = uniqueTracks.map(track => {
-                  const id = Spicetify.URI.isLocal(track.uri) ? null : (track.trackId || (track.uri ? track.uri.split(":")[2] : null));
-                  return {
-                      ...track,
-                      genres: trackGenreMap.get(track.uri) || [],
-                      features: id ? (allStats[id] || null) : null
-                  };
-              });
-
-              const scoredTracks = await evaluateTasteMatch(tracksWithAllData, p => updateProgressText(p));
-
-              sortedTracks = scoredTracks.sort((a, b) => {
-                  return isAscending ? a.calibratedTasteMatch - b.calibratedTasteMatch : b.calibratedTasteMatch - a.calibratedTasteMatch;
-              });
-              updateProgressText("100%");
-          } else if (sortType === "shuffle") {
-            if (useEnergyWaveShuffle) {
-                updateProgressText("Audio...");
-                const trackIds = uniqueTracks.map(t => Spicetify.URI.isLocal(t.uri) ? null : (t.trackId || (t.uri ? t.uri.split(":")[2] : null))).filter(Boolean);
-                const allStats = await getBatchTrackStats(trackIds, (p) => {
-                    updateProgressText(`Audio ${Math.floor(p)}%`);
-                });
-
-                const tracksWithAudioFeatures = uniqueTracks.map(track => {
-                    const id = Spicetify.URI.isLocal(track.uri) ? null : (track.trackId || (track.uri ? track.uri.split(":")[2] : null));
-                    const stats = id ? (allStats[id] || {}) : {};
-                    return { ...track, ...stats, features: stats };
-                });
-
-                const tracksWithData = tracksWithAudioFeatures.filter(track => track.features && track.features.energy != null);
-                const tracksWithoutData = tracksWithAudioFeatures.filter(track => !track.features || track.features.energy == null);
-                missingDataCount = tracksWithoutData.length;
-
-                updateProgressText("Vibe...");
-                const waveSortedTracks = await randomizedEnergyWaveSort(tracksWithData);
-
-                sortedTracks = [...waveSortedTracks, ...shuffleArray(tracksWithoutData)];
-            } else {
-                sortedTracks = shuffleArray(uniqueTracks);
-            }
-          } else if (sortType === "averageColor") {
-              const getAlbumKey = (t) => t.albumId || t.track?.album?.id || t.albumUri || t.album?.uri || "";
-              sortedTracks = uniqueTracks
-                  .filter(track => track.averageColor && track.averageColor.dominantHsl)
-                  .sort((a, b) => {
-                      const analysisA = a.averageColor;
-                      const analysisB = b.averageColor;
-                      const sortOrder = isAscending ? -1 : 1;
-
-                      if (colorSortMode === 'perceptual') {
-                          if (analysisA.isMonochrome && !analysisB.isMonochrome) return -1;
-                          if (!analysisA.isMonochrome && analysisB.isMonochrome) return 1;
-
-                          if (analysisA.isMonochrome) {
-                              if (analysisB.dominantHsl.l !== analysisA.dominantHsl.l) {
-                                  return analysisB.dominantHsl.l - analysisA.dominantHsl.l;
-                              }
-                          } else {
-                              const colorA = analysisA.dominantHsl;
-                              const colorB = analysisB.dominantHsl;
-                              if (colorA.h !== colorB.h) {
-                                  return (colorA.h - colorB.h) * sortOrder;
-                              }
-                              if (colorB.l !== colorA.l) {
-                                  return colorB.l - colorA.l;
-                              }
-                          }
-                      } else {
-                          const colorA = analysisA.dominantHsl;
-                          const colorB = analysisB.dominantHsl;
-                          if (colorA.h !== colorB.h) {
-                              return (colorA.h - colorB.h) * sortOrder;
-                          }
-                          if (colorA.l !== colorB.l) {
-                              return (colorA.l - colorB.l) * sortOrder;
-                          }
-                          if (colorA.s !== colorB.s) {
-                              return (colorA.s - colorB.s) * sortOrder;
-                          }
-                      }
-
-                      const albumA = getAlbumKey(a);
-                      const albumB = getAlbumKey(b);
-                      return albumA !== albumB ? albumA.localeCompare(albumB) : 0;
-                  });
-        } else if (sortType === "filterOnePerArtist") {
-            const artistBestTrack = new Map();
-            const artistAllTracks = new Map();
-
-            uniqueTracks.forEach(track => {
-                const rawArtist = track.artists?.[0]?.name || track.artistName || "Unknown Artist";
-                const primaryArtistKey = rawArtist.toLowerCase().trim();
-
-                if (!artistAllTracks.has(primaryArtistKey)) {
-                    artistAllTracks.set(primaryArtistKey, []);
-                }
-                artistAllTracks.get(primaryArtistKey).push(track);
-
-                const currentBest = artistBestTrack.get(primaryArtistKey);
-                const getScore = (t) => {
-                    if (t.playCount !== "N/A" && t.playCount != null) return Number(t.playCount);
-                    return t.popularity || 0;
-                };
-
-                if (!currentBest || getScore(track) > getScore(currentBest)) {
-                    artistBestTrack.set(primaryArtistKey, track);
-                }
-            });
-
-            const originalOrderMap = new Map();
-            tracksForDeduplication.forEach((track, index) => {
-                if (!originalOrderMap.has(track.uri)) originalOrderMap.set(track.uri, index);
-            });
-
-            const bestTracksArray = Array.from(artistBestTrack.values());
-
-            sortedTracks = bestTracksArray.sort((a, b) => (originalOrderMap.get(a.uri) || 0) - (originalOrderMap.get(b.uri) || 0));
-
-            const artistRemoved = [];
-            artistAllTracks.forEach((tracksList, artistKey) => {
-                const keptTrack = artistBestTrack.get(artistKey);
-                tracksList.forEach(t => {
-                    if (t.uri !== keptTrack.uri) {
-                        t._keptTrack = keptTrack;
-                        artistRemoved.push(t);
-                    }
-                });
-            });
-
-            removedTracks = [...removedTracks, ...artistRemoved];
-
-            if (removedTracks.length === 0) {
-                showNotification("No multiple tracks by the same artist or duplicates found.");
-                if (!isHeadless && !progressCallback) resetButtons();
-                return;
-            }
-        } else if (sortType === "filterLiked" || sortType === "keepLiked" || sortType === "sortByLiked") {
-            updateProgressText("Checking...");
-            const likedSongs = await getLikedSongs();
-            const likedSongUris = new Set<ClientData>(likedSongs.map(s => s.uri));
-
-            updateProgressText("ISRCs...");
-
-            const trackUris = uniqueTracks.map(t => t.uri);
-            const fetchedMetaMap = new Map();
-            for (let i = 0; i < trackUris.length; i += 500) {
-                const batch = trackUris.slice(i, i + 500);
-                try {
-                    const res = await fetchCoreMetadataBatch(batch);
-                    res.forEach((val, key) => fetchedMetaMap.set(key, val));
-                } catch(e){}
-                updateProgressText(`ISRCs ${Math.floor((i / trackUris.length) * 100)}%`);
-            }
-
-            const likedIsrcSet = await getLikedIsrcsSet(likedSongs, (msg) => { updateProgressText(msg); });
-
-            const originalOrderMap = new Map();
-            tracksForDeduplication.forEach((track, index) => {
-                if (!originalOrderMap.has(track.uri)) originalOrderMap.set(track.uri, index);
-            });
-
-            if (sortType === "sortByLiked") {
-                sortedTracks = uniqueTracks.sort((a, b) => {
-                    let isLikedA = likedSongUris.has(a.uri);
-                    let isLikedB = likedSongUris.has(b.uri);
-
-                    if (!isLikedA) {
-                        const isrcA = fetchedMetaMap.get(a.uri)?.isrc || a.track?.external_ids?.isrc;
-                        if (isrcA && likedIsrcSet.has(isrcA)) isLikedA = true;
-                    }
-
-                    if (!isLikedB) {
-                        const isrcB = fetchedMetaMap.get(b.uri)?.isrc || b.track?.external_ids?.isrc;
-                        if (isrcB && likedIsrcSet.has(isrcB)) isLikedB = true;
-                    }
-
-                    const valA = isLikedA ? 1 : 0;
-                    const valB = isLikedB ? 1 : 0;
-
-                    if (valA !== valB) {
-                        return isAscending ? valA - valB : valB - valA;
-                    }
-                    return originalOrderMap.get(a.uri) - originalOrderMap.get(b.uri);
-                });
-            } else {
-                sortedTracks = uniqueTracks
-                    .filter(track => {
-                        let isLiked = likedSongUris.has(track.uri);
-
-                        if (!isLiked) {
-                            const isrc = fetchedMetaMap.get(track.uri)?.isrc || track.track?.external_ids?.isrc;
-                            if (isrc && likedIsrcSet.has(isrc)) isLiked = true;
-                        }
-
-                        return sortType === "keepLiked" ? isLiked : !isLiked;
-                    })
-                    .sort((a, b) => originalOrderMap.get(a.uri) - originalOrderMap.get(b.uri));
-            }
-          } else if ([
-              "filterSingles", "filterEPs", "filterSinglesEPs", "filterCompilations",
-              "filterAlbums", "filterAlbumsCompilations", "filterAlbumsEPsCompilations",
-              "filterAlbumsEPsSingles", "filterAlbumsEPs"
-          ].includes(sortType)) {
-
-              const isGroupingSort = ["filterAlbums", "filterAlbumsCompilations", "filterAlbumsEPsCompilations", "filterAlbumsEPsSingles", "filterAlbumsEPs"].includes(sortType);
-
-              let filteredTracks = uniqueTracks.filter(track => {
-                  const type = (track.albumType || track.track?.album?.album_type || '').toLowerCase();
-                  const albumName = (track.albumName || track.track?.album?.name || '').toLowerCase();
-                  const artist = (track.artistName || track.artists?.[0]?.name || '').toLowerCase();
-
-                  const isCompilation = type === 'compilation' || artist.includes('various artists');
-                  const hasEPInName = /\bep\b/i.test(albumName);
-                  const isEPLimited = type === 'ep' || ((type === 'single' || type === 'album') && hasEPInName);
-
-                  switch (sortType) {
-                      case "filterSingles": return type === 'single';
-                      case "filterEPs": return type === 'ep' || (type !== 'compilation' && hasEPInName);
-                      case "filterSinglesEPs": return type === 'single' || type === 'ep' || (type !== 'compilation' && hasEPInName);
-                      case "filterCompilations": return isCompilation;
-                      case "filterAlbums": return type === 'album' && !hasEPInName && !isCompilation;
-                      case "filterAlbumsCompilations": return (type === 'album' || isCompilation) && !hasEPInName;
-                      case "filterAlbumsEPsCompilations": return type === 'album' || isEPLimited || isCompilation;
-                      case "filterAlbumsEPsSingles": return (type === 'album' || type === 'single' || isEPLimited) && !isCompilation;
-                      case "filterAlbumsEPs": return (type === 'album' || isEPLimited) && !isCompilation;
-                  }
-                  return true;
-              });
-
-              if (isGroupingSort && isAscending) {
-                  sortedTracks = filteredTracks.sort((a, b) => {
-                      const albumA = (a.albumName || "").toLowerCase();
-                      const albumB = (b.albumName || "").toLowerCase();
-                      const albumCompare = albumA.localeCompare(albumB);
-                      if (albumCompare !== 0) return albumCompare;
-
-                      const discA = a.discNumber || 1;
-                      const discB = b.discNumber || 1;
-                      if (discA !== discB) return discA - discB;
-
-                      return (a.trackNumber || 0) - (b.trackNumber || 0);
-                  });
-              } else {
-                  const originalOrderMap = new Map();
-                  tracksForDeduplication.forEach((track, index) => {
-                      if (!originalOrderMap.has(track.uri)) originalOrderMap.set(track.uri, index);
-                  });
-                  sortedTracks = filteredTracks.sort((a, b) => originalOrderMap.get(a.uri) - originalOrderMap.get(b.uri));
-              }
-          } else if (sortType === "removeTrashed") {
-            let trashSongs = {};
-            let trashArtists = {};
-            try {
-                const sList = Spicetify.LocalStorage.get("TrashSongList");
-                const aList = Spicetify.LocalStorage.get("TrashArtistList");
-                if (sList) trashSongs = JSON.parse(sList);
-                if (aList) trashArtists = JSON.parse(aList);
-            } catch(e) {
-                try {
-                    trashSongs = JSON.parse(localStorage.getItem("TrashSongList") || "{}");
-                    trashArtists = JSON.parse(localStorage.getItem("TrashArtistList") || "{}");
-                } catch(ex) {}
-            }
-
-            sortedTracks = uniqueTracks.filter(t => {
-                if (trashSongs[t.uri]) return false;
-                if (t.artistUris && t.artistUris.some(uri => trashArtists[uri])) return false;
-                return true;
-            });
-
-            if (sortedTracks.length === uniqueTracks.length) {
-                showNotification("No trashed songs found in this list.");
-                if (!isHeadless && !progressCallback) resetButtons();
-                return;
-            }
-        } else if (sortType === "excludeByPlaylist") {
-            updateProgressText("Select...");
-
-            let exclusionSources = [];
-            await new Promise<void>(resolve => {
-                showChangeSourceModal(
-                    "Select Playlists to Exclude",
-                    fetchUserLibrary(),
-                    (sources) => {
-                        exclusionSources = sources || [];
-                        resolve();
-                    },
-                    true,
-                    "Tracks in the selected playlists will be removed from your current list.",
-                    () => resolve()
-                );
-            });
-
-            if (exclusionSources.length === 0) {
-                if (!isHeadless && !progressCallback) resetButtons();
-                return;
-            }
-
-            const hasLocalFilesSource = exclusionSources.some(s => isLocalFilesPage(s.uri));
-
-            updateProgressText("Fetching...");
-
-            let exTracks = [];
-            try {
-                const fetchPromises = exclusionSources.map(async (source) => {
-                    if (URI.isPlaylistV1OrV2(source.uri)) {
-                        return await getPlaylistTracks(source.uri.split(":")[2]);
-                    } else if (URI.isAlbum(source.uri)) {
-                        return await getAlbumTracks(source.uri.split(":")[2]);
-                    } else if (isLikedSongsPage(source.uri)) {
-                        return await getLikedSongs();
-                    } else if (isLocalFilesPage(source.uri)) {
-                        return await getLocalFilesTracks();
-                    } else if (source.type === 'folder' || source.uri.includes('start-group') || source.uri.includes(':folder:')) {
-                        return await getTracksFromFolder(source.uri);
-                    }
-                    return [];
-                });
-
-                const results = await Promise.all(fetchPromises);
-                exTracks = results.flat();
-            } catch(e) {
-                showNotification("Failed to fetch exclusion playlists.", true);
-                if (!isHeadless && !progressCallback) resetButtons();
-                return;
-            }
-
-            updateProgressText("Processing...");
-
-            if (exTracks && exTracks.length > 0) {
-                const hasLocal = exTracks.some(t => Spicetify.URI.isLocal(t.uri));
-                if (hasLocal) {
-                    const { convertedTracks, unconvertedCount } = await convertLocalTracksToSpotify(
-                        exTracks,
-                        (progress) => { updateProgressText(progress); }
-                    );
-                    if (unconvertedCount > 0 && !isHeadless && !progressCallback) {
-                        showNotification(`${unconvertedCount} local tracks in exclusion source not found on Spotify.`, 'warning');
-                    }
-                    exTracks = convertedTracks;
-                }
-            }
-
-            const exTracksWithPlaycounts = await enrichTracksWithPlayCounts(
-                exTracks,
-                (progress) => { updateProgressText(`Enriching ${Math.floor(progress)}%`); }
-            );
-
-            const markedExTracks = exTracksWithPlaycounts.map(t => ({
-                ...t,
-                _isExclusion: true,
-                popularity: 1000,
-                durationMs: t.durationMs || t.durationMilis || (t.track && t.track.duration_ms) || 0
-            }));
-
-            let sourceTracksToCombine = uniqueTracks;
-            if (hasLocalFilesSource) {
-                sourceTracksToCombine = sourceTracksToCombine.filter(t => !Spicetify.URI.isLocal(t.uri));
-            }
-
-            const combinedTracks = [...markedExTracks, ...sourceTracksToCombine];
-
-            const dedupeResult = await deduplicateTracks(
-                combinedTracks,
-                true,
-                false,
-                () => { updateProgressText("Comparing..."); },
-                'excludeByPlaylist'
-            );
-
-            const originalOrderMap = new Map();
-            tracksForDeduplication.forEach((track, index) => {
-                if (!originalOrderMap.has(track.uri)) originalOrderMap.set(track.uri, index);
-            });
-
-            sortedTracks = dedupeResult.unique
-                .filter(t => !t._isExclusion)
-                .sort((a, b) => originalOrderMap.get(a.uri) - originalOrderMap.get(b.uri));
-            removedTracks = dedupeResult.removed.filter(t => !t._isExclusion);
-
-            if (sortedTracks.length === uniqueTracks.length) {
-                showNotification("No matches found in the excluded playlists.");
-                if (!isHeadless && !progressCallback) resetButtons();
-                return;
-            }
-
-          } else if (['filterFollowedMain', 'filterFollowedAny', 'removeFollowed'].includes(sortType)) {
-            updateProgressText("Fetching...");
-
-            let followedArtistIds = new Set<ClientData>();
-            try {
-                const followedArtists = await getAllFollowedArtists();
-                followedArtists.forEach(a => followedArtistIds.add(a.id));
-            } catch (e) {
-                console.error("Failed to fetch followed artists", e);
-                showNotification("Could not fetch followed artists list.", true);
-                if (!isHeadless && !progressCallback) resetButtons();
-                return;
-            }
-
-            updateProgressText("Filtering...");
-
-            const originalOrderMap = new Map();
-            tracksForDeduplication.forEach((track, index) => {
-                if (!originalOrderMap.has(track.uri)) originalOrderMap.set(track.uri, index);
-            });
-
-            sortedTracks = uniqueTracks.filter(track => {
-                let trackArtistIds = [];
-
-                if (track.artistUris && Array.isArray(track.artistUris)) {
-                    trackArtistIds = track.artistUris.map(u => u.split(':')[2]);
-                } else if (track.artists && Array.isArray(track.artists)) {
-                    trackArtistIds = track.artists.map(a => a.id || (a.uri ? a.uri.split(':')[2] : null)).filter(Boolean);
-                }
-
-                if (trackArtistIds.length === 0) return sortType === 'removeFollowed';
-
-                const mainArtistId = trackArtistIds[0];
-                const isMainFollowed = followedArtistIds.has(mainArtistId);
-                const isAnyFollowed = trackArtistIds.some(id => followedArtistIds.has(id));
-
-                if (sortType === 'filterFollowedMain') return isMainFollowed;
-                if (sortType === 'filterFollowedAny') return isAnyFollowed;
-                if (sortType === 'removeFollowed') return !isAnyFollowed;
-
-                return true;
-            }).sort((a, b) => originalOrderMap.get(a.uri) - originalOrderMap.get(b.uri));
-          }
-
-          updateProgressText("100%");
-
-        } else if (sortType === "energyWave") {
-            updateProgressText("Analyzing...");
-            const trackIds = tracksWithPopularity.map(t => Spicetify.URI.isLocal(t.uri) ? null : t.trackId).filter(Boolean);
-
-            const allStats = await getBatchTrackStats(trackIds, (progress) => {
-                updateProgressText(`BPM/Key ${Math.floor(progress * 0.5)}%`);
-            });
-
-            const tracksWithAudioFeatures = tracksWithPopularity.map(track => {
-                const stats = allStats[track.trackId] || {};
-                return { ...track, ...stats, features: stats };
-            });
-
-            const deduplicationResult = await deduplicateTracks(
-                tracksWithAudioFeatures,
-                false,
-                isArtistPage,
-                (progress) => { updateProgressText(`Dedup ${progress}%`); }
-            );
-            uniqueTracks = deduplicationResult.unique;
-            removedTracks = deduplicationResult.removed;
-
-            let journeySortedTracks;
-            let tracksWithData, tracksWithoutData;
-
-            tracksWithData = uniqueTracks.filter(track => track.features && track.features.energy != null);
-            tracksWithoutData = uniqueTracks.filter(track => !track.features || track.features.energy == null);
-
-            if (tracksWithData.length < 3) {
-                 journeySortedTracks = isAscending ? [...tracksWithData].reverse() : [...tracksWithData];
-            } else {
-                 journeySortedTracks = await energyWaveSort(tracksWithData, 'wave', { reverse: isAscending });
-            }
-
-            missingDataCount = tracksWithoutData.length;
-
-            sortedTracks = [...journeySortedTracks, ...tracksWithoutData];
-            updateProgressText("100%");
-
-        } else if (['tempo', 'energy', 'danceability', 'valence', 'acousticness', 'instrumentalness'].includes(sortType)) {
-            const trackIds = tracksWithPopularity.map(t => Spicetify.URI.isLocal(t.uri) ? null : t.trackId).filter(Boolean);
-            const allStats = await getBatchTrackStats(trackIds, (progress) => {
-                const overallProgress = 60 + Math.floor(progress * 0.40);
-                updateProgressText(`${overallProgress}%`);
-            });
-
-            const tracksWithAudioFeatures = tracksWithPopularity.map(track => {
-                const stats = allStats[track.trackId] || {};
-                return { ...track, ...stats };
-            });
-
-            const deduplicationResult = await deduplicateTracks(
-                tracksWithAudioFeatures,
-                false,
-                isArtistPage,
-                (progress) => { updateProgressText(`Dedup ${progress}%`); }
-            );
-            uniqueTracks = deduplicationResult.unique;
-            removedTracks = deduplicationResult.removed;
-
-            const isValidFeat = (track) => typeof track[sortType] === 'number' && Number.isFinite(track[sortType]) && (sortType !== 'tempo' || track[sortType] > 0);
-            const tracksWithData = uniqueTracks.filter(isValidFeat);
-            const tracksWithoutData = uniqueTracks.filter(t => !isValidFeat(t));
-            missingDataCount = tracksWithoutData.length;
-
-            const sortedTracksWithData = tracksWithData.sort((a, b) => isAscending ? a[sortType] - b[sortType] : b[sortType] - a[sortType]);
-
-            sortedTracks = [...sortedTracksWithData, ...tracksWithoutData];
-
-        } else if (sortType === "key") {
-            const trackIds = tracksWithPopularity.map(t => Spicetify.URI.isLocal(t.uri) ? null : t.trackId).filter(Boolean);
-            const allStats = await getBatchTrackStats(trackIds, (progress) => {
-                const overallProgress = 60 + Math.floor(progress * 0.40);
-                updateProgressText(`${overallProgress}%`);
-            });
-
-            const tracksWithAudioFeatures = tracksWithPopularity.map(track => {
-                const stats = allStats[track.trackId] || {};
-                return { ...track, ...stats };
-            });
-
-            const deduplicationResult = await deduplicateTracks(
-                tracksWithAudioFeatures,
-                false,
-                isArtistPage,
-                (progress) => { updateProgressText(`Dedup ${progress}%`); }
-            );
-            uniqueTracks = deduplicationResult.unique;
-            removedTracks = deduplicationResult.removed;
-
-            const withKeyValues = uniqueTracks.map(track => ({ track, keyValue: getCamelotSortValue(track) }));
-            const tracksWithData = withKeyValues.filter(item => item.keyValue !== null);
-            const tracksWithoutData = withKeyValues.filter(item => item.keyValue === null).map(item => item.track);
-            missingDataCount = tracksWithoutData.length;
-
-            tracksWithData.sort((a, b) => isAscending ? a.keyValue - b.keyValue : b.keyValue - a.keyValue);
-
-            sortedTracks = [...tracksWithData.map(item => item.track), ...tracksWithoutData];
-
-        } else {}
-      }
-
-      if (sortedTracks) {
-          const metricSorts = ["playCount", "popularity", "artistMonthlyListeners", "releaseDate", "trueReleaseDate", "artistReleaseDate",     "averageColor", "energyWave", "tempo", "energy", "danceability", "valence", "acousticness", "instrumentalness", "key", "tasteMatch"];
-          if (metricSorts.includes(sortType)) {
-              const matched = sortedTracks.filter(t => !t._isUnmatchedLocal);
-              const unmatched = sortedTracks.filter(t => t._isUnmatchedLocal);
-              if (unmatched.length > 0) {
-                  sortedTracks = [...matched, ...unmatched];
-              }
-          }
-          sortedTracks.forEach(t => {
-              if (t._originalLocalUri) {
-                  t.uri = t._originalLocalUri;
-              }
-          });
-      }
-
-      if (isArtistPage && sortedTracks && sortedTracks.length > 0) {
-          const targetArtistId = currentUriAtStart.split(":")[2];
-          sortedTracks = sortedTracks.filter(t => {
-              const checkId = (id) => id && (id === targetArtistId || id.includes(targetArtistId));
-
-              const inArtistUris = t.artistUris && Array.isArray(t.artistUris) && t.artistUris.some(checkId);
-
-              const inTrackArtists = t.track && t.track.artists && Array.isArray(t.track.artists) &&
-                                    t.track.artists.some(a => checkId(a.uri) || checkId(a.id));
-
-              const inArtists = t.artists && Array.isArray(t.artists) &&
-                               t.artists.some(a => checkId(a.uri) || checkId(a.id));
-
-              return inArtistUris || inTrackArtists || inArtists;
-          });
-      }
-
-      if (createPlaylistAfterSort && isDirectSortType(sortType)) {
-        if (!sortedTracks || sortedTracks.length === 0) {
-            console.log("No tracks left after sorting/filtering to create/modify playlist.");
-            if (!addToQueueEnabled) {
-                showNotification("No tracks to process for playlist.", 'warning');
-            }
-            if (!isHeadless && !progressCallback) resetButtons();
-            return;
-        }
-
-        const sourceUriForNaming = currentUriAtStart;
-        let finalSourceName;
-        if (URI.isPlaylistV1OrV2(sourceUriForNaming) && currentPlaylistDetails?.name) {
-            finalSourceName = currentPlaylistDetails.name;
-        } else {
-            const { sourceName } = await fetchSourceNameAndArtist(sourceUriForNaming);
-            finalSourceName = sourceName;
-        }
-
-        if ((!finalSourceName || finalSourceName.trim() === "Source" || finalSourceName.trim().toLowerCase().startsWith("unknown")) && sortedTracks && sortedTracks.length > 0) {
-            if (isArtistPage) {
-                const targetArtistId = sourceUriForNaming.split(":")[2];
-                let foundName = null;
-                for (const t of sortedTracks) {
-                    const artistsArr = t.artists || t.track?.artists || [];
-                    const match = artistsArr.find(a => (a.id || (a.uri && a.uri.split(":")[2])) === targetArtistId);
-                    if (match && match.name) {
-                        foundName = match.name;
-                        break;
-                    }
-                }
-                if (foundName) {
-                    finalSourceName = foundName;
-                } else {
-                    finalSourceName = sortedTracks[0].artistName || sortedTracks[0].artists?.[0]?.name || "Unknown Artist";
-                }
-            } else if (isAlbumPage) {
-                finalSourceName = sortedTracks[0].trueAlbumName || sortedTracks[0].albumName || sortedTracks[0].album?.name || "Unknown Album";
-            } else {
-                finalSourceName = sortedTracks[0].albumName || sortedTracks[0].album?.name || "Unknown Playlist";
-            }
-        }
-
-        let suffixPattern = new RegExp(`\\s*(${possibleSuffixes.join("|")})\\s*`);
-        while (suffixPattern.test(finalSourceName)) {
-          finalSourceName = finalSourceName.replace(suffixPattern, "");
-        }
-        let sortTypeInfo = getSortTypeInfo(sortType);
-
-
-        const filterOnlyTypes = [
-            'deduplicateOnly', 'filterOnePerArtist', 'filterLiked', 'keepLiked', 'filterSingles', 'filterEPs',
-            'filterSinglesEPs', 'filterAlbumsEPs', 'filterAlbums', 'filterAlbumsCompilations',
-            'filterAlbumsEPsCompilations', 'filterAlbumsEPsSingles', 'filterCompilations',
-            'removeTrashed', 'excludeByPlaylist', 'filterFollowedMain', 'filterFollowedAny',
-            'removeFollowed'
-        ];
-        const actionVerbPast = filterOnlyTypes.includes(sortType) ? "Filtered" : "Sorted";
-        const actionVerbPresent = filterOnlyTypes.includes(sortType) ? "filtered" : "sorted";
-        const discographyLabel = isArtistPage ? {
-            artistName: finalSourceName, sortType, sortName: sortTypeInfo.fullName,
-            action: actionVerbPresent,
-        } : null;
-
-        if (canModifyCurrentPlaylist || targetPlaylistUriToReplace) {
-            const playlistIdToModify = targetPlaylistUriToReplace ? targetPlaylistUriToReplace.split(":")[2] : currentUriAtStart.split(":")[2];
-            modifiedPlaylistOriginalPath = targetPlaylistUriToReplace ? null : initialPagePath;
-            newPlaylistObjectForNavigation = targetPlaylistUriToReplace ? { uri: targetPlaylistUriToReplace } : null;
-
-            try {
-                const requestBody: { name?: string; description?: string } = {};
-
-                if (changeDescriptionOnModify) {
-                    let shouldUpdateDescription = true;
-
-                    if (!overwriteCustomDescription) {
-                        const targetUri = targetPlaylistUriToReplace || currentUriAtStart;
-                        try {
-                            const meta = await Spicetify.Platform.PlaylistAPI.getMetadata(targetUri);
-                            let currentDesc = meta.description || "";
-                            if (currentDesc) {
-                                const textArea = document.createElement("textarea");
-                                textArea.innerHTML = currentDesc;
-                                currentDesc = textArea.value;
-                            }
-
-                            if (currentDesc.trim() !== "" && !currentDesc.includes("BoxsMix")) {
-                                shouldUpdateDescription = false;
-                            }
-                        } catch (e) {
-                            console.warn("Could not fetch metadata to check description:", e);
-                        }
-                    }
-
-                    if (shouldUpdateDescription) {
-                        requestBody.description = sortType === 'shuffle'
-                            ? `Shuffled ${useEnergyWaveShuffle ? 'with Vibe & Flow' : 'randomly'} using BoxsMix`
-                            : `${actionVerbPast} by ${sortTypeInfo.fullName} using BoxsMix`;
-                    }
-                }
-
-                if (changeTitleOnModify) {
-                    requestBody.name = `${finalSourceName} (${sortTypeInfo.shortName})`;
-                }
-
-                if (Object.keys(requestBody).length > 0) {
-                    try {
-                        await Spicetify.Platform.PlaylistAPI.setAttributes(`spotify:playlist:${playlistIdToModify}`, requestBody);
-                    } catch (error) {
-                        const isExpectedJsonError = error instanceof SyntaxError && error.message.includes("Unexpected end of JSON input");
-                        if (!isExpectedJsonError) {
-                            console.warn("An unexpected error occurred while updating playlist details. Proceeding with track replacement.", error);
-                        }
-                    }
-                }
-
-                updateProgressText("Saving...");
-
-                const isGroupingSort = ['filterAlbums', 'filterAlbumsEPs', 'filterAlbumsCompilations', 'filterAlbumsEPsCompilations', 'filterAlbumsEPsSingles'].includes(sortType);
-                const isOrderChanged = isGroupingSort && isAscending;
-
-                if (filterOnlyTypes.includes(sortType) && !isOrderChanged) {
-                    const keptUids = new Set<ClientData>(sortedTracks.map(t => t.uid));
-                    const toRemove = originalTracksForRemoval
-                        .filter(t => !keptUids.has(t.uid))
-                        .map(t => ({ uri: t.uri, uid: t.uid }));
-
-                    const playlistUri = `spotify:playlist:${playlistIdToModify}`;
-                    if (toRemove.length > 0) {
-                        await removeTracksFromPlaylist(playlistUri, toRemove);
-                    }
-                } else {
-                    const trackUris = sortedTracks.map((track) => track.uri);
-                    if (trackUris.length > 10000) {
-                        showNotification("Playlist exceeded 10,000 tracks. Truncating to 10,000.", "warning");
-                        trackUris.length = 10000;
-                        sortedTracks.length = 10000;
-                    }
-
-                    if (useMoveOperation) {
-                        const originalUidToUri = new Map(originalTracksForRemoval.map(t => [t.uid, t.uri]));
-                        const keptUids = new Set<ClientData>();
-                        const convertedTracksToAdd = new Set<ClientData>();
-
-                        for (const t of sortedTracks) {
-                            const origUri = originalUidToUri.get(t.uid);
-                            if (origUri && Spicetify.URI.isLocal(origUri) && !Spicetify.URI.isLocal(t.uri)) {
-                                convertedTracksToAdd.add(t);
-                            } else {
-                                keptUids.add(t.uid);
-                            }
-                        }
-
-                        const toRemove = originalTracksForRemoval
-                            .filter(t => !keptUids.has(t.uid))
-                            .map(t => ({ uri: t.uri, uid: t.uid }));
-
-                        const playlistUri = `spotify:playlist:${playlistIdToModify}`;
-                        extraColumns.clearPlaylistViewSort(playlistUri, false);
-                        invalidateRawPlaylistItems(playlistUri);
-                        if (toRemove.length > 0) {
-                            updateProgressText(`Removing...`);
-                            await removeTracksFromPlaylist(playlistUri, toRemove);
-                        }
-
-                        const currentRemainingTracks = originalTracksForRemoval.filter(t => keptUids.has(t.uid));
-                        let expectedUidIndex = sortedTracks.length - 1;
-                        for (let i = currentRemainingTracks.length - 1; i >= 0; i--) {
-                            if (expectedUidIndex < 0) break;
-                            if (currentRemainingTracks[i].uid === sortedTracks[expectedUidIndex].uid) {
-                                expectedUidIndex--;
-                            } else {
-                                break;
-                            }
-                        }
-                        const tracksToMove = sortedTracks.slice(0, expectedUidIndex + 1);
-
-                        if (tracksToMove.length > 0) {
-                            const isMassive = tracksToMove.length >= massiveThreshold;
-                            let originalPathForBlindfold = null;
-                            let blindfoldNotification = null;
-                            if (isMassive && !isHeadless) {
-                                blindfoldNotification = showNotification("Massive playlist detected. Switching views temporarily to prevent UI freezes. Please do not switch back until the process is done!", "sticky");
-                                originalPathForBlindfold = Spicetify.Platform.History.location.pathname;
-
-                                try {
-                                    Spicetify.Platform.History.push("/collection/tracks");
-                                    await wait(250);
-
-                                    if (!Spicetify.Platform.History.location.pathname.startsWith("/collection/tracks")) {
-                                        Spicetify.Platform.History.push("/");
-                                    }
-                                } catch (e) {
-                                    Spicetify.Platform.History.push("/");
-                                }
-
-                                await wait(1250);
-                            }
-
-                            updateProgressText(`Saving 0%`);
-
-                            const PlaylistServiceClass = getWebpackService("spotify.playlist_esperanto.proto.PlaylistService");
-
-                            if (PlaylistServiceClass) {
-                                const transport = Spicetify.Platform?.ProductStateAPI?.productStateApi?.transport
-                                    || Spicetify.Platform?.Transport
-                                    || Spicetify.Platform?.PlayerAPI?._queue?._client?._transport;
-                                const playlistClient = new PlaylistServiceClass(transport);
-                                const totalToMove = tracksToMove.length;
-                                let processedMoves = 0;
-                                const CONCURRENCY_LIMIT = 10;
-                                let currentIndex = totalToMove - 1;
-
-                                const worker = async () => {
-                                    while (currentIndex >= 0) {
-                                        const trackIndex = currentIndex--;
-                                        const track = tracksToMove[trackIndex];
-
-                                        let attempt = 0;
-                                        let success = false;
-
-                                        while (attempt < 3 && !success) {
-                                            try {
-                                                if (convertedTracksToAdd.has(track)) {
-                                                    await Spicetify.Platform.PlaylistAPI.add(playlistUri, [track.uri], { before: "start" });
-                                                } else {
-                                                    await playlistClient.modify({
-                                                        uri: playlistUri,
-                                                        request: {
-                                                            operation: "move", before: "start", after: "", name: "", playlist: false,
-                                                            uris: [], rows: [track.uid], contents: false, itemId: "", attributesToClear: [], createItemKind: 0
-                                                        }
-                                                    });
-                                                }
-                                                success = true;
-                                            } catch (err) {
-                                                attempt++;
-                                                if (attempt === 3) console.warn(`[BoxsMix] Track operation failed for ${track.name}:`, err);
-                                                await wait(attempt * 300);
-                                            }
-                                        }
-
-                                        if (!success) {
-                                            try {
-                                                if (convertedTracksToAdd.has(track)) {
-                                                    await Spicetify.Platform.PlaylistAPI.add(playlistUri, [track.uri], { before: "start" });
-                                                } else {
-                                                    await Spicetify.Platform.PlaylistAPI.move(playlistUri, [{ uid: track.uid, uri: track.uri }], { before: "start" });
-                                                }
-                                            } catch (e) {}
-                                        }
-
-                                        processedMoves++;
-                                        if (processedMoves % 50 === 0 || processedMoves === totalToMove) {
-                                            const pct = Math.floor((processedMoves / totalToMove) * 100);
-                                            updateProgressText(`Saving ${pct}%`);
-                                        }
-                                    }
-                                };
-
-                                const workers = Array(Math.min(CONCURRENCY_LIMIT, totalToMove)).fill(null).map(() => worker());
-                                await Promise.all(workers);
-                            } else {
-                                const BATCH_SIZE = 10;
-                                const totalToMove = tracksToMove.length;
-                                let processedMoves = 0;
-                                for (let i = totalToMove - 1; i >= 0; i -= BATCH_SIZE) {
-                                    const endIdx = Math.max(-1, i - BATCH_SIZE);
-                                    const promises = [];
-                                    for (let j = i; j > endIdx; j--) {
-                                        const track = tracksToMove[j];
-                                        if (convertedTracksToAdd.has(track)) {
-                                            promises.push(
-                                                Spicetify.Platform.PlaylistAPI.add(playlistUri, [track.uri], { before: "start" })
-                                            );
-                                        } else {
-                                            promises.push(
-                                                Spicetify.Platform.PlaylistAPI.move(playlistUri, [{ uid: track.uid, uri: track.uri }], { before: "start" })
-                                            );
-                                        }
-                                    }
-                                    try {
-                                        await Promise.race([
-                                            Promise.all(promises),
-                                            new Promise((_, reject) => setTimeout(() => reject(new Error("Spotify took too long to move tracks. Process aborted to prevent client freezing.")), 15000))
-                                        ]);
-                                    } catch (err) {
-                                        console.error("Error moving batch:", err);
-                                        throw err;
-                                    }
-                                    processedMoves += (i - endIdx);
-                                    const pct = Math.floor((processedMoves / totalToMove) * 100);
-                                    updateProgressText(`Saving ${pct}%`);
-                                    await wait(15);
-                                }
-                            }
-
-                            if (isMassive && !isHeadless && originalPathForBlindfold) {
-                                if (blindfoldNotification) blindfoldNotification.remove();
-                                Spicetify.Platform.History.push(originalPathForBlindfold);
-                                await wait(500);
-                            }
-                        }
-
-                        updateProgressText(`Syncing...`);
-                        invalidateRawPlaylistItems(playlistUri);
-                        try {
-                            if (typeof Spicetify.Platform.PlaylistAPI.resync === 'function') {
-                                await Spicetify.Platform.PlaylistAPI.resync(playlistUri);
-                            }
-                        } catch (e) {}
-                        await wait(1000);
-                    } else {
-                        await replacePlaylistTracks(playlistIdToModify, trackUris);
-                    }
-                }
-
-                if (removedTracks.length > 0 && !isArtistPage) {
-                    showFilterReportModal(removedTracks, sortedTracks.length + removedTracks.length, sortType);
-                }
-
-                const vibeSuffix = useEnergyWaveShuffle ? ' with Vibe & Flow' : '';
-                let notificationMsg = sortType === 'shuffle'
-                    ? `Playlist shuffled${vibeSuffix}!`
-                    : `Playlist ${actionVerbPresent} by ${sortTypeInfo.fullName}!`;
-                if (isAlbumPage) {
-                    notificationMsg = sortType === 'shuffle' ? `Album shuffled${vibeSuffix}!` : `Album ${actionVerbPresent} by ${sortTypeInfo.fullName}!`;
-                } else if (isLikedSongsPage(currentUriAtStart)) {
-                    notificationMsg = sortType === 'shuffle' ? `Liked Songs shuffled${vibeSuffix}!` : `Liked Songs ${actionVerbPresent} by ${sortTypeInfo.fullName}!`;
-                } else if (isLocalFilesPage(currentUriAtStart)) {
-                    notificationMsg = sortType === 'shuffle' ? `Local Files shuffled${vibeSuffix}!` : `Local Files ${actionVerbPresent} by ${sortTypeInfo.fullName}!`;
-                }
-
-                if (discographyLabel) {
-                    if (targetPlaylistUriToReplace) artistDiscography.recordPlaylist(currentUriAtStart, targetPlaylistUriToReplace);
-                    artistDiscography.notifyComplete(discographyLabel);
-                } else {
-                    showNotification(notificationMsg);
-                }
-                playlistUriForQueue = targetPlaylistUriToReplace || currentUriAtStart;
-                playlistWasModifiedOrCreated = true;
-
-            } catch (error) {
-                console.error("Error modifying current playlist:", error);
-                const errorMsg = error.message === "Spotify took too long to move tracks. Process aborted to prevent client freezing."
-                    ? error.message
-                    : `An error occurred while modifying the current playlist.`;
-                showNotification(errorMsg, true, 8000);
-                playlistWasModifiedOrCreated = false;
-                playlistUriForQueue = currentUriAtStart;
-                modifiedPlaylistOriginalPath = null;
-            }
-        } else {
-            if (sortCurrentPlaylistEnabled && URI.isPlaylistV1OrV2(currentUriAtStart) && (!currentPlaylistDetails || !currentPlaylistDetails.owner || currentPlaylistDetails.owner.id !== user.username)) {
-            }
-            try {
-              if (removedTracks.length > 0 && !isArtistPage) {
-                showFilterReportModal(removedTracks, sortedTracks.length + removedTracks.length, sortType);
-              }
-              let playlistDescription = sortType === 'shuffle'
-                  ? `Shuffled ${useEnergyWaveShuffle ? 'with Vibe & Flow' : 'randomly'} using BoxsMix`
-                  : `${actionVerbPast} by ${sortTypeInfo.fullName} using BoxsMix`;
-
-              if (discographyLabel) {
-                playlistDescription = artistDiscography.playlistDescription(discographyLabel);
-              } else if (isAlbumPage) {
-                const { artistName } = await fetchSourceNameAndArtist(currentUriAtStart);
-                playlistDescription = sortType === 'shuffle'
-                    ? `Tracks from ${finalSourceName} by ${artistName} - created and shuffled ${useEnergyWaveShuffle ? 'with Vibe & Flow' : 'randomly'} using BoxsMix`
-                    : `Tracks from ${finalSourceName} by ${artistName} - created and ${actionVerbPresent} by ${sortTypeInfo.fullName} using BoxsMix`;
-              }
-
-              if (!overwriteCustomDescription && URI.isPlaylistV1OrV2(currentUriAtStart)) {
-                  try {
-                      const meta = await Spicetify.Platform.PlaylistAPI.getMetadata(currentUriAtStart);
-                      let currentDesc = meta.description || "";
-                      if (currentDesc) {
-                          const textArea = document.createElement("textarea");
-                          textArea.innerHTML = currentDesc;
-                          currentDesc = textArea.value;
-                      }
-                      if (currentDesc.trim() !== "" && !currentDesc.includes("BoxsMix")) {
-                          playlistDescription = currentDesc;
-                      }
-                  } catch (e) {
-                      console.warn("Could not fetch metadata to check description:", e);
-                  }
-              }
-
-              if (playlistDescription.length > 300) {
-                playlistDescription = playlistDescription.substring(0, 296) + "...";
-              }
-
-              updateProgressText("Creating...");
-
-              let basePlaylistName = finalSourceName;
-              if (changeTitleOnCreate) {
-                  basePlaylistName = `${finalSourceName} (${sortTypeInfo.shortName})`;
-              }
-
-              const allTrackUris = sortedTracks.map((track) => track.uri);
-              const PLAYLIST_LIMIT = 10000;
-              const totalParts = Math.ceil(allTrackUris.length / PLAYLIST_LIMIT);
-
-              for (let i = 0; i < totalParts; i++) {
-                  let currentPlaylistName = basePlaylistName;
-                  if (totalParts > 1) {
-                      currentPlaylistName += ` (${i + 1}/${totalParts})`;
-                  }
-
-                  updateProgressText("Creating...");
-
-                  const newPlaylist = await createPlaylist(currentPlaylistName, playlistDescription);
-
-                  await wait(1250);
-
-                  if (i === 0) {
-                      playlistUriForQueue = newPlaylist.uri;
-                      newPlaylistObjectForNavigation = newPlaylist;
-                      playlistWasModifiedOrCreated = true;
-                      if (isArtistPage) {
-                          artistDiscography.recordPlaylist(currentUriAtStart, newPlaylist.uri);
-                      }
-                  }
-
-                  updateProgressText("Saving...");
-
-                  if (isArtistPage) {
-                    await artistDiscography.copyCover(currentUriAtStart, newPlaylist.id, i === 0);
-                  } else if (sourcePlaylistCoverUrl && !isDefaultMosaicCover(sourcePlaylistCoverUrl)) {
-                    try {
-                      const base64Image = await imageUrlToBase64(sourcePlaylistCoverUrl);
-                      await setPlaylistImage(newPlaylist.id, base64Image);
-                    } catch (error) {
-                      console.warn("Could not apply original playlist/album cover:", error);
-                      if (i === 0) showNotification("Failed to copy original cover image.", 'warning');
-                    }
-                  }
-
-                  const start = i * PLAYLIST_LIMIT;
-                  const end = start + PLAYLIST_LIMIT;
-                  const batchUris = allTrackUris.slice(start, end);
-                  await addTracksToPlaylist(newPlaylist.id, batchUris);
-
-                  await addPlaylistToLibrary(newPlaylist.uri);
-              }
-
-              const vibeSuffix = useEnergyWaveShuffle ? ' with Vibe & Flow' : '';
-              let notificationMsg = sortType === 'shuffle'
-                  ? `Playlist shuffled${vibeSuffix}!`
-                  : `Playlist ${actionVerbPresent} by ${sortTypeInfo.fullName}!`;
-              if (isAlbumPage) {
-                  notificationMsg = sortType === 'shuffle' ? `Album shuffled${vibeSuffix}!` : `Album ${actionVerbPresent} by ${sortTypeInfo.fullName}!`;
-              } else if (isLikedSongsPage(currentUriAtStart)) {
-                  notificationMsg = sortType === 'shuffle' ? `Liked Songs shuffled${vibeSuffix}!` : `Liked Songs ${actionVerbPresent} by ${sortTypeInfo.fullName}!`;
-              } else if (isLocalFilesPage(currentUriAtStart)) {
-                  notificationMsg = sortType === 'shuffle' ? `Local Files shuffled${vibeSuffix}!` : `Local Files ${actionVerbPresent} by ${sortTypeInfo.fullName}!`;
-              }
-
-              if (discographyLabel) {
-                  artistDiscography.notifyComplete(discographyLabel);
-              } else {
-                  showNotification(notificationMsg);
-              }
-
-            } catch (error) {
-              console.error("Error creating or updating playlist:", error);
-              showNotification(`An error occurred while creating the playlist.`);
-              playlistWasModifiedOrCreated = false;
-              playlistUriForQueue = currentUriAtStart;
-              newPlaylistObjectForNavigation = null;
-            }
-        }
-      }
-
-      if (missingDataCount > 0 && ['artistMonthlyListeners', 'tempo', 'energy', 'danceability', 'valence', 'acousticness', 'instrumentalness', 'key', 'energyWave'].includes(sortType)) {
-        const sortTypeInfo = {
-            artistMonthlyListeners: { fullName: "artist monthly listeners" },
-            tempo: { fullName: "tempo (BPM)" },
-            energy: { fullName: "energy" },
-            danceability: { fullName: "danceability" },
-            valence: { fullName: "valence" },
-            acousticness: { fullName: "acousticness" },
-            instrumentalness: { fullName: "instrumentalness" },
-            key: { fullName: "key (Camelot)" },
-            energyWave: { fullName: "audio features" }
-        }[sortType];
-
-        const plural = missingDataCount === 1 ? "track was" : "tracks were";
-        setTimeout(() => {
-            showNotification(`${missingDataCount} ${plural} missing ${sortTypeInfo.fullName} data.`, 'warning');
-        }, 1500);
-      }
-
-      if (addToQueueEnabled && isDirectSortType(sortType) && sortedTracks && sortedTracks.length > 0) {
-        try {
-          await setQueueFromTracks(sortedTracks, playlistUriForQueue);
-        } catch (queueError) {
-          console.error("Failed to add sorted tracks to queue:", queueError);
-          showNotification("Failed to add to queue.", true);
-        }
-      } else if (addToQueueEnabled && isDirectSortType(sortType) && (!sortedTracks || sortedTracks.length === 0)) {
-          showNotification("No tracks to add to queue after sorting/filtering.", true);
-      }
-
-      if (isDirectSortType(sortType) && !playlistWasModifiedOrCreated && !addToQueueEnabled) {
-        if (sortedTracks && sortedTracks.length > 0) {
-             showNotification(`Sorting complete for ${sortType}. No playlist created or queue modified as per settings.`);
-        }
-      } else if (isDirectSortType(sortType) && !createPlaylistAfterSort && addToQueueEnabled) {
-        console.log(`Playlist creation skipped for ${sortType} due to setting, tracks added to queue.`);
-      } else if (isDirectSortType(sortType) && !createPlaylistAfterSort && !addToQueueEnabled) {
-        console.log(`Playlist creation and queueing skipped for ${sortType} due to settings.`);
-      }
-
-      if (playlistWasModifiedOrCreated) {
-          if (modifiedPlaylistOriginalPath) {
-              const currentPathAfterSort = Spicetify.Platform.History.location.pathname;
-              if (openPlaylistAfterSortEnabled || currentPathAfterSort === modifiedPlaylistOriginalPath) {
-                  const tempPath = "/library";
-                  Spicetify.Platform.History.push(tempPath);
-                  await wait(1000);
-                  Spicetify.Platform.History.push(modifiedPlaylistOriginalPath);
-              }
-          } else if (newPlaylistObjectForNavigation) {
-              if (!isHeadless) await navigateToPlaylist(newPlaylistObjectForNavigation);
-          }
-      }
-
-    } catch (error) {
-      console.error("Error during sorting process:", error);
-      showNotification(`An error occurred during the sorting process: ${error.message}`);
-    } finally {
-      if (!isHeadless && !progressCallback) {
-        resetButtons();
-      }
-    }
-  }
-
   const KEY_TO_CAMELOT_MAP = {
     "B": "1B", "F♯/G♭": "2B", "C♯/D♭": "3B", "G♯/A♭": "4B", "D♯/E♭": "5B",
     "A♯/B♭": "6B", "F": "7B", "C": "8B", "G": "9B", "D": "10B", "A": "11B", "E": "12B",
@@ -23459,16 +20743,6 @@ ${genreTagStyles}
 
     return sorted.map(p => p.track);
   }
-
-  const BASIC_SORT_TYPES = [
-    "tasteMatch", "playCount", "popularity", "artistMonthlyListeners", "shuffle", "releaseDate", "trueReleaseDate", "artistReleaseDate", "averageColor",
-    "deduplicateOnly", "filterLiked", "keepLiked", "sortByLiked",
-    "filterSingles", "filterEPs", "filterSinglesEPs", "filterAlbumsEPs",
-    "filterAlbums", "filterAlbumsCompilations", "filterAlbumsEPsCompilations",
-    "filterAlbumsEPsSingles", "filterCompilations", "removeTrashed",
-    "excludeByPlaylist", "filterFollowedMain", "filterFollowedAny", "removeFollowed",
-    "filterOnePerArtist"
-  ];
 
   function applyStandardSort(uniqueTracks, sortType, isAscending?) {
     const isAsc = isAscending !== undefined ? isAscending : !!sortOrderState[sortType];
