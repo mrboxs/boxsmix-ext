@@ -5,7 +5,7 @@ import {
 	jobHistoryKey,
 } from '../../src/library/dynamic-playlists/jobs.ts'
 import type { JobHistory } from '../../src/library/dynamic-playlists/jobs.ts'
-import { replaceDynamicPlaylistTracks } from '../../src/library/dynamic-playlists/playlist-replacement.ts'
+import { writePlaylistTracks } from '../../src/library/playlist-writes.ts'
 import { createDynamicJobRunner } from '../../src/library/dynamic-playlists/runner.ts'
 import {
 	readFilterPresets,
@@ -696,7 +696,7 @@ describe('Dynamic Playlist replacement', () => {
 		const append = vi.fn(asyncNoop)
 		const failure = new Error('Spotify refused to clear the playlist')
 		await expect(
-			replaceDynamicPlaylistTracks([rock.uri], {
+			writePlaylistTracks([rock.uri], {
 				clear: () => Promise.reject(failure),
 				append,
 				readUris: emptyTracks,
@@ -715,7 +715,7 @@ describe('Dynamic Playlist replacement', () => {
 		const readUris = vi
 			.fn(() => Promise.resolve(batch))
 			.mockRejectedValueOnce(new Error('read failed'))
-		const writing = replaceDynamicPlaylistTracks(batch, {
+		const writing = writePlaylistTracks(batch, {
 			clear: asyncNoop,
 			append,
 			readUris,
@@ -734,7 +734,7 @@ describe('Dynamic Playlist replacement', () => {
 		const readUris = vi
 			.fn(emptyTracks)
 			.mockRejectedValueOnce(new Error('read failed'))
-		const writing = replaceDynamicPlaylistTracks([rock.uri], {
+		const writing = writePlaylistTracks([rock.uri], {
 			clear: asyncNoop,
 			append,
 			readUris,
@@ -757,7 +757,7 @@ describe('Dynamic Playlist replacement', () => {
 			() => new Promise<ReadonlyArray<string>>(() => undefined)
 		)
 		const result = expect(
-			replaceDynamicPlaylistTracks([rock.uri], {
+			writePlaylistTracks([rock.uri], {
 				clear: asyncNoop,
 				append,
 				readUris,
@@ -790,7 +790,7 @@ describe('Dynamic Playlist replacement', () => {
 					return Promise.resolve()
 				})
 			const result = expect(
-				replaceDynamicPlaylistTracks(tracks, {
+				writePlaylistTracks(tracks, {
 					clear: asyncNoop,
 					append,
 					readUris: () => Promise.resolve(actual),
