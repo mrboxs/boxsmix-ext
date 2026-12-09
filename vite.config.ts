@@ -108,6 +108,7 @@ export default defineConfig({
 		ignorePatterns: [
 			...ignorePatterns,
 			...legacyLibrarySources,
+			'src/library/dedicated-playlists/discovery.ts',
 			extensionEntry,
 		],
 		categories: {

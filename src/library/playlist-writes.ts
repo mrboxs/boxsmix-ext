@@ -1,7 +1,7 @@
-import { wait } from '../effects.ts'
+import { wait } from './effects.ts'
 
 type PlaylistWrites = {
-	clear: () => Promise<void>
+	clear?: () => Promise<void>
 	append: (batch: Array<string>) => Promise<void>
 	readUris: () => Promise<ReadonlyArray<string>>
 }
@@ -36,12 +36,12 @@ async function readAfterAppendError(readUris: PlaylistWrites['readUris']) {
 	})
 }
 
-export async function replaceDynamicPlaylistTracks(
+export async function writePlaylistTracks(
 	trackUris: Array<string>,
 	{ clear, append, readUris }: PlaylistWrites
 ) {
 	try {
-		await clear()
+		await clear?.()
 	} catch (cause) {
 		throw new Error('Could not clear the target playlist.', { cause })
 	}
