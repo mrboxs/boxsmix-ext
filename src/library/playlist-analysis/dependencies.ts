@@ -127,6 +127,8 @@ export type AnalysisModalDependencies = {
 	) => Promise<unknown>
 }
 
+type ArtistSourceTrack = AnalysisTrack & { uri: string }
+
 export type PlaylistAnalysisDependencies = AnalysisModalDependencies & {
 	uri: Pick<BoxsmixHost['URI'], 'isAlbum' | 'isArtist' | 'isPlaylistV1OrV2'>
 	source: {
@@ -139,9 +141,9 @@ export type PlaylistAnalysisDependencies = AnalysisModalDependencies & {
 		getArtistTracks: (
 			uri: string,
 			progress: AnalysisProgress
-		) => Promise<Array<AnalysisTrack>>
+		) => Promise<Array<ArtistSourceTrack>>
 		prepareArtistTracks: (
-			tracks: Array<AnalysisTrack>,
+			tracks: Array<ArtistSourceTrack>,
 			progress: AnalysisProgress
 		) => Promise<Array<AnalysisTrack>>
 		getArtistName: (uri: string) => Promise<string>

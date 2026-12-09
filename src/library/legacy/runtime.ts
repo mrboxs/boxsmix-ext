@@ -55,6 +55,8 @@ import { STORAGE_KEY_BACKUP_DUPLICATES_ON_REMOVE, STORAGE_KEY_BACKUP_UNAVAILABLE
 import type { AuditMode } from '../playlist-audit/types.ts';
 import { createDynamicPlaylists } from '../dynamic-playlists/controller.ts';
 import { createDedicatedPlaylists } from '../dedicated-playlists/controller.ts';
+import { createArtistDiscography } from '../artist-discography/controller.ts';
+import { ARTIST_DISCOGRAPHY_MAP_KEY, ARTIST_DISCOGRAPHY_SETTINGS_KEYS, DEFAULT_ARTIST_DISCOGRAPHY_STORAGE_VALUES } from '../artist-discography/settings.ts';
 import { customCoverKey } from '../dedicated-playlists/cover-backup.ts';
 import { generateSpotifyRecommendations } from '../dedicated-playlists/discovery.ts';
 import { DEDICATED_BACKUP_KEYS, DEDICATED_KEYS, DEDICATED_SYNC_KEYS, DEFAULT_DEDICATED_STORAGE_VALUES } from '../dedicated-playlists/settings.ts';
@@ -84,10 +86,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const { React, ReactDOM, URI, GraphQL, Platform } = Spicetify;
   const { PlaylistAPI } = Platform;
 
-  const STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU = "boxsmix-show-artist-discography-context-menu";
   const STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU = "boxsmix-show-shuffle-context-menu";
-  const STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_TYPE = "boxsmix-artist-discography-sort-type";
-  const STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_DIRECTION = "boxsmix-artist-discography-sort-direction";
   const STORAGE_KEY_GENRE_FILTER_SORT = "boxsmix-genre-filter-sort";
   const STORAGE_KEY_ADD_TO_QUEUE = "boxsmix-add-to-queue";
   const STORAGE_KEY_CREATE_PLAYLIST = "boxsmix-create-playlist";
@@ -104,8 +103,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const STORAGE_KEY_COLOR_SORT_MODE = "boxsmix-color-sort-mode";
   const STORAGE_KEY_USE_ENERGY_WAVE_SHUFFLE = "boxsmix-use-energy-wave-shuffle";
   const STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT = "boxsmix-energy-wave-shuffle-size";
-  const STORAGE_KEY_ARTIST_DISCOGRAPHY_MAP = "boxsmix-artist-discography-map";
-  const STORAGE_KEY_ARTIST_DISCOGRAPHY_SHOW_DUP_MODAL = "boxsmix-artist-discography-show-dup-modal";
   const STORAGE_KEY_RELEASE_DATE_FORMAT = "boxsmix-release-date-format";
   const STORAGE_KEY_MATCH_ALL_GENRES = "boxsmix-match-all-genres";
   const STORAGE_KEY_GROUP_SIMILAR_GENRES = "boxsmix-group-similar-genres";
@@ -113,11 +110,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
   const STORAGE_KEY_KEY_DISPLAY_MODE = "boxsmix-key-display-mode";
 
-  const STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE = "boxsmix-artist-discography-dedup-mode";
 
   const STORAGE_KEY_KEYWORD_GROUPS = "boxsmix-keyword-groups";
   const STORAGE_KEY_ACTIVE_RANGE_FILTER = "boxsmix-active-range-filter";
-  const STORAGE_KEY_AUTO_HIDE_DISCOGRAPHY_NOTIFICATION = "boxsmix-auto-hide-discography-notification";
   const STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED = "boxsmix-range-exclude-unlistened";
   const STORAGE_KEY_GENRE_FILTER_SOURCES = "boxsmix-genre-filter-sources";
   const STORAGE_KEY_LOCAL_FILES_HANDLING = "boxsmix-local-files-handling";
@@ -129,8 +124,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const SYNCABLE_SETTINGS_KEYS = [
     ...GENRE_TAG_SETTINGS_KEYS,
     STORAGE_KEY_CHAT_PANEL_VISIBLE,
-    STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU, STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU,
-    STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_TYPE, STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_DIRECTION, STORAGE_KEY_GENRE_FILTER_SORT,
+    ...ARTIST_DISCOGRAPHY_SETTINGS_KEYS, ARTIST_DISCOGRAPHY_MAP_KEY,
+    STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU, STORAGE_KEY_GENRE_FILTER_SORT,
     STORAGE_KEY_ADD_TO_QUEUE,
     STORAGE_KEY_CREATE_PLAYLIST, STORAGE_KEY_SORT_CURRENT_PLAYLIST,
     STORAGE_KEY_CREATE_PLAYLIST_PRIVATE, STORAGE_KEY_OPEN_PLAYLIST_AFTER_SORT,
@@ -144,19 +139,16 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     STORAGE_KEY_USE_ENERGY_WAVE_SHUFFLE, STORAGE_KEY_CHAT_CUSTOM_NAME,
     STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT, ...NOW_PLAYING_SETTINGS_KEYS,
 
-    STORAGE_KEY_ARTIST_DISCOGRAPHY_MAP, STORAGE_KEY_ARTIST_DISCOGRAPHY_SHOW_DUP_MODAL,
     ...EXTRA_COLUMNS_SETTINGS_KEYS, STORAGE_KEY_RELEASE_DATE_FORMAT,
     STORAGE_KEY_MATCH_ALL_GENRES,
     STORAGE_KEY_GROUP_SIMILAR_GENRES, STORAGE_KEY_FILTER_NOISE_GENRES,
      STORAGE_KEY_KEY_DISPLAY_MODE,
     ...LIKE_BUTTON_SETTINGS_KEYS,
-    STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE,
     STORAGE_KEY_FILTER_PRESETS,
     STORAGE_KEY_KEYWORD_GROUPS, STORAGE_KEY_TITLE_ALBUM_KEYWORDS,
     STORAGE_KEY_ARTIST_KEYWORDS, STORAGE_KEY_MATCH_WHOLE_WORD,
     STORAGE_KEY_CUSTOM_FILTER_PAGE_SIZE, STORAGE_KEY_ACTIVE_RANGE_FILTER,
     STORAGE_KEY_FILTER_TITLE, STORAGE_KEY_FILTER_ALBUM, STORAGE_KEY_FILTER_ARTIST,
-    STORAGE_KEY_AUTO_HIDE_DISCOGRAPHY_NOTIFICATION,
     STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED, STORAGE_KEY_GENRE_FILTER_SOURCES,
     STORAGE_KEY_LOCAL_FILES_HANDLING,
      STORAGE_KEY_COLUMN_LAYOUT,
@@ -194,7 +186,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   let matchAllGenres = false;
   let groupSimilarGenres = true;
   let filterNoiseGenres = true;
-  let autoHideDiscographyNotification = false;
 
   const cfColumnFormats = { releaseDate: 'YYYY-MM-DD', key: 'standard' };
   let preserveDateBehavior = 'ask';
@@ -208,9 +199,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   let rangeExcludeUnlistened = false;
   let localFilesHandling = 'convert_keep';
   let isProcessing = false;
-  let isDiscoProcessing = false;
-  let isMultiDiscoMode = false;
-  let stickyDiscoNotification = null;
   let isMenuOpen = false;
   let areSubMenusCreated = false;
   let activeSubMenuParent = null;
@@ -225,18 +213,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
   let updateDebounceTimeout;
 
-  let showArtistDiscographyContextMenu = false;
   let showShuffleContextMenu = true;
-  let artistDiscographySortType = 'releaseDate';
-  let artistDiscographySortDirection = 'standard';
-  let artistDiscographyDeduplicationMode = 'default';
-  let showArtistDiscographyDuplicateWarning = true;
-  let artistDiscographyContextMenuItem = null;
   let shuffleContextMenuItem = null;
   let metadataServiceClient: MetadataClient | null = null;
-  const MAX_CONCURRENT_DISCOGRAPHY = 3;
-  const discographyQueue = [];
-  const activeDiscographyJobs = new Map();
   const artistGenreCache = new Map<string, Array<string>>();
 
   const sessionGenreCache = new Map();
@@ -3213,9 +3192,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const BACKUP_CATEGORY_KEYS = {
     core: [
       ...GENRE_TAG_SETTINGS_KEYS, STORAGE_KEY_CHAT_PANEL_VISIBLE,
-      STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU, STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU,
-      STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_TYPE, STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_DIRECTION,
-      STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE, STORAGE_KEY_ARTIST_DISCOGRAPHY_SHOW_DUP_MODAL,
+      ...ARTIST_DISCOGRAPHY_SETTINGS_KEYS, STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU,
       STORAGE_KEY_GENRE_FILTER_SORT, STORAGE_KEY_GENRE_FILTER_SOURCES, STORAGE_KEY_MATCH_ALL_GENRES,
       STORAGE_KEY_GROUP_SIMILAR_GENRES, STORAGE_KEY_FILTER_NOISE_GENRES, STORAGE_KEY_ADD_TO_QUEUE,
       STORAGE_KEY_CREATE_PLAYLIST, STORAGE_KEY_SORT_CURRENT_PLAYLIST, STORAGE_KEY_CREATE_PLAYLIST_PRIVATE,
@@ -3232,7 +3209,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       STORAGE_KEY_ACTIVE_RANGE_FILTER, STORAGE_KEY_FILTER_TITLE, STORAGE_KEY_FILTER_ALBUM, STORAGE_KEY_FILTER_ARTIST,
       STORAGE_KEY_MATCH_WHOLE_WORD,  STORAGE_KEY_COLUMN_LAYOUT,
       STORAGE_KEY_CF_RELEASE_DATE_FORMAT,  STORAGE_KEY_CF_KEY_MODE,
-      STORAGE_KEY_AUTO_HIDE_DISCOGRAPHY_NOTIFICATION, STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED, STORAGE_KEY_LOCAL_FILES_HANDLING,
+      STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED, STORAGE_KEY_LOCAL_FILES_HANDLING,
       STORAGE_KEY_PRESERVE_DATE_ADDED, STORAGE_KEY_BACKUP_UNAVAILABLE_ON_REMOVE,
       STORAGE_KEY_BACKUP_DUPLICATES_ON_REMOVE, ...GENRE_BLACKLIST_SETTINGS_KEYS,
       STORAGE_KEY_CUSTOM_FILTER_COMPACT_MODE, "boxsmix-ignore-extreme-warning", "boxsmix-large-playlist-action",
@@ -3252,7 +3229,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     jobs: [
       STORAGE_KEY_DYNAMIC_PLAYLIST_JOBS, STORAGE_KEY_DYNAMIC_PLAYLIST_CUSTOM_SCHEDULES,
       ...DEDICATED_BACKUP_KEYS.jobs,
-      STORAGE_KEY_ARTIST_DISCOGRAPHY_MAP
+      ARTIST_DISCOGRAPHY_MAP_KEY
     ],
     history: [
       ...DEDICATED_BACKUP_KEYS.history
@@ -3319,6 +3296,65 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
   const idb = createBoxsmixCache<BoxsmixStoreValues>();
 
+  const artistDiscography = createArtistDiscography({
+    storage: localStorage,
+    metadata: {
+      getCatalogArtistName: async uri => {
+        const result = await GraphQL.Request(GraphQL.Definitions.queryArtistOverview, {
+          uri, locale: Spicetify.Locale.getLocale(), includePrerelease: false,
+        });
+        if (result.errors?.length) throw new Error(result.errors[0].message);
+        return result.data.artistUnion.profile.name;
+      },
+      getReleases: async query => {
+        const result = await GraphQL.Request(GraphQL.Definitions.queryArtistDiscographyAll, query);
+        return result?.data?.artistUnion?.discography?.all;
+      },
+      getAppearances: async query => {
+        const result = await GraphQL.Request(GraphQL.Definitions.queryArtistAppearsOn, query);
+        return result?.data?.artistUnion?.relatedContent?.appearsOn;
+      },
+      searchTracks: async query => {
+        const result = await GraphQL.Request(GraphQL.Definitions.searchTracks, query);
+        return result?.data?.searchV2?.tracksV2?.items || [];
+      },
+      getAlbumTracks, refreshTrackAlbumInfo, enrichTracksWithPlayCounts, getCleanTitle,
+      fetchPopularity: (tracks, progress, skip) => fetchPopularityForMultipleTracks(tracks, progress, 1, skip),
+      deduplicateArtistTracks: async (tracks, progress, sortType) =>
+        (await deduplicateTracks(tracks, true, true, progress, sortType)).unique,
+      getArtistName: async uri => (await fetchSourceNameAndArtist(uri)).sourceName,
+      getArtistImageUrl,
+    },
+    playlists: {
+      getUser: () => Platform.UserAPI.getUser(),
+      getRootlistItems: async () => (await Platform.RootlistAPI.getContents()).items,
+      getFastMetadata: uri => getFastPlaylistMetadata(uri),
+      toBase64, setPlaylistImage,
+    },
+    getEnergyWaveShuffle: () => useEnergyWaveShuffle,
+    runSort: handleSortAndCreatePlaylist,
+    ui: {
+      isProcessing: () => isProcessing,
+      setButtonProcessing: () => setButtonProcessing(true),
+      setProgress: message => { mainButton.innerText = message; },
+      resetButtons, showNotification, escapeHtml,
+      fallbackCover: FALLBACK_COVER_URI,
+      startCatalogLoading: () => {
+        mainButton.innerHTML = '<div class="loader"></div>';
+        setButtonProcessing(true);
+      },
+      clearSortMenus: () => {
+        menuButtons.forEach(btn => {
+          if (btn.tagName.toLowerCase() === 'button' && !(btn as HTMLButtonElement).disabled) {
+            btn.style.backgroundColor = "transparent";
+          }
+        });
+        closeAllMenus();
+      },
+      saveSettings, showSortOptions: showSimpleInputModal, toggleContextMenuItem,
+    },
+  });
+
   const customSchedules = createCustomSchedulePicker(localStorage, showConfirmationModal, showNotification);
   const dynamicPlaylists = createDynamicPlaylists({
     storage: {
@@ -3344,8 +3380,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       uri: URI,
       isLikedSongsPage, isLocalFilesPage, getPlaylistTracks, getLikedSongs,
       getLocalFilesTracks, getAlbumTracks, getTracksFromFolder,
-      getArtistTracks: uri => getArtistTracks(uri, true),
-      prepareArtistTracks: (tracks, sortType) => processArtistPageTracks(tracks, true, sortType, () => {}),
+      getArtistTracks: uri => artistDiscography.getTracks(uri, { isHeadless: true }),
+      prepareArtistTracks: (tracks, sortType) => artistDiscography.prepareTracks(tracks, { isHeadless: true, sortType }),
       convertLocalTracks: async (tracks, mode) => (await convertLocalTracksToSpotify(tracks, () => {}, mode)).convertedTracks,
     },
     playlists: {
@@ -4039,16 +4075,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     useEnergyWaveShuffle = localStorage.getItem(STORAGE_KEY_USE_ENERGY_WAVE_SHUFFLE) === "true";
     energyWaveShuffleLimit = localStorage.getItem(STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT) || 'all';
 
-    showArtistDiscographyContextMenu = localStorage.getItem(STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU) === "true";
+    artistDiscography.loadSettings();
     const showShuffleContextMenuStored = localStorage.getItem(STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU);
     showShuffleContextMenu = showShuffleContextMenuStored === null ? true : showShuffleContextMenuStored === "true";
-    artistDiscographySortType = localStorage.getItem(STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_TYPE) || 'releaseDate';
-    artistDiscographySortDirection = localStorage.getItem(STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_DIRECTION) || 'standard';
-    artistDiscographyDeduplicationMode = localStorage.getItem(STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE) || 'default';
-    const showDupWarningStored = localStorage.getItem(STORAGE_KEY_ARTIST_DISCOGRAPHY_SHOW_DUP_MODAL);
-    showArtistDiscographyDuplicateWarning = showDupWarningStored === null ? true : showDupWarningStored === "true";
     genreTags.loadSettings();
-    autoHideDiscographyNotification = localStorage.getItem(STORAGE_KEY_AUTO_HIDE_DISCOGRAPHY_NOTIFICATION) !== "false";
     rangeExcludeUnlistened = localStorage.getItem(STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED) === "true";
     localFilesHandling = localStorage.getItem(STORAGE_KEY_LOCAL_FILES_HANDLING) || 'convert_keep';
 
@@ -4095,14 +4125,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     localStorage.setItem(STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT, energyWaveShuffleLimit);
     nowPlayingData.saveSettings();
 
-    localStorage.setItem(STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU, showArtistDiscographyContextMenu);
-    localStorage.setItem(STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_TYPE, artistDiscographySortType);
-    localStorage.setItem(STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_DIRECTION, artistDiscographySortDirection);
-    localStorage.setItem(STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE, artistDiscographyDeduplicationMode);
-    localStorage.setItem(STORAGE_KEY_ARTIST_DISCOGRAPHY_SHOW_DUP_MODAL, showArtistDiscographyDuplicateWarning);
+    artistDiscography.saveSettings();
     localStorage.setItem(STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU, showShuffleContextMenu);
     genreTags.saveSettings();
-    localStorage.setItem(STORAGE_KEY_AUTO_HIDE_DISCOGRAPHY_NOTIFICATION, autoHideDiscographyNotification);
     localStorage.setItem(STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED, rangeExcludeUnlistened);
     localStorage.setItem(STORAGE_KEY_LOCAL_FILES_HANDLING, localFilesHandling);
 
@@ -4118,7 +4143,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
     try { genreTags.updateGenresContextMenu(); } catch(e) { console.error("BoxsMix: Context Menu Update Error", e); }
 
-    try { updateArtistDiscographyContextMenu(); } catch(e) { console.error("BoxsMix: Context Menu Update Error", e); }
+    try { artistDiscography.updateContextMenu(); } catch(e) { console.error("BoxsMix: Context Menu Update Error", e); }
     try { updateShuffleContextMenu(); } catch(e) { console.error("BoxsMix: Context Menu Update Error", e); }
   }
 
@@ -4151,12 +4176,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       const isDefaultValue = (key, value) => {
         const DEFAULT_SETTINGS = {
           ...DEFAULT_GENRE_TAG_STORAGE_VALUES,
+          ...DEFAULT_ARTIST_DISCOGRAPHY_STORAGE_VALUES,
           [STORAGE_KEY_CHAT_PANEL_VISIBLE]: "false",
 
-          [STORAGE_KEY_SHOW_ARTIST_DISCOGRAPHY_CONTEXT_MENU]: "false",
           [STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU]: "true",
-          [STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_TYPE]: "releaseDate",
-          [STORAGE_KEY_ARTIST_DISCOGRAPHY_SORT_DIRECTION]: "standard",
           [STORAGE_KEY_GENRE_FILTER_SORT]: "default",
           [STORAGE_KEY_ADD_TO_QUEUE]: "false",
           [STORAGE_KEY_CREATE_PLAYLIST]: "true",
@@ -4181,8 +4204,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           [STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT]: "all",
           ...DEFAULT_NOW_PLAYING_STORAGE_VALUES,
 
-          [STORAGE_KEY_ARTIST_DISCOGRAPHY_MAP]: "{}",
-          [STORAGE_KEY_ARTIST_DISCOGRAPHY_SHOW_DUP_MODAL]: "true",
           [STORAGE_KEY_RELEASE_DATE_FORMAT]: "YYYY-MM-DD",
           [STORAGE_KEY_MATCH_ALL_GENRES]: "false",
           [STORAGE_KEY_GROUP_SIMILAR_GENRES]: "true",
@@ -4191,7 +4212,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           [STORAGE_KEY_KEY_DISPLAY_MODE]: "standard",
           ...DEFAULT_LIKE_BUTTON_STORAGE_VALUES,
 
-          [STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE]: "default",
 
           [STORAGE_KEY_FILTER_PRESETS]: "{}",
           [STORAGE_KEY_KEYWORD_GROUPS]: "{}",
@@ -4203,7 +4223,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           [STORAGE_KEY_FILTER_ALBUM]: "true",
           [STORAGE_KEY_FILTER_ARTIST]: "true",
           [STORAGE_KEY_MATCH_WHOLE_WORD]: "false",
-          [STORAGE_KEY_AUTO_HIDE_DISCOGRAPHY_NOTIFICATION]: "true",
           [STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED]: "false",
           [STORAGE_KEY_LOCAL_FILES_HANDLING]: "convert_keep",
           [STORAGE_KEY_GENRE_FILTER_SOURCES]: JSON.stringify(DEFAULT_GENRE_FILTER_SOURCES),
@@ -4322,7 +4341,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       likeButton.applySettings();
       try { genreTags.updateGenresContextMenu(); } catch (e) {}
 
-      try { updateArtistDiscographyContextMenu(); } catch (e) {}
+      try { artistDiscography.updateContextMenu(); } catch (e) {}
       try { updateShuffleContextMenu(); } catch (e) {}
       void nowPlayingData.display(true);
       try { genreTags.displayGenreTags(); } catch (e) {}
@@ -5288,25 +5307,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     </div>
     <div style="border-bottom: 1px solid #555; margin-top: -3px;"></div>
 
-    <div class="setting-row" id="artistDiscographyContextMenuSetting">
-        <label class="col description">
-            Create Discography (Artist Menu)
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Adds an option to the artist right-click menu to create a sorted discography playlist.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <button id="artistDiscographySettingsBtn" class="column-settings-button" title="Configure Discography Sort">
-                ${settingsSvg}
-            </button>
-            <label class="switch">
-                <input type="checkbox" id="showArtistDiscographyContextMenuToggle" ${showArtistDiscographyContextMenu ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
-\x20\x20\x20\x20
+    ${artistDiscography.menuSetting()}
+
     <div class="setting-row" id="showGenresContextMenuSetting">
         <label class="col description">
             Show Genres (Track/Playlist/Album Menus)
@@ -5438,45 +5440,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         </div>
     </div>
 
-    <div style="color: white; font-weight: bold; font-size: 18px; margin-top: 10px;">
-        Discography
-    </div>
-    <div style="border-bottom: 1px solid #555; margin-top: -3px;"></div>
-
-
-    <div class="setting-row" id="discographyDeduplicationSetting">
-        <label class="col description">
-            Intelligent Deduplication
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip wide">Controls how duplicate songs are handled when creating an Artist Discography.<br><br>• <strong>Default</strong>: Balances popularity and album context to keep the best version (favoring studio albums over singles). Strictly prefers original Album versions if sorting by Release Date.<br>• <strong>Keep Single & Album</strong>: Retains both the single/EP version AND album version.<br>• <strong>One Per Release</strong>: Retains one track per uniquely named release<br>• <strong>Don't Remove</strong>: Keeps all duplicates for a 100% complete collection.<br><br><em>Note: Compilations are always removed if an original version exists.</em></span>
-            </span>
-        </label>
-        <div class="col action">
-            <select id="artistDiscographyDedupModeSelect" style="max-width: 185px;">
-                <option value="default" ${artistDiscographyDeduplicationMode === 'default' ? 'selected' : ''}>Default (Remove Dups)</option>
-                <option value="single_and_album" ${artistDiscographyDeduplicationMode === 'single_and_album' ? 'selected' : ''}>Keep Single & Album</option>
-                <option value="one_per_album" ${artistDiscographyDeduplicationMode === 'one_per_album' ? 'selected' : ''}>One Per Release</option>
-                <option value="none" ${artistDiscographyDeduplicationMode === 'none' ? 'selected' : ''}>Don't Remove</option>
-            </select>
-        </div>
-    </div>
-
-    <div class="setting-row" id="discographyWarningSetting">
-        <label class="col description">
-            Check for Existing Artist Playlists
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Warns you if a playlist for this artist already exists in your library. If disabled, a new playlist will always be created.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <label class="switch">
-                <input type="checkbox" id="showArtistDiscographyDuplicateWarningToggle" ${showArtistDiscographyDuplicateWarning ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
+    ${artistDiscography.discographySettings()}
 
     ${genreBlacklist.settingsRow()}
 
@@ -5485,22 +5449,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     </div>
     <div style="border-bottom: 1px solid #555; margin-top: -3px;"></div>
 
-    <div class="setting-row" id="autoHideDiscographyNotificationSetting">
-        <label class="col description">
-            Auto-Hide Discography Notification
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Automatically dismisses the notification that appears after an artist discography is created.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <label class="switch">
-                <input type="checkbox" id="autoHideDiscographyNotificationToggle" ${autoHideDiscographyNotification ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
-\x20\x20\x20\x20
+    ${artistDiscography.notificationSetting()}
+
     </div>
     </div>
     <div class="boxsmix-settings-footer">
@@ -5581,11 +5531,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         });
     }
 
-    const showArtistDiscographyContextMenuToggle = modalContainer.querySelector<HTMLInputElement>("#showArtistDiscographyContextMenuToggle");
     const showShuffleContextMenuToggle = modalContainer.querySelector<HTMLInputElement>("#showShuffleContextMenuToggle");
-    const artistDiscographySettingsBtn = modalContainer.querySelector<HTMLButtonElement>("#artistDiscographySettingsBtn");
-    const artistDiscographyDedupModeSelect = modalContainer.querySelector<HTMLSelectElement>("#artistDiscographyDedupModeSelect");
-    const showArtistDiscographyDuplicateWarningToggle = modalContainer.querySelector<HTMLInputElement>("#showArtistDiscographyDuplicateWarningToggle");
     const addToQueueToggle = modalContainer.querySelector<HTMLInputElement>("#addToQueueToggle");
     const createPlaylistToggle = modalContainer.querySelector<HTMLInputElement>("#createPlaylistToggle");
     const createPlaylistSwitchLabel = modalContainer.querySelector<HTMLElement>("#createPlaylistSwitchLabel");
@@ -5608,7 +5554,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     const showGenreTagsToggle = modalContainer.querySelector<HTMLInputElement>("#showGenreTagsToggle");
     const showGenresContextMenuToggle = modalContainer.querySelector<HTMLInputElement>("#showGenresContextMenuToggle");
     const genreSourcesSettingsBtn = modalContainer.querySelector<HTMLButtonElement>("#genreSourcesSettingsBtn");
-    const autoHideDiscographyNotificationToggle = modalContainer.querySelector<HTMLInputElement>("#autoHideDiscographyNotificationToggle");
     genreBlacklist.bindSettings(modalContainer);
     nowPlayingData.bindSettings(modalContainer);
     likeButton.bindSettings(modalContainer);
@@ -5630,11 +5575,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
     showGenresContextMenuToggle.addEventListener("change", () => {
         genreTags.settings.showGenresContextMenu = showGenresContextMenuToggle.checked;
-        saveSettings();
-    });
-
-    autoHideDiscographyNotificationToggle.addEventListener("change", () => {
-        autoHideDiscographyNotification = autoHideDiscographyNotificationToggle.checked;
         saveSettings();
     });
 
@@ -5737,83 +5677,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         });
     }
 
-    artistDiscographySettingsBtn.disabled = !showArtistDiscographyContextMenuToggle.checked;
-
-    showArtistDiscographyContextMenuToggle.addEventListener("change", () => {
-        showArtistDiscographyContextMenu = showArtistDiscographyContextMenuToggle.checked;
-        artistDiscographySettingsBtn.disabled = !showArtistDiscographyContextMenu;
-        saveSettings();
-    });
-
-    artistDiscographySettingsBtn.addEventListener("click", () => {
-        if (!artistDiscographySettingsBtn.disabled) {
-            showSimpleInputModal({
-                title: "Discography Sort Options",
-                descriptionHtml: "Choose the default sort order and direction for discographies created via the artist menu.",
-                inputLabel: "Sort Order",
-                inputValue: artistDiscographySortType,
-                dropdownOptions: [
-                    { value: 'playCount', label: 'Play Count' },
-                    { value: 'popularity', label: 'Popularity' },
-                    { value: 'artistMonthlyListeners', label: 'Monthly Listeners' },
-                    { value: 'releaseDate', label: 'Release Date' },
-                    { value: 'trueReleaseDate', label: 'True Release Date' },
-
-                    { value: 'shuffle', label: 'Shuffle' },
-                    { value: 'tempo', label: 'Tempo' },
-                    { value: 'energy', label: 'Energy' },
-                    { value: 'danceability', label: 'Danceability' },
-                    { value: 'valence', label: 'Valence' }
-                ],
-                secondaryInputLabel: "Sort Direction",
-                secondaryInputValue: artistDiscographySortDirection,
-                secondaryDropdownOptions: [
-                    { value: 'standard', label: 'Standard' },
-                    { value: 'reversed', label: 'Reversed' }
-                ],
-                onPrimaryChange: (primaryValue, secondarySelect) => {
-                    if (!secondarySelect) return;
-                    const wrapper = secondarySelect.closest("#sp-simple-secondary-wrapper");
-                    if (primaryValue === 'shuffle') {
-                        if (wrapper) wrapper.style.display = 'none';
-                    } else {
-                        if (wrapper) wrapper.style.display = 'flex';
-                        const standardOpt = secondarySelect.options[0];
-                        const reversedOpt = secondarySelect.options[1];
-                        if ((primaryValue.includes('Date'))) {
-                            standardOpt.text = "Newest to Oldest";
-                            reversedOpt.text = "Oldest to Newest";
-                        } else if (primaryValue === 'averageColor') {
-                            standardOpt.text = "Standard";
-                            reversedOpt.text = "Reversed";
-                        } else {
-                            standardOpt.text = "Highest to Lowest";
-                            reversedOpt.text = "Lowest to Highest";
-                        }
-                    }
-                },
-                onSave: (vals, saveBtn, closeModal) => {
-                    artistDiscographySortType = vals.primary;
-                    artistDiscographySortDirection = vals.secondary;
-                    saveSettings();
-                    closeModal();
-                }
-            });
-        }
-    });
+    artistDiscography.bindSettings(modalContainer);
 
     showShuffleContextMenuToggle.addEventListener("change", () => {
         showShuffleContextMenu = showShuffleContextMenuToggle.checked;
-        saveSettings();
-    });
-
-    artistDiscographyDedupModeSelect.addEventListener("change", () => {
-        artistDiscographyDeduplicationMode = artistDiscographyDedupModeSelect.value;
-        saveSettings();
-    });
-
-    showArtistDiscographyDuplicateWarningToggle.addEventListener("change", () => {
-        showArtistDiscographyDuplicateWarning = showArtistDiscographyDuplicateWarningToggle.checked;
         saveSettings();
     });
 
@@ -7931,88 +7798,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     }
   }
 
-  async function processArtistPageTracks(tracks, isHeadless = false, sortType = null, progressCallback = null) {
-    const updateProgress = (msg) => {
-        if (progressCallback) progressCallback(msg);
-        else if (!isHeadless) mainButton.innerText = msg;
-    };
-
-    updateProgress("Correcting...");
-
-    const refreshedTracks = await refreshTrackAlbumInfo(
-        tracks,
-        (progress) => { updateProgress(`${Math.floor(progress * 0.20)}%`); }
-    );
-
-    updateProgress("Enriching...");
-
-    const tracksWithPlayCounts = await enrichTracksWithPlayCounts(
-        refreshedTracks,
-        (progress) => { updateProgress(`${20 + Math.floor(progress * 0.40)}%`); }
-    );
-
-    updateProgress("Popularity...");
-
-    const requiresGlobalPopularity = [
-        'popularity', 'energyWave', 'filterOnePerArtist'
-    ].includes(sortType) || (sortType === 'shuffle' && useEnergyWaveShuffle);
-
-    const skipNetworkForIds = new Set<ClientData>();
-
-    if (sortType === 'analyzeCurrentView') {
-        for (const track of tracksWithPlayCounts) {
-            const id = track.trackId || (track.uri ? track.uri.split(':')[2] : null);
-            if (id) skipNetworkForIds.add(id);
-        }
-    } else if (!requiresGlobalPopularity && artistDiscographyDeduplicationMode !== 'none') {
-        const titleCounts = new Map();
-        const playCounts = new Map();
-
-        for (const track of tracksWithPlayCounts) {
-            const rawTitle = track.songTitle || track.name || "Unknown Title";
-            const cleanTitle = getCleanTitle(rawTitle);
-            titleCounts.set(cleanTitle, (titleCounts.get(cleanTitle) || 0) + 1);
-
-            const pc = track.playCount;
-            if (pc !== "N/A" && pc > 0) {
-                playCounts.set(pc, (playCounts.get(pc) || 0) + 1);
-            }
-        }
-
-        for (const track of tracksWithPlayCounts) {
-            const rawTitle = track.songTitle || track.name || "Unknown Title";
-            const cleanTitle = getCleanTitle(rawTitle);
-            const pc = track.playCount;
-
-            const hasTitleCollision = titleCounts.get(cleanTitle) > 1;
-            const hasPlayCountCollision = pc !== "N/A" && pc > 0 && playCounts.get(pc) > 1;
-
-            if (!hasTitleCollision && !hasPlayCountCollision) {
-                const id = track.trackId || (track.uri ? track.uri.split(':')[2] : null);
-                if (id) skipNetworkForIds.add(id);
-            }
-        }
-    }
-
-    const tracksWithPopularity = await fetchPopularityForMultipleTracks(
-        tracksWithPlayCounts,
-        (progress) => { updateProgress(`${60 + Math.floor(progress * 0.20)}%`); },
-        1,
-        skipNetworkForIds
-    );
-
-    const { unique } = await deduplicateTracks(
-        tracksWithPopularity,
-        true,
-        true,
-        (progress) => { updateProgress(`Dedup ${progress}%`); },
-        sortType
-    );
-
-    updateProgress("Ready");
-    return unique;
-  }
-
   async function handleGenreFilter() {
     startProcessing();
 
@@ -8031,7 +7816,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
             const playlistId = currentUri.split(":")[2];
             tracks = await getPlaylistTracks(playlistId);
         } else if (URI.isArtist(currentUri)) {
-            tracks = await getArtistTracks(currentUri, false, (msg) => { mainButton.innerText = msg; });
+            tracks = await artistDiscography.getTracks(currentUri);
             isArtistPage = true;
         } else if (isLikedSongsPage(currentUri)) {
             tracks = await getLikedSongs();
@@ -8049,7 +7834,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         }
 
         if (isArtistPage) {
-            tracks = await processArtistPageTracks(tracks);
+            tracks = await artistDiscography.prepareTracks(tracks);
         }
 
         const { convertedTracks, unconvertedCount } = await convertLocalTracksToSpotify(
@@ -8825,7 +8610,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           if (URI.isPlaylistV1OrV2(currentUri)) {
               tracks = await getPlaylistTracks(currentUri.split(":")[2]);
           } else if (URI.isArtist(currentUri)) {
-              tracks = await getArtistTracks(currentUri, false, (msg) => { mainButton.innerText = msg; });
+              tracks = await artistDiscography.getTracks(currentUri);
               isArtistPage = true;
           } else if (isLikedSongsPage(currentUri)) {
               tracks = await getLikedSongs();
@@ -8843,7 +8628,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           }
 
           if (isArtistPage) {
-              tracks = await processArtistPageTracks(tracks);
+              tracks = await artistDiscography.prepareTracks(tracks);
           }
 
           const { convertedTracks, unconvertedCount } = await convertLocalTracksToSpotify(
@@ -8904,7 +8689,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
             const playlistId = currentUri.split(":")[2];
             tracks = await getPlaylistTracks(playlistId);
         } else if (URI.isArtist(currentUri)) {
-            tracks = await getArtistTracks(currentUri, false, (msg) => { mainButton.innerText = msg; });
+            tracks = await artistDiscography.getTracks(currentUri);
             isArtistPage = true;
         } else if (isLikedSongsPage(currentUri)) {
             tracks = await getLikedSongs();
@@ -8922,7 +8707,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         }
 
         if (isArtistPage) {
-            tracks = await processArtistPageTracks(tracks);
+            tracks = await artistDiscography.prepareTracks(tracks);
         }
 
         const { convertedTracks, unconvertedCount } = await convertLocalTracksToSpotify(
@@ -9071,7 +8856,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         isLikedSongsPage,
         isLocalFilesPage,
         getPlaylistTracks,
-        getArtistTracks: (uri, progress) => getArtistTracks(uri, false, progress),
+        getArtistTracks: (uri, progress) => artistDiscography.getTracks(uri, { progress }),
         getAlbumTracks,
         getLikedSongs,
         getLocalFiles: getLocalFilesTracks,
@@ -14912,242 +14697,6 @@ ${genreTagStyles}
     }
   };
 
-  function getArtistDiscographyMap() {
-      try { return JSON.parse(localStorage.getItem(STORAGE_KEY_ARTIST_DISCOGRAPHY_MAP) || '{}'); }
-      catch(e) { return {}; }
-  }
-
-  function addArtistDiscographyMap(artistUri, playlistUri) {
-      const map = getArtistDiscographyMap();
-      if (!map[artistUri]) map[artistUri] = [];
-      map[artistUri] = map[artistUri].filter(uri => uri !== playlistUri);
-      map[artistUri].unshift(playlistUri);
-      localStorage.setItem(STORAGE_KEY_ARTIST_DISCOGRAPHY_MAP, JSON.stringify(map));
-  }
-
-  async function getUserOwnedPlaylistsInternal() {
-      const user = await Spicetify.Platform.UserAPI.getUser();
-      const username = user.username;
-      const rootlist = await Spicetify.Platform.RootlistAPI.getContents();
-
-      const uris = [];
-      const traverse = (items) => {
-          for (const item of items) {
-              if (item.type === 'playlist') {
-                  uris.push(item.uri);
-              } else if (item.type === 'folder' && item.items) {
-                  traverse(item.items);
-              }
-          }
-      };
-      traverse(rootlist.items);
-
-      const ownedPlaylists = [];
-      const BATCH_SIZE = 100;
-
-      for (let i = 0; i < uris.length; i += BATCH_SIZE) {
-          const batch = uris.slice(i, i + BATCH_SIZE);
-          const promises = batch.map(async (uri) => {
-              try {
-                  const meta = await getFastPlaylistMetadata(uri);
-                  if (meta && meta.owner && (meta.owner.username === username || meta.owner.uri.includes(username))) {
-                      return {
-                          uri: uri,
-                          name: meta.name,
-                          images: meta.images,
-                          tracks: { total: meta.totalLength }
-                      };
-                  }
-              } catch(e) {}
-              return null;
-          });
-          const results = await Promise.all(promises);
-          results.forEach(r => { if(r) ownedPlaylists.push(r); });
-      }
-      return ownedPlaylists;
-  }
-
-  function showArtistDuplicateModal(mappedPlaylists, possiblePlaylists, artistName) {
-      return new Promise<{ action: string; uri?: string }>((resolve) => {
-          const overlay = document.createElement("div");
-          overlay.className = "boxsmix-font-scope";
-          overlay.style.cssText = `
-              position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-              background-color: rgba(0, 0, 0, 0.7); z-index: 3000;
-              display: flex; justify-content: center; align-items: center;
-              backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-              opacity: 0; transition: opacity 0.2s ease;
-          `;
-
-          const modal = document.createElement("div");
-          modal.className = "boxsmix-artist-duplicate-modal boxsmix-modal-container boxsmix-font-scope";
-          modal.style.cssText = `
-              box-sizing: border-box !important;
-              position: relative !important;
-              width: min(520px, 92vw) !important;
-              max-width: 520px !important;
-              min-width: min(320px, 92vw) !important;
-              min-height: 0 !important;
-              max-height: 80vh !important;
-              flex-shrink: 0 !important;
-              background-color: #181818 !important;
-              color: var(--spice-text, #ffffff);
-              border: 1px solid #282828;
-              border-radius: 20px;
-              display: flex;
-              flex-direction: column;
-              overflow: hidden;
-              box-shadow: 0 16px 48px rgba(0,0,0,0.5);
-          `;
-
-          const shadowRoot = modal.attachShadow({ mode: 'open' });
-          modal.querySelector = (sel) => shadowRoot.querySelector(sel);
-          modal.querySelectorAll = (sel) => shadowRoot.querySelectorAll(sel);
-
-          let selectedUri = mappedPlaylists.length > 0 ? mappedPlaylists[0].uri : (possiblePlaylists.length === 1 ? possiblePlaylists[0].uri : null);
-
-          const renderItem = (p, isMapped) => {
-              const cover = p.images?.length ? p.images[p.images.length - 1].url : FALLBACK_COVER_URI;
-              const isSelected = p.uri === selectedUri;
-              const baseClass = isMapped ? 'playlist-item mapped' : 'playlist-item unmapped';
-              const selClass = isSelected ? 'selected' : '';
-              return `
-                  <div class="${baseClass} ${selClass}" data-uri="${p.uri}">
-                      <img src="${cover}" class="playlist-cover">
-                      <div class="playlist-info">
-                          <div class="playlist-name" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</div>
-                          <div class="playlist-meta">Playlist • ${p.tracks?.total || 0} tracks</div>
-                      </div>
-                  </div>
-              `;
-          };
-
-          let listHtml = '';
-          if (mappedPlaylists.length > 0) {
-              listHtml += mappedPlaylists.map(p => renderItem(p, true)).join('');
-          }
-          if (possiblePlaylists.length > 0) {
-              listHtml += `<div class="unmapped-header">Possible duplicates in your library</div>`;
-              listHtml += possiblePlaylists.map(p => renderItem(p, false)).join('');
-          }
-
-          shadowRoot.innerHTML = `
-              <style>
-                  :host { font-family: 'SpotifyMixUI', sans-serif !important; color: #fff; display: flex; flex-direction: column; width: 100%; }
-                  *, *::before, *::after { box-sizing: border-box; font-family: 'SpotifyMixUI', sans-serif !important; }
-                  .duplicate-modal-body { padding: 16px 24px; flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #535353 transparent; }
-                  .duplicate-modal-body::-webkit-scrollbar { width: 8px; }
-                  .duplicate-modal-body::-webkit-scrollbar-thumb { background-color: #535353; border-radius: 4px; }
-                  .playlist-item { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; transition: background-color 0.2s, border-color 0.2s; margin-bottom: 8px; }
-                  .playlist-item.mapped { background-color: #282828; border: 1px solid #333; }
-                  .playlist-item.unmapped { background-color: #202020; border: 1px solid #2a2a2a; }
-                  .playlist-item:hover { background-color: #383838; }
-                  .playlist-item.selected { background-color: #3a4f3a; border-color: #1ed760; }
-                  .playlist-cover { width: 44px; height: 44px; border-radius: 4px; object-fit: cover; flex-shrink: 0; background-color: #333; }
-                  .playlist-info { display: flex; flex-direction: column; overflow: hidden; flex: 1; }
-                  .playlist-name { color: white; font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 2px; }
-                  .playlist-meta { color: #b3b3b3; font-size: 12px; }
-                  .unmapped-header { font-size: 12px; color: #888; text-transform: uppercase; font-weight: 700; margin: 16px 0 8px 4px; letter-spacing: 0.5px; }
-                  .dup-btn { padding: 8px 20px; border-radius: 20px; font-weight: bold; font-size: 13px; cursor: pointer; border: none; transition: background 0.2s, opacity 0.2s; }
-                  .dup-btn:disabled { cursor: not-allowed; opacity: 0.5; }
-                  .dup-btn.action-btn:hover:not(:disabled) { background: #444 !important; }
-                  #dup-cancel:hover { border-color: #fff !important; }
-                  .duplicate-modal-footer { padding: 16px 24px 24px; border-top: 1px solid #282828; background-color: #181818; display: flex; flex-direction: column; gap: 16px; flex-shrink: 0; }
-              </style>
-              <div style="padding: 24px 24px 16px; border-bottom: 1px solid #282828; flex-shrink: 0;">
-                  <h2 style="margin:0 0 8px 0; color:white; font-size:22px; font-weight:700;">Discography Exists</h2>
-                  <p style="margin:0; color:#b3b3b3; font-size:14px; line-height:1.4;">You already have playlists related to <b>${escapeHtml(artistName)}</b>. Select one to overwrite, or create a brand new playlist.</p>
-              </div>
-\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-              <div class="duplicate-modal-body" id="dup-list-container">
-                  ${listHtml}
-              </div>
-
-              <div class="duplicate-modal-footer">
-                  <label style="color: #b3b3b3; font-size: 13px; display: flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; width: fit-content;">
-                      <input type="checkbox" id="dup-dont-show-again" style="accent-color: #1db954; width: 16px; height: 16px; margin: 0;">
-                      Don't ask again (Always create new)
-                  </label>
-\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-                  <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; width: 100%;">
-                      <button id="dup-cancel" class="dup-btn" style="background: transparent; border: 1px solid #666; color: white;">Cancel</button>
-                      <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-                          <button id="dup-replace" class="dup-btn action-btn" style="background: #333; color: white;" ${!selectedUri ? 'disabled' : ''}>Replace Selected</button>
-                          <button id="dup-create" class="dup-btn action-btn" style="background: #333; color: white;">Create New</button>
-                      </div>
-                  </div>
-              </div>
-          `;
-
-          document.body.appendChild(overlay);
-          overlay.appendChild(modal);
-
-          requestAnimationFrame(() => {
-              overlay.style.opacity = "1";
-          });
-
-          const listContainer = modal.querySelector<HTMLElement>("#dup-list-container");
-          const replaceBtn = modal.querySelector<HTMLButtonElement>("#dup-replace");
-
-          listContainer.addEventListener("click", (e) => {
-              const item = (e.target as HTMLElement).closest<HTMLElement>(".playlist-item");
-              if (!item) return;
-
-              listContainer.querySelectorAll<HTMLElement>(".playlist-item").forEach(el => el.classList.remove("selected"));
-              item.classList.add("selected");
-              selectedUri = item.dataset.uri;
-
-              replaceBtn.disabled = false;
-              replaceBtn.style.opacity = "1";
-          });
-
-          let isClosing = false;
-          const onKeyDown = (e) => {
-              if (e.key === "Escape") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  close({ action: 'cancel' });
-              }
-          };
-          document.addEventListener("keydown", onKeyDown, true);
-          overlay._cleanup = () => {
-              document.removeEventListener("keydown", onKeyDown, true);
-          };
-
-          const close = (actionData) => {
-              if (isClosing) return;
-              isClosing = true;
-              overlay._cleanup?.();
-              overlay.style.pointerEvents = "none";
-              overlay.style.opacity = "0";
-              setTimeout(() => {
-                  overlay.remove();
-                  resolve(actionData);
-              }, 200);
-          };
-
-          modal.querySelector<HTMLButtonElement>("#dup-cancel").onclick = () => close({ action: 'cancel' });
-          modal.querySelector<HTMLButtonElement>("#dup-create").onclick = () => {
-              if (modal.querySelector<HTMLInputElement>("#dup-dont-show-again").checked) {
-                  showArtistDiscographyDuplicateWarning = false;
-                  saveSettings();
-              }
-              close({ action: 'createNew' });
-          };
-          replaceBtn.onclick = () => {
-              if (selectedUri) {
-                  if (modal.querySelector<HTMLInputElement>("#dup-dont-show-again").checked) {
-                      showArtistDiscographyDuplicateWarning = false;
-                      saveSettings();
-                  }
-                  close({ action: 'replace', uri: selectedUri });
-              }
-          };
-
-          overlay.onclick = (e) => { if (e.target === overlay) close({ action: 'cancel' }); };
-      });
-  }
-
   async function getTracksFromFolder(folderUri) {
       try {
           const rootlist = await Spicetify.Platform.RootlistAPI.getContents();
@@ -15388,304 +14937,6 @@ ${genreTagStyles}
             console.warn(`[BoxsMix] GraphQL fetch failed for ${albumId}, falling back to PlaylistAPI:`, err);
             try { return await fetchAlbumTracksPlaylistAPI(); } catch (e) { return []; }
         }
-    }
-  }
-
-  async function getArtistTracks(artistUri, isHeadless = false, progressCallback = null) {
-    const { Locale, GraphQL, CosmosAsync } = Spicetify;
-
-    if (!isHeadless) {
-        mainButton.innerHTML = '<div class="loader"></div>';
-        setButtonProcessing(true);
-    }
-
-    try {
-      const artistData = await GraphQL.Request(GraphQL.Definitions.queryArtistOverview, {
-        uri: artistUri,
-        locale: Locale.getLocale(),
-        includePrerelease: false,
-      });
-
-      if (artistData.errors) throw new Error(artistData.errors[0].message);
-      const artistName = artistData.data.artistUnion.profile.name;
-
-      const allAlbumMetadata = new Map();
-
-      const fetchAlbumIdsGQL = async () => {
-          let offset = 0;
-          let limit = 100;
-          let total = null;
-          while (total === null || offset < total) {
-              try {
-                  const res = await GraphQL.Request(GraphQL.Definitions.queryArtistDiscographyAll, {
-                      uri: artistUri,
-                      offset: offset,
-                      limit: limit
-                  });
-                  const disc = res?.data?.artistUnion?.discography?.all;
-                  if (!disc) break;
-                  total = disc.totalCount;
-
-                  disc.items.forEach(group => {
-                      if (group.releases && group.releases.items) {
-                          group.releases.items.forEach(rel => {
-                              const id = rel.uri.split(':')[2];
-                              allAlbumMetadata.set(id, {
-                                  type: rel.type || 'album',
-                                  date: rel.date?.isoString || rel.date?.year,
-                                  name: rel.name
-                              });
-                          });
-                      }
-                  });
-                  offset += limit;
-              } catch (e) {
-                  console.warn("fetchAlbumIdsGQL failed", e);
-                  break;
-              }
-          }
-      };
-
-      const fetchAppearsOnIdsGQL = async () => {
-          let offset = 0;
-          let limit = 100;
-          let total = null;
-          while (total === null || offset < total) {
-              try {
-                  const res = await GraphQL.Request(GraphQL.Definitions.queryArtistAppearsOn, {
-                      uri: artistUri,
-                      offset: offset,
-                      limit: limit
-                  });
-                  const appearsOn = res?.data?.artistUnion?.relatedContent?.appearsOn;
-                  if (!appearsOn) break;
-
-                  total = appearsOn.totalCount;
-
-                  if (appearsOn.items) {
-                      appearsOn.items.forEach(item => {
-                          const release = item.releases?.items?.[0];
-                          if (release) {
-                              const id = release.uri.split(':')[2];
-                              if (!allAlbumMetadata.has(id)) {
-                                  allAlbumMetadata.set(id, {
-                                      type: 'appears_on',
-                                      date: null,
-                                      name: release.name
-                                  });
-                              }
-                          }
-                      });
-                  }
-                  offset += limit;
-              } catch (e) {
-                  break;
-              }
-          }
-      };
-
-      const fetchAppearsOnViaSearch = async () => {
-          if (artistName.toLowerCase() === "various artists") return;
-
-          const currentYear = new Date().getFullYear();
-          const timeSlices = ["0-1989", "1990-1999"];
-          for (let y = 2000; y <= currentYear + 1; y++) {
-              timeSlices.push(y.toString());
-          }
-
-          const safeArtistName = artistName.replace(/"/g, '\\"');
-          const BATCH_SIZE = 30;
-          const targetArtistId = artistUri.split(':')[2];
-
-          for (let i = 0; i < timeSlices.length; i += BATCH_SIZE) {
-              const batch = timeSlices.slice(i, i + BATCH_SIZE);
-              await Promise.all(batch.map(async (slice) => {
-                  let offset = 0;
-                  let limit = 50;
-                  while (offset < 1000) {
-                      try {
-                          const res = await GraphQL.Request(GraphQL.Definitions.searchTracks, {
-                              searchTerm: `artist:"${safeArtistName}" year:${slice}`,
-                              offset: offset,
-                              limit: limit,
-                              numberOfTopResults: limit,
-                              includePreReleases: false
-                          });
-
-                          const tracks = res?.data?.searchV2?.tracksV2?.items || [];
-                          if (tracks.length === 0) break;
-
-                          tracks.forEach(tNode => {
-                              const t = tNode.item?.data;
-                              if (t && t.albumOfTrack && t.albumOfTrack.uri) {
-                                  const trackArtists = t.artists?.items || [];
-                                  const hasTargetArtist = trackArtists.some(a => a.uri && a.uri.includes(targetArtistId));
-
-                                  if (hasTargetArtist) {
-                                      const id = t.albumOfTrack.uri.split(':')[2];
-                                      if (!allAlbumMetadata.has(id)) {
-                                          allAlbumMetadata.set(id, {
-                                              type: 'appears_on',
-                                              date: null,
-                                              name: t.albumOfTrack.name
-                                          });
-                                      }
-                                  }
-                              }
-                          });
-
-                          if (tracks.length < limit) break;
-                          offset += limit;
-                      } catch (e) {
-                          break;
-                      }
-                  }
-              }));
-              await wait(50);
-          }
-      };
-
-      await Promise.all([fetchAlbumIdsGQL(), fetchAppearsOnIdsGQL()]);
-      const searchPromise = fetchAppearsOnViaSearch();
-
-      const allTracks = [];
-      let isHeavyweight = false;
-      let fetchedAlbumsCount = 0;
-
-      const fetchTracks = async (albumIdsToProcess) => {
-          const targetArtistId = artistUri.split(':')[2];
-
-          if (!isHeavyweight && albumIdsToProcess.length > 1000) {
-              isHeavyweight = true;
-          }
-
-          let startIndex = 0;
-          const incrementAlbumCount = () => {
-              fetchedAlbumsCount++;
-              if (progressCallback) progressCallback(`Rel. ${fetchedAlbumsCount}`);
-              else if (!isHeadless) mainButton.innerText = `Rel. ${fetchedAlbumsCount}`;
-          };
-
-          if (!isHeavyweight && albumIdsToProcess.length > 0) {
-              const sniffBatchSize = Math.min(50, albumIdsToProcess.length);
-              const sniffBatch = albumIdsToProcess.slice(0, sniffBatchSize);
-              startIndex = sniffBatchSize;
-
-              const promises = sniffBatch.map(async (id) => {
-                  const meta = allAlbumMetadata.get(id);
-                  try {
-                      const tracks = await getAlbumTracks(id, meta.date, false, meta.name);
-
-                      const filtered = tracks.filter(track => track.artistUris && track.artistUris.some(uri => uri && uri.includes(targetArtistId)))
-                          .map(track => {
-                              if (track.track && track.track.album) track.track.album.album_type = meta.type;
-                              return { ...track, albumType: meta.type, album_type: meta.type, _isAppearsOn: meta.type === 'appears_on' };
-                          });
-                      return { filtered, totalInAlbum: tracks.length };
-                  } finally {
-                      incrementAlbumCount();
-                  }
-              });
-
-              const results = await Promise.all(promises);
-              let sniffTotalTracks = 0;
-              results.forEach(res => {
-                  allTracks.push(...res.filtered);
-                  sniffTotalTracks += res.totalInAlbum;
-              });
-
-              const avgTracksPerAlbum = sniffTotalTracks / sniffBatchSize;
-              const estimatedTotalTracks = avgTracksPerAlbum * albumIdsToProcess.length;
-
-              if (estimatedTotalTracks > 12000) {
-                  isHeavyweight = true;
-              }
-          }
-
-          const remainingIds = albumIdsToProcess.slice(startIndex);
-          if (remainingIds.length === 0) return;
-
-          if (isHeavyweight) {
-              const CONCURRENCY_LIMIT = 30;
-              const queue = [...remainingIds];
-              let currentIndex = 0;
-              const worker = async () => {
-                  while (currentIndex < queue.length) {
-                      const id = queue[currentIndex++];
-                      const meta = allAlbumMetadata.get(id);
-                      try {
-                          const tracks = await getAlbumTracks(id, meta.date, true, meta.name);
-                          const filteredTracks = tracks.filter(track => track.artistUris && track.artistUris.some(uri => uri && uri.includes(targetArtistId)))
-                              .map(track => {
-                                  if (track.track && track.track.album) track.track.album.album_type = meta.type;
-                                  return { ...track, albumType: meta.type, album_type: meta.type, _isAppearsOn: meta.type === 'appears_on' };
-                              });
-                          allTracks.push(...filteredTracks);
-                      } catch (e) {
-                          console.warn(`[BoxsMix] Failed to process album ${id} in queue`, e);
-                      } finally {
-                          incrementAlbumCount();
-                      }
-                  }
-              };
-              const workers = Array(Math.min(CONCURRENCY_LIMIT, remainingIds.length)).fill(null).map(() => worker());
-              await Promise.all(workers);
-          } else {
-              const BATCH_SIZE = 50;
-              for (let i = 0; i < remainingIds.length; i += BATCH_SIZE) {
-                  const batch = remainingIds.slice(i, i + BATCH_SIZE);
-                  const promises = batch.map(async (id) => {
-                      const meta = allAlbumMetadata.get(id);
-                      try {
-                          const tracks = await getAlbumTracks(id, meta.date, false, meta.name);
-                          return tracks.filter(track => track.artistUris && track.artistUris.some(uri => uri && uri.includes(targetArtistId)))
-                              .map(track => {
-                                  if (track.track && track.track.album) track.track.album.album_type = meta.type;
-                                  return { ...track, albumType: meta.type, album_type: meta.type, _isAppearsOn: meta.type === 'appears_on' };
-                              });
-                      } finally {
-                          incrementAlbumCount();
-                      }
-                  });
-                  const results = await Promise.all(promises);
-                  results.forEach(tracks => { if (tracks) allTracks.push(...tracks); });
-              }
-          }
-      };
-
-      const initialAlbumIds = Array.from(allAlbumMetadata.keys());
-      await fetchTracks(initialAlbumIds);
-
-      await searchPromise;
-
-      const newAlbumIds = Array.from(allAlbumMetadata.keys()).filter(id => !initialAlbumIds.includes(id));
-      if (newAlbumIds.length > 0) {
-          await fetchTracks(newAlbumIds);
-      }
-
-      if (progressCallback) progressCallback("Checking...");
-      const allTracksRefreshed = await refreshTrackAlbumInfo(allTracks, () => {});
-
-      const uniqueTracksMap = new Map();
-      for (const track of allTracksRefreshed) {
-          const existingTrack = uniqueTracksMap.get(track.uri);
-          if (!existingTrack) {
-              uniqueTracksMap.set(track.uri, track);
-          } else {
-              const existingName = existingTrack.trueAlbumName || existingTrack.albumName || existingTrack.track?.album?.name || "";
-              const trackName = track.trueAlbumName || track.albumName || track.track?.album?.name || "";
-
-              if (trackName.length < existingName.length) {
-                  uniqueTracksMap.set(track.uri, track);
-              }
-          }
-      }
-
-      return Array.from(uniqueTracksMap.values());
-
-    } catch (error) {
-      console.error("Error fetching artist tracks:", error);
-      throw error;
     }
   }
 
@@ -17525,8 +16776,8 @@ ${genreTagStyles}
                     },
                     getLikedSongs,
                     getLocalFiles: getLocalFilesTracks,
-                    getArtistTracks: (uri, progress) => getArtistTracks(uri, false, progress),
-                    prepareArtistTracks: (tracks, progress) => processArtistPageTracks(tracks, false, 'analyzeCurrentView', progress),
+                    getArtistTracks: (uri, progress) => artistDiscography.getTracks(uri, { progress }),
+                    prepareArtistTracks: (tracks, progress) => artistDiscography.prepareTracks(tracks, { sortType: 'analyzeCurrentView', progress }),
                     getArtistName: async (uri) => (await fetchSourceNameAndArtist(uri)).sourceName,
                     getArtistCover: getArtistImageUrl,
                     getAlbumTracks,
@@ -21672,117 +20923,6 @@ ${genreTagStyles}
       return maxWeightedScore >= strictness;
   }
 
-  function updateGlobalDiscoProgress() {
-      const totalActive = activeDiscographyJobs.size;
-      const totalQueued = discographyQueue.length;
-      const totalJobs = totalActive + totalQueued;
-
-      if (totalJobs === 0) {
-          if (stickyDiscoNotification) {
-              stickyDiscoNotification.remove();
-              stickyDiscoNotification = null;
-          }
-          if (isDiscoProcessing) {
-              isDiscoProcessing = false;
-              isMultiDiscoMode = false;
-              if (isProcessing) resetButtons();
-          }
-          return;
-      }
-
-      if (!isProcessing) {
-          setButtonProcessing(true);
-          isDiscoProcessing = true;
-      }
-
-      if (totalJobs > 1) {
-          isMultiDiscoMode = true;
-      }
-
-      if (!isMultiDiscoMode) {
-          if (stickyDiscoNotification) {
-              stickyDiscoNotification.remove();
-              stickyDiscoNotification = null;
-          }
-          const [job] = activeDiscographyJobs.values();
-          if (job) mainButton.innerText = job.lastMsg;
-      } else {
-          mainButton.innerText = `Processing (${totalJobs})...`;
-
-          if (!stickyDiscoNotification) {
-              stickyDiscoNotification = showNotification("Starting discography creation...", "sticky");
-          }
-
-          let lines = [];
-          activeDiscographyJobs.forEach((state) => {
-              lines.push(`• ${state.name}: ${state.lastMsg}`);
-          });
-          if (totalQueued > 0) {
-              lines.push(`...and ${totalQueued} more in queue`);
-          }
-          stickyDiscoNotification.update(`Creating Discographies:\n${lines.join('\n')}`);
-      }
-  }
-
-  async function processDiscographyQueue() {
-      if (discographyQueue.length === 0 && activeDiscographyJobs.size === 0) {
-          updateGlobalDiscoProgress();
-          return;
-      }
-      if (discographyQueue.length === 0 || activeDiscographyJobs.size >= MAX_CONCURRENT_DISCOGRAPHY) {
-          updateGlobalDiscoProgress();
-          return;
-      }
-
-      const { artistUri, sortType, sortDirection } = discographyQueue.shift();
-
-      let progressUpdater = {
-          update: (msg) => {
-              const jobState = activeDiscographyJobs.get(artistUri);
-              if (jobState) {
-                  jobState.lastMsg = msg;
-                  updateGlobalDiscoProgress();
-              }
-          }
-      };
-
-      activeDiscographyJobs.set(artistUri, { name: "Artist", lastMsg: "Starting..." });
-
-      fetchSourceNameAndArtist(artistUri).then(({sourceName}) => {
-          if (activeDiscographyJobs.has(artistUri)) {
-              activeDiscographyJobs.get(artistUri).name = sourceName;
-              updateGlobalDiscoProgress();
-          }
-      }).catch(()=>{});
-
-      updateGlobalDiscoProgress();
-
-      handleSortAndCreatePlaylist(sortType, {
-          sourceUri: artistUri,
-          isHeadless: true,
-          sortDirection: sortDirection,
-          progressCallback: (msg) => progressUpdater.update(msg)
-      }).then(() => {
-          activeDiscographyJobs.delete(artistUri);
-          processDiscographyQueue();
-      }).catch((e) => {
-          console.error("Discography job failed", e);
-          activeDiscographyJobs.delete(artistUri);
-          processDiscographyQueue();
-      });
-
-      processDiscographyQueue();
-  }
-
-  function enqueueDiscographyJob(artistUri, sortType, sortDirection = 'standard') {
-      if (activeDiscographyJobs.has(artistUri) || discographyQueue.some(j => j.artistUri === artistUri)) {
-          showNotification("Already processing this artist.", "warning");
-          return;
-      }
-      discographyQueue.push({ artistUri, sortType, sortDirection });
-      processDiscographyQueue();
-  }
-
   function getHardwareTierLimit() {
       let limit = localStorage.getItem('boxsmix-hardware-limit');
       if (limit) return parseInt(limit, 10);
@@ -21854,38 +20994,16 @@ ${genreTagStyles}
           'removeFollowed'
       ];
 
-      if (isDirectSortType(sortType) && !quickFilterTypes.includes(sortType) && isArtistPage && createPlaylistAfterSort && showArtistDiscographyDuplicateWarning && !isHeadless) {
-          updateProgressText("Checking...");
-          const { sourceName: artistName } = await fetchSourceNameAndArtist(currentUriAtStart);
-          const userPlaylists = await getUserOwnedPlaylistsInternal();
-
-          const map = getArtistDiscographyMap();
-          const mappedUris = map[currentUriAtStart] || [];
-
-          const mappedPlaylists = [];
-          const possiblePlaylists = [];
-          const artistNameLower = artistName.toLowerCase();
-
-          userPlaylists.forEach(p => {
-              if (mappedUris.includes(p.uri)) {
-                  mappedPlaylists.push(p);
-              } else if (p.name && p.name.toLowerCase().includes(artistNameLower)) {
-                  possiblePlaylists.push(p);
-              }
-          });
-
-          mappedPlaylists.sort((a, b) => mappedUris.indexOf(a.uri) - mappedUris.indexOf(b.uri));
-
-          if (mappedPlaylists.length > 0 || possiblePlaylists.length > 0) {
-              const result = await showArtistDuplicateModal(mappedPlaylists, possiblePlaylists, artistName);
-              if (result.action === 'cancel') {
-                  if (!isHeadless && !progressCallback) resetButtons();
-                  return;
-              } else if (result.action === 'replace' && result.uri) {
-                  targetPlaylistUriToReplace = result.uri;
-              }
+      if (isDirectSortType(sortType) && !quickFilterTypes.includes(sortType) && isArtistPage && createPlaylistAfterSort && !isHeadless) {
+          const target = await artistDiscography.chooseTarget(currentUriAtStart, updateProgressText);
+          if (target?.action === 'cancel') {
+              if (!progressCallback) resetButtons();
+              return;
+          }
+          if (target?.action === 'replace') targetPlaylistUriToReplace = target.uri;
+          if (target) {
               if (progressCallback) progressCallback("Processing...");
-              else if (!isHeadless) mainButton.innerHTML = '<div class="loader"></div>';
+              else mainButton.innerHTML = '<div class="loader"></div>';
           }
       }
 
@@ -21922,7 +21040,7 @@ ${genreTagStyles}
         tracksPromise = getPlaylistTracks(playlistId, { isCancelled: () => isPlaylistFetchCancelled });
         tracksPromise.catch(() => {});
       } else if (isArtistPage) {
-        tracks = await getArtistTracks(currentUriAtStart, isHeadless, updateProgressText);
+        tracks = await artistDiscography.getTracks(currentUriAtStart, { isHeadless, progress: updateProgressText });
       } else if (isLikedSongsPage(currentUriAtStart)) {
         tracks = await getLikedSongs();
       } else if (isLocalFilesPage(currentUriAtStart)) {
@@ -22223,7 +21341,7 @@ ${genreTagStyles}
         let tracksWithPopularity;
 
         if (isArtistPage) {
-            tracksWithPopularity = await processArtistPageTracks(tracks, isHeadless, sortType, progressCallback);
+            tracksWithPopularity = await artistDiscography.prepareTracks(tracks, { isHeadless, sortType, progress: progressCallback });
         }
         else if (sortType === 'excludeByPlaylist' || sortType === 'filterOnePerArtist' || sortType === 'tasteMatch') {
             updateProgressText("Enriching...");
@@ -22975,6 +22093,10 @@ ${genreTagStyles}
         ];
         const actionVerbPast = filterOnlyTypes.includes(sortType) ? "Filtered" : "Sorted";
         const actionVerbPresent = filterOnlyTypes.includes(sortType) ? "filtered" : "sorted";
+        const discographyLabel = isArtistPage ? {
+            artistName: finalSourceName, sortType, sortName: sortTypeInfo.fullName,
+            action: actionVerbPresent,
+        } : null;
 
         if (canModifyCurrentPlaylist || targetPlaylistUriToReplace) {
             const playlistIdToModify = targetPlaylistUriToReplace ? targetPlaylistUriToReplace.split(":")[2] : currentUriAtStart.split(":")[2];
@@ -23237,12 +22359,7 @@ ${genreTagStyles}
                 let notificationMsg = sortType === 'shuffle'
                     ? `Playlist shuffled${vibeSuffix}!`
                     : `Playlist ${actionVerbPresent} by ${sortTypeInfo.fullName}!`;
-                if (isArtistPage) {
-                    notificationMsg = sortType === 'shuffle' ? `Discography of ${finalSourceName} shuffled${vibeSuffix}!` : `Discography of ${finalSourceName} ${actionVerbPresent} by ${sortTypeInfo.fullName}!`;
-                    if (targetPlaylistUriToReplace) {
-                        addArtistDiscographyMap(currentUriAtStart, targetPlaylistUriToReplace);
-                    }
-                } else if (isAlbumPage) {
+                if (isAlbumPage) {
                     notificationMsg = sortType === 'shuffle' ? `Album shuffled${vibeSuffix}!` : `Album ${actionVerbPresent} by ${sortTypeInfo.fullName}!`;
                 } else if (isLikedSongsPage(currentUriAtStart)) {
                     notificationMsg = sortType === 'shuffle' ? `Liked Songs shuffled${vibeSuffix}!` : `Liked Songs ${actionVerbPresent} by ${sortTypeInfo.fullName}!`;
@@ -23250,8 +22367,9 @@ ${genreTagStyles}
                     notificationMsg = sortType === 'shuffle' ? `Local Files shuffled${vibeSuffix}!` : `Local Files ${actionVerbPresent} by ${sortTypeInfo.fullName}!`;
                 }
 
-                if (isArtistPage && !autoHideDiscographyNotification) {
-                    showNotification(notificationMsg, false, 0);
+                if (discographyLabel) {
+                    if (targetPlaylistUriToReplace) artistDiscography.recordPlaylist(currentUriAtStart, targetPlaylistUriToReplace);
+                    artistDiscography.notifyComplete(discographyLabel);
                 } else {
                     showNotification(notificationMsg);
                 }
@@ -23279,10 +22397,8 @@ ${genreTagStyles}
                   ? `Shuffled ${useEnergyWaveShuffle ? 'with Vibe & Flow' : 'randomly'} using BoxsMix`
                   : `${actionVerbPast} by ${sortTypeInfo.fullName} using BoxsMix`;
 
-              if (isArtistPage) {
-                playlistDescription = sortType === 'shuffle'
-                    ? `Discography of ${finalSourceName} - created and shuffled ${useEnergyWaveShuffle ? 'with Vibe & Flow' : 'randomly'} using BoxsMix`
-                    : `Discography of ${finalSourceName} - created and ${actionVerbPresent} by ${sortTypeInfo.fullName} using BoxsMix`;
+              if (discographyLabel) {
+                playlistDescription = artistDiscography.playlistDescription(discographyLabel);
               } else if (isAlbumPage) {
                 const { artistName } = await fetchSourceNameAndArtist(currentUriAtStart);
                 playlistDescription = sortType === 'shuffle'
@@ -23339,23 +22455,14 @@ ${genreTagStyles}
                       newPlaylistObjectForNavigation = newPlaylist;
                       playlistWasModifiedOrCreated = true;
                       if (isArtistPage) {
-                          addArtistDiscographyMap(currentUriAtStart, newPlaylist.uri);
+                          artistDiscography.recordPlaylist(currentUriAtStart, newPlaylist.uri);
                       }
                   }
 
                   updateProgressText("Saving...");
 
                   if (isArtistPage) {
-                    try {
-                      const artistImageUrl = await getArtistImageUrl(currentUriAtStart.split(":")[2]);
-                      if (artistImageUrl) {
-                        const base64Image = await toBase64(artistImageUrl);
-                        await setPlaylistImage(newPlaylist.id, base64Image);
-                      }
-                    } catch (error) {
-                        console.error("Error setting playlist image:", error);
-                        if (i === 0) showNotification("Failed to copy artist image to playlist cover.", 'warning');
-                    }
+                    await artistDiscography.copyCover(currentUriAtStart, newPlaylist.id, i === 0);
                   } else if (sourcePlaylistCoverUrl && !isDefaultMosaicCover(sourcePlaylistCoverUrl)) {
                     try {
                       const base64Image = await imageUrlToBase64(sourcePlaylistCoverUrl);
@@ -23378,9 +22485,7 @@ ${genreTagStyles}
               let notificationMsg = sortType === 'shuffle'
                   ? `Playlist shuffled${vibeSuffix}!`
                   : `Playlist ${actionVerbPresent} by ${sortTypeInfo.fullName}!`;
-              if (isArtistPage) {
-                  notificationMsg = sortType === 'shuffle' ? `Discography of ${finalSourceName} shuffled${vibeSuffix}!` : `Discography of ${finalSourceName} ${actionVerbPresent} by ${sortTypeInfo.fullName}!`;
-              } else if (isAlbumPage) {
+              if (isAlbumPage) {
                   notificationMsg = sortType === 'shuffle' ? `Album shuffled${vibeSuffix}!` : `Album ${actionVerbPresent} by ${sortTypeInfo.fullName}!`;
               } else if (isLikedSongsPage(currentUriAtStart)) {
                   notificationMsg = sortType === 'shuffle' ? `Liked Songs shuffled${vibeSuffix}!` : `Liked Songs ${actionVerbPresent} by ${sortTypeInfo.fullName}!`;
@@ -23388,8 +22493,8 @@ ${genreTagStyles}
                   notificationMsg = sortType === 'shuffle' ? `Local Files shuffled${vibeSuffix}!` : `Local Files ${actionVerbPresent} by ${sortTypeInfo.fullName}!`;
               }
 
-              if (isArtistPage && !autoHideDiscographyNotification) {
-                  showNotification(notificationMsg, false, 0);
+              if (discographyLabel) {
+                  artistDiscography.notifyComplete(discographyLabel);
               } else {
                   showNotification(notificationMsg);
               }
@@ -25256,28 +24361,7 @@ ${genreTagStyles}
         if (sortType === 'excludeByPlaylist' && !candidate._isExclusion && !existing._isExclusion) {
             return false;
         }
-        if (isArtistPageContext) {
-            const candType = (candidate.album_type || candidate.albumType || 'album').toLowerCase();
-            const existType = (existing.album_type || existing.albumType || 'album').toLowerCase();
-            const isCandComp = candType === 'compilation' || candType === 'appears_on' || candidate._isAppearsOn || (candidate.allArtists || '').toLowerCase().includes('various artists');
-            const isExistComp = existType === 'compilation' || existType === 'appears_on' || existing._isAppearsOn || (existing.allArtists || '').toLowerCase().includes('various artists');
-
-            if (artistDiscographyDeduplicationMode === 'none') {
-                if (!isCandComp && !isExistComp) return false;
-            } else if (artistDiscographyDeduplicationMode === 'one_per_album') {
-                if (!isCandComp && !isExistComp) {
-                    const candAlbum = (candidate.albumName || candidate.track?.album?.name || "").toLowerCase().trim();
-                    const existAlbum = (existing.albumName || existing.track?.album?.name || "").toLowerCase().trim();
-                    if (candAlbum !== existAlbum) return false;
-                }
-            } else if (artistDiscographyDeduplicationMode === 'single_and_album') {
-                if (!isCandComp && !isExistComp) {
-                    const isCandAlbum = candType === 'album';
-                    const isExistAlbum = existType === 'album';
-                    if (isCandAlbum !== isExistAlbum) return false;
-                }
-            }
-        }
+        if (isArtistPageContext && artistDiscography.keepsTrackVersions(candidate, existing)) return false;
         return true;
     };
 
@@ -26333,29 +25417,6 @@ ${genreTagStyles}
   }
 
 
-  function updateArtistDiscographyContextMenu() {
-      artistDiscographyContextMenuItem = toggleContextMenuItem(
-          showArtistDiscographyContextMenu,
-          artistDiscographyContextMenuItem,
-          "Create Discography",
-          async (uris) => {
-              const artistUri = uris[0];
-              menuButtons.forEach((btn) => {
-                  if (btn.tagName.toLowerCase() === 'button' && !(btn as HTMLButtonElement).disabled) {
-                      btn.style.backgroundColor = "transparent";
-                  }
-              });
-              closeAllMenus();
-              enqueueDiscographyJob(artistUri, artistDiscographySortType, artistDiscographySortDirection);
-          },
-          (uris) => {
-              if (!uris || uris.length !== 1) return false;
-              try { return uris[0].startsWith("spotify:artist:"); } catch(e) { return false; }
-          },
-          "album"
-      );
-  }
-
   function insertButton() {
     const currentUri = getCurrentUri();
     if (!currentUri) {
@@ -26859,7 +25920,7 @@ ${genreTagStyles}
   prefetchNextTrackData();
   genreTags.updateGenresContextMenu();
 
-  updateArtistDiscographyContextMenu();
+  artistDiscography.updateContextMenu();
   updateShuffleContextMenu();
   console.log(`BoxsMix loaded`);
   onPageChange();
