@@ -2,7 +2,6 @@ import { getPaletteSync } from 'colorthief';
 import { BOXSMIX_ICON } from '../../icon.ts';
 import { playlistToolsMenu } from '../../playlist/playlist-tools-menu.ts';
 // Library tools adapted from hoeci v6.16.0 (752d9b8), MIT. See THIRD_PARTY_LICENSES.
-import boxsmixPackage from '../../../package.json' with { type: 'json' };
 import topTracksCoverUrl from '../../../assets/base-covers/top.jpg';
 import genrePlaylistIds from '../data/genre_playlist_ids.json' with { type: 'json' };
 import type { ArtistGenreRows, MetadataSyncResponse } from '../../../shared/api/metadata.ts';
@@ -12,9 +11,8 @@ import { boxsmixApi, requestBackend } from '../backend.ts';
 import { processBatchesWithDelay } from '../batch.ts';
 import type { ProgressCallback } from '../batch.ts';
 import { createBoxsmixCache } from '../cache.ts';
-import { createChatController, STORAGE_KEY_CHAT_PANEL_VISIBLE } from '../chat/controller.ts';
-import { getBoxsmixChatIdentity, STORAGE_KEY_CHAT_CUSTOM_NAME } from '../chat/identity.ts';
-import { CHAT_IMAGE_VIEWER_ID, syncChatSettingsFooter } from '../chat/layout.ts';
+import { createChatController } from '../chat/controller.ts';
+import { getBoxsmixChatIdentity } from '../chat/identity.ts';
 import { createAndInitializeChatPanel } from '../chat/panel.ts';
 import { fetchMetadataWithTimeout, request, startBoxsmixScheduler, wait } from '../effects.ts';
 import {
@@ -23,46 +21,33 @@ import {
   closeModalIcon18Svg, copyIconSVG, createPlaylistIconSvg, pauseIconSvg, playIconSvg, threeDotsSvg,
   closeIcon16Svg, searchIconSvg, checkSvgIcon, tagAddIconSvg, tagRemoveIconSvg, closeModalIcon20Svg, penIconSvg,
 } from '../icons.ts';
-import { STORAGE_KEY_CF_KEY_MODE, STORAGE_KEY_CF_RELEASE_DATE_FORMAT, STORAGE_KEY_COLUMN_LAYOUT } from '../custom-filter/columns.ts';
 import { customFilterIconSvg } from '../custom-filter/icons.ts';
 import { CUSTOM_FILTER_OVERLAY_ID, showCustomFilterModal } from '../custom-filter/modal.ts';
-import {
-  STORAGE_KEY_ARTIST_KEYWORDS, STORAGE_KEY_CUSTOM_FILTER_COMPACT_MODE,
-  STORAGE_KEY_CUSTOM_FILTER_PAGE_SIZE, STORAGE_KEY_FILTER_ALBUM, STORAGE_KEY_FILTER_ARTIST,
-  STORAGE_KEY_FILTER_TITLE, STORAGE_KEY_MATCH_WHOLE_WORD, STORAGE_KEY_TITLE_ALBUM_KEYWORDS,
-} from '../custom-filter/settings.ts';
 import { prepareFilterTracks } from '../custom-filter/tracks.ts';
 import { decodeAudioFeaturesResponse, encodeAudioFeaturesRequest } from '../../spotify/extended-metadata.ts';
 import { COUNTRY_MAPPINGS, GENRE_ALIASES_RAW, GENRE_MAPPINGS } from '../data/genre-data.ts';
 import { GENRE_UMBRELLAS } from '../data/genre-umbrellas.ts';
 import type { BoxsmixHost } from '../../spotify/host.ts';
-import type { ConfirmationOptions, GenreSource, GenreSources,  MetadataClient, ModalChoice, RangeConfig, BoxsmixBackup, BoxsmixStoreValues, SortMenuItem, SortTrack } from '../models.ts';
+import type { ConfirmationOptions, GenreSource, GenreSources,  MetadataClient, ModalChoice, RangeConfig, BoxsmixStoreValues, SortMenuItem, SortTrack } from '../models.ts';
 import type { ClientData } from '../../spotify/host.ts';
 import { createLikeButtonFeature } from '../like-button/controller.ts';
 import type { LikedTrack } from '../like-button/dependencies.ts';
-import { DEFAULT_LIKE_BUTTON_STORAGE_VALUES, LIKE_BUTTON_SETTINGS_KEYS } from '../like-button/settings.ts';
 import { createLikeButtonSpotify } from '../like-button/spotify.ts';
 import { likeWrapperSelector } from '../like-button/styles.ts';
 import { getLikeTrackId } from '../like-button/tracks.ts';
 import { createExtraColumns } from '../extra-columns/controller.ts';
 import { COLUMN_SELECTOR_ID } from '../extra-columns/selector.ts';
-import { EXTRA_COLUMNS_SETTINGS_KEYS, EXTRA_COLUMNS_WINDOW_POSITION_KEY, isDefaultExtraColumnsSetting } from '../extra-columns/settings.ts';
-import { extraColumnGridStyles, extraColumnSettingsStyles } from '../extra-columns/styles.ts';
+import { extraColumnGridStyles } from '../extra-columns/styles.ts';
 import { analyzeCurrentView } from '../playlist-analysis/controller.ts';
-import { STORAGE_KEY_ANALYSIS_GENRE_SOURCES } from '../playlist-analysis/settings.ts';
 import { auditCurrentView } from '../playlist-audit/controller.ts';
-import { STORAGE_KEY_BACKUP_DUPLICATES_ON_REMOVE, STORAGE_KEY_BACKUP_UNAVAILABLE_ON_REMOVE } from '../playlist-audit/settings.ts';
 import type { AuditMode } from '../playlist-audit/types.ts';
 import { createDynamicPlaylists } from '../dynamic-playlists/controller.ts';
 import { createDedicatedPlaylists } from '../dedicated-playlists/controller.ts';
 import { createArtistDiscography } from '../artist-discography/controller.ts';
-import { ARTIST_DISCOGRAPHY_MAP_KEY, ARTIST_DISCOGRAPHY_SETTINGS_KEYS, DEFAULT_ARTIST_DISCOGRAPHY_STORAGE_VALUES } from '../artist-discography/settings.ts';
 import { customCoverKey } from '../dedicated-playlists/cover-backup.ts';
 import { generateSpotifyRecommendations } from '../dedicated-playlists/discovery.ts';
-import { DEDICATED_BACKUP_KEYS, DEDICATED_KEYS, DEDICATED_SYNC_KEYS, DEFAULT_DEDICATED_STORAGE_VALUES } from '../dedicated-playlists/settings.ts';
 import type { ArtistCatalogMetadata } from '../artist-discography/catalog.ts';
 import { createSortAction } from '../playlist-actions/controller.ts';
-import { STORAGE_KEY_PRESERVE_DATE_ADDED } from '../playlist-actions/date-added.ts';
 import type { PlaylistSources, SortMetadata, TrackSorting } from '../playlist-actions/dependencies.ts';
 import { createLocalTrackActions } from '../playlist-actions/local-tracks.ts';
 import type { ConversionReport } from '../playlist-actions/local-tracks.ts';
@@ -72,141 +57,35 @@ import { createPlaylistReorder } from '../playlist-actions/reorder.ts';
 import { createShuffleAndPlay, getShuffleArtistTracks } from '../playlist-actions/shuffle.ts';
 import { GROUPING_SORT_TYPES, getSortTypeInfo as sortTypeInfo } from '../playlist-actions/sort-types.ts';
 import type { PlaylistTarget } from '../playlist-actions/types.ts';
-import {
-  DYNAMIC_PLAYLIST_PREFERENCE_KEYS, STORAGE_KEY_DYNAMIC_PLAYLIST_JOBS, STORAGE_KEY_DYNAMIC_SORT_TYPE,
-  STORAGE_KEY_DYNAMIC_SORT_DIRECTION, STORAGE_KEY_DYNAMIC_SCHEDULE, STORAGE_KEY_DYNAMIC_UPDATE_SOURCE,
-  STORAGE_KEY_FILTER_PRESETS, STORAGE_KEY_HISTORY_MIGRATION,
-} from '../dynamic-playlists/settings.ts';
-import { createCustomSchedulePicker, SCHEDULER_INTERVAL_MINUTES, STORAGE_KEY_DYNAMIC_PLAYLIST_CUSTOM_SCHEDULES } from '../playlist-schedule.ts';
+import { createCustomSchedulePicker, SCHEDULER_INTERVAL_MINUTES } from '../playlist-schedule.ts';
 import type { PlaylistSource } from '../playlist-sources.ts';
 import { getTrackDisplayInfo } from '../track-details.ts';
-import { hydrateLibrarySettings, isLibrarySettingsKey } from '../settings.ts';
+import { createSettingsBackupFeature } from '../settings-backup/controller.ts';
+import { createNotificationHistory } from '../settings-backup/notification-history.ts';
+import { createLibraryPreferences, DEFAULT_GENRE_FILTER_SOURCES, sortReverseKey, STORAGE_KEY_GENRE_FILTER_SORT, STORAGE_KEY_GENRE_FILTER_SOURCES, STORAGE_KEY_KEYWORD_GROUPS } from '../settings-backup/preferences.ts';
+import { createSettingsStorage } from '../settings-backup/storage.ts';
 import { formatPlayCount, formatReleaseDate } from '../track-format.ts';
 import { createGenreBlacklist } from '../genre-blacklist/controller.ts';
-import { DEFAULT_GENRE_BLACKLIST_STORAGE_VALUES, GENRE_BLACKLIST_SETTINGS_KEYS } from '../genre-blacklist/settings.ts';
 import { createGenreTags } from '../genre-tags/controller.ts';
-import { DEFAULT_GENRE_TAG_STORAGE_VALUES, GENRE_TAG_SETTINGS_KEYS, STORAGE_KEY_GENRE_WINDOW_POS } from '../genre-tags/settings.ts';
 import type { GenreCatalog, GenreMap, SharedTrackGenreRow } from '../genre-tags/types.ts';
 import { genreTagStyles } from '../genre-tags/tags.ts';
 import { getNowPlayingBarElements, NOW_PLAYING_DATA_CLASS, nowPlayingDataStyles } from '../now-playing-data/bar.ts';
 import { createNowPlayingData } from '../now-playing-data/controller.ts';
-import { DEFAULT_NOW_PLAYING_STORAGE_VALUES, isDefaultNowPlayingConfig, NOW_PLAYING_CONFIG_KEY, NOW_PLAYING_SETTINGS_KEYS } from '../now-playing-data/settings.ts';
 
 export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const chatIdentity = boxsmixApi ? await getBoxsmixChatIdentity(boxsmixApi).catch(() => null) : null;
   const { React, ReactDOM, URI, GraphQL, Platform } = Spicetify;
   const { PlaylistAPI } = Platform;
 
-  const STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU = "boxsmix-show-shuffle-context-menu";
-  const STORAGE_KEY_GENRE_FILTER_SORT = "boxsmix-genre-filter-sort";
-  const STORAGE_KEY_ADD_TO_QUEUE = "boxsmix-add-to-queue";
-  const STORAGE_KEY_CREATE_PLAYLIST = "boxsmix-create-playlist";
-  const STORAGE_KEY_SORT_CURRENT_PLAYLIST = "boxsmix-sort-current-playlist";
-  const STORAGE_KEY_CREATE_PLAYLIST_PRIVATE = "boxsmix-create-playlist-private";
-  const STORAGE_KEY_OPEN_PLAYLIST_AFTER_SORT = "boxsmix-open-playlist-after-sort-v2";
-  const STORAGE_KEY_PLACE_PLAYLISTS_IN_FOLDER = "boxsmix-place-playlists-in-folder";
-  const STORAGE_KEY_BOXSMIX_FOLDER_NAME = "boxsmix-folder-name";
-  const STORAGE_KEY_CHANGE_TITLE_ON_CREATE = "boxsmix-change-title-on-create";
-  const STORAGE_KEY_CHANGE_DESCRIPTION_ON_CREATE = "boxsmix-change-description-on-create";
-  const STORAGE_KEY_CHANGE_TITLE_ON_MODIFY = "boxsmix-change-title-on-modify";
-  const STORAGE_KEY_CHANGE_DESCRIPTION_ON_MODIFY = "boxsmix-change-description-on-modify";
-  const STORAGE_KEY_OVERWRITE_CUSTOM_DESCRIPTION = "boxsmix-overwrite-custom-description";
-  const STORAGE_KEY_COLOR_SORT_MODE = "boxsmix-color-sort-mode";
-  const STORAGE_KEY_USE_ENERGY_WAVE_SHUFFLE = "boxsmix-use-energy-wave-shuffle";
-  const STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT = "boxsmix-energy-wave-shuffle-size";
-  const STORAGE_KEY_RELEASE_DATE_FORMAT = "boxsmix-release-date-format";
-  const STORAGE_KEY_MATCH_ALL_GENRES = "boxsmix-match-all-genres";
-  const STORAGE_KEY_GROUP_SIMILAR_GENRES = "boxsmix-group-similar-genres";
-  const STORAGE_KEY_FILTER_NOISE_GENRES = "boxsmix-filter-noise-genres";
-
-  const STORAGE_KEY_KEY_DISPLAY_MODE = "boxsmix-key-display-mode";
-
-
-  const STORAGE_KEY_KEYWORD_GROUPS = "boxsmix-keyword-groups";
-  const STORAGE_KEY_ACTIVE_RANGE_FILTER = "boxsmix-active-range-filter";
-  const STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED = "boxsmix-range-exclude-unlistened";
-  const STORAGE_KEY_GENRE_FILTER_SOURCES = "boxsmix-genre-filter-sources";
-  const STORAGE_KEY_LOCAL_FILES_HANDLING = "boxsmix-local-files-handling";
+  const libraryPreferences = createLibraryPreferences();
+  const { values: preferences, columnFormats: cfColumnFormats, sortOrder: sortOrderState } = libraryPreferences;
   const STORAGE_KEY_TASTE_PROFILE = "boxsmix-taste-profile";
 
-
-  const SYNCABLE_SETTINGS_KEYS = [
-    ...GENRE_TAG_SETTINGS_KEYS,
-    STORAGE_KEY_CHAT_PANEL_VISIBLE,
-    ...ARTIST_DISCOGRAPHY_SETTINGS_KEYS, ARTIST_DISCOGRAPHY_MAP_KEY,
-    STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU, STORAGE_KEY_GENRE_FILTER_SORT,
-    STORAGE_KEY_ADD_TO_QUEUE,
-    STORAGE_KEY_CREATE_PLAYLIST, STORAGE_KEY_SORT_CURRENT_PLAYLIST,
-    STORAGE_KEY_CREATE_PLAYLIST_PRIVATE, STORAGE_KEY_OPEN_PLAYLIST_AFTER_SORT,
-    STORAGE_KEY_PLACE_PLAYLISTS_IN_FOLDER, STORAGE_KEY_BOXSMIX_FOLDER_NAME,
-    STORAGE_KEY_CHANGE_TITLE_ON_CREATE, STORAGE_KEY_CHANGE_DESCRIPTION_ON_CREATE, STORAGE_KEY_CHANGE_TITLE_ON_MODIFY,
-    STORAGE_KEY_CHANGE_DESCRIPTION_ON_MODIFY, STORAGE_KEY_OVERWRITE_CUSTOM_DESCRIPTION,
-    ...DEDICATED_SYNC_KEYS,
-    STORAGE_KEY_COLOR_SORT_MODE,
-    STORAGE_KEY_DYNAMIC_PLAYLIST_JOBS, STORAGE_KEY_DYNAMIC_PLAYLIST_CUSTOM_SCHEDULES,
-    ...DYNAMIC_PLAYLIST_PREFERENCE_KEYS,
-    STORAGE_KEY_USE_ENERGY_WAVE_SHUFFLE, STORAGE_KEY_CHAT_CUSTOM_NAME,
-    STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT, ...NOW_PLAYING_SETTINGS_KEYS,
-
-    ...EXTRA_COLUMNS_SETTINGS_KEYS, STORAGE_KEY_RELEASE_DATE_FORMAT,
-    STORAGE_KEY_MATCH_ALL_GENRES,
-    STORAGE_KEY_GROUP_SIMILAR_GENRES, STORAGE_KEY_FILTER_NOISE_GENRES,
-     STORAGE_KEY_KEY_DISPLAY_MODE,
-    ...LIKE_BUTTON_SETTINGS_KEYS,
-    STORAGE_KEY_FILTER_PRESETS,
-    STORAGE_KEY_KEYWORD_GROUPS, STORAGE_KEY_TITLE_ALBUM_KEYWORDS,
-    STORAGE_KEY_ARTIST_KEYWORDS, STORAGE_KEY_MATCH_WHOLE_WORD,
-    STORAGE_KEY_CUSTOM_FILTER_PAGE_SIZE, STORAGE_KEY_ACTIVE_RANGE_FILTER,
-    STORAGE_KEY_FILTER_TITLE, STORAGE_KEY_FILTER_ALBUM, STORAGE_KEY_FILTER_ARTIST,
-    STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED, STORAGE_KEY_GENRE_FILTER_SOURCES,
-    STORAGE_KEY_LOCAL_FILES_HANDLING,
-     STORAGE_KEY_COLUMN_LAYOUT,
-    STORAGE_KEY_CF_RELEASE_DATE_FORMAT,  STORAGE_KEY_CF_KEY_MODE,
-    STORAGE_KEY_PRESERVE_DATE_ADDED, STORAGE_KEY_BACKUP_UNAVAILABLE_ON_REMOVE,
-    STORAGE_KEY_BACKUP_DUPLICATES_ON_REMOVE, ...GENRE_BLACKLIST_SETTINGS_KEYS,
-    STORAGE_KEY_ANALYSIS_GENRE_SOURCES
-  ];
   const STRICT_VERSION_REGEX_STR = "(?:\\(|\\[|-).*?\\b";
   const STRICT_LIVE_REGEX = new RegExp(STRICT_VERSION_REGEX_STR + "live\\b.*?(?:\\)|\\]|$)", "i");
   const STRICT_REMIX_REGEX = new RegExp(STRICT_VERSION_REGEX_STR + "remix\\b.*?(?:\\)|\\]|$)", "i");
   const STRICT_ACOUSTIC_REGEX = new RegExp(STRICT_VERSION_REGEX_STR + "acoustic\\b.*?(?:\\)|\\]|$)", "i");
   const STRICT_INSTRUMENTAL_REGEX = new RegExp(STRICT_VERSION_REGEX_STR + "instrumental\\b.*?(?:\\)|\\]|$)", "i");
-  let keyDisplayMode = 'standard';
-  let releaseDateFormat = 'YYYY-MM-DD';
-  let hasNewUpdate = false;
-  let cachedCommits = null;
-  let lastCommitFetch = 0;
-  let addToQueueEnabled = false;
-  let createPlaylistAfterSort = true;
-  let sortCurrentPlaylistEnabled = false;
-  let createPlaylistPrivate = true;
-  let openPlaylistAfterSortEnabled = false;
-  let placePlaylistsInFolder = false;
-  let boxsmixFolderName = "BoxsMix Library";
-  let changeTitleOnCreate = false;
-  let changeDescriptionOnCreate = true;
-  let changeTitleOnModify = false;
-  let changeDescriptionOnModify = true;
-  let overwriteCustomDescription = true;
-  let colorSortMode = 'perceptual';
-  let useEnergyWaveShuffle = false;
-  let energyWaveShuffleLimit = 'all';
-
-  let matchAllGenres = false;
-  let groupSimilarGenres = true;
-  let filterNoiseGenres = true;
-
-  const cfColumnFormats = { releaseDate: 'YYYY-MM-DD', key: 'standard' };
-  let preserveDateBehavior = 'ask';
-  const DEFAULT_GENRE_FILTER_SOURCES = {
-    spotify_track: true,
-    spotify_artist: true,
-
-    deezer: false,
-    everynoise_artist: true
-  };
-  let rangeExcludeUnlistened = false;
-  let localFilesHandling = 'convert_keep';
   let isProcessing = false;
   let isMenuOpen = false;
   let areSubMenusCreated = false;
@@ -222,7 +101,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
   let updateDebounceTimeout;
 
-  let showShuffleContextMenu = true;
   let shuffleContextMenuItem = null;
   let metadataServiceClient: MetadataClient | null = null;
   const artistGenreCache = new Map<string, Array<string>>();
@@ -514,9 +392,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const TASTE_PROFILE_FULL_REBUILD_INTERVAL = 30 * 24 * 60 * 60 * 1000;
   let isBuildingTasteProfile = false;
 
-  let notificationHistoryCache = [];
-  const MAX_NOTIFICATION_HISTORY = 100;
-
   const CACHE_EXPIRE_PLAYCOUNTS = 1 * 60 * 60 * 1000;
 
   const CACHE_EXPIRE_RELEASE_DATE = null;
@@ -639,8 +514,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const shuffleIconSvg = `<svg width="22px" height="22px" viewBox="0 0 24 24" fill="none"><path fill="none" d="M18 4L21 7M21 7L18 10M21 7H17C16.0707 7 15.606 7 15.2196 7.07686C13.6329 7.39249 12.3925 8.63288 12.0769 10.2196C12 10.606 12 11.0707 12 12C12 12.9293 12 13.394 11.9231 13.7804C11.6075 15.3671 10.3671 16.6075 8.78036 16.9231C8.39397 17 7.92931 17 7 17H3M18 20L21 17M21 17L18 14M21 17H17C16.0707 17 15.606 17 15.2196 16.9231C15.1457 16.9084 15.0724 16.8917 15 16.873M3 7H7C7.92931 7 8.39397 7 8.78036 7.07686C8.85435 7.09158 8.92758 7.1083 9 7.12698" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const convertToSpotifyIconSvg = `<svg width="22px" height="22px" viewBox="0 0 24 24" fill="none"><path fill="none" d="M12 9.5V15.5M9 12.5H15M8.4 19C5.41766 19 3 16.6044 3 13.6493C3 11.2001 4.8 8.9375 7.5 8.5C8.34694 6.48637 10.3514 5 12.6893 5C15.684 5 18.1317 7.32251 18.3 10.25C19.8893 10.9449 21 12.6503 21 14.4969C21 16.9839 18.9853 19 16.5 19L8.4 19Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const settingsIconSvg = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM12.9 3.06C12.7 3 12.47 3 12 3s-.7 0-.9.06c-.31.09-.57.27-.77.52-.13.16-.21.38-.39.81-.25.62-.94.94-1.57.73l-.57-.19c-.4-.14-.6-.2-.8-.22-.29-.02-.58.05-.83.2-.18.1-.33.25-.63.55-.32.32-.48.48-.58.66-.15.27-.21.58-.18.89.02.21.1.42.27.84.27.66 0 1.41-.6 1.77l-.28.17c-.42.25-.63.38-.79.55-.14.16-.24.34-.3.54-.07.22-.07.47-.07.97 0 .59 0 .89.09 1.14.09.22.22.42.4.58.2.18.47.29 1.02.51.55.22.84.83.65 1.4l-.22.65c-.15.44-.22.67-.23.89-.01.26.05.52.18.75.1.2.27.36.6.7.33.33.5.5.69.6.23.13.49.19.76.18.22-.01.44-.08.89-.23l.52-.17c.64-.21 1.33.11 1.58.73.17.43.26.65.39.81.2.25.46.43.77.52.2.06.43.06.9.06s.7 0 .9-.06c.31-.09.57-.27.77-.52.13-.16.21-.38.39-.81.25-.62.94-.94 1.57-.73l.53.17c.44.15.67.22.89.23.26.01.52-.05.75-.18.2-.1.37-.27.7-.6.33-.33.5-.5.6-.7.13-.23.19-.49.18-.76-.01-.22-.08-.44-.23-.89l-.21-.65c-.19-.57.09-1.18.65-1.4.55-.22.82-.33 1.02-.51.18-.16.31-.36.4-.58.09-.25.09-.55.09-1.14 0-.5 0-.75-.07-.97-.06-.2-.17-.38-.3-.54-.16-.17-.37-.3-.79-.55l-.28-.17c-.6-.36-.86-1.11-.59-1.77.17-.42.25-.63.27-.84.03-.31-.03-.62-.18-.89-.1-.18-.26-.34-.58-.66-.3-.3-.45-.45-.63-.55-.25-.15-.54-.22-.83-.2-.2.01-.4.08-.8.22l-.57.19c-.63.21-1.32-.11-1.57-.73-.18-.43-.26-.65-.39-.81-.2-.25-.46-.43-.77-.52-.21-.06-.44-.06-.91-.06Z"/></svg>`;
-  const liveChatIconSVG = `<svg width="24px" height="24px" viewBox="0 0 24 24" fill="none"><path d="M19.4003 18C19.7837 17.2499 20 16.4002 20 15.5C20 12.4624 17.5376 10 14.5 10C11.4624 10 9 12.4624 9 15.5C9 18.5376 11.4624 21 14.5 21L21 21C21 21 20 20 19.4143 18.0292M18.85 12C18.9484 11.5153 19 11.0137 19 10.5C19 6.35786 15.6421 3 11.5 3C7.35786 3 4 6.35786 4 10.5C4 11.3766 4.15039 12.2181 4.42676 13C5.50098 16.0117 3 18 3 18H9.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const coffeeIconSVG = `<svg width="24px" height="24px" viewBox="0 0 24 24" fill="none"><path d="M18.5 7H19C19.4647 7 19.697 7 19.8902 7.03843C20.6836 7.19624 21.3038 7.81644 21.4616 8.60982C21.5 8.80302 21.5 9.03535 21.5 9.5C21.5 9.96465 21.5 10.197 21.4616 10.3902C21.3038 11.1836 20.6836 11.8038 19.8902 11.9616C19.697 12 19.4647 12 19 12H18.5M3 20H21M12 17C10.6055 17 9.90821 17 9.33277 16.8619C7.50453 16.4229 6.07707 14.9955 5.63815 13.1672C5.5 12.5918 5.5 11.8945 5.5 10.5L5.5 7.2C5.5 6.0799 5.5 5.51984 5.71799 5.09202C5.90973 4.7157 6.21569 4.40974 6.59202 4.21799C7.01984 4 7.57989 4 8.7 4L15.3 4C16.4201 4 16.9802 4 17.408 4.21799C17.7843 4.40973 18.0903 4.71569 18.282 5.09202C18.5 5.51984 18.5 6.07989 18.5 7.2V10.5C18.5 11.8945 18.5 12.5918 18.3619 13.1672C17.9229 14.9955 16.4955 16.4229 14.6672 16.8619C14.0918 17 13.3945 17 12 17Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const arrowRightIconSVG = `<svg width="24px" height="24px" viewBox="0 0 24 24" fill="none"><path d="M13.2328 16.4569C12.9328 16.7426 12.9212 17.2173 13.2069 17.5172C13.4926 17.8172 13.9673 17.8288 14.2672 17.5431L13.2328 16.4569ZM19.5172 12.5431C19.8172 12.2574 19.8288 11.7827 19.5431 11.4828C19.2574 11.1828 18.7827 11.1712 18.4828 11.4569L19.5172 12.5431ZM18.4828 12.5431C18.7827 12.8288 19.2574 12.8172 19.5431 12.5172C19.8288 12.2173 19.8172 11.7426 19.5172 11.4569L18.4828 12.5431ZM14.2672 6.4569C13.9673 6.17123 13.4926 6.18281 13.2069 6.48276C12.9212 6.78271 12.9328 7.25744 13.2328 7.5431L14.2672 6.4569ZM19 12.75C19.4142 12.75 19.75 12.4142 19.75 12C19.75 11.5858 19.4142 11.25 19 11.25V12.75ZM5 11.25C4.58579 11.25 4.25 11.5858 4.25 12C4.25 12.4142 4.58579 12.75 5 12.75V11.25ZM14.2672 17.5431L19.5172 12.5431L18.4828 11.4569L13.2328 16.4569L14.2672 17.5431ZM19.5172 11.4569L14.2672 6.4569L13.2328 7.5431L18.4828 12.5431L19.5172 11.4569ZM19 11.25L5 11.25V12.75L19 12.75V11.25Z" fill="currentColor"/></svg>`;
   const folderIconSvg = `<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" style="color: #b3b3b3;"><path d="M1 4a2 2 0 0 1 2-2h5.155a3 3 0 0 1 2.357 1.158L12.557 6H21a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V4z"></path></svg>`;
   const PLACEHOLDER_SVG_DATA_URI = `url("data:image/svg+xml,%3csvg viewBox='0 0 24 24' fill='none' xmlns='http://www.w3.org/2000/svg'%3e%3cpath d='M12.5 8.89001V18.5M12.5 8.89001V5.57656C12.5 5.36922 12.5 5.26554 12.5347 5.17733C12.5653 5.09943 12.615 5.03047 12.6792 4.97678C12.752 4.91597 12.8503 4.88318 13.047 4.81761L17.447 3.35095C17.8025 3.23245 17.9803 3.17319 18.1218 3.20872C18.2456 3.23982 18.3529 3.31713 18.4216 3.42479C18.5 3.54779 18.5 3.73516 18.5 4.10989V7.42335C18.5 7.63069 18.5 7.73436 18.4653 7.82258C18.4347 7.90048 18.385 7.96943 18.3208 8.02313C18.248 8.08394 18.1497 8.11672 17.953 8.18229L13.553 9.64896C13.1975 9.76746 13.0197 9.82671 12.8782 9.79119C12.7544 9.76009 12.6471 9.68278 12.5784 9.57512C12.5 9.45212 12.5 9.26475 12.5 8.89001ZM12.5 18.5C12.5 19.8807 10.933 21 9 21C7.067 21 5.5 19.8807 5.5 18.5C5.5 17.1192 7.067 16 9 16C10.933 16 12.5 17.1192 12.5 18.5Z' stroke='%23555' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3e%3c/svg%3e")`;
@@ -650,8 +523,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const myPlaysIcon = `<svg viewBox="0 0 24 24" width="20px" height="20px" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 7C16 9.20914 14.2091 11 12 11C9.79086 11 8 9.20914 8 7C8 4.79086 9.79086 3 12 3C14.2091 3 16 4.79086 16 7Z"></path><path d="M12 14C8.13401 14 5 17.134 5 21H19C19 17.134 15.866 14 12 14Z"></path></svg>`;
   const listenersIcon = `<svg width="20px" height="20px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 20V18C13 15.2386 10.7614 13 8 13C5.23858 13 3 15.2386 3 18V20H13ZM13 20H21V19C21 16.0545 18.7614 14 16 14C14.5867 14 13.3103 14.6255 12.4009 15.6311M11 7C11 8.65685 9.65685 10 8 10C6.34315 10 5 8.65685 5 7C5 5.34315 6.34315 4 8 4C9.65685 4 11 5.34315 11 7ZM18 9C18 10.1046 17.1046 11 16 11C14.8954 11 14 10.1046 14 9C14 7.89543 14.8954 7 16 7C17.1046 7 18 7.89543 18 9Z"/></svg>`;
   const innerPlayPlusIconSvg = `<svg width="17px" height="17px" viewBox="0 0 24 24" fill="none"><path d="M6 12H18M12 6V18" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const historyIconSvg = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M4 12C4 16.4183 7.58172 20 12 20C16.4183 20 20 16.4183 20 12C20 7.58172 16.4183 4 12 4C9.61061 4 7.46589 5.04751 6 6.70835C5.91595 6.80358 5.83413 6.90082 5.75463 7M12 8V12L14.5 14.5M5.75391 4.00391V7.00391H8.75391" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const backupRestoreIconSvg = `<svg width="23" height="23" viewBox="0 0 24 24" fill="none"><path d="M12 3V14M12 14L8.5 10.5M12 14L15.5 10.5M4 15V17C4 18.6569 5.34315 20 7 20H17C18.6569 20 20 18.6569 20 17V15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const minimizeIconSvg = `<svg width="25" height="25" viewBox="0 0 24 24" fill="none" style="margin: -2px -2px -3px;"><path d="M6 15L12 9L18 15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const restoreWindowIconSvg = `<svg width="25" height="25" viewBox="0 0 24 24" fill="none" style="margin: -2px -2px -3px;"><path d="M6 9L12 15L18 9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const toastCloseIconSvg = `<svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor"><path d="M1.47 1.47a.75.75 0 0 1 1.06 0L8 6.94l5.47-5.47a.75.75 0 1 1 1.06 1.06L9.06 8l5.47 5.47a.75.75 0 1 1-1.06 1.06L8 9.06l-5.47 5.47a.75.75 0 0 1-1.06-1.06L6.94 8 1.47 2.53a.75.75 0 0 1 0-1.06z"/></svg>`;
@@ -3198,112 +3069,13 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       };
   }
 
-  const BACKUP_CATEGORY_KEYS = {
-    core: [
-      ...GENRE_TAG_SETTINGS_KEYS, STORAGE_KEY_CHAT_PANEL_VISIBLE,
-      ...ARTIST_DISCOGRAPHY_SETTINGS_KEYS, STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU,
-      STORAGE_KEY_GENRE_FILTER_SORT, STORAGE_KEY_GENRE_FILTER_SOURCES, STORAGE_KEY_MATCH_ALL_GENRES,
-      STORAGE_KEY_GROUP_SIMILAR_GENRES, STORAGE_KEY_FILTER_NOISE_GENRES, STORAGE_KEY_ADD_TO_QUEUE,
-      STORAGE_KEY_CREATE_PLAYLIST, STORAGE_KEY_SORT_CURRENT_PLAYLIST, STORAGE_KEY_CREATE_PLAYLIST_PRIVATE,
-      STORAGE_KEY_OPEN_PLAYLIST_AFTER_SORT, STORAGE_KEY_PLACE_PLAYLISTS_IN_FOLDER, STORAGE_KEY_BOXSMIX_FOLDER_NAME,
-      STORAGE_KEY_CHANGE_TITLE_ON_CREATE, STORAGE_KEY_CHANGE_DESCRIPTION_ON_CREATE, STORAGE_KEY_CHANGE_TITLE_ON_MODIFY,
-      STORAGE_KEY_CHANGE_DESCRIPTION_ON_MODIFY, STORAGE_KEY_OVERWRITE_CUSTOM_DESCRIPTION, STORAGE_KEY_COLOR_SORT_MODE,
-      ...DEDICATED_BACKUP_KEYS.core,
-      ...DYNAMIC_PLAYLIST_PREFERENCE_KEYS,
-      STORAGE_KEY_DYNAMIC_SORT_DIRECTION, STORAGE_KEY_USE_ENERGY_WAVE_SHUFFLE, STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT,
-      ...NOW_PLAYING_SETTINGS_KEYS,
-      ...EXTRA_COLUMNS_SETTINGS_KEYS, STORAGE_KEY_RELEASE_DATE_FORMAT,
-      STORAGE_KEY_KEY_DISPLAY_MODE, ...LIKE_BUTTON_SETTINGS_KEYS,
-        STORAGE_KEY_CUSTOM_FILTER_PAGE_SIZE,
-      STORAGE_KEY_ACTIVE_RANGE_FILTER, STORAGE_KEY_FILTER_TITLE, STORAGE_KEY_FILTER_ALBUM, STORAGE_KEY_FILTER_ARTIST,
-      STORAGE_KEY_MATCH_WHOLE_WORD,  STORAGE_KEY_COLUMN_LAYOUT,
-      STORAGE_KEY_CF_RELEASE_DATE_FORMAT,  STORAGE_KEY_CF_KEY_MODE,
-      STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED, STORAGE_KEY_LOCAL_FILES_HANDLING,
-      STORAGE_KEY_PRESERVE_DATE_ADDED, STORAGE_KEY_BACKUP_UNAVAILABLE_ON_REMOVE,
-      STORAGE_KEY_BACKUP_DUPLICATES_ON_REMOVE, ...GENRE_BLACKLIST_SETTINGS_KEYS,
-      STORAGE_KEY_CUSTOM_FILTER_COMPACT_MODE, "boxsmix-ignore-extreme-warning", "boxsmix-large-playlist-action",
-      "boxsmix-massive-playlist-action",
-      "boxsmix-library-sort-albums", "boxsmix-library-sort-artists", "boxsmix-library-sort-folder",
-      "boxsmix-library-sort-global", "boxsmix-vibe-append-name", "boxsmix-vibe-limit-count",
-      "boxsmix-vibe-limit-enabled", "boxsmix-vibe-strictness", "boxsmix-timeline-chart-type",
-      "boxsmix-artist-chart-type", "boxsmix-album-chart-type", "boxsmix-vibe-chart-type"
-    ],
-    presets: [
-      STORAGE_KEY_FILTER_PRESETS, STORAGE_KEY_KEYWORD_GROUPS, STORAGE_KEY_TITLE_ALBUM_KEYWORDS,
-      STORAGE_KEY_ARTIST_KEYWORDS, ...DEDICATED_BACKUP_KEYS.presets
-    ],
-    credentials: [
-      STORAGE_KEY_CHAT_CUSTOM_NAME,
-    ],
-    jobs: [
-      STORAGE_KEY_DYNAMIC_PLAYLIST_JOBS, STORAGE_KEY_DYNAMIC_PLAYLIST_CUSTOM_SCHEDULES,
-      ...DEDICATED_BACKUP_KEYS.jobs,
-      ARTIST_DISCOGRAPHY_MAP_KEY
-    ],
-    history: [
-      ...DEDICATED_BACKUP_KEYS.history
-    ]
-  };
-
-  const INTERNAL_RUNTIME_SETTINGS_KEYS = [
-    STORAGE_KEY_GENRE_WINDOW_POS, EXTRA_COLUMNS_WINDOW_POSITION_KEY, DEDICATED_KEYS.counts,
-    STORAGE_KEY_ANALYSIS_GENRE_SOURCES,
-    "boxsmix-last-version", "boxsmix-hardware-limit", STORAGE_KEY_HISTORY_MIGRATION
-  ];
-
-  function getBackupCategoryKeys(category) {
-    if (category === "core") {
-      return [
-        ...BACKUP_CATEGORY_KEYS.core,
-        ...Object.keys(sortOrderState).map(sortType => `boxsmix-${sortType}-reverse`)
-      ];
-    }
-    return BACKUP_CATEGORY_KEYS[category] || [];
-  }
-
-  function getValidRuntimeSettingsKeysSet() {
-    return new Set([
-      ...getBackupCategoryKeys("core"),
-      ...BACKUP_CATEGORY_KEYS.presets,
-      ...BACKUP_CATEGORY_KEYS.credentials,
-      ...BACKUP_CATEGORY_KEYS.jobs,
-      ...BACKUP_CATEGORY_KEYS.history,
-      ...INTERNAL_RUNTIME_SETTINGS_KEYS
-    ]);
-  }
-
-  const memorySettings: Partial<Record<string, string>> = Object.create(null);
-  let isSettingsHydrated = false;
-
-  const localStorage = {
-    getItem(key) {
-        if (memorySettings[key] !== undefined) return memorySettings[key];
-        if (isSettingsHydrated && isLibrarySettingsKey(key)) return null;
-        let spVal = null;
-        if (Spicetify.LocalStorage) {
-            try { spVal = Spicetify.LocalStorage.get(key); } catch(e) {}
-        }
-        return spVal ?? window.localStorage.getItem(key);
-    },
-    setItem(key, value) {
-        const strVal = String(value);
-        memorySettings[key] = strVal;
-        if (!idb.db) {
-            try { window.localStorage.setItem(key, strVal); } catch(e) {}
-        }
-        idb.set('settings', key, strVal).catch(e => console.error("IDB Save Error:", e));
-    },
-    removeItem(key) {
-        delete memorySettings[key];
-        try { window.localStorage.removeItem(key); } catch(e) {}
-        if (Spicetify.LocalStorage?.remove) {
-            try { Spicetify.LocalStorage.remove(key); } catch(e) {}
-        }
-        idb.del('settings', key).catch(e => console.error("IDB Delete Error:", e));
-    }
-  };
-
   const idb = createBoxsmixCache<BoxsmixStoreValues>();
+  const localStorage = createSettingsStorage({
+    cache: idb,
+    storage: window.localStorage,
+    spicetifyStorage: Spicetify.LocalStorage,
+  });
+  const notificationHistory = createNotificationHistory(idb);
 
   const setPlaylistActionProgress = (message: string) => { mainButton.innerText = message; };
   const pushPlaylistPath = (path: string) => Platform.History.push(path);
@@ -3319,8 +3091,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     getPlatformRootlistRequests: () => Platform.CosmosAsync,
     setPermission: async (uri, permission) => Platform.PlaylistPermissionsAPI.setBasePermission(uri, permission),
     getSettings: () => ({
-      privatePlaylist: createPlaylistPrivate, changeDescriptionOnCreate, placeInFolder: placePlaylistsInFolder,
-      folderName: boxsmixFolderName, openAfterSort: openPlaylistAfterSortEnabled,
+      privatePlaylist: preferences.createPlaylistPrivate, changeDescriptionOnCreate: preferences.changeDescriptionOnCreate, placeInFolder: preferences.placePlaylistsInFolder,
+      folderName: preferences.boxsmixFolderName, openAfterSort: preferences.openPlaylistAfterSortEnabled,
     }),
     isLocal: uri => URI.isLocal(uri),
     toPlaylistPath: uri => URI.fromString(uri)?.toURLPath(true),
@@ -3345,7 +3117,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const setQueueFromTracks = createPlaylistQueue({
     getPlayerAPI: () => Platform.PlayerAPI,
     player: Spicetify.Player,
-    getEnergyWaveShuffle: () => useEnergyWaveShuffle,
+    getEnergyWaveShuffle: () => preferences.useEnergyWaveShuffle,
     notify: showNotification,
   });
 
@@ -3390,7 +3162,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       getFastMetadata: uri => getFastPlaylistMetadata(uri),
       toBase64, setPlaylistImage,
     },
-    getEnergyWaveShuffle: () => useEnergyWaveShuffle,
+    getEnergyWaveShuffle: () => preferences.useEnergyWaveShuffle,
     runSort: (sortType, options) => handleSortAndCreatePlaylist(sortType, options),
     ui: {
       isProcessing: () => isProcessing,
@@ -3416,13 +3188,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
   const customSchedules = createCustomSchedulePicker(localStorage, showConfirmationModal, showNotification);
   const dynamicPlaylists = createDynamicPlaylists({
-    storage: {
-      ...localStorage,
-      setItemCommitted: (key, value) => {
-        memorySettings[key] = value;
-        return idb.setCommitted('settings', key, value);
-      },
-    },
+    storage: localStorage,
     schedules: customSchedules,
     history: {
       read: key => idb.get('jobHistory', key),
@@ -3478,7 +3244,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     sorting: {
       getMenuItems: () => buttonStyles.menuItems,
       isSortReversed: sortType => !!sortOrderState[sortType],
-      getEnergyWaveShuffleEnabled: () => useEnergyWaveShuffle,
+      getEnergyWaveShuffleEnabled: () => preferences.useEnergyWaveShuffle,
       getCleanTitle, applyStandardSort, getCamelotSortValue, randomizedEnergyWaveSort, shuffleArray,
       deduplicateTracks: async (tracks, artistContext, sortType) => (await deduplicateTracks(tracks, true, artistContext, () => {}, sortType)).unique,
       energyWaveSort: (tracks, reverse) => energyWaveSort(tracks, 'wave', { reverse }),
@@ -3490,7 +3256,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       fallbackCover: FALLBACK_COVER_URI, placeholderSvg: PLACEHOLDER_SVG_DATA_URI, settingsIcon: settingsIconSvg,
     },
     getCurrentUri, fetchUserLibrary, escapeRegExp,
-    getLocalFilesHandling: () => localFilesHandling,
+    getLocalFilesHandling: () => preferences.localFilesHandling,
     getArtistDetails: async uri => {
       const response = await GraphQL.Request(GraphQL.Definitions.queryArtistOverview, { uri, locale: 'en', includePrerelease: false });
       const artist = response.data.artistUnion;
@@ -3517,7 +3283,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       getMetadata: uri => PlaylistAPI.getMetadata(uri),
       setAttributes: (uri, attributes) => PlaylistAPI.setAttributes(uri, attributes),
       getUserDisplayName: async () => (await Platform.UserAPI.getUser()).displayName,
-      getOverwriteCustomDescription: () => overwriteCustomDescription,
+      getOverwriteCustomDescription: () => preferences.overwriteCustomDescription,
       movePlaylistToTop, addPlaylistToLibrary, isDefaultMosaicCover, setPlaylistImage,
       writeTracks: (id, uris, replace) => writeManagedPlaylistTracks(id, getReplacementTrackUris(uris), replace),
       navigateToPlaylist,
@@ -3618,7 +3384,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     getArtistTracks: (uri, progress) => getShuffleArtistTracks(uri, artistCatalogReads, progress),
     metadata: playlistSortMetadata,
     sorting: playlistSorting,
-    getSettings: () => ({ useEnergyWaveShuffle, energyWaveShuffleLimit }),
+    getSettings: () => ({ useEnergyWaveShuffle: preferences.useEnergyWaveShuffle, energyWaveShuffleLimit: preferences.energyWaveShuffleLimit }),
     setQueueFromTracks,
     progress: setPlaylistActionProgress,
   });
@@ -3669,15 +3435,15 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     settings: {
       storage: localStorage,
       getTargets: () => ({
-        addToQueue: addToQueueEnabled, createPlaylist: createPlaylistAfterSort, sortCurrentPlaylist: sortCurrentPlaylistEnabled,
-        openAfterSort: openPlaylistAfterSortEnabled, changeTitleOnCreate, changeTitleOnModify, changeDescriptionOnModify, overwriteCustomDescription,
+        addToQueue: preferences.addToQueueEnabled, createPlaylist: preferences.createPlaylistAfterSort, sortCurrentPlaylist: preferences.sortCurrentPlaylistEnabled,
+        openAfterSort: preferences.openPlaylistAfterSortEnabled, changeTitleOnCreate: preferences.changeTitleOnCreate, changeTitleOnModify: preferences.changeTitleOnModify, changeDescriptionOnModify: preferences.changeDescriptionOnModify, overwriteCustomDescription: preferences.overwriteCustomDescription,
       }),
       isReversed: sortType => !!sortOrderState[sortType],
-      getPreserveDateBehavior: () => preserveDateBehavior,
-      setPreserveDateBehavior: choice => { preserveDateBehavior = choice; },
-      getLocalFilesHandling: () => localFilesHandling,
-      getEnergyWaveShuffle: () => useEnergyWaveShuffle,
-      getColorSortMode: () => colorSortMode,
+      getPreserveDateBehavior: () => preferences.preserveDateBehavior,
+      setPreserveDateBehavior: choice => { preferences.preserveDateBehavior = choice; },
+      getLocalFilesHandling: () => preferences.localFilesHandling,
+      getEnergyWaveShuffle: () => preferences.useEnergyWaveShuffle,
+      getColorSortMode: () => preferences.colorSortMode,
       readTrash: () => {
         let songs = {};
         let artists = {};
@@ -3855,10 +3621,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       addHoverEffect,
       confirm: showConfirmationModal,
       notify: showNotification,
-      recordSilentSkip: message => {
-        appendNotificationHistoryEntry(message, 'info');
-        idb.set('notificationHistory', 'logs', notificationHistoryCache);
-      },
+      recordSilentSkip: message => notificationHistory.record(message, 'info', false),
       refreshWindowDisplay: (): void => { genreTags.refreshWindowDisplay(); },
       isBlocking: (): boolean => genreTags.isBlocking(),
       onSettingsChange: saveSettings,
@@ -4019,20 +3782,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       stickyNotificationContainer = notificationContainer.children[2];
   }
 
-  function appendNotificationHistoryEntry(text: string, type: string) {
-      const notifEntry = {
-          id: Date.now() + Math.random(),
-          text: text,
-          type: type,
-          timestamp: Date.now(),
-          count: 1
-      };
-      notificationHistoryCache.unshift(notifEntry);
-      if (notificationHistoryCache.length > MAX_NOTIFICATION_HISTORY) {
-          notificationHistoryCache.pop();
-      }
-  }
-
   function showNotification(text, typeOrIsError: boolean | string = false, duration = 5000) {
       let type = 'info';
       if (typeof typeOrIsError === 'boolean') {
@@ -4046,13 +3795,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       const isSticky = type === 'sticky';
       if (isSticky && arguments.length < 3) duration = 0;
 
-      if (notificationHistoryCache.length > 0 && notificationHistoryCache[0].text === text && notificationHistoryCache[0].type === type) {
-          notificationHistoryCache[0].timestamp = Date.now();
-          notificationHistoryCache[0].count = (notificationHistoryCache[0].count || 1) + 1;
-      } else {
-          appendNotificationHistoryEntry(text, type);
-      }
-      idb.set('notificationHistory', 'logs', notificationHistoryCache);
+      notificationHistory.record(text, type);
 
       const container = isSticky ? stickyNotificationContainer : normalNotificationContainer;
       const toast = document.createElement('div');
@@ -4196,600 +3939,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     "\\(Pre-Game\\)",
   ];
 
-  let sortOrderState = {
-    tasteMatch: false,
-    playCount: false,
-    popularity: false,
-    artistMonthlyListeners: false,
-    releaseDate: false,
-    trueReleaseDate: false,
-    artistReleaseDate: false,
-
-    averageColor: false,
-    energyWave: false,
-    tempo: false,
-    energy: false,
-    danceability: false,
-    valence: false,
-    acousticness: false,
-    instrumentalness: false,
-    key: false,
-    filterLiked: false,
-    sortByLiked: false,
-    filterSingles: false,
-    filterAlbums: false,
-    filterAlbumsCompilations: false,
-    filterAlbumsEPsCompilations: false,
-    filterAlbumsEPsSingles: false,
-    filterAlbumsEPs: false
-  };
-
-  function loadSettings() {
-    releaseDateFormat = localStorage.getItem(STORAGE_KEY_RELEASE_DATE_FORMAT) || 'YYYY-MM-DD';
-    const lastVersion = localStorage.getItem("boxsmix-last-version");
-    if (lastVersion !== boxsmixPackage.version) {
-        hasNewUpdate = true;
-    }
-    matchAllGenres = localStorage.getItem(STORAGE_KEY_MATCH_ALL_GENRES) === "true";
-    groupSimilarGenres = localStorage.getItem(STORAGE_KEY_GROUP_SIMILAR_GENRES) !== "false";
-    filterNoiseGenres = localStorage.getItem(STORAGE_KEY_FILTER_NOISE_GENRES) !== "false";
-    const addToQueueStored = localStorage.getItem(STORAGE_KEY_ADD_TO_QUEUE);
-    addToQueueEnabled = addToQueueStored === null ? false : addToQueueStored === "true";
-    createPlaylistAfterSort = localStorage.getItem(STORAGE_KEY_CREATE_PLAYLIST) !== "false";
-    const sortCurrentPlaylistStored = localStorage.getItem(STORAGE_KEY_SORT_CURRENT_PLAYLIST);
-    sortCurrentPlaylistEnabled = sortCurrentPlaylistStored === null ? false : sortCurrentPlaylistStored === "true";
-    const createPlaylistPrivateStored = localStorage.getItem(STORAGE_KEY_CREATE_PLAYLIST_PRIVATE);
-    createPlaylistPrivate = createPlaylistPrivateStored === null ? true : createPlaylistPrivateStored === "true";
-    const openPlaylistStored = localStorage.getItem(STORAGE_KEY_OPEN_PLAYLIST_AFTER_SORT);
-    openPlaylistAfterSortEnabled = openPlaylistStored === null ? false : openPlaylistStored === "true";
-
-    keyDisplayMode = localStorage.getItem(STORAGE_KEY_KEY_DISPLAY_MODE) || 'standard';
-    colorSortMode = localStorage.getItem(STORAGE_KEY_COLOR_SORT_MODE) || 'perceptual';
-    dedicatedPlaylists.loadSettings();
-    placePlaylistsInFolder = localStorage.getItem(STORAGE_KEY_PLACE_PLAYLISTS_IN_FOLDER) === "true";
-    boxsmixFolderName = localStorage.getItem(STORAGE_KEY_BOXSMIX_FOLDER_NAME) || "BoxsMix Library";
-    const changeTitleOnCreateStored = localStorage.getItem(STORAGE_KEY_CHANGE_TITLE_ON_CREATE);
-    changeTitleOnCreate = changeTitleOnCreateStored === null ? false : changeTitleOnCreateStored === "true";
-    const changeDescOnCreateStored = localStorage.getItem(STORAGE_KEY_CHANGE_DESCRIPTION_ON_CREATE);
-    changeDescriptionOnCreate = changeDescOnCreateStored === null ? true : changeDescOnCreateStored === "true";
-    const changeTitleStored = localStorage.getItem(STORAGE_KEY_CHANGE_TITLE_ON_MODIFY);
-    changeTitleOnModify = changeTitleStored === null ? false : changeTitleStored === "true";
-    const changeDescStored = localStorage.getItem(STORAGE_KEY_CHANGE_DESCRIPTION_ON_MODIFY);
-    changeDescriptionOnModify = changeDescStored === null ? true : changeDescStored === "true";
-    const overwriteDescStored = localStorage.getItem(STORAGE_KEY_OVERWRITE_CUSTOM_DESCRIPTION);
-    overwriteCustomDescription = overwriteDescStored === null ? true : overwriteDescStored === "true";
-    chatController.loadVisibility();
-    likeButton.loadSettings();
-    useEnergyWaveShuffle = localStorage.getItem(STORAGE_KEY_USE_ENERGY_WAVE_SHUFFLE) === "true";
-    energyWaveShuffleLimit = localStorage.getItem(STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT) || 'all';
-
-    artistDiscography.loadSettings();
-    const showShuffleContextMenuStored = localStorage.getItem(STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU);
-    showShuffleContextMenu = showShuffleContextMenuStored === null ? true : showShuffleContextMenuStored === "true";
-    genreTags.loadSettings();
-    rangeExcludeUnlistened = localStorage.getItem(STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED) === "true";
-    localFilesHandling = localStorage.getItem(STORAGE_KEY_LOCAL_FILES_HANDLING) || 'convert_keep';
-
-    cfColumnFormats.releaseDate = localStorage.getItem(STORAGE_KEY_CF_RELEASE_DATE_FORMAT) || 'YYYY-MM-DD';
-
-    cfColumnFormats.key = localStorage.getItem(STORAGE_KEY_CF_KEY_MODE) || 'standard';
-    preserveDateBehavior = localStorage.getItem(STORAGE_KEY_PRESERVE_DATE_ADDED) || 'ask';
-    genreBlacklist.loadSettings();
-
-    for (const sortType in sortOrderState) {
-        const storedValue = localStorage.getItem(`boxsmix-${sortType}-reverse`);
-        sortOrderState[sortType] = storedValue === "true";
-    }
-
-    nowPlayingData.loadSettings();
-    extraColumns.loadSettings();
-  }
-
-  function saveSettings() {
-    extraColumns.saveSettings();
-    localStorage.setItem(STORAGE_KEY_RELEASE_DATE_FORMAT, releaseDateFormat);
-    localStorage.setItem(STORAGE_KEY_MATCH_ALL_GENRES, matchAllGenres);
-    localStorage.setItem(STORAGE_KEY_GROUP_SIMILAR_GENRES, groupSimilarGenres);
-    localStorage.setItem(STORAGE_KEY_FILTER_NOISE_GENRES, filterNoiseGenres);
-    localStorage.setItem(STORAGE_KEY_ADD_TO_QUEUE, addToQueueEnabled);
-    localStorage.setItem(STORAGE_KEY_CREATE_PLAYLIST, createPlaylistAfterSort);
-    localStorage.setItem(STORAGE_KEY_SORT_CURRENT_PLAYLIST, sortCurrentPlaylistEnabled);
-    localStorage.setItem(STORAGE_KEY_CREATE_PLAYLIST_PRIVATE, createPlaylistPrivate);
-    localStorage.setItem(STORAGE_KEY_OPEN_PLAYLIST_AFTER_SORT, openPlaylistAfterSortEnabled);
-
-    localStorage.setItem(STORAGE_KEY_KEY_DISPLAY_MODE, keyDisplayMode);
-    localStorage.setItem(STORAGE_KEY_COLOR_SORT_MODE, colorSortMode);
-    dedicatedPlaylists.saveSettings();
-    localStorage.setItem(STORAGE_KEY_PLACE_PLAYLISTS_IN_FOLDER, placePlaylistsInFolder);
-    localStorage.setItem(STORAGE_KEY_BOXSMIX_FOLDER_NAME, boxsmixFolderName);
-    localStorage.setItem(STORAGE_KEY_CHANGE_TITLE_ON_CREATE, changeTitleOnCreate);
-    localStorage.setItem(STORAGE_KEY_CHANGE_DESCRIPTION_ON_CREATE, changeDescriptionOnCreate);
-    localStorage.setItem(STORAGE_KEY_CHANGE_TITLE_ON_MODIFY, changeTitleOnModify);
-    localStorage.setItem(STORAGE_KEY_CHANGE_DESCRIPTION_ON_MODIFY, changeDescriptionOnModify);
-    localStorage.setItem(STORAGE_KEY_OVERWRITE_CUSTOM_DESCRIPTION, overwriteCustomDescription);
-    chatController.saveVisibility();
-    likeButton.saveSettings();
-    localStorage.setItem(STORAGE_KEY_USE_ENERGY_WAVE_SHUFFLE, useEnergyWaveShuffle);
-    localStorage.setItem(STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT, energyWaveShuffleLimit);
-    nowPlayingData.saveSettings();
-
-    artistDiscography.saveSettings();
-    localStorage.setItem(STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU, showShuffleContextMenu);
-    genreTags.saveSettings();
-    localStorage.setItem(STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED, rangeExcludeUnlistened);
-    localStorage.setItem(STORAGE_KEY_LOCAL_FILES_HANDLING, localFilesHandling);
-
-    localStorage.setItem(STORAGE_KEY_CF_RELEASE_DATE_FORMAT, cfColumnFormats.releaseDate);
-
-    localStorage.setItem(STORAGE_KEY_CF_KEY_MODE, cfColumnFormats.key);
-    localStorage.setItem(STORAGE_KEY_PRESERVE_DATE_ADDED, preserveDateBehavior);
-    genreBlacklist.saveSettings();
-
-    for (const sortType in sortOrderState) {
-      localStorage.setItem(`boxsmix-${sortType}-reverse`, sortOrderState[sortType]);
-    }
-
-    try { genreTags.updateGenresContextMenu(); } catch(e) { console.error("BoxsMix: Context Menu Update Error", e); }
-
-    try { artistDiscography.updateContextMenu(); } catch(e) { console.error("BoxsMix: Context Menu Update Error", e); }
-    try { updateShuffleContextMenu(); } catch(e) { console.error("BoxsMix: Context Menu Update Error", e); }
-  }
-
-  window.BoxsmixSyncUtils = {
-    exportAllSettings: async (options = {}) => {
-      const {
-        includePresets = true,
-        includeCredentials = true,
-        includeJobs = true,
-        includeHistory = false,
-        excludeDefaults = true
-      } = options;
-
-      const includedCategories = {
-        core: true,
-        presets: Boolean(includePresets),
-        credentials: Boolean(includeCredentials),
-        jobs: Boolean(includeJobs),
-        history: Boolean(includeHistory)
-      };
-
-      const payload: BoxsmixBackup = {
-        version: 2,
-        appVersion: boxsmixPackage.version,
-        timestamp: Date.now(),
-        includedCategories,
-        settings: {}
-      };
-
-      const isDefaultValue = (key, value) => {
-        const DEFAULT_SETTINGS = {
-          ...DEFAULT_GENRE_TAG_STORAGE_VALUES,
-          ...DEFAULT_ARTIST_DISCOGRAPHY_STORAGE_VALUES,
-          [STORAGE_KEY_CHAT_PANEL_VISIBLE]: "false",
-
-          [STORAGE_KEY_SHOW_SHUFFLE_CONTEXT_MENU]: "true",
-          [STORAGE_KEY_GENRE_FILTER_SORT]: "default",
-          [STORAGE_KEY_ADD_TO_QUEUE]: "false",
-          [STORAGE_KEY_CREATE_PLAYLIST]: "true",
-          [STORAGE_KEY_SORT_CURRENT_PLAYLIST]: "false",
-          [STORAGE_KEY_CREATE_PLAYLIST_PRIVATE]: "true",
-          [STORAGE_KEY_OPEN_PLAYLIST_AFTER_SORT]: "false",
-          [STORAGE_KEY_PLACE_PLAYLISTS_IN_FOLDER]: "false",
-          [STORAGE_KEY_BOXSMIX_FOLDER_NAME]: "BoxsMix Library",
-          [STORAGE_KEY_CHANGE_TITLE_ON_CREATE]: "false",
-          [STORAGE_KEY_CHANGE_DESCRIPTION_ON_CREATE]: "true",
-          [STORAGE_KEY_CHANGE_TITLE_ON_MODIFY]: "false",
-          [STORAGE_KEY_CHANGE_DESCRIPTION_ON_MODIFY]: "true",
-          [STORAGE_KEY_OVERWRITE_CUSTOM_DESCRIPTION]: "true",
-          ...DEFAULT_DEDICATED_STORAGE_VALUES,
-          [STORAGE_KEY_COLOR_SORT_MODE]: "perceptual",
-          [STORAGE_KEY_DYNAMIC_PLAYLIST_JOBS]: "[]",
-          [STORAGE_KEY_DYNAMIC_PLAYLIST_CUSTOM_SCHEDULES]: "[]",
-          [STORAGE_KEY_DYNAMIC_SORT_TYPE]: "playCount",
-          [STORAGE_KEY_DYNAMIC_SCHEDULE]: "86400000",
-          [STORAGE_KEY_DYNAMIC_UPDATE_SOURCE]: "true",
-          [STORAGE_KEY_USE_ENERGY_WAVE_SHUFFLE]: "false",
-          [STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT]: "all",
-          ...DEFAULT_NOW_PLAYING_STORAGE_VALUES,
-
-          [STORAGE_KEY_RELEASE_DATE_FORMAT]: "YYYY-MM-DD",
-          [STORAGE_KEY_MATCH_ALL_GENRES]: "false",
-          [STORAGE_KEY_GROUP_SIMILAR_GENRES]: "true",
-          [STORAGE_KEY_FILTER_NOISE_GENRES]: "true",
-
-          [STORAGE_KEY_KEY_DISPLAY_MODE]: "standard",
-          ...DEFAULT_LIKE_BUTTON_STORAGE_VALUES,
-
-
-          [STORAGE_KEY_FILTER_PRESETS]: "{}",
-          [STORAGE_KEY_KEYWORD_GROUPS]: "{}",
-          [STORAGE_KEY_TITLE_ALBUM_KEYWORDS]: "[]",
-          [STORAGE_KEY_ARTIST_KEYWORDS]: "[]",
-          [STORAGE_KEY_CUSTOM_FILTER_PAGE_SIZE]: "100",
-          [STORAGE_KEY_ACTIVE_RANGE_FILTER]: "releaseDate",
-          [STORAGE_KEY_FILTER_TITLE]: "true",
-          [STORAGE_KEY_FILTER_ALBUM]: "true",
-          [STORAGE_KEY_FILTER_ARTIST]: "true",
-          [STORAGE_KEY_MATCH_WHOLE_WORD]: "false",
-          [STORAGE_KEY_RANGE_EXCLUDE_UNLISTENED]: "false",
-          [STORAGE_KEY_LOCAL_FILES_HANDLING]: "convert_keep",
-          [STORAGE_KEY_GENRE_FILTER_SOURCES]: JSON.stringify(DEFAULT_GENRE_FILTER_SOURCES),
-
-          [STORAGE_KEY_CF_RELEASE_DATE_FORMAT]: "YYYY-MM-DD",
-
-          [STORAGE_KEY_CF_KEY_MODE]: "standard",
-          [STORAGE_KEY_PRESERVE_DATE_ADDED]: "ask",
-          [STORAGE_KEY_BACKUP_UNAVAILABLE_ON_REMOVE]: "false",
-          [STORAGE_KEY_BACKUP_DUPLICATES_ON_REMOVE]: "false",
-          ...DEFAULT_GENRE_BLACKLIST_STORAGE_VALUES,
-        };
-
-        if (key === NOW_PLAYING_CONFIG_KEY) return isDefaultNowPlayingConfig(value);
-
-        const isDefaultColumnSetting = isDefaultExtraColumnsSetting(key, value);
-        if (isDefaultColumnSetting !== undefined) return isDefaultColumnSetting;
-        if (key.startsWith("boxsmix-") && key.endsWith("-reverse")) {
-          return value === "false";
-        }
-
-        return value === DEFAULT_SETTINGS[key];
-      };
-
-      const keysToExport = [
-        ...getBackupCategoryKeys("core"),
-        ...(includedCategories.presets ? getBackupCategoryKeys("presets") : []),
-        ...(includedCategories.credentials ? getBackupCategoryKeys("credentials") : []),
-        ...(includedCategories.jobs ? getBackupCategoryKeys("jobs") : []),
-        ...(includedCategories.history ? getBackupCategoryKeys("history") : [])
-      ];
-
-      keysToExport.forEach(key => {
-        const val = localStorage.getItem(key);
-        if (val !== null && val !== "undefined" && (!excludeDefaults || !isDefaultValue(key, val))) {
-          payload.settings[key] = val;
-        }
-      });
-
-      if (includedCategories.presets) {
-        const customCovers = await dedicatedPlaylists.exportCovers();
-        if (Object.keys(customCovers).length > 0) {
-          payload.generatedCovers = customCovers;
-        }
-      }
-
-      if (includedCategories.history) {
-        const allJobHistory = await dynamicPlaylists.exportHistory();
-        if (Object.keys(allJobHistory).length > 0) {
-          payload.jobHistory = allJobHistory;
-        }
-      }
-
-      return payload;
-    },
-    importAllSettings: async (payload, options = {}) => {
-      if (!payload || typeof payload !== "object") {
-        throw new Error("Invalid backup file format.");
-      }
-
-      const settingsData = payload.settings || payload.localStorage || (!payload.includedCategories ? payload : null);
-      if (!settingsData || typeof settingsData !== "object") {
-        throw new Error("No valid settings found in backup file.");
-      }
-
-      const {
-        includePresets = true,
-        includeCredentials = true,
-        includeJobs = true,
-        includeHistory = false
-      } = options;
-
-      const userSelectedCategories = {
-        core: true,
-        presets: Boolean(includePresets),
-        credentials: Boolean(includeCredentials),
-        jobs: Boolean(includeJobs),
-        history: Boolean(includeHistory)
-      };
-
-      const fileIncludedCategories = payload.includedCategories || null;
-      const categoriesOrder = ["core", "presets", "credentials", "jobs", "history"];
-      let importedKeyCount = 0;
-
-      for (const cat of categoriesOrder) {
-        if (!userSelectedCategories[cat]) continue;
-        if (fileIncludedCategories && fileIncludedCategories[cat] === false) continue;
-
-        const catKeys = getBackupCategoryKeys(cat);
-        const hasAnyKeyInFile = cat === "core" || Boolean(fileIncludedCategories?.[cat]) || catKeys.some(k => Object.prototype.hasOwnProperty.call(settingsData, k));
-        if (!hasAnyKeyInFile) continue;
-
-        for (const key of catKeys) {
-          if (Object.prototype.hasOwnProperty.call(settingsData, key) && settingsData[key] !== null && settingsData[key] !== undefined) {
-            localStorage.setItem(key, String(settingsData[key]));
-            importedKeyCount++;
-          } else if (fileIncludedCategories?.[cat] === true || cat === "core") {
-            localStorage.removeItem(key);
-          }
-        }
-      }
-
-      if (userSelectedCategories.presets && (!fileIncludedCategories || fileIncludedCategories.presets !== false)) {
-        await dedicatedPlaylists.restoreCovers(payload.generatedCovers);
-      }
-
-      if (userSelectedCategories.history && (!fileIncludedCategories || fileIncludedCategories.history !== false)) {
-        if (payload.jobHistory && typeof payload.jobHistory === "object") {
-          await dynamicPlaylists.restoreHistory(payload.jobHistory);
-        }
-      }
-
-      loadSettings();
-      document.querySelectorAll<HTMLElement>(".submenu").forEach(sm => sm.remove());
-      areSubMenusCreated = false;
-      likeButton.applySettings();
-      try { genreTags.updateGenresContextMenu(); } catch (e) {}
-
-      try { artistDiscography.updateContextMenu(); } catch (e) {}
-      try { updateShuffleContextMenu(); } catch (e) {}
-      void nowPlayingData.display(true);
-      try { genreTags.displayGenreTags(); } catch (e) {}
-      try { genreTags.updateArtistPageGenres(); } catch (e) {}
-      try { onPageChange(); } catch (e) {}
-
-      const confirmed = await showConfirmationModal({
-        title: "Settings Restored",
-        description: `Successfully imported ${importedKeyCount} settings. Reload Spotify now to ensure all interface and background changes take full effect?`,
-        confirmText: "Reload",
-        cancelText: "Later"
-      });
-
-      if (confirmed === "confirm") {
-        location.reload();
-      } else {
-        const existingSettingsOverlay = document.getElementById("boxsmix-settings-overlay");
-        if (existingSettingsOverlay) {
-          if (typeof existingSettingsOverlay._closeImmediate === "function") {
-            existingSettingsOverlay._closeImmediate();
-          } else {
-            existingSettingsOverlay.remove();
-          }
-          showSettingsModal();
-        }
-      }
-    }
-  };
-
-  function showBackupRestoreModal() {
-    const existing = document.getElementById("boxsmix-backup-restore-overlay");
-    if (existing) {
-      existing._cleanup?.();
-      existing.remove();
-    }
-
-    const overlay = document.createElement("div");
-    overlay.id = "boxsmix-backup-restore-overlay";
-    overlay.className = "boxsmix-font-scope";
-    overlay.style.cssText = `
-      position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-      background-color: rgba(0, 0, 0, 0.7); z-index: 2010;
-      display: flex; justify-content: center; align-items: center;
-      backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
-      opacity: 0; transition: opacity 0.2s ease;
-    `;
-
-    const modalContainer = document.createElement("div");
-    modalContainer.className = "boxsmix-backup-restore-modal boxsmix-modal-container boxsmix-font-scope";
-    modalContainer.style.cssText = `
-      box-sizing: border-box !important;
-      position: relative !important;
-      width: min(480px, 92vw) !important;
-      max-width: 480px !important;
-      min-width: min(320px, 92vw) !important;
-      min-height: 0 !important;
-      max-height: 90vh !important;
-      flex-shrink: 0 !important;
-      border-radius: 30px;
-      overflow: hidden;
-      background-color: #181818 !important;
-      color: var(--spice-text, #ffffff);
-      border: 2px solid #282828;
-      display: flex;
-      flex-direction: column;
-      box-shadow: 0 16px 48px rgba(0,0,0,0.6);
-    `;
-
-    const shadowRoot = modalContainer.attachShadow({ mode: "open" });
-
-    shadowRoot.innerHTML = `
-      <style>
-        :host { font-family: 'SpotifyMixUI', sans-serif !important; color: #fff; display: flex; flex-direction: column; width: 100%; }
-        *, *::before, *::after { box-sizing: border-box; font-family: 'SpotifyMixUI', sans-serif !important; }
-        .sp-br-header { padding: 26px 32px 16px !important; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #282828; flex-shrink: 0; }
-        .sp-br-title { margin: 0; font-size: 24px; font-weight: 700; color: #ffffff; }
-        .sp-br-close-btn { background: transparent; border: none; color: #b3b3b3; cursor: pointer; padding: 0; display: flex; align-items: center; transition: color 0.2s ease; }
-        .sp-br-close-btn:hover { color: #ffffff; }
-        .sp-br-body { padding: 18px 32px 20px !important; flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; scrollbar-width: thin; scrollbar-color: #333333 #181818; }
-        .sp-br-subtitle { color: #b3b3b3; font-size: 13.5px; line-height: 1.45; margin: 0 0 8px 0; }
-        .sp-br-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.06); gap: 16px; }
-        .sp-br-row:last-child { border-bottom: none; }
-        .sp-br-row-info { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
-        .sp-br-row-title { color: #ffffff; font-size: 15px; font-weight: 550; display: flex; align-items: center; gap: 8px; }
-        .sp-br-badge { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; padding: 2px 6px; border-radius: 6px; background: rgba(30, 215, 96, 0.15); color: #1ed760; }
-        .sp-br-row-desc { color: #9e9e9e; font-size: 12.5px; line-height: 1.35; }
-        .sp-br-switch { position: relative; display: inline-block; width: 40px; height: 24px; flex-shrink: 0; }
-        .sp-br-switch input { opacity: 0; width: 0; height: 0; }
-        .sp-br-slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #484848; border-radius: 24px; transition: 0.2s; }
-        .sp-br-slider:before { position: absolute; content: ""; height: 18px; width: 18px; left: 3px; bottom: 3px; background-color: white; border-radius: 50%; transition: 0.2s; }
-        .sp-br-switch input:checked + .sp-br-slider { background-color: #1DB954; }
-        .sp-br-switch input:checked + .sp-br-slider:before { transform: translateX(16px); }
-        .sp-br-switch input:disabled + .sp-br-slider { opacity: 0.55; cursor: not-allowed; }
-        .sp-br-footer { padding: 16px 32px 22px !important; border-top: 1px solid #282828; display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 10px; flex-shrink: 0; background: #181818; }
-        .sp-br-btn { padding: 9px 18px; border-radius: 20px; border: none; cursor: pointer; font-weight: 600; font-size: 13px; text-transform: uppercase; display: inline-flex; align-items: center; gap: 8px; transition: background-color 0.2s ease, transform 0.1s ease, opacity 0.2s ease; }
-        .sp-br-btn:active { transform: scale(0.97); }
-        .sp-br-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-        .sp-br-btn svg { width: 16px; height: 16px; flex-shrink: 0; }
-        .sp-br-btn-secondary { background-color: #333333; color: #ffffff; }
-        .sp-br-btn-secondary:hover:not(:disabled) { background-color: #444444; }
-        .sp-br-btn-primary { background-color: #1ED760; color: #000000; }
-        .sp-br-btn-primary:hover:not(:disabled) { background-color: #3BE377; }
-        .sp-br-btn-primary svg path { fill: #000000; }
-      </style>
-      <div class="sp-br-header">
-        <h2 class="sp-br-title">Backup &amp; Restore</h2>
-        <button class="sp-br-close-btn" id="sp-br-close" aria-label="Close">${closeModalIcon20Svg}</button>
-      </div>
-      <div class="sp-br-body">
-        <p class="sp-br-subtitle">Select which categories to include when exporting to a backup file or restoring from one.</p>
-        <div class="sp-br-row">
-          <div class="sp-br-row-info">
-            <div class="sp-br-row-title">Core Settings &amp; Preferences <span class="sp-br-badge">Always On</span></div>
-            <div class="sp-br-row-desc">Sorting behaviors, extra columns, UI toggles, context menus, filter settings, and Genre Blacklist rules.</div>
-          </div>
-          <label class="sp-br-switch">
-            <input type="checkbox" checked disabled>
-            <span class="sp-br-slider"></span>
-          </label>
-        </div>
-        <div class="sp-br-row">
-          <div class="sp-br-row-info">
-            <div class="sp-br-row-title">Presets, Overrides &amp; Appearance</div>
-            <div class="sp-br-row-desc">Custom Filter presets, keyword groups, and Dedicated Playlist card appearance and covers.</div>
-          </div>
-          <label class="sp-br-switch">
-            <input type="checkbox" id="sp-br-presets" checked>
-            <span class="sp-br-slider"></span>
-          </label>
-        </div>
-        <div class="sp-br-row">
-          <div class="sp-br-row-info">
-            <div class="sp-br-row-title">Chat Display Name</div>
-            <div class="sp-br-row-desc">Uncheck if sharing your backup publicly.</div>
-          </div>
-          <label class="sp-br-switch">
-            <input type="checkbox" id="sp-br-credentials" aria-label="Include chat display name" checked>
-            <span class="sp-br-slider"></span>
-          </label>
-        </div>
-        <div class="sp-br-row">
-          <div class="sp-br-row-info">
-            <div class="sp-br-row-title">Dynamic Jobs &amp; Playlist Links</div>
-            <div class="sp-br-row-desc">Dynamic Playlist jobs &amp; schedules, Dedicated Playlist links, and Artist Discography playlist mappings.</div>
-          </div>
-          <label class="sp-br-switch">
-            <input type="checkbox" id="sp-br-jobs" checked>
-            <span class="sp-br-slider"></span>
-          </label>
-        </div>
-        <div class="sp-br-row">
-          <div class="sp-br-row-info">
-            <div class="sp-br-row-title">Recent Activity &amp; Rolling History</div>
-            <div class="sp-br-row-desc">Dynamic Playlist anti-repeat track history and Random Genre Explorer history.</div>
-          </div>
-          <label class="sp-br-switch">
-            <input type="checkbox" id="sp-br-history">
-            <span class="sp-br-slider"></span>
-          </label>
-        </div>
-      </div>
-      <div class="sp-br-footer">
-        <input type="file" id="sp-br-file-input" accept=".json,application/json" style="display: none;">
-        <button id="sp-br-import-btn" class="sp-br-btn sp-br-btn-secondary">
-          ${loadIconSVG}
-          <span>Import Backup</span>
-        </button>
-        <button id="sp-br-export-btn" class="sp-br-btn sp-br-btn-primary">
-          ${saveIconSVG}
-          <span>Export Backup</span>
-        </button>
-      </div>
-    `;
-
-    document.body.appendChild(overlay);
-    overlay.appendChild(modalContainer);
-
-    requestAnimationFrame(() => {
-      overlay.style.opacity = "1";
-    });
-
-    let isClosing = false;
-    const onKeyDown = (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        closeModal();
-      }
-    };
-
-    overlay._cleanup = () => {
-      document.removeEventListener("keydown", onKeyDown, true);
-    };
-
-    const closeModal = () => {
-      if (isClosing) return;
-      isClosing = true;
-      overlay._cleanup?.();
-      overlay.style.opacity = "0";
-      overlay.style.pointerEvents = "none";
-      setTimeout(() => overlay.remove(), 200);
-    };
-
-    document.addEventListener("keydown", onKeyDown, true);
-    (shadowRoot.getElementById("sp-br-close") as HTMLButtonElement).addEventListener("click", closeModal);
-    overlay.addEventListener("click", (e) => {
-      if (e.target === overlay) closeModal();
-    });
-
-    const getSelectedOptions = () => ({
-      includePresets: (shadowRoot.getElementById("sp-br-presets") as HTMLInputElement).checked,
-      includeCredentials: (shadowRoot.getElementById("sp-br-credentials") as HTMLInputElement).checked,
-      includeJobs: (shadowRoot.getElementById("sp-br-jobs") as HTMLInputElement).checked,
-      includeHistory: (shadowRoot.getElementById("sp-br-history") as HTMLInputElement).checked
-    });
-
-    const exportBtn = (shadowRoot.getElementById("sp-br-export-btn") as HTMLButtonElement);
-    const importBtn = (shadowRoot.getElementById("sp-br-import-btn") as HTMLButtonElement);
-    const fileInput = (shadowRoot.getElementById("sp-br-file-input") as HTMLInputElement);
-
-    exportBtn.addEventListener("click", async () => {
-      exportBtn.disabled = true;
-      try {
-        const payload = await window.BoxsmixSyncUtils.exportAllSettings(getSelectedOptions());
-        const dateStr = new Date().toISOString().slice(0, 10);
-        await exportJsonFile(payload, `boxsmix-settings-${dateStr}.json`, "Settings backup exported successfully!");
-      } catch (err) {
-        console.error("[BoxsMix] Export settings failed:", err);
-        showNotification("Failed to export settings backup.", true);
-      } finally {
-        exportBtn.disabled = false;
-      }
-    });
-
-    importBtn.addEventListener("click", () => {
-      fileInput.value = "";
-      fileInput.click();
-    });
-
-    fileInput.addEventListener("change", async (e) => {
-      const file = (e.target as HTMLInputElement).files?.[0];
-      if (!file) return;
-      importBtn.disabled = true;
-      exportBtn.disabled = true;
-      try {
-        const text = await file.text();
-        const parsed = JSON.parse(text);
-        const opts = getSelectedOptions();
-        closeModal();
-        await window.BoxsmixSyncUtils.importAllSettings(parsed, opts);
-      } catch (err) {
-        console.error("[BoxsMix] Import settings failed:", err);
-        showNotification(err.message || "Invalid settings backup file.", true);
-      } finally {
-        importBtn.disabled = false;
-        exportBtn.disabled = false;
-      }
-    });
-  }
-
   const BPM_KEY_CACHE_PREFIX = 'sp-bpmkey-v1-';
 
   function getAudioStatsCacheKey(trackId: string) {
@@ -4814,8 +3963,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       navigate: (path) => Platform.History.push(path),
       notify: showNotification,
       escapeHtml,
-      getReleaseDateFormat: () => releaseDateFormat,
-      getKeyDisplayMode: () => keyDisplayMode,
+      getReleaseDateFormat: () => preferences.releaseDateFormat,
+      getKeyDisplayMode: () => preferences.keyDisplayMode,
       formatKey,
       getCamelotSortValue,
       hasLikeButtonOnRows: likeButton.hasTrackRows,
@@ -4845,6 +3994,37 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       fetchAll: fetchAllRawPlaylistItems,
       invalidate: invalidateRawPlaylistItems,
   } = extraColumns.playlist;
+
+  const settingsBackup = createSettingsBackupFeature({
+    storage: localStorage,
+    preferences: libraryPreferences,
+    notificationHistory,
+    artistDiscography,
+    chatController,
+    dedicatedPlaylists,
+    dynamicPlaylists,
+    extraColumns,
+    genreBlacklist,
+    genreTags,
+    likeButton,
+    nowPlayingData,
+    ui: {
+      escapeHtml, exportJsonFile, onPageChange, preventDragCloseModal, showSimpleInputModal,
+      notify: showNotification,
+      confirm: showConfirmationModal,
+      reload: () => location.reload(),
+      closeMenu: () => { if (isMenuOpen) closeAllMenus(); },
+      updateShuffleContextMenu,
+      resetSubmenus: () => {
+        document.querySelectorAll(".submenu").forEach(submenu => submenu.remove());
+        areSubMenusCreated = false;
+      },
+    },
+  });
+
+  function saveSettings() {
+    settingsBackup.saveSettings();
+  }
 
   function showSimpleInputModal({ title, descriptionHtml = "", inputLabel = "", inputType = "text", inputValue = "", inputPlaceholder = "", subtextHtml = "", saveButtonText = "Save", dropdownOptions = null, secondaryDropdownOptions = null, secondaryInputLabel = "", secondaryInputValue = "", secondaryInputPlaceholder = "", secondaryInputType = "text", toggleOptions = null, numberOption = null, onSave, onCancel = null, onPrimaryChange = null }) {
     const existingSimple = document.getElementById("boxsmix-simple-input-overlay");
@@ -5096,1289 +4276,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     });
   }
 
-
-  function showSettingsModal() {
-    const existingSettings = document.getElementById("boxsmix-settings-overlay");
-    if (existingSettings) {
-        if (typeof existingSettings._closeImmediate === 'function') existingSettings._closeImmediate();
-        else existingSettings.remove();
-    }
-    const abortController = new AbortController();
-    let isClosing = false;
-    let notifHoverTimeout = null;
-    const overlay = document.createElement("div");
-    overlay.id = "boxsmix-settings-overlay";
-    overlay.style.cssText = `
-        position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-        background-color: rgba(0, 0, 0, 0.7);
-        backdrop-filter: blur(5px);
-        -webkit-backdrop-filter: blur(5px);
-        z-index: 2002;
-        display: flex; justify-content: center; align-items: center;
-        opacity: 0;
-        transition: opacity 0.2s ease;
-    `;
-
-    const modalContainer = document.createElement("div");
-    modalContainer.className = "boxsmix-settings boxsmix-modal-container boxsmix-font-scope";
-    modalContainer.style.cssText = `
-        box-sizing: border-box !important;
-        position: relative !important;
-        width: min(550px, 92vw) !important;
-        max-width: 550px !important;
-        min-width: min(340px, 92vw) !important;
-        max-height: 90vh !important;
-        min-height: 0 !important;
-        flex-shrink: 0 !important;
-        border-radius: 30px;
-        overflow: hidden;
-        border: 2px solid #282828;
-        background-color: #181818 !important;
-        color: var(--spice-text, #ffffff);
-        display: flex;\x20
-        flex-direction: column;
-        z-index: 2003;
-        box-shadow: 0 16px 48px rgba(0,0,0,0.5);
-    `;
-
-    const shadowRoot = modalContainer.attachShadow({ mode: 'open' });
-    modalContainer.querySelector = (sel) => shadowRoot.querySelector(sel);
-    modalContainer.querySelectorAll = (sel) => shadowRoot.querySelectorAll(sel);
-
-    const closeModal = () => {
-        if (isClosing) return;
-        isClosing = true;
-        abortController.abort();
-        clearTimeout(notifHoverTimeout);
-        overlay.style.opacity = "0";
-        overlay.style.pointerEvents = "none";
-
-        chatController.closeWithSettings(() => overlay.remove());
-    };
-
-    overlay._closeImmediate = () => {
-        abortController.abort();
-        clearTimeout(notifHoverTimeout);
-        chatController.removeImmediately();
-        overlay.remove();
-    };
-
-    overlay.addEventListener("click", (e) => {
-        if (e.target === overlay) {
-            if (chatController.hasDraft()) return;
-            closeModal();
-        }
-    });
-
-    const headerHtml = `
-      <div class="sp-settings-header" style="padding: 29px 32px 19px 32px !important; flex-shrink: 0; display: flex; justify-content: space-between; align-items: center;">
-          <h1 class="sp-settings-title" style="display: flex; align-items: center; margin: 0;">
-              <span style='font-size: 29px; color: white;'>BoxsMix Settings</span>
-              <span class='version-tag' id="boxsmixVersionTag" title="View Update History & Changelog">
-                  v${boxsmixPackage.version}
-                  ${hasNewUpdate ? `<div class="version-dot" id="boxsmixVersionDot"></div>` : ''}
-              </span>
-          </h1>
-          <div style="display: flex; align-items: center; position: relative; gap: 14px;">
-              <button id="backupRestoreSettingsBtn" title="Backup & Restore Settings" style="background: transparent; border: 0; padding: 0; color: #b3b3b3; cursor: pointer; display: flex; align-items: center; transition: color 0.2s ease;">
-                  ${backupRestoreIconSvg}
-              </button>
-              <button id="notificationHistoryBtn" title="Notification History" style="background: transparent; border: 0; padding: 0; color: #b3b3b3; cursor: pointer; display: flex; align-items: center; transition: color 0.2s ease;">
-                  ${historyIconSvg}
-              </button>
-              <button class="sp-settings-close-btn" id="closeSettingsModal" aria-label="Close" style="background: transparent; border: 0; padding: 0; color: #b3b3b3; cursor: pointer; display: flex; align-items: center;">
-                ${closeModalIcon20Svg}
-              </button>
-              <div id="notificationHistoryDropdown" class="sp-notification-history-dropdown">
-                  <div class="sp-notif-history-header-wrapper">
-                      <div class="sp-notif-history-header">Notification History</div>
-                      <button id="clearNotifHistoryBtn" class="sp-notif-clear-btn" title="Clear History">Clear</button>
-                  </div>
-                  <div class="sp-notif-history-list"></div>
-              </div>
-          </div>
-      </div>
-    `;
-
-    shadowRoot.innerHTML = `
-    <style>
-      :host { font-family: 'SpotifyMixUI', sans-serif !important; color: #fff; display: flex; flex-direction: column; width: 100%; }
-      *, *::before, *::after { box-sizing: border-box; font-family: 'SpotifyMixUI', sans-serif !important; }
-      .sp-settings-main-section { overflow-y: auto !important; overflow-x: hidden !important; padding: 16px 45px 16px 45px !important; flex-grow: 1; min-height: 0; scrollbar-width: thin; scrollbar-color: #333333 #181818; transform: translateZ(0); will-change: transform; }
-      .sp-settings-main-section::-webkit-scrollbar { width: 8px; }
-      .sp-settings-main-section::-webkit-scrollbar-track { background: #282828; border-radius: 4px; }
-      .sp-settings-main-section::-webkit-scrollbar-thumb { background-color: #5a5a5a; border-radius: 4px; }
-      .sp-settings-main-section::-webkit-scrollbar-thumb:hover { background-color: #7a7a7a; }
-      .boxsmix-settings-footer { flex-shrink: 0; padding: 10px 25px; background-color: #181818; border-top: 1px solid #282828; display: flex; justify-content: center; align-items: center; position: relative; height: 61px; box-sizing: border-box; }
-      .boxsmix-settings-footer .live-chat-button { position: absolute; right: 25px; }
-      .boxsmix-settings-footer .support-me-button { position: absolute; left: 25px; }
-      .boxsmix-settings-footer .github-link-container a { color: #1ED760 !important; font-size: 14px; text-decoration: none; }
-      .boxsmix-settings-footer .github-link-container a:hover { text-decoration: underline; }
-      .footer-icon-button { background: none; border: none; cursor: pointer; padding: 0; color: white; display: flex; align-items: center; transition: color 0.1s ease-in-out; }
-      .footer-icon-button.active, .footer-icon-button:hover { color: #1ED760; }
-      .col { padding: 0; }
-      .setting-row::after { content: ""; display: table; clear: both; }
-      .setting-row { padding: 5px 0; align-items: center; }
-      .setting-row .col.description { float: left; padding-right: 10px; width: auto; color: #c1c1c1; }
-      .setting-row .col.action { display: flex; float: right; align-items: center; justify-content: flex-end; text-align: right; gap: 8px; position: relative; }
-      select { padding: 2px 8px; border-radius: 15px; border: 1px solid #434343; background: #282828; color: white; cursor: pointer; font-size: 13px; max-width: 130px; height: auto; }
-      #preserveDateBehaviorSelect, #localFilesHandlingSelect, #colorSortModeSelect, #artistDiscographyDedupModeSelect { field-sizing: content; }
-      select.column-type-select { flex-grow: 1; margin-right: 5px; width: 125px; }
-      select:disabled, select:disabled:hover { opacity: 0.5; cursor: not-allowed; background-color: #282828 !important; border-color: #434343 !important; color: white !important; }
-      .setting-row.dependent-disabled { opacity: 0.5; pointer-events: none; }
-      .column-settings-button { background: none; border: none; margin: 0; cursor: pointer; display: flex; align-items: center; justify-content: center; width: 28px; height: 24px; opacity: 0.7; transition: opacity 0.2s; }
-      .column-settings-button:hover { opacity: 1; }
-      .column-settings-button svg { width: 20px; height: 20px; fill: #b3b3b3; }
-      .column-settings-button:hover svg { fill: #ffffff; }
-      .column-settings-button:disabled { opacity: 0.3; cursor: not-allowed; }
-      ${extraColumnSettingsStyles}
-      .column-settings-dropdown { display: none; position: absolute; background-color: #282828; min-width: 140px; box-shadow: 0px 8px 16px 0px rgba(0,0,0,0.2); z-index: 1001; border-radius: 4px; padding: 4px 0; left: -55px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #555 #282828; }
-      .column-settings-dropdown::-webkit-scrollbar { width: 8px; }
-      .column-settings-dropdown::-webkit-scrollbar-track { background: rgba(0, 0, 0, 0.1); border-radius: 4px; }
-      .column-settings-dropdown::-webkit-scrollbar-thumb { background-color: #555; border-radius: 4px; border: 2px solid #282828; }
-      .column-settings-dropdown::-webkit-scrollbar-thumb:hover { background-color: #777; }
-      .column-settings-dropdown button { color: #b3b3b3; padding: 6px 12px; text-decoration: none; display: block; width: 100%; text-align: left; background: none; border: none; cursor: pointer; font-size: 13px; }
-      .column-settings-dropdown button:hover { background-color: rgba(255, 255, 255, 0.1); color: #ffffff; }
-      .column-settings-dropdown button.selected { color: #1ed760; background-color: rgba(30, 215, 96, 0.1); }
-      .setting-row#githubLink { display: flex; justify-content: center; margin-top: 5px; }
-      .setting-row#githubLink .col.description { float: none; text-align: center; width: auto; padding: 0; }
-      .switch { position: relative; display: inline-block; width: 40px; height: 24px; flex-shrink: 0; }
-      .switch input { opacity: 0; width: 0; height: 0; }
-      .sliderx { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #484848; border-radius: 24px; transition: .2s; }
-      .sliderx:before { position: absolute; content: ""; height: 18px; width: 18px; left: 3px; bottom: 3px; background-color: white; border-radius: 50%; transition: .2s; }
-      input:checked + .sliderx { background-color: #1DB954; }
-      input:checked + .sliderx:before { transform: translateX(16px); }
-      .switch.disabled .sliderx { opacity: 0.5; cursor: not-allowed; }
-      .tooltip-container { position: relative; display: inline-block; vertical-align: middle; }
-      .custom-tooltip { visibility: hidden; position: absolute; z-index: 1; background-color: #373737; color: white; padding: 8px 12px; border-radius: 4px; font-size: 14px; max-width: min(240px, 75vw); width: max-content; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 5px; box-shadow: 0 2px 4px rgba(0,0,0,0.2); line-height: 1.4; word-wrap: break-word; }
-      .custom-tooltip::after { content: ""; position: absolute; top: 100%; left: 50%; margin-left: -5px; border-width: 5px; border-style: solid; border-color: #373737 transparent transparent transparent; }
-      .custom-tooltip.wide { max-width: min(380px, 80vw); }
-      .custom-tooltip strong { color: #1ED760; font-weight: 700; }
-      .custom-tooltip.flip-bottom { bottom: auto; top: 100%; margin-bottom: 0; margin-top: 5px; }
-      .custom-tooltip.flip-bottom::after { top: auto; bottom: 100%; border-color: transparent transparent #373737 transparent; }
-      .tooltip-container:hover .custom-tooltip { visibility: visible; }
-      .version-tag { font-size: 13px; color: #b3b3b3; margin-left: 12px; vertical-align: middle; background: rgba(255,255,255,0.05); padding: 3px 10px; border-radius: 8px; cursor: pointer; transition: all 0.2s ease; position: relative; border: 1px solid transparent; user-select: none; }
-      .version-tag:hover { background: rgba(255,255,255,0.1); color: white; border-color: rgba(255,255,255,0.2); }
-      .version-dot { position: absolute; top: -2px; right: -2px; width: 10px; height: 10px; background-color: #1ed760; border-radius: 50%; box-shadow: 0 0 8px rgba(30,215,96,0.6); border: 2px solid #181818; pointer-events: none; }
-      .github-link-container { display: flex; justify-content: center; margin-top: 10px; padding-bottom: 10px; }
-      .sp-settings-close-btn { background: transparent; border: 0; padding: 0; color: #b3b3b3; cursor: pointer; transition: color 0.2s ease; }
-      .sp-settings-close-btn:hover { color: #ffffff; }
-      .sp-notification-history-dropdown { position: absolute; top: 100%; right: 0; width: min(320px, 85vw); background-color: #282828; border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); border: 1px solid #3e3e3e; display: flex; flex-direction: column; z-index: 2005; opacity: 0; visibility: hidden; transform: translateY(-10px); transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s; pointer-events: none; }
-      .sp-notification-history-dropdown.visible { opacity: 1; visibility: visible; transform: translateY(10px); pointer-events: auto; }
-      .sp-notif-history-header-wrapper { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid #3e3e3e; }
-      .sp-notif-history-header { font-weight: 700; font-size: 14px; color: white; }
-      .sp-notif-clear-btn { background: transparent; border: none; color: #888; cursor: pointer; font-size: 12px; font-weight: 500; transition: color 0.2s; padding: 0; }
-      .sp-notif-clear-btn:hover { color: #f15e6c; }
-      .sp-notif-history-list { max-height: 350px; overflow-y: auto; padding: 8px 0; scrollbar-width: thin; scrollbar-color: #555 transparent; }
-      .sp-notif-history-list::-webkit-scrollbar { width: 6px; }
-      .sp-notif-history-list::-webkit-scrollbar-thumb { background-color: #555; border-radius: 3px; }
-      .sp-notif-item { padding: 10px 16px; display: flex; flex-direction: column; gap: 4px; border-left: 3px solid transparent; }
-      .sp-notif-item:hover { background-color: rgba(255,255,255,0.05); }
-      .sp-notif-item.info { border-left-color: #2e77d0; }
-      .sp-notif-item.error { border-left-color: #e91429; }
-      .sp-notif-item.warning { border-left-color: #FFC107; }
-      .sp-notif-item.sticky { border-left-color: #1db954; }
-      .sp-notif-time { font-size: 11px; color: #888; }
-      .sp-notif-text { font-size: 13px; color: #e0e0e0; line-height: 1.4; word-wrap: break-word; }
-      .sp-notif-empty { padding: 20px; text-align: center; color: #888; font-size: 13px; font-style: italic; }
-      #notificationHistoryBtn:hover, #notificationHistoryBtn.active, #backupRestoreSettingsBtn:hover { color: #ffffff !important; }
-      @media (max-width: 480px) {
-        .sp-settings-header { padding: 20px 20px 14px 20px !important; }
-        .sp-settings-main-section { padding: 16px 20px !important; }
-        .boxsmix-settings-footer { padding: 10px 44px; height: auto !important; min-height: 54px; text-align: center; }
-        .boxsmix-settings-footer .support-me-button { left: 14px; }
-        .boxsmix-settings-footer .live-chat-button { right: 14px; }
-      }
-    </style>
-    ${headerHtml}
-    <div class="sp-settings-main-section">
-    <div style="display: flex; flex-direction: column; gap: 8px;">
-
-    <div style="color: white; font-weight: bold; font-size: 18px; margin-top: 10px;">
-        Sorting Behavior
-    </div>
-    <div style="border-bottom: 1px solid #555; margin-top: -3px;"></div>
-
-    <div class="setting-row" id="addToQueueSetting">
-        <label class="col description">
-            Add Sorted Tracks to Queue
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Adds tracks to queue after direct sorts and Quick Filters (Play Count, Shuffle, Remove Duplicates, etc.).<br>Advanced Filters are excluded.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <label class="switch">
-                <input type="checkbox" id="addToQueueToggle" ${addToQueueEnabled ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
-
-    <div class="setting-row" id="createPlaylistSettingRow">
-        <label class="col description">
-            Create Playlist After Sorting
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Creates a new playlist with the sorted or filtered tracks. Applies to direct sorts and Quick Filters (Advanced Filters have their own creation flows).</span>
-            </span>
-        </label>
-        <div class="col action"><label class="switch" id="createPlaylistSwitchLabel">
-                <input type="checkbox" id="createPlaylistToggle" ${createPlaylistAfterSort ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
-
-    <div class="setting-row" id="sortCurrentPlaylistSettingRow">
-        <label class="col description">
-            Modify Current Playlist
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Modifies your owned playlist directly instead of creating a new one when using direct sorts or Quick Filters.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <label class="switch" id="sortCurrentPlaylistSwitchLabel">
-                <input type="checkbox" id="sortCurrentPlaylistToggle" ${sortCurrentPlaylistEnabled ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
-
-    <div class="setting-row" id="preserveDateBehaviorSetting">
-        <label class="col description">
-            Preserve "Date Added" on Modify
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip wide">Controls how 'Date Added' is handled.<br><br>• <strong>Smart (Ask)</strong>: Automatically preserves multi-day curation, fast-sorts bulk dumps, and prompts on large lists.<br>• <strong>Preserve</strong>: Keeps original dates; prompts on large playlists.<br>• <strong>Fast (Reset)</strong>: Instant sort, but resets 'Date Added' to now.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <select id="preserveDateBehaviorSelect" style="max-width: 140px;">
-                <option value="ask" ${preserveDateBehavior === 'ask' ? 'selected' : ''}>Smart (Ask)</option>
-                <option value="preserve" ${preserveDateBehavior === 'preserve' ? 'selected' : ''}>Preserve</option>
-                <option value="fast" ${preserveDateBehavior === 'fast' ? 'selected' : ''}>Fast (Reset)</option>
-            </select>
-        </div>
-    </div>
-\x20\x20\x20\x20
-    <div class="setting-row" id="openPlaylistAfterSortSettingRow">
-        <label class="col description">
-            Open Playlist After Creation
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Automatically navigates to the newly created or modified playlist.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <label class="switch" id="openPlaylistAfterSortSwitchLabel">
-                <input type="checkbox" id="openPlaylistAfterSortToggle" ${openPlaylistAfterSortEnabled ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
-
-    <div class="setting-row" id="placePlaylistsInFolderSettingRow">
-        <label class="col description">
-            Place Playlists in Folder
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Automatically place all created playlists inside a dedicated folder named "${escapeHtml(boxsmixFolderName, "")}".</span>
-            </span>
-        </label>
-        <div class="col action">
-            <button id="folderNameSettingsBtn" class="column-settings-button" title="Customize Folder Name">
-                ${settingsSvg}
-            </button>
-            <label class="switch" id="placePlaylistsInFolderSwitchLabel">
-                <input type="checkbox" id="placePlaylistsInFolderToggle" ${placePlaylistsInFolder ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
-
-    <div class="setting-row" id="useEnergyWaveShuffleSettingRow">
-        <label class="col description">
-            Shuffle with Vibe & Flow
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Creates a dynamic listening journey by arranging shuffled tracks based on their energy and mood.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <button id="energyWaveSettingsBtn" class="column-settings-button" title="Configure Vibe & Flow">
-                ${settingsSvg}
-            </button>
-            <label class="switch" id="useEnergyWaveShuffleSwitchLabel">
-                <input type="checkbox" id="useEnergyWaveShuffleToggle" ${useEnergyWaveShuffle ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
-
-    <div class="setting-row" id="localFilesHandlingSetting">
-        <label class="col description">
-            Local Files Handling
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip wide">
-                    Controls how local files are processed during sorting.<br><br>
-                    <strong>Convert & Keep:</strong> Matches to Spotify for data, keeps unmatched local files.<br><br>
-                    <strong>Ghost Match:</strong> Matches to Spotify for accurate sorting, but uses the original local file in the playlist.<br><br>
-                    <strong>Strict Remove:</strong> Removes any local file that isn't found on Spotify.
-                </span>
-            </span>
-        </label>
-        <div class="col action">
-            <select id="localFilesHandlingSelect">
-                <option value="convert_keep" ${localFilesHandling === 'convert_keep' ? 'selected' : ''}>Convert & Keep</option>
-                <option value="preserve_local" ${localFilesHandling === 'preserve_local' ? 'selected' : ''}>Ghost Match</option>
-                <option value="strict_remove" ${localFilesHandling === 'strict_remove' ? 'selected' : ''}>Strict Remove</option>
-            </select>
-        </div>
-    </div>
-
-    <div class="setting-row" id="colorSortModeSetting">
-        <label class="col description">
-            Album Color Sort Mode
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">"Perceptual" groups black & white albums first.<br>"Hue Gradient" creates a pure rainbow effect.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <select id="colorSortModeSelect" style="max-width: 180px;">
-                <option value="perceptual" ${colorSortMode === 'perceptual' ? 'selected' : ''}>Perceptual</option>
-                <option value="hue_gradient" ${colorSortMode === 'hue_gradient' ? 'selected' : ''}>Hue Gradient</option>
-            </select>
-        </div>
-    </div>
-
-    <div style="color: white; font-weight: bold; font-size: 18px; margin-top: 10px;">
-        Extra Column Settings
-    </div>
-    <div style="border-bottom: 1px solid #555; margin-top: -3px;"></div>
-
-    ${extraColumns.settingsRows()}
-
-    <div style="color: white; font-weight: bold; font-size: 18px; margin-top: 10px;">
-        UI Enhancements
-    </div>
-    <div style="border-bottom: 1px solid #555; margin-top: -3px;"></div>
-
-    ${likeButton.settingsRow()}
-
-    <div class="setting-row" id="showGenreTagsSetting">
-        <label class="col description">
-            Show Genre Tags
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Displays clickable genre tags in the Now Playing bar and Artist pages.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <button id="genreSourcesSettingsBtn" class="column-settings-button" title="Configure Genre Sources">
-                ${settingsSvg}
-            </button>
-            <label class="switch">
-                <input type="checkbox" id="showGenreTagsToggle" ${genreTags.settings.showGenreTags ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
-\x20\x20\x20\x20
-    ${nowPlayingData.settingsRow()}
-
-    <div style="color: white; font-weight: bold; font-size: 18px; margin-top: 10px;">
-        Context Menus
-    </div>
-    <div style="border-bottom: 1px solid #555; margin-top: -3px;"></div>
-
-    ${artistDiscography.menuSetting()}
-
-    <div class="setting-row" id="showGenresContextMenuSetting">
-        <label class="col description">
-            Show Genres (Track/Playlist/Album Menus)
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Adds a "Show Genres" option to track, playlist, and album right-click menus to view detailed genre tags in a popup window.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <label class="switch">
-                <input type="checkbox" id="showGenresContextMenuToggle" ${genreTags.settings.showGenresContextMenu ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
-
-
-    <div class="setting-row" id="shuffleContextMenuSetting">
-        <label class="col description">
-            Shuffle & Play (All Menus)
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Adds a right-click option to artists, albums, and playlists that instantly shuffles and plays their tracks.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <label class="switch">
-                <input type="checkbox" id="showShuffleContextMenuToggle" ${showShuffleContextMenu ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
-
-    <div style="color: white; font-weight: bold; font-size: 18px; margin-top: 10px;">
-        Playlist Attributes
-    </div>
-    <div style="border-bottom: 1px solid #555; margin-top: -3px;"></div>
-
-\x20\x20\x20\x20
-    <div class="setting-row" id="createPlaylistPrivateSettingRow">
-        <label class="col description">
-            Make Created Playlists Private
-        </label>
-        <div class="col action">
-            <label class="switch">
-                <input type="checkbox" id="createPlaylistPrivateToggle" ${createPlaylistPrivate ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
-\x20\x20\x20\x20
-    <div class="setting-row" id="changeTitleOnCreateSettingRow">
-        <label class="col description">
-            Update Title When Creating
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Appends a tag like (PlayCount) to new playlists created via direct sorting or Quick Filters.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <label class="switch" id="changeTitleOnCreateSwitchLabel">
-                <input type="checkbox" id="changeTitleOnCreateToggle" ${changeTitleOnCreate ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
-
-    <div class="setting-row" id="changeDescriptionOnCreateSettingRow">
-        <label class="col description">
-            Add Description When Creating
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Automatically adds a description detailing how the playlist was sorted/filtered when creating a new playlist.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <label class="switch" id="changeDescriptionOnCreateSwitchLabel">
-                <input type="checkbox" id="changeDescriptionOnCreateToggle" ${changeDescriptionOnCreate ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
-
-    <div class="setting-row" id="changeTitleOnModifySettingRow">
-        <label class="col description">
-            Update Title When Modifying
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Appends a tag like (PlayCount) to the playlist title after modifying it via direct sorting or Quick Filters.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <label class="switch" id="changeTitleOnModifySwitchLabel">
-                <input type="checkbox" id="changeTitleOnModifyToggle" ${changeTitleOnModify ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
-
-    <div class="setting-row" id="changeDescriptionOnModifySettingRow">
-        <label class="col description">
-            Update Description When Modifying
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Updates the playlist description to indicate how it was sorted/filtered.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <label class="switch" id="changeDescriptionOnModifySwitchLabel">
-                <input type="checkbox" id="changeDescriptionOnModifyToggle" ${changeDescriptionOnModify ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
-
-    <div class="setting-row" id="overwriteCustomDescriptionSettingRow">
-        <label class="col description">
-            Overwrite Custom Descriptions
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">If disabled, existing playlist descriptions won't be replaced unless they already have "BoxsMix" in them.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <label class="switch" id="overwriteCustomDescriptionSwitchLabel">
-                <input type="checkbox" id="overwriteCustomDescriptionToggle" ${overwriteCustomDescription ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
-
-    ${artistDiscography.discographySettings()}
-
-    ${genreBlacklist.settingsRow()}
-
-    <div style="color: white; font-weight: bold; font-size: 18px; margin-top: 10px;">
-        Notifications
-    </div>
-    <div style="border-bottom: 1px solid #555; margin-top: -3px;"></div>
-
-    ${artistDiscography.notificationSetting()}
-
-    </div>
-    </div>
-    <div class="boxsmix-settings-footer">
-        <a class="footer-icon-button support-me-button" href="https://ko-fi.com/mrboxs"
-           target="_blank" rel="noopener noreferrer" title="Support BoxsMix on Ko-fi" aria-label="Support BoxsMix on Ko-fi">
-            ${coffeeIconSVG}
-        </a>
-        <div class="github-link-container">
-            <a href="https://github.com/mrboxs/boxsmix-ext" target="_blank">Star on GitHub, report bugs, and suggest features!</a>
-        </div>
-        <button id="liveChatBtn" class="footer-icon-button live-chat-button" title="Live Chat">
-            ${liveChatIconSVG}
-        </button>
-    </div>
-    `;
-
-    document.body.appendChild(overlay);
-    overlay.appendChild(modalContainer);
-
-    syncChatSettingsFooter(modalContainer.querySelector<HTMLElement>('.boxsmix-settings-footer'));
-
-    const scrollContainerForTooltips = modalContainer.querySelector<HTMLElement>('.sp-settings-main-section');
-    modalContainer.querySelectorAll<HTMLElement>('.tooltip-container').forEach(container => {
-        container.addEventListener('mouseenter', () => {
-            window.requestAnimationFrame(() => {
-                const tooltip = container.querySelector<HTMLElement>('.custom-tooltip');
-                if (!tooltip || !scrollContainerForTooltips) return;
-
-                tooltip.classList.remove('flip-bottom');
-
-                const tooltipRect = tooltip.getBoundingClientRect();
-                const containerRect = scrollContainerForTooltips.getBoundingClientRect();
-
-                if (tooltipRect.top < containerRect.top + 5) {
-                    tooltip.classList.add('flip-bottom');
-                }
-            });
-        });
-    });
-
-    const liveChatBtn = modalContainer.querySelector<HTMLButtonElement>("#liveChatBtn");
-    chatController.restore(liveChatBtn);
-
-    requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-            overlay.style.opacity = "1";
-            chatController.reveal();
-        });
-    });
-
-    liveChatBtn.addEventListener("click", () => {
-        chatController.toggle();
-    });
-
-    if (isMenuOpen) {
-      closeAllMenus();
-    }
-
-    const modalContainerElement = document.querySelector<HTMLElement>(".main-popupModal-container");
-    if (modalContainerElement) {
-        modalContainerElement.style.zIndex = "2000";
-    }
-
-    preventDragCloseModal(abortController.signal);
-
-    modalContainer.querySelector<HTMLButtonElement>("#closeSettingsModal").addEventListener("click", closeModal);
-    modalContainer.querySelector<HTMLButtonElement>("#backupRestoreSettingsBtn")?.addEventListener("click", () => {
-        showBackupRestoreModal();
-    });
-    const versionTagBtn = modalContainer.querySelector<HTMLElement>("#boxsmixVersionTag");
-    if (versionTagBtn) {
-        versionTagBtn.addEventListener("click", () => {
-            hasNewUpdate = false;
-            localStorage.setItem("boxsmix-last-version", boxsmixPackage.version);
-            const dot = modalContainer.querySelector<HTMLElement>("#boxsmixVersionDot");
-            if (dot) dot.remove();
-            showUpdateHistoryModal();
-        });
-    }
-
-    const showShuffleContextMenuToggle = modalContainer.querySelector<HTMLInputElement>("#showShuffleContextMenuToggle");
-    const addToQueueToggle = modalContainer.querySelector<HTMLInputElement>("#addToQueueToggle");
-    const createPlaylistToggle = modalContainer.querySelector<HTMLInputElement>("#createPlaylistToggle");
-    const createPlaylistSwitchLabel = modalContainer.querySelector<HTMLElement>("#createPlaylistSwitchLabel");
-    const createPlaylistSettingRow = modalContainer.querySelector<HTMLElement>("#createPlaylistSettingRow");
-    const sortCurrentPlaylistToggle = modalContainer.querySelector<HTMLInputElement>("#sortCurrentPlaylistToggle");
-    const sortCurrentPlaylistSwitchLabel = modalContainer.querySelector<HTMLElement>("#sortCurrentPlaylistSwitchLabel");
-    const sortCurrentPlaylistSettingRow = modalContainer.querySelector<HTMLElement>("#sortCurrentPlaylistSettingRow");
-    const openPlaylistAfterSortToggle = modalContainer.querySelector<HTMLInputElement>("#openPlaylistAfterSortToggle");
-    const createPlaylistPrivateToggle = modalContainer.querySelector<HTMLInputElement>("#createPlaylistPrivateToggle");
-    const openPlaylistAfterSortSwitchLabel = modalContainer.querySelector<HTMLElement>("#openPlaylistAfterSortSwitchLabel");
-    const openPlaylistAfterSortSettingRow = modalContainer.querySelector<HTMLElement>("#openPlaylistAfterSortSettingRow");
-    const colorSortModeSelect = modalContainer.querySelector<HTMLSelectElement>("#colorSortModeSelect");
-    const placePlaylistsInFolderToggle = modalContainer.querySelector<HTMLInputElement>("#placePlaylistsInFolderToggle");
-    const folderNameSettingsBtn = modalContainer.querySelector<HTMLButtonElement>("#folderNameSettingsBtn");
-    const changeTitleOnCreateToggle = modalContainer.querySelector<HTMLInputElement>("#changeTitleOnCreateToggle");
-    const changeDescriptionOnCreateToggle = modalContainer.querySelector<HTMLInputElement>("#changeDescriptionOnCreateToggle");
-    const changeTitleOnModifyToggle = modalContainer.querySelector<HTMLInputElement>("#changeTitleOnModifyToggle");
-    const changeDescriptionOnModifyToggle = modalContainer.querySelector<HTMLInputElement>("#changeDescriptionOnModifyToggle");
-    const overwriteCustomDescriptionToggle = modalContainer.querySelector<HTMLInputElement>("#overwriteCustomDescriptionToggle");
-    const showGenreTagsToggle = modalContainer.querySelector<HTMLInputElement>("#showGenreTagsToggle");
-    const showGenresContextMenuToggle = modalContainer.querySelector<HTMLInputElement>("#showGenresContextMenuToggle");
-    const genreSourcesSettingsBtn = modalContainer.querySelector<HTMLButtonElement>("#genreSourcesSettingsBtn");
-    genreBlacklist.bindSettings(modalContainer);
-    nowPlayingData.bindSettings(modalContainer);
-    likeButton.bindSettings(modalContainer);
-    const useEnergyWaveShuffleToggle = modalContainer.querySelector<HTMLInputElement>("#useEnergyWaveShuffleToggle");
-    const energyWaveSettingsBtn = modalContainer.querySelector<HTMLButtonElement>("#energyWaveSettingsBtn");
-
-    showGenreTagsToggle.addEventListener("change", () => {
-        genreTags.settings.showGenreTags = showGenreTagsToggle.checked;
-        saveSettings();
-        genreTags.displayGenreTags();
-        genreTags.updateArtistPageGenres();
-    });
-
-    genreSourcesSettingsBtn.disabled = !showGenreTagsToggle.checked;
-
-    showGenreTagsToggle.addEventListener("change", () => {
-        genreSourcesSettingsBtn.disabled = !showGenreTagsToggle.checked;
-    });
-
-    showGenresContextMenuToggle.addEventListener("change", () => {
-        genreTags.settings.showGenresContextMenu = showGenresContextMenuToggle.checked;
-        saveSettings();
-    });
-
-    genreSourcesSettingsBtn.addEventListener("click", () => {
-        if (!genreSourcesSettingsBtn.disabled) {
-            genreTags.showGenreTagsSettingsModal();
-        }
-    });
-
-    function updateOpenPlaylistAfterSortToggleState() {
-      const isCreatePlaylistOn = createPlaylistToggle.checked;
-      const isModifyCurrentPlaylistActive = sortCurrentPlaylistToggle.checked && !sortCurrentPlaylistToggle.disabled;
-      const shouldBeEnabled = (isCreatePlaylistOn && !isModifyCurrentPlaylistActive) || isModifyCurrentPlaylistActive;
-      openPlaylistAfterSortToggle.disabled = !shouldBeEnabled;
-      openPlaylistAfterSortSwitchLabel.classList.toggle("disabled", !shouldBeEnabled);
-      openPlaylistAfterSortSettingRow.classList.toggle("dependent-disabled", !shouldBeEnabled);
-      openPlaylistAfterSortToggle.checked = openPlaylistAfterSortEnabled;
-    }
-
-    function updateChangeTitleToggleState() {
-        changeTitleOnModifyToggle.disabled = false;
-        modalContainer.querySelector<HTMLElement>('#changeTitleOnModifySwitchLabel')?.classList.remove("disabled");
-        modalContainer.querySelector<HTMLElement>('#changeTitleOnModifySettingRow')?.classList.remove("dependent-disabled");
-        changeTitleOnModifyToggle.checked = changeTitleOnModify;
-
-        changeDescriptionOnModifyToggle.disabled = false;
-        modalContainer.querySelector<HTMLElement>('#changeDescriptionOnModifySwitchLabel')?.classList.remove("disabled");
-        modalContainer.querySelector<HTMLElement>('#changeDescriptionOnModifySettingRow')?.classList.remove("dependent-disabled");
-        changeDescriptionOnModifyToggle.checked = changeDescriptionOnModify;
-
-        const overwriteToggle = modalContainer.querySelector<HTMLInputElement>('#overwriteCustomDescriptionToggle');
-        if (overwriteToggle) {
-            const isDescOn = changeDescriptionOnModify || changeDescriptionOnCreate;
-            overwriteToggle.disabled = !isDescOn;
-            modalContainer.querySelector<HTMLElement>('#overwriteCustomDescriptionSwitchLabel')?.classList.toggle("disabled", !isDescOn);
-            modalContainer.querySelector<HTMLElement>('#overwriteCustomDescriptionSettingRow')?.classList.toggle("dependent-disabled", !isDescOn);
-            overwriteToggle.checked = overwriteCustomDescription;
-        }
-    }
-
-    function updateSortCurrentPlaylistToggleState() {
-        const isCreatePlaylistOn = createPlaylistToggle.checked;
-        sortCurrentPlaylistToggle.disabled = !isCreatePlaylistOn;
-        sortCurrentPlaylistSwitchLabel.classList.toggle("disabled", !isCreatePlaylistOn);
-        sortCurrentPlaylistSettingRow.classList.toggle("dependent-disabled", !isCreatePlaylistOn);
-
-        placePlaylistsInFolderToggle.disabled = false;
-        modalContainer.querySelector<HTMLElement>('#placePlaylistsInFolderSwitchLabel')?.classList.remove("disabled");
-        modalContainer.querySelector<HTMLElement>('#placePlaylistsInFolderSettingRow')?.classList.remove("dependent-disabled");
-
-        folderNameSettingsBtn.disabled = !placePlaylistsInFolderToggle.checked;
-
-        if (!isCreatePlaylistOn) {
-            sortCurrentPlaylistToggle.checked = false;
-        } else {
-            sortCurrentPlaylistToggle.checked = sortCurrentPlaylistEnabled;
-        }
-        updateOpenPlaylistAfterSortToggleState();
-        updateChangeTitleToggleState();
-
-        const isModifyCurrentOn = sortCurrentPlaylistToggle.checked && !sortCurrentPlaylistToggle.disabled;
-        const largeBehaviorSelect = modalContainer.querySelector<HTMLSelectElement>('#preserveDateBehaviorSelect');
-        if (largeBehaviorSelect) {
-            largeBehaviorSelect.disabled = !isModifyCurrentOn;
-            const settingRow = modalContainer.querySelector<HTMLElement>('#preserveDateBehaviorSetting');
-            if (settingRow) settingRow.classList.toggle("dependent-disabled", !isModifyCurrentOn);
-        }
-    }
-
-    function updateCreatePlaylistToggleState() {
-      const isAddToQueueOn = addToQueueToggle.checked;
-      if (!isAddToQueueOn) {
-        createPlaylistToggle.checked = true;
-        createPlaylistToggle.disabled = true;
-        createPlaylistSwitchLabel.classList.add("disabled");
-        createPlaylistSettingRow.classList.add("forced");
-        if (!createPlaylistAfterSort) {
-             createPlaylistAfterSort = true;
-             saveSettings();
-        }
-      } else {
-        createPlaylistToggle.disabled = false;
-        createPlaylistSwitchLabel.classList.remove("disabled");
-        createPlaylistSettingRow.classList.remove("forced");
-        createPlaylistToggle.checked = createPlaylistAfterSort;
-      }
-      updateSortCurrentPlaylistToggleState();
-    }
-
-    colorSortModeSelect.addEventListener("change", () => {
-        colorSortMode = colorSortModeSelect.value;
-        saveSettings();
-    });
-
-    const localFilesHandlingSelect = modalContainer.querySelector<HTMLSelectElement>("#localFilesHandlingSelect");
-    if (localFilesHandlingSelect) {
-        localFilesHandlingSelect.addEventListener("change", () => {
-            localFilesHandling = localFilesHandlingSelect.value;
-            saveSettings();
-        });
-    }
-
-    artistDiscography.bindSettings(modalContainer);
-
-    showShuffleContextMenuToggle.addEventListener("change", () => {
-        showShuffleContextMenu = showShuffleContextMenuToggle.checked;
-        saveSettings();
-    });
-
-    addToQueueToggle.addEventListener("change", () => {
-        addToQueueEnabled = addToQueueToggle.checked;
-        updateCreatePlaylistToggleState();
-        saveSettings();
-    });
-
-    createPlaylistToggle.addEventListener("change", () => {
-        if (!createPlaylistToggle.disabled) {
-            createPlaylistAfterSort = createPlaylistToggle.checked;
-            updateSortCurrentPlaylistToggleState();
-            saveSettings();
-        }
-    });
-
-    energyWaveSettingsBtn.disabled = !useEnergyWaveShuffleToggle.checked;
-
-    useEnergyWaveShuffleToggle.addEventListener("change", () => {
-        useEnergyWaveShuffle = useEnergyWaveShuffleToggle.checked;
-        energyWaveSettingsBtn.disabled = !useEnergyWaveShuffle;
-        saveSettings();
-    });
-
-    energyWaveSettingsBtn.addEventListener("click", () => {
-        if (!energyWaveSettingsBtn.disabled) {
-            showEnergyWaveSettingsModal();
-        }
-    });
-
-    sortCurrentPlaylistToggle.addEventListener("change", () => {
-        if (!sortCurrentPlaylistToggle.disabled) {
-            sortCurrentPlaylistEnabled = sortCurrentPlaylistToggle.checked;
-            updateOpenPlaylistAfterSortToggleState();
-            updateChangeTitleToggleState();
-
-            const largeBehaviorSelect = modalContainer.querySelector<HTMLSelectElement>('#preserveDateBehaviorSelect');
-            if (largeBehaviorSelect) {
-                largeBehaviorSelect.disabled = !sortCurrentPlaylistEnabled;
-                const settingRow = modalContainer.querySelector<HTMLElement>('#preserveDateBehaviorSetting');
-                if (settingRow) settingRow.classList.toggle("dependent-disabled", !sortCurrentPlaylistEnabled);
-            }
-
-            saveSettings();
-        }
-    });
-
-    changeTitleOnCreateToggle.addEventListener("change", () => {
-        if (!changeTitleOnCreateToggle.disabled) {
-            changeTitleOnCreate = changeTitleOnCreateToggle.checked;
-            saveSettings();
-        }
-    });
-
-    changeDescriptionOnCreateToggle.addEventListener("change", () => {
-        if (!changeDescriptionOnCreateToggle.disabled) {
-            changeDescriptionOnCreate = changeDescriptionOnCreateToggle.checked;
-            updateChangeTitleToggleState();
-            saveSettings();
-        }
-    });
-
-    changeTitleOnModifyToggle.addEventListener("change", () => {
-        if (!changeTitleOnModifyToggle.disabled) {
-            changeTitleOnModify = changeTitleOnModifyToggle.checked;
-            saveSettings();
-        }
-    });
-
-    changeDescriptionOnModifyToggle.addEventListener("change", () => {
-        if (!changeDescriptionOnModifyToggle.disabled) {
-            changeDescriptionOnModify = changeDescriptionOnModifyToggle.checked;
-            updateChangeTitleToggleState();
-            saveSettings();
-        }
-    });
-
-    overwriteCustomDescriptionToggle.addEventListener("change", () => {
-        if (!overwriteCustomDescriptionToggle.disabled) {
-            overwriteCustomDescription = overwriteCustomDescriptionToggle.checked;
-            saveSettings();
-        }
-    });
-
-    const preserveDateBehaviorSelect = modalContainer.querySelector<HTMLSelectElement>("#preserveDateBehaviorSelect");
-    preserveDateBehaviorSelect.addEventListener("change", () => {
-        preserveDateBehavior = preserveDateBehaviorSelect.value;
-        localStorage.removeItem('boxsmix-ignore-extreme-warning');
-        localStorage.removeItem('boxsmix-large-playlist-action');
-        localStorage.removeItem('boxsmix-massive-playlist-action');
-        saveSettings();
-    });
-
-    openPlaylistAfterSortToggle.addEventListener("change", () => {
-        if (!openPlaylistAfterSortToggle.disabled) {
-            openPlaylistAfterSortEnabled = openPlaylistAfterSortToggle.checked;
-            saveSettings();
-        }
-    });
-
-    createPlaylistPrivateToggle.addEventListener("change", () => {
-        createPlaylistPrivate = createPlaylistPrivateToggle.checked;
-        saveSettings();
-    });
-
-    updateCreatePlaylistToggleState();
-
-    folderNameSettingsBtn.disabled = !placePlaylistsInFolderToggle.checked || placePlaylistsInFolderToggle.disabled;
-
-    placePlaylistsInFolderToggle.addEventListener("change", () => {
-        if (!placePlaylistsInFolderToggle.disabled) {
-            placePlaylistsInFolder = placePlaylistsInFolderToggle.checked;
-            folderNameSettingsBtn.disabled = !placePlaylistsInFolder;
-            saveSettings();
-            const tooltip = modalContainer.querySelector<HTMLElement>("#placePlaylistsInFolderSettingRow .custom-tooltip");
-            if (tooltip) {
-                tooltip.textContent = `Automatically place all created playlists inside a dedicated folder named "${boxsmixFolderName}".`;
-            }
-        }
-    });
-
-    folderNameSettingsBtn.addEventListener("click", () => {
-        if (!folderNameSettingsBtn.disabled) {
-            showFolderNameModal();
-        }
-    });
-
-    extraColumns.bindSettings(modalContainer);
-
-    setTimeout(() => {
-        modalContainer.querySelectorAll<HTMLElement>('.sliderx').forEach(sliderx => {
-            sliderx.style.transition = '.3s';
-        });
-    }, 50);
-
-    const notifBtn = modalContainer.querySelector<HTMLButtonElement>("#notificationHistoryBtn");
-    const notifDropdown = modalContainer.querySelector<HTMLElement>("#notificationHistoryDropdown");
-    const notifList = modalContainer.querySelector<HTMLElement>(".sp-notif-history-list");
-    const clearNotifBtn = modalContainer.querySelector<HTMLButtonElement>("#clearNotifHistoryBtn");
-
-    document.addEventListener('click', (event) => {
-        const path = event.composedPath();
-        if (notifBtn && notifDropdown && !path.includes(notifBtn) && !path.includes(notifDropdown)) {
-            notifDropdown.classList.remove('visible');
-            notifBtn.classList.remove('active');
-        }
-    }, { signal: abortController.signal });
-
-    document.addEventListener('keydown', (event) => {
-        if (event.key !== 'Escape') return;
-        const otherModals = Array.from(document.querySelectorAll<HTMLElement>('.boxsmix-modal-container')).filter(el => el !== modalContainer);
-        if (otherModals.length > 0 || document.getElementById(CHAT_IMAGE_VIEWER_ID) || document.getElementById('boxsmix-extra-cols-overlay')) return;
-        if (notifDropdown && notifDropdown.classList.contains('visible')) {
-            event.preventDefault();
-            event.stopPropagation();
-            notifDropdown.classList.remove('visible');
-            notifBtn?.classList.remove('active');
-            return;
-        }
-        event.preventDefault();
-        event.stopPropagation();
-        closeModal();
-    }, { capture: true, signal: abortController.signal });
-
-    const renderNotifHistory = () => {
-        if (notificationHistoryCache.length === 0) {
-            notifList.innerHTML = '<div class="sp-notif-empty">No notifications yet.</div>';
-            return;
-        }
-
-        notifList.innerHTML = notificationHistoryCache.map(notif => {
-            const date = new Date(notif.timestamp);
-            const timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            const dateStr = date.toLocaleDateString();
-
-            let typeClass = 'info';
-            if (notif.type === 'error') typeClass = 'error';
-            if (notif.type === 'warning') typeClass = 'warning';
-            if (notif.type === 'sticky') typeClass = 'sticky';
-
-            const badgeHtml = notif.count && notif.count > 1
-                ? `<span style="background: rgba(255,255,255,0.1); padding: 2px 6px; border-radius: 10px; font-size: 11px; margin-left: 6px; vertical-align: middle;">x${notif.count}</span>`
-                : '';
-
-            return `
-                <div class="sp-notif-item ${typeClass}">
-                    <div class="sp-notif-time">${dateStr} • ${timeStr}</div>
-                    <div class="sp-notif-text">${notif.text}${badgeHtml}</div>
-                </div>
-            `;
-        }).join('');
-    };
-
-    clearNotifBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        notificationHistoryCache = [];
-        idb.set('notificationHistory', 'logs', notificationHistoryCache);
-        renderNotifHistory();
-    });
-
-    notifBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const isVisible = notifDropdown.classList.contains('visible');
-        if (isVisible) {
-            notifDropdown.classList.remove('visible');
-            notifBtn.classList.remove('active');
-        } else {
-            renderNotifHistory();
-            notifDropdown.classList.add('visible');
-            notifBtn.classList.add('active');
-        }
-    });
-  }
-
-  async function showUpdateHistoryModal() {
-      const existingOverlay = document.getElementById("boxsmix-update-history-overlay");
-      if (existingOverlay) {
-          existingOverlay._cleanup?.();
-          existingOverlay.remove();
-      }
-
-      const VERSION_CHECK_URL = "https://api.github.com/repos/mrboxs/boxsmix-ext/releases/latest";
-
-      const overlay = document.createElement("div");
-      overlay.id = "boxsmix-update-history-overlay";
-      overlay.className = "boxsmix-font-scope";
-      overlay.style.cssText = `
-          position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-          background-color: rgba(0, 0, 0, 0.7); z-index: 3000;
-          display: flex; justify-content: center; align-items: center;
-          backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
-          opacity: 0; transition: opacity 0.2s ease;
-      `;
-
-      const modalContainer = document.createElement("div");
-      modalContainer.className = "boxsmix-update-history-modal boxsmix-modal-container boxsmix-font-scope";
-      modalContainer.style.cssText = `
-          box-sizing: border-box !important;
-          position: relative !important;
-          width: min(670px, 92vw) !important;
-          max-width: 670px !important;
-          min-width: min(320px, 92vw) !important;
-          min-height: 0 !important;
-          height: 75vh;
-          flex-shrink: 0 !important;
-          border-radius: 24px;
-          overflow: hidden;\x20
-          background-color: #181818 !important;
-          color: var(--spice-text, #ffffff);
-          border: 1px solid #282828;
-          display: flex;
-          flex-direction: column;
-          box-shadow: 0 10px 40px rgba(0,0,0,0.5);
-      `;
-
-      const shadowRoot = modalContainer.attachShadow({ mode: 'open' });
-      modalContainer.querySelector = (sel) => shadowRoot.querySelector(sel);
-      modalContainer.querySelectorAll = (sel) => shadowRoot.querySelectorAll(sel);
-
-      shadowRoot.innerHTML = `
-          <style>
-              :host { font-family: 'SpotifyMixUI', sans-serif !important; color: #fff; display: flex; flex-direction: column; width: 100%; }
-              *, *::before, *::after { box-sizing: border-box; font-family: 'SpotifyMixUI', sans-serif !important; }
-              .uh-header { padding: 24px 32px 16px; border-bottom: 1px solid #282828; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
-              .uh-title { font-size: 24px; font-weight: 700; color: white; margin: 0; }
-              .uh-subtitle { font-size: 13px; color: #1ed760; font-weight: 600; margin-left: 10px; background: rgba(30,215,96,0.1); padding: 2px 8px; border-radius: 12px; }
-              .uh-close-btn { background: transparent; border: none; color: #b3b3b3; cursor: pointer; display: flex; align-items: center; padding: 0; transition: color 0.2s; }
-              .uh-close-btn:hover { color: #ffffff; }
-              .uh-body { padding: 24px 32px; flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #555 transparent; }
-              .uh-body::-webkit-scrollbar { width: 8px; }
-              .uh-body::-webkit-scrollbar-thumb { background-color: #555; border-radius: 4px; border: 2px solid #181818; }
-              .uh-update-banner { background: rgba(30, 215, 96, 0.15); border: 1px solid #1ed760; border-radius: 8px; padding: 12px 16px; margin: 20px 32px 0; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; flex-wrap: wrap; gap: 10px; }
-              .uh-update-text { color: white; font-size: 14px; font-weight: 500; }
-              .uh-update-text span { color: #1ed760; font-weight: 700; }
-              .uh-restart-btn { background: #1ed760; color: black; border: none; border-radius: 16px; padding: 6px 16px; font-weight: 700; font-size: 12px; cursor: pointer; text-transform: uppercase; transition: transform 0.1s, filter 0.2s; }
-              .uh-restart-btn:hover { filter: brightness(1.1); transform: scale(1.04); }
-              .timeline-container { position: relative; padding-left: 20px; border-left: 2px solid #333; margin-top: 10px; margin-left: 10px; padding-bottom: 20px; }
-              .commit-item { position: relative; margin-bottom: 30px; }
-              .commit-item::before { content: ''; position: absolute; left: -27px; top: 4px; width: 12px; height: 12px; background: #555; border-radius: 50%; box-shadow: 0 0 0 4px #181818; transition: background 0.3s; }
-              .commit-item:first-child::before { background: #1ed760; box-shadow: 0 0 0 4px #181818, 0 0 10px rgba(30,215,96,0.5); }
-              .commit-item:hover::before { background: #1ed760; }
-              .commit-header { display: flex; flex-direction: column; margin-bottom: 8px; }
-              .commit-title { font-size: 16px; color: white; font-weight: 600; line-height: 1.3; }
-              .commit-date { font-size: 12px; color: #888; margin-top: 4px; }
-              .commit-body { font-size: 13.5px; color: #ccc; line-height: 1.6; margin: 0; padding-left: 16px; list-style-type: disc; }
-              .commit-body li { margin-bottom: 4px; }
-              .commit-footer { margin-top: 10px; }
-              .commit-hash { font-family: monospace; font-size: 11px; background: #282828; padding: 3px 8px; border-radius: 6px; color: #1ed760 !important; text-decoration: none; border: 1px solid #333; transition: all 0.2s; }
-              .commit-hash:hover { background: #333; border-color: #1ed760; }
-              .loader-container { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; gap: 16px; color: #888; }
-              .loader { border: 3px solid rgba(255,255,255,0.1); border-radius: 50%; border-top: 3px solid #1ed760; width: 30px; height: 30px; animation: spin 1s linear infinite; }
-              @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
-          </style>
-\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-          <div class="uh-header">
-              <div style="display: flex; align-items: center;">
-                  <h2 class="uh-title">Update History</h2>
-                  <span class="uh-subtitle">v${boxsmixPackage.version}</span>
-              </div>
-              <button class="uh-close-btn" id="closeUhModalX" aria-label="Close">
-                  ${closeModalIcon20Svg}
-              </button>
-          </div>
-
-          <div id="uh-banner-container"></div>
-\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-          <div class="uh-body" id="uh-body-content">
-              <div class="loader-container">
-                  <div class="loader"></div>
-                  <span>Fetching latest updates...</span>
-              </div>
-          </div>
-      `;
-
-      document.body.appendChild(overlay);
-      overlay.appendChild(modalContainer);
-
-      requestAnimationFrame(() => {
-          overlay.style.opacity = "1";
-      });
-
-      let isClosing = false;
-      const onUhKeyDown = (e) => {
-          if (e.key === "Escape") {
-              e.preventDefault();
-              e.stopPropagation();
-              close();
-          }
-      };
-      document.addEventListener("keydown", onUhKeyDown, true);
-      overlay._cleanup = () => {
-          document.removeEventListener("keydown", onUhKeyDown, true);
-      };
-
-      const close = () => {
-          if (isClosing) return;
-          isClosing = true;
-          overlay._cleanup?.();
-          overlay.style.pointerEvents = "none";
-          overlay.style.opacity = "0";
-          setTimeout(() => overlay.remove(), 200);
-      };
-
-      modalContainer.querySelector<HTMLButtonElement>("#closeUhModalX").onclick = close;
-      overlay.onclick = (e) => { if (e.target === overlay) close(); };
-
-      const bodyContent = modalContainer.querySelector<HTMLElement>("#uh-body-content");
-      const bannerContainer = modalContainer.querySelector<HTMLElement>("#uh-banner-container");
-
-      let serverTimeOffset = 0;
-
-      const getTimeAgo = (dateString) => {
-          const trueNow = Date.now() + serverTimeOffset;
-          const diffMs = Math.max(0, trueNow - new Date(dateString).getTime());
-          const diffHour = Math.floor(diffMs / (1000 * 60 * 60));
-          const diffDay = Math.floor(diffHour / 24);
-
-          if (diffHour < 1) {
-              const diffMin = Math.floor(diffMs / (1000 * 60));
-              return diffMin <= 1 ? 'Just now' : `${diffMin} mins ago`;
-          }
-          if (diffHour < 48) return diffHour === 1 ? '1 hour ago' : `${diffHour} hours ago`;
-          return `${diffDay} days ago`;
-      };
-
-      const checkVersion = async () => {
-          try {
-              const res = await request(VERSION_CHECK_URL);
-              if (!res.ok) return;
-              const data = await res.json();
-              const releaseVersion = typeof data?.tag_name === "string" ? /^v?(\d+\.\d+\.\d+)$/.exec(data.tag_name)?.[1] : undefined;
-              if (isClosing || !overlay.isConnected) return;
-              if (releaseVersion && releaseVersion.localeCompare(boxsmixPackage.version, "en", { numeric: true }) > 0) {
-                  bannerContainer.innerHTML = `
-                      <div class="uh-update-banner">
-                          <span class="uh-update-text">A new version <span>(v${releaseVersion})</span> is available!</span>
-                          <a class="uh-restart-btn" href="https://github.com/mrboxs/boxsmix-ext/releases/latest" target="_blank" rel="noopener noreferrer">View release</a>
-                      </div>
-                  `;
-              }
-          } catch(e) {
-              console.warn("Failed to check for Boxsmix updates:", e);
-          }
-      };
-
-      const renderCommits = (commits) => {
-          if (!commits || commits.length === 0) {
-              bodyContent.innerHTML = `<div class="loader-container"><span>No recent updates found.</span></div>`;
-              return;
-          }
-
-          let html = '<div class="timeline-container">';
-
-          const formatText = (text) => {
-              return escapeHtml(text, "").replace(/(^|[\s(\[])#(\d+)\b/g, '$1<a href="https://github.com/mrboxs/boxsmix-ext/issues/$2" target="_blank" style="color: #1ed760; text-decoration: none;" onmouseover="this.style.textDecoration=\'underline\'" onmouseout="this.style.textDecoration=\'none\'">#$2</a>');
-          };
-
-          commits.forEach(c => {
-              const lines = c.commit.message.split('\n').map(l => l.trim()).filter(l => l);
-              const title = formatText(lines[0] || "Update");
-              const bodyLines = lines.slice(1).map(l => {
-                  return formatText(l.replace(/^[-*]\s*/, '').trim());
-              }).filter(l => l);
-
-              const timeAgo = getTimeAgo(c.commit.author.date);
-
-              html += `
-                  <div class="commit-item">
-                      <div class="commit-header">
-                          <span class="commit-title">${title}</span>
-                          <span class="commit-date">${timeAgo}</span>
-                      </div>
-                      ${bodyLines.length > 0 ? `
-                      <ul class="commit-body">
-                          ${bodyLines.map(line => `<li>${line}</li>`).join('')}
-                      </ul>
-                      ` : ''}
-                      <div class="commit-footer">
-                          <a href="${c.html_url}" target="_blank" class="commit-hash" title="View commit on GitHub">${c.sha.substring(0, 7)}</a>
-                      </div>
-                  </div>
-              `;
-          });
-
-          html += '</div>';
-
-          html += `
-              <div style="text-align: center; margin-top: 20px; padding-top: 20px; border-top: 1px solid #333;">
-                  <a href="https://github.com/mrboxs/boxsmix-ext/commits/master/dist/boxsmix.js" target="_blank" style="color: #b3b3b3; font-size: 13px; text-decoration: none; transition: color 0.2s;" onmouseover="this.style.color='white'" onmouseout="this.style.color='#b3b3b3'">
-                      View full history on GitHub ↗
-                  </a>
-              </div>
-          `;
-
-          bodyContent.innerHTML = html;
-      };
-
-      const now = Date.now();
-      checkVersion();
-
-      if (cachedCommits && (now - lastCommitFetch < 5 * 60 * 1000)) {
-          renderCommits(cachedCommits);
-      } else {
-          try {
-              const response = await request('https://api.github.com/repos/mrboxs/boxsmix-ext/commits?sha=master&path=dist%2Fboxsmix.js&per_page=15');
-              if (!response.ok) throw new Error("Failed to fetch");
-
-              const serverDateStr = response.headers.get('Date');
-              if (serverDateStr) {
-                  const serverTime = new Date(serverDateStr).getTime();
-                  serverTimeOffset = serverTime - Date.now();
-              }
-
-              const data = await response.json();
-              cachedCommits = data;
-              lastCommitFetch = now;
-              if (isClosing || !overlay.isConnected) return;
-              renderCommits(data);
-          } catch (error) {
-              console.error("Failed to fetch update history:", error);
-              if (isClosing || !overlay.isConnected) return;
-              bodyContent.innerHTML = `
-                  <div class="loader-container">
-                      <span style="color: #f15e6c;">Failed to load update history.</span>
-                      <a href="https://github.com/mrboxs/boxsmix-ext/commits/master/dist/boxsmix.js" target="_blank" style="color: #1ed760; text-decoration: none;">View on GitHub instead</a>
-                  </div>
-              `;
-          }
-      }
-  }
-
-
-  function showEnergyWaveSettingsModal() {
-    showSimpleInputModal({
-        title: "Vibe & Flow Config",
-        inputLabel: "Queue size for large playlists:",
-        inputValue: energyWaveShuffleLimit,
-        dropdownOptions: [
-            { value: "all", label: "All Tracks (Uncapped)" },
-            { value: "1000", label: "1,000 Tracks (Fastest)" },
-            { value: "3000", label: "3,000 Tracks (Faster)" }
-        ],
-        subtextHtml: `<span style="font-size: 12px; color: #888; line-height: 1.4;">Select how many tracks to queue for large playlists. Smaller sizes start faster.</span>`,
-        onSave: (val, saveBtn, closeModal) => {
-            energyWaveShuffleLimit = val;
-            saveSettings();
-            closeModal();
-        }
-    });
-  }
-
-  function showFolderNameModal() {
-    showSimpleInputModal({
-        title: "Customize Folder Name",
-        inputLabel: "Folder Name:",
-        inputValue: boxsmixFolderName,
-        onSave: (newName, saveBtn, closeModal) => {
-            if (newName) {
-                boxsmixFolderName = newName;
-                saveSettings();
-                const tooltip = document.querySelector<HTMLElement>(".boxsmix-settings")?.shadowRoot?.querySelector<HTMLElement>("#placePlaylistsInFolderSettingRow .custom-tooltip") || document.querySelector<HTMLElement>("#placePlaylistsInFolderSettingRow .custom-tooltip");
-                if (tooltip) {
-                    tooltip.textContent = `Automatically place all created playlists inside a dedicated folder named "${boxsmixFolderName}".`;
-                }
-                closeModal();
-            }
-        }
-    });
-  }
 
   function showConfirmationModal(options: ConfirmationOptions & { checkboxLabel: string }): Promise<ModalChoice>;
   function showConfirmationModal(options: ConfirmationOptions & { checkboxLabel?: undefined }): Promise<string>;
@@ -7209,7 +5106,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   }
 
   function getSortTypeInfo(sortType: string) {
-    return sortTypeInfo(sortType, useEnergyWaveShuffle);
+    return sortTypeInfo(sortType, preferences.useEnergyWaveShuffle);
   }
 
   async function fetchSourceNameAndArtist(uri) {
@@ -8497,9 +6394,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
           try {
               let tracksToPlay = finalTracks;
-              const queueLimit = energyWaveShuffleLimit === 'all' ? Infinity : (parseInt(energyWaveShuffleLimit, 10) || Infinity);
+              const queueLimit = preferences.energyWaveShuffleLimit === 'all' ? Infinity : (parseInt(preferences.energyWaveShuffleLimit, 10) || Infinity);
 
-              if (useEnergyWaveShuffle) {
+              if (preferences.useEnergyWaveShuffle) {
                   if (queueLimit < tracksToPlay.length) {
                       tracksToPlay = shuffleArray(tracksToPlay).slice(0, queueLimit);
                   }
@@ -8780,7 +6677,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
             saveSettings,
             setProgress,
             showNotification,
-            isEnergyWaveShuffleEnabled: () => useEnergyWaveShuffle,
+            isEnergyWaveShuffleEnabled: () => preferences.useEnergyWaveShuffle,
             metadata: {
                 getLikedSongs,
                 getLikedIsrcsSet,
@@ -8822,7 +6719,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                 fetchCleanSourceNameAndArtist,
                 getMetadata: (uri) => PlaylistAPI.getMetadata(uri),
                 getCurrentUsername: async () => (await Platform.UserAPI.getUser()).username,
-                getModifySettings: () => ({ changeTitleOnModify, changeDescriptionOnModify, overwriteCustomDescription }),
+                getModifySettings: () => ({ changeTitleOnModify: preferences.changeTitleOnModify, changeDescriptionOnModify: preferences.changeDescriptionOnModify, overwriteCustomDescription: preferences.overwriteCustomDescription }),
                 getSortName: (sortType) => getSortTypeInfo(sortType).fullName,
                 setQueueFromTracks,
                 setAttributes: (uri, attributes) => PlaylistAPI.setAttributes(uri, attributes),
@@ -10973,8 +8870,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     let ungroupedAllGenres = new Set<ClientData>();
     let ungroupedGenreCounts = new Map();
     let masterUngroupedSubgenres = [];
-    let groupGenres = groupSimilarGenres;
-    let filterNoise = filterNoiseGenres;
+    let groupGenres = preferences.groupSimilarGenres;
+    let filterNoise = preferences.filterNoiseGenres;
 
     const uriToArtistMap = new Map();
     const playlistArtistNames = new Set<ClientData>();
@@ -11421,7 +9318,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                             </span>
                         </label>
                         <label class="switch">
-                            <input type="checkbox" id="matchAllGenresToggle" ${matchAllGenres ? 'checked' : ''}>
+                            <input type="checkbox" id="matchAllGenresToggle" ${preferences.matchAllGenres ? 'checked' : ''}>
                             <span class="sliderx"></span>
                         </label>
                     </div>
@@ -11717,7 +9614,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
                 let isMatched = true;
                 if (hasSelected) {
-                    if (matchAllGenres) {
+                    if (preferences.matchAllGenres) {
                         for (const s of selectedSet) {
                             if (!hasGenre(s)) {
                                 isMatched = false;
@@ -11931,7 +9828,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     });
 
     matchAllGenresToggle.addEventListener("change", () => {
-        matchAllGenres = matchAllGenresToggle.checked;
+        preferences.matchAllGenres = matchAllGenresToggle.checked;
         saveSettings();
         updateFilteredTracksCount();
         setTimeout(updateScrollFades, 50);
@@ -11965,7 +9862,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
     groupGenresToggle.addEventListener("change", () => {
         groupGenres = groupGenresToggle.checked;
-        groupSimilarGenres = groupGenres;
+        preferences.groupSimilarGenres = groupGenres;
         saveSettings();
 
         const rawItems = collectActiveRawItemsWithSources();
@@ -11980,7 +9877,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
     filterNoiseToggle.addEventListener("change", () => {
         filterNoise = filterNoiseToggle.checked;
-        filterNoiseGenres = filterNoise;
+        preferences.filterNoiseGenres = filterNoise;
         saveSettings();
 
         rebuildGenreMap();
@@ -12257,9 +10154,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                 await replacePlaylistTracks(playlistIdToModify, trackUris);
 
                 let requestBody: { name?: string; description?: string } = {};
-                if (changeDescriptionOnModify) {
+                if (preferences.changeDescriptionOnModify) {
                     let shouldUpdateDescription = true;
-                    if (!overwriteCustomDescription) {
+                    if (!preferences.overwriteCustomDescription) {
                         try {
                             const meta = await Spicetify.Platform.PlaylistAPI.getMetadata(sourceUri);
                             let currentDesc = meta.description || "";
@@ -12277,7 +10174,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                         requestBody.description = playlistDescription;
                     }
                 }
-                if (changeTitleOnModify) {
+                if (preferences.changeTitleOnModify) {
                     const sortTypeInfo = getSortTypeInfo(sortType);
                     requestBody.name = `${sourceName} (${sortTypeInfo.shortName})`;
                 }
@@ -14042,7 +11939,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   }
 
   function filterTracksByGenres(tracks, selectedGenres, excludedGenres, trackGenreMap, matchAll = null) {
-    const effectiveMatchAll = matchAll !== null ? matchAll : matchAllGenres;
+    const effectiveMatchAll = matchAll !== null ? matchAll : preferences.matchAllGenres;
     const hasSelected = selectedGenres.length > 0;
     const hasExcluded = excludedGenres.length > 0;
 
@@ -15961,7 +13858,7 @@ ${genreTagStyles}
     innerButton.addEventListener("click", (event) => {
       event.stopPropagation();
       sortOrderState[sortType] = !sortOrderState[sortType];
-      localStorage.setItem(`boxsmix-${sortType}-reverse`, sortOrderState[sortType]);
+      localStorage.setItem(sortReverseKey(sortType), sortOrderState[sortType]);
       syncFromState();
       if (innerButton._tooltip) {
         innerButton._tooltip.innerText = getInnerButtonTooltip(sortType, !!sortOrderState[sortType]);
@@ -16428,7 +14325,7 @@ ${genreTagStyles}
         isSetting: true,
         onClick: (event) => {
             event.stopPropagation();
-            showSettingsModal();
+            settingsBackup.showSettingsModal();
         }
       },
     ],
@@ -17592,7 +15489,7 @@ ${genreTagStyles}
 
   function updateShuffleContextMenu() {
       shuffleContextMenuItem = toggleContextMenuItem(
-          showShuffleContextMenu,
+          preferences.showShuffleContextMenu,
           shuffleContextMenuItem,
           "Shuffle & Play",
           async (uris) => {
@@ -23142,18 +21039,7 @@ ${genreTagStyles}
   await idb.init();
   // The bundled catalog replaces the old CDN snapshot on every build.
   await idb.del('staticData', 'genre_playlist_map');
-  try {
-      await hydrateLibrarySettings({
-          cache: idb,
-          memory: memorySettings,
-          storage: window.localStorage,
-          validKeys: getValidRuntimeSettingsKeysSet(),
-          spicetifyStorage: Spicetify.LocalStorage,
-      });
-      isSettingsHydrated = true;
-  } catch (error) {
-      console.warn("[BoxsMix] Could not hydrate library settings:", error);
-  }
+  await settingsBackup.hydrateSettings();
   await dynamicPlaylists.migrateJobHistory();
 
   const savedProfile = await idb.get('staticData', STORAGE_KEY_TASTE_PROFILE);
@@ -23162,12 +21048,8 @@ ${genreTagStyles}
       cachedTasteProfileTimestamp = savedProfile.ts;
   }
 
-  const savedHistory = await idb.get('notificationHistory', 'logs');
-  if (savedHistory) {
-      notificationHistoryCache = savedHistory;
-  }
-
-  loadSettings();
+  await notificationHistory.load();
+  settingsBackup.loadSettings();
   getGenreMapping().catch(() => {});
 
   likeButton.applySettings();

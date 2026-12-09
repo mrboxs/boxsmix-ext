@@ -1,5 +1,4 @@
 import type { ClientData } from '../../spotify/host.ts'
-import type { BoxsmixBackup } from '../models.ts'
 
 type SaveFileType = {
 	description: string
@@ -28,15 +27,6 @@ declare global {
 
 	interface Window {
 		mainMenuAbortController?: AbortController
-		BoxsmixSyncUtils?: {
-			exportAllSettings(
-				options: Record<string, boolean>
-			): Promise<BoxsmixBackup>
-			importAllSettings(
-				payload: BoxsmixBackup,
-				options: Record<string, boolean>
-			): Promise<void>
-		}
 		rspackChunk?: ClientData
 		rspackChunkclient_web?: ClientData
 		webpackChunkclient_web?: ClientData
