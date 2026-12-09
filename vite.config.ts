@@ -16,6 +16,7 @@ const ignorePatterns = [
 const legacyLibrarySources = [
 	'src/library/legacy/runtime.ts',
 	'src/library/chat/panel.ts',
+	'src/library/custom-filter/modal.ts',
 ]
 const extensionEntry = 'src/extension.ts'
 const backendUrl = process.env.BOXSMIX_API_URL
@@ -107,6 +108,7 @@ export default defineConfig({
 		ignorePatterns: [
 			...ignorePatterns,
 			...legacyLibrarySources,
+			'src/library/dedicated-playlists/discovery.ts',
 			extensionEntry,
 		],
 		categories: {

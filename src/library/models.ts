@@ -1,5 +1,6 @@
 import type { StoredSpotifyArtistGenres } from './artist-genres.ts'
 import type { BoxsmixStore } from './cache.ts'
+import type { NotificationHistoryEntry } from './settings-backup/notification-history.ts'
 import type { ClientData } from '../spotify/host.ts'
 
 type ReleaseDate = {
@@ -21,6 +22,7 @@ type KnownStoreValues = {
 	artistGenres: StoredSpotifyArtistGenres | Array<string>
 	deezerGenres: Array<string>
 	everyNoiseArtistTags: Array<string>
+	notificationHistory: Array<NotificationHistoryEntry>
 	settings: string
 }
 
@@ -97,17 +99,6 @@ export type ConfirmationOptions = {
 	checkboxChecked?: boolean
 }
 
-export type BoxsmixBackup = {
-	version?: number
-	appVersion?: string
-	timestamp?: number
-	settings?: Record<string, ClientData>
-	localStorage?: Record<string, ClientData>
-	includedCategories?: Record<string, boolean>
-	generatedCovers?: Record<string, string>
-	jobHistory?: Record<string, Array<string>>
-}
-
 export type RangeConfig = {
 	type: string
 	from?: number
@@ -130,12 +121,4 @@ export type SortMenuItem = {
 	isSetting?: boolean
 	onClick?(event: MouseEvent): void | Promise<void>
 	onSettingsClick?(event: MouseEvent): void | Promise<void>
-}
-
-export type ExtraColumn = {
-	id: string
-	type: string
-	enabled: boolean
-	format?: string
-	align?: 'left' | 'right'
 }

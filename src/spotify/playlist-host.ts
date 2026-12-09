@@ -1,16 +1,19 @@
 import type { PlayerAPI, PlaylistAPI, Track } from './spicetify.ts'
 
 type PlaylistMethods = Pick<PlaylistAPI, 'getContents' | 'move'>
-const physicalMethods = new WeakMap<PlaylistAPI, PlaylistMethods>()
+const physicalMethods = new WeakMap<PlaylistMethods, PlaylistMethods>()
 
 export function registerPhysicalPlaylistMethods(
-	api: PlaylistAPI,
+	api: PlaylistMethods,
 	methods: PlaylistMethods
 ) {
 	physicalMethods.set(api, methods)
+	return () => {
+		if (physicalMethods.get(api) === methods) physicalMethods.delete(api)
+	}
 }
 
-export function physicalPlaylistMethods(api: PlaylistAPI | undefined) {
+export function physicalPlaylistMethods(api: PlaylistMethods | undefined) {
 	return api && physicalMethods.get(api)
 }
 
@@ -29,7 +32,11 @@ export function registerPlaylistPlayback(
 	player: PlayerAPI,
 	play: PlayerAPI['play']
 ) {
-	playback.set(player, { play: play.bind(player) })
+	const registered = { play: play.bind(player) }
+	playback.set(player, registered)
+	return () => {
+		if (playback.get(player) === registered) playback.delete(player)
+	}
 }
 
 export function recordPlaylistView(player: PlayerAPI, view?: PlaylistView) {
