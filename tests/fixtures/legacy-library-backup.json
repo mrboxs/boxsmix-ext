@@ -1,0 +1,25 @@
+{
+	"version": 1,
+	"localStorage": {
+		"boxsmix-add-to-queue": true,
+		"boxsmix-create-playlist-private": null,
+		"boxsmix-open-playlist-after-sort-v2": true,
+		"boxsmix-open-playlist-after-sort": "false",
+		"boxsmix-page-size": 75,
+		"boxsmix-playCount-reverse": true,
+		"boxsmix-new-releases-limit": "21",
+		"boxsmix-filter-presets": "{\"Evening Mix\":{\"explicit\":false}}",
+		"boxsmix-artist-discography-map": "{\"spotify:artist:sample\":[\"spotify:playlist:alice\",\"spotify:playlist:bob\"]}",
+		"sp-chat-custom-name": "Sample Listener",
+		"boxsmix-chat-identity:https://boxsmix.example": "foreign-identity",
+		"boxsmix-global-playlist-counts": "{\"top\":900}",
+		"spotify-native-setting": "foreign-data"
+	},
+	"generatedCovers": {
+		"custom_image_top": "data:image/png;base64,c2FtcGxl",
+		"automatic_image": "data:image/png;base64,aWdub3JlZA=="
+	},
+	"jobHistory": {
+		"sample_spotify:playlist:source": ["spotify:track:sample"]
+	}
+}

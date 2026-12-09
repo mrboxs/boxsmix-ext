@@ -57,7 +57,7 @@ export function createExtraColumnSettingsControls(
     </div>`
 	}
 
-	function bind(root: HTMLElement) {
+	function bind(root: ParentNode) {
 		const dateAdded = root.querySelector<HTMLInputElement>(
 			'#removeDateAdded input'
 		)

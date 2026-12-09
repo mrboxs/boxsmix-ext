@@ -5,6 +5,11 @@ export const STORAGE_KEY_PRESERVE_DATE_ADDED = 'boxsmix-preserve-date-added'
 const LARGE_ACTION = 'boxsmix-large-playlist-action'
 const MASSIVE_ACTION = 'boxsmix-massive-playlist-action'
 const IGNORE_EXTREME_WARNING = 'boxsmix-ignore-extreme-warning'
+export const DATE_ADDED_WARNING_KEYS = [
+	IGNORE_EXTREME_WARNING,
+	LARGE_ACTION,
+	MASSIVE_ACTION,
+] as const
 type DateAddedChoice = 'fast' | 'preserve'
 type StorageAccess = Pick<Storage, 'getItem' | 'setItem'>
 
