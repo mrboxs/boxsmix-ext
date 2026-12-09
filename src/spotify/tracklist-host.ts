@@ -35,16 +35,17 @@ type TracklistChild = {
 type TracklistFiber = {
 	memoizedProps?: TracklistProps
 	pendingProps?: TracklistProps
+	stateNode?: unknown
 	return?: TracklistFiber
 }
 
-function reactField(element: Element, prefix: string): unknown {
+export function readReactField(element: Element, prefix: string): unknown {
 	const key = Object.keys(element).find((field) => field.startsWith(prefix))
 	return key ? (element as unknown as Record<string, unknown>)[key] : undefined
 }
 
 export function readTracklistFiber(element: Element) {
-	return reactField(element, '__reactFiber$') as TracklistFiber | undefined
+	return readReactField(element, '__reactFiber$') as TracklistFiber | undefined
 }
 
 function isTrackUri(uri: unknown): uri is string {
@@ -99,7 +100,7 @@ export function getTrackDataObject(
 	isLocalTrack: (uri: string) => boolean
 ): TracklistTrack | null {
 	const props = findInReactProps(
-		reactField(row, '__reactProps$'),
+		readReactField(row, '__reactProps$'),
 		findTrack,
 		10
 	)
@@ -249,7 +250,7 @@ function firstChild(props: TracklistProps | undefined) {
 export function getTracklistTrackUri(row: HTMLElement): string | null {
 	try {
 		const uri = findInReactProps(
-			reactField(row, '__reactProps$'),
+			readReactField(row, '__reactProps$'),
 			readTrackUri,
 			10
 		)

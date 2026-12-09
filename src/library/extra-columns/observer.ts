@@ -1,3 +1,8 @@
+import {
+	LIKE_BUTTON_CLASS,
+	LIKE_WRAPPER_CLASSES,
+} from '../like-button/styles.ts'
+
 export function observeColumnTracklist(
 	main: HTMLElement,
 	updateFn: () => void
@@ -9,8 +14,8 @@ export function observeColumnTracklist(
 			node.classList.contains('sp-extra-col-skel') ||
 			node.classList.contains('sp-col-resizer') ||
 			node.classList.contains('sp-artist-header-wrapper') ||
-			node.classList.contains('likeControl-wrapper') ||
-			node.classList.contains('boxsmix-like-button')
+			node.classList.contains(LIKE_WRAPPER_CLASSES.trackRows) ||
+			node.classList.contains(LIKE_BUTTON_CLASS)
 		)
 	const isRowNode = (node: Node) => {
 		if (!(node instanceof Element) || isOwnNode(node)) return false
