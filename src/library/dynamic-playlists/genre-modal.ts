@@ -119,6 +119,9 @@ export async function showDynamicGenreFilterModal(
 		let ungroupedDetectedSet = new Set<string>()
 
 		let gfSources = getGenreFilterSources()
+		let sourceRevision = 0
+		let isClosing = false
+		const isOpen = () => !isClosing && modalContainer.isConnected
 
 		const syncSets = () => {
 			selectedSet.clear()
@@ -825,8 +828,6 @@ export async function showDynamicGenreFilterModal(
 			}
 			ungroupedDetectedSet = new Set(ungroupedDetectedGenres)
 
-			onScanComplete(rawDetectedGenres)
-
 			renderGenres()
 			updateStats()
 		}
@@ -963,8 +964,11 @@ export async function showDynamicGenreFilterModal(
 			preFetchedTracks: Array<DynamicTrack> | null = null,
 			forceRescan = false
 		) => {
-			if (scan.scanning) return
+			if (!isOpen() || scan.scanning) return
 			if (scan.scanned && !preFetchedTracks && !forceRescan) return
+			const revision = sourceRevision
+			const scanSources = { ...gfSources }
+			const isCurrentScan = () => isOpen() && revision === sourceRevision
 			scan.scanning = true
 			scan.scanned = false
 			scanBtn.disabled = true
@@ -975,22 +979,21 @@ export async function showDynamicGenreFilterModal(
 					preFetchedTracks ??
 					(forceRescan ? null : cachedFetchedTracks) ??
 					(await fetchTracks())
+				if (!isCurrentScan()) return
 				cachedFetchedTracks = allTracks
 				if (allTracks.length === 0) {
-					if (modalContainer.isConnected) {
-						statusText.textContent = 'No tracks found in sources.'
-						scanBtn.disabled = false
-					}
-					scan.scanning = false
+					statusText.textContent = 'No tracks found in sources.'
+					scanBtn.disabled = false
 					return
 				}
 
 				const finishScan = (rawGenres: GenreRows) => {
-					if (scan.scanned || !modalContainer.isConnected) return
+					if (scan.scanned || !isCurrentScan()) return
 					scan.scanned = true
 					lastScanResult = rawGenres
 					scannedTracks = allTracks
 					processRawGenres(lastScanResult)
+					onScanComplete(rawDetectedGenres)
 					if (detectedGenres.length > 0) {
 						scanBanner.style.display = 'none'
 					} else {
@@ -1003,25 +1006,26 @@ export async function showDynamicGenreFilterModal(
 				const result = await fetchAllTrackGenres(
 					allTracks,
 					(progress) => {
-						if (modalContainer.isConnected) {
+						if (isCurrentScan()) {
 							statusText.textContent = `Scanning genres: ${progress}`
 						}
 					},
 					(res) => {
 						finishScan(res.rawTrackGenres)
 					},
-					gfSources
+					scanSources
 				)
 
 				finishScan(result.rawTrackGenres)
 			} catch (error) {
 				console.error('Genre scan failed:', error)
-				if (modalContainer.isConnected) {
+				if (isCurrentScan()) {
 					statusText.textContent = 'Scan failed. Check console for details.'
 					scanBtn.disabled = false
 				}
 			} finally {
 				scan.scanning = false
+				if (isOpen() && revision !== sourceRevision) scanBtn.disabled = false
 			}
 		}
 
@@ -1030,11 +1034,13 @@ export async function showDynamicGenreFilterModal(
 		})
 
 		void (async () => {
+			const revision = sourceRevision
 			try {
 				const allTracks = await fetchTracks()
+				if (!isOpen() || revision !== sourceRevision) return
 				cachedFetchedTracks = allTracks
 
-				if (!modalContainer.isConnected || scan.scanning || scan.scanned) return
+				if (scan.scanning || scan.scanned) return
 
 				if (allTracks.length > 0) {
 					let cachedCount = 0
@@ -1163,7 +1169,6 @@ export async function showDynamicGenreFilterModal(
 			}
 		})
 
-		let isClosing = false
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (e.key === 'Escape') {
 				if (
@@ -1231,16 +1236,18 @@ export async function showDynamicGenreFilterModal(
 			'#gfSettingsBtnDynamic'
 		).addEventListener('click', () => {
 			showGenreFilterSettingsModal(gfSources, (newSources) => {
+				saveGenreFilterSources(newSources)
+				if (!isOpen()) return
 				gfSources = newSources
-				saveGenreFilterSources(gfSources)
+				sourceRevision++
 				cachedFetchedTracks = null
-				if (lastScanResult && overlay.isConnected) {
+				if (lastScanResult) {
 					processRawGenres(lastScanResult)
 				}
 				scanBanner.style.display = 'flex'
 				statusText.textContent =
 					"Sources updated. Click 'Scan Sources' to update genres."
-				scanBtn.disabled = false
+				scanBtn.disabled = scan.scanning
 				scan.scanned = false
 			})
 		})

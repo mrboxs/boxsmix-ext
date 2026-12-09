@@ -48,6 +48,7 @@ export function createDynamicJobStore(
 		if (index === -1) return
 		jobs[index] = job
 		saveJobs(jobs)
+		return job
 	}
 
 	function updateLibraryStatus(
@@ -56,7 +57,7 @@ export function createDynamicJobStore(
 	) {
 		const current = getJobs().find((item) => item.id === job.id)
 		if (current && current.targetPlaylistUri === job.targetPlaylistUri) {
-			updateJob({ ...current, ...patch })
+			return updateJob({ ...current, ...patch })
 		}
 	}
 
@@ -108,10 +109,10 @@ export function createDynamicJobStore(
 						Array.isArray(source.usedTrackURIs) &&
 						source.usedTrackURIs.length > 0
 					) {
-						await history.write(
-							jobHistoryKey(job.id, source.uri),
-							source.usedTrackURIs
-						)
+						const key = jobHistoryKey(job.id, source.uri)
+						if (!(await history.read(key))) {
+							await history.write(key, source.usedTrackURIs)
+						}
 						delete source.usedTrackURIs
 						changed = true
 					}

@@ -56,12 +56,13 @@ import { auditCurrentView } from '../playlist-audit/controller.ts';
 import { STORAGE_KEY_BACKUP_DUPLICATES_ON_REMOVE, STORAGE_KEY_BACKUP_UNAVAILABLE_ON_REMOVE } from '../playlist-audit/settings.ts';
 import type { AuditMode } from '../playlist-audit/types.ts';
 import { createDynamicPlaylists } from '../dynamic-playlists/controller.ts';
+import { replaceDynamicPlaylistTracks } from '../dynamic-playlists/playlist-replacement.ts';
 import {
   DYNAMIC_PLAYLIST_PREFERENCE_KEYS, STORAGE_KEY_DYNAMIC_PLAYLIST_JOBS, STORAGE_KEY_DYNAMIC_SORT_TYPE,
   STORAGE_KEY_DYNAMIC_SORT_DIRECTION, STORAGE_KEY_DYNAMIC_SCHEDULE, STORAGE_KEY_DYNAMIC_UPDATE_SOURCE,
   STORAGE_KEY_FILTER_PRESETS, STORAGE_KEY_HISTORY_MIGRATION,
 } from '../dynamic-playlists/settings.ts';
-import { createCustomSchedulePicker, CUSTOM_SCHEDULE_PICKER_HTML, isJobDue, SCHEDULER_INTERVAL_MINUTES, STORAGE_KEY_DYNAMIC_PLAYLIST_CUSTOM_SCHEDULES } from '../playlist-schedule.ts';
+import { createCustomSchedulePicker, CUSTOM_SCHEDULE_PICKER_HTML, isJobDue, readPlaylistSchedule, SCHEDULE_INPUT_REQUIRED, SCHEDULER_INTERVAL_MINUTES, STORAGE_KEY_DYNAMIC_PLAYLIST_CUSTOM_SCHEDULES } from '../playlist-schedule.ts';
 import type { PlaylistSource } from '../playlist-sources.ts';
 import { getTrackDisplayInfo } from '../track-details.ts';
 import { hydrateLibrarySettings, isLibrarySettingsKey } from '../settings.ts';
@@ -3357,7 +3358,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     schedules: customSchedules,
     history: {
       read: key => idb.get('jobHistory', key),
-      write: (key, uris) => idb.set('jobHistory', key, uris),
+      write: (key, uris) => idb.setCommitted('jobHistory', key, uris),
       remove: keys => idb.delMany('jobHistory', keys),
       readAll: () => idb.getAll('jobHistory'),
       restore: async entries => {
@@ -3377,7 +3378,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       getMetadata: async uri => (await PlaylistAPI.getMetadata(uri)) ?? {},
       getRootlistItems: async () => (await Platform.RootlistAPI.getContents())?.items ?? [],
       getUser: async () => (await Platform.UserAPI.getUser()) ?? {},
-      createPlaylist, addPlaylistToLibrary, replacePlaylistTracks, setPlaylistImage,
+      createPlaylist, addPlaylistToLibrary, replacePlaylistTracks: replaceManagedPlaylistTracks, setPlaylistImage,
       isDefaultMosaicCover, imageUrlToBase64, toBase64,
       prependTracks: (uri, tracks) => PlaylistAPI.add(uri, tracks, { before: 0 }),
       setAttributes: (uri, attributes) => PlaylistAPI.setAttributes(uri, attributes),
@@ -8776,13 +8777,11 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         });
 
         modalContainer.querySelector<HTMLButtonElement>("#save-schedule").addEventListener("click", () => {
-            if (scheduleSelect.value === 'custom') {
-                showNotification("Please 'Set' your custom schedule or choose another option before saving.", true);
+            const newScheduleValue = readPlaylistSchedule(scheduleSelect.value);
+            if (newScheduleValue === null) {
+                showNotification(SCHEDULE_INPUT_REQUIRED, true);
                 return;
             }
-
-            const newSchedule = scheduleSelect.value;
-            const newScheduleValue = isNaN(parseInt(newSchedule)) ? newSchedule : parseInt(newSchedule);
 
             const jobs = getDedicatedJobs();
             let job = jobs.find(j => j.dedicatedType === cardId);
@@ -21351,32 +21350,71 @@ ${genreTagStyles}
     return { unlikedCount, failedCount };
   }
 
-  async function replacePlaylistTracks(playlistId, trackUris, maxRetries = 10, initialDelay = 2000) {
+  function getReplacementTrackUris(trackUris: Array<string>) {
     const validUris = trackUris.filter(uri => typeof uri === 'string' && (uri.startsWith("spotify:track:") || Spicetify.URI.isLocal(uri)));
-    const playlistUri = `spotify:playlist:${playlistId}`;
-    invalidateRawPlaylistItems(playlistUri);
-    extraColumns.clearPlaylistViewSort(playlistUri, false);
-
-    try {
-        if (typeof Spicetify.Platform.PlaylistAPI.clear === 'function') {
-            await Spicetify.Platform.PlaylistAPI.clear(playlistUri);
-        } else {
-            let content = await getRawPlaylistContentsMinimal(playlistUri, 'uid');
-            if (content && content.items && content.items.length > 0) {
-                const toRemove = content.items.map(i => ({ uri: i.uri, uid: i.uid }));
-                await removeTracksFromPlaylist(playlistUri, toRemove, { maxRetries, initialDelay });
-            }
-        }
-    } catch (e) {
-        console.warn("[BoxsMix] Error while clearing playlist:", e);
-    }
-
     if (validUris.length > 10000) {
         validUris.length = 10000;
         console.warn("[BoxsMix] Truncated to 10,000 tracks (Spotify API limit).");
     }
+    return validUris;
+  }
 
+  function preparePlaylistReplacement(playlistUri: string) {
+    invalidateRawPlaylistItems(playlistUri);
+    extraColumns.clearPlaylistViewSort(playlistUri, false);
+  }
+
+  async function readCompletePlaylistRows(playlistUri: string) {
+    const rows = await fetchAllRawPlaylistItems(playlistUri, {}, undefined, { forceRefresh: true, requireComplete: true });
+    if (!rows || rows.some(row => !row?.uri)) {
+        throw new Error("Could not read the full playlist contents.");
+    }
+    return rows;
+  }
+
+  async function clearPlaylistTracks(playlistUri: string, maxRetries: number, initialDelay: number, requireComplete = false) {
+    if (typeof PlaylistAPI.clear === 'function') {
+        await PlaylistAPI.clear(playlistUri);
+        return;
+    }
+    const items = requireComplete
+        ? await readCompletePlaylistRows(playlistUri)
+        : (await getRawPlaylistContentsMinimal(playlistUri, 'uid'))?.items ?? [];
+    if (items.length === 0) return;
+    if (requireComplete && items.some(item => !item.uid)) {
+        throw new Error("Could not identify all tracks to remove from the target playlist.");
+    }
+    const toRemove = items.map(item => ({ uri: item.uri, uid: item.uid }));
+    const { failedCount } = await removeTracksFromPlaylist(playlistUri, toRemove, {
+        maxRetries, initialDelay, notifyOnFailure: !requireComplete,
+    });
+    if (requireComplete && failedCount > 0) {
+        throw new Error("Some existing tracks could not be removed from the target playlist.");
+    }
+  }
+
+  async function replacePlaylistTracks(playlistId, trackUris, maxRetries = 10, initialDelay = 2000) {
+    const validUris = getReplacementTrackUris(trackUris);
+    const playlistUri = `spotify:playlist:${playlistId}`;
+    preparePlaylistReplacement(playlistUri);
+    try {
+        await clearPlaylistTracks(playlistUri, maxRetries, initialDelay);
+    } catch (e) {
+        console.warn("[BoxsMix] Error while clearing playlist:", e);
+    }
     await addTracksToPlaylist(playlistId, validUris, maxRetries, initialDelay);
+  }
+
+  async function replaceManagedPlaylistTracks(playlistId: string, trackUris: Array<string>) {
+    const validUris = getReplacementTrackUris(trackUris);
+    if (validUris.length === 0) throw new Error("No valid tracks to add to the target playlist.");
+    const playlistUri = `spotify:playlist:${playlistId}`;
+    preparePlaylistReplacement(playlistUri);
+    await replaceDynamicPlaylistTracks(validUris, {
+        clear: () => clearPlaylistTracks(playlistUri, 10, 2000, true),
+        append: batch => PlaylistAPI.add(playlistUri, batch, { after: 'end' }),
+        readUris: async () => (await readCompletePlaylistRows(playlistUri)).map(row => row.uri),
+    });
   }
 
   async function addTracksToPlaylist(playlistId, trackUris, maxRetries = 10, initialDelay = 2000) {

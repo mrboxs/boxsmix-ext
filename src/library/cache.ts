@@ -131,14 +131,15 @@ export function createBoxsmixCache<
 
 	function write(
 		store: BoxsmixStore,
-		update: (target: IDBObjectStore) => void
+		update: (target: IDBObjectStore) => void,
+		requireCommit = store === 'settings'
 	) {
 		revisions.set(store, (revisions.get(store) ?? 0) + 1)
 		return Effect.runPromise(
 			Effect.callback<void, SettingsPersistenceError>((resume) => {
 				const failed = (message: string, cause?: DOMException | null) =>
 					resume(
-						store === 'settings'
+						requireCommit
 							? Effect.fail(new SettingsPersistenceError({ message, cause }))
 							: Effect.void
 					)
@@ -162,6 +163,22 @@ export function createBoxsmixCache<
 		return write(store, (target) => {
 			target.put(item, key)
 		})
+	}
+
+	function setCommitted<S extends BoxsmixStore>(
+		store: S,
+		key: IDBValidKey,
+		value: Values[S]
+	) {
+		const item = { val: value, ts: Date.now() }
+		memory.get(store)?.delete(key)
+		return write(
+			store,
+			(target) => {
+				target.put(item, key)
+			},
+			true
+		)
 	}
 
 	function setMany<S extends BoxsmixStore>(
@@ -242,6 +259,7 @@ export function createBoxsmixCache<
 		get,
 		getMany,
 		set,
+		setCommitted,
 		setMany,
 		del: remove,
 		delMany: removeMany,

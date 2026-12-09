@@ -4,6 +4,53 @@ import { firstNonempty } from './track-format.ts'
 export const SCHEDULER_INTERVAL_MINUTES = 10
 export const STORAGE_KEY_DYNAMIC_PLAYLIST_CUSTOM_SCHEDULES =
 	'boxsmix-dynamic-playlist-custom-schedules'
+export const SCHEDULE_INPUT_REQUIRED =
+	"Please 'Set' your custom schedule or choose another option before saving."
+
+export const PLAYLIST_SCHEDULE_LABELS: ReadonlyMap<string, string> = new Map([
+	['10800000', 'Every 3 Hours'],
+	['21600000', 'Every 6 Hours'],
+	['43200000', 'Every 12 Hours'],
+	['86400000', 'Daily'],
+	['172800000', 'Every 2 Days'],
+	['604800000', 'Weekly'],
+	['2592000000', 'Monthly'],
+	['release-weekly', 'Weekly (on Friday)'],
+	['release-every-two-weeks', 'Every Two Weeks (on Friday)'],
+	['release-monthly', 'Monthly (on a Friday)'],
+	['manual', 'Manual Only'],
+])
+
+function readInterval(value: unknown) {
+	if (
+		typeof value !== 'number' &&
+		(typeof value !== 'string' || !/^\d+$/.test(value))
+	) {
+		return null
+	}
+	const interval = Number(value)
+	return Number.isSafeInteger(interval) && interval > 0 ? interval : null
+}
+
+export function readPlaylistSchedule(value: string) {
+	return (
+		readInterval(value) ?? (PLAYLIST_SCHEDULE_LABELS.has(value) ? value : null)
+	)
+}
+
+function formatIntervalLabel(value: number) {
+	const days = Math.floor(value / 86400000)
+	const hours = Math.floor((value % 86400000) / 3600000)
+	const minutes = Math.floor((value % 3600000) / 60000)
+	const seconds = (value % 60000) / 1000
+	const parts = [
+		days ? `${days}d` : '',
+		hours ? `${hours}h` : '',
+		minutes ? `${minutes}m` : '',
+		seconds ? `${seconds}s` : '',
+	]
+	return `Every ${parts.filter(Boolean).join(' ')}`
+}
 
 type ScheduledJob = {
 	schedule?: number | string
@@ -82,7 +129,7 @@ type PickerOptions = {
 	root: ParentNode
 	selectId: string
 	onScheduleChange?: (value: number | string) => void
-	onClearSchedules: () => void
+	onClearSchedules?: () => void
 }
 
 export function createCustomSchedulePicker(
@@ -97,7 +144,19 @@ export function createCustomSchedulePicker(
 			const list: unknown = JSON.parse(
 				storage.getItem(STORAGE_KEY_DYNAMIC_PLAYLIST_CUSTOM_SCHEDULES) ?? '[]'
 			)
-			return Array.isArray(list) ? (list as Array<CustomSchedule>) : []
+			if (!Array.isArray(list)) return []
+			return list.flatMap((entry: unknown): Array<CustomSchedule> => {
+				if (!entry || typeof entry !== 'object' || !('value' in entry)) {
+					return []
+				}
+				const value = readInterval(entry.value)
+				if (value === null) return []
+				const text =
+					'text' in entry && typeof entry.text === 'string'
+						? entry.text
+						: formatIntervalLabel(value)
+				return [{ value, text }]
+			})
 		} catch {
 			return []
 		}
@@ -112,11 +171,23 @@ export function createCustomSchedulePicker(
 
 	function getCustomScheduleDropdownHtml(currentSchedule: number | string) {
 		const schedules = getCustomSchedules()
-		const customOptions = schedules
-			.map(
-				(schedule) =>
-					`<option value="${schedule.value}" ${String(currentSchedule) === String(schedule.value) ? 'selected' : ''}>${schedule.text}</option>`
-			)
+		const currentInterval = readInterval(currentSchedule)
+		const options = [...schedules]
+		if (
+			currentInterval !== null &&
+			!PLAYLIST_SCHEDULE_LABELS.has(String(currentInterval)) &&
+			!schedules.some((schedule) => schedule.value === currentInterval)
+		) {
+			options.push({
+				value: currentInterval,
+				text: formatIntervalLabel(currentInterval),
+			})
+		}
+		const customOptions = options
+			.map(({ value, text }) => {
+				const label = text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+				return `<option value="${value}" ${value === currentInterval ? 'selected' : ''}>${label}</option>`
+			})
 			.join('')
 		const clearOption =
 			schedules.length > 0
@@ -153,6 +224,7 @@ export function createCustomSchedulePicker(
 			const value = select.value
 			if (value === 'clear-custom') {
 				select.value = previousValue
+				showCustomFields(false)
 				void confirm({
 					title: 'Clear Custom Schedules?',
 					description:
@@ -162,8 +234,19 @@ export function createCustomSchedulePicker(
 				}).then((choice) => {
 					if (choice !== 'confirm') return
 					saveCustomSchedules([])
+					for (const option of Array.from(select.options)) {
+						const optionValue = option.value
+						if (
+							optionValue === 'clear-custom' ||
+							(optionValue !== previousValue &&
+								readInterval(optionValue) !== null &&
+								!PLAYLIST_SCHEDULE_LABELS.has(optionValue))
+						) {
+							option.remove()
+						}
+					}
 					notify('All custom schedules have been cleared.')
-					onClearSchedules()
+					onClearSchedules?.()
 				})
 				return
 			}
@@ -192,8 +275,7 @@ export function createCustomSchedulePicker(
 				return
 			}
 
-			const text =
-				`Every ${days > 0 ? `${days}d ` : ''}${hours > 0 ? `${hours}h ` : ''}${minutes > 0 ? `${minutes}m` : ''}`.trim()
+			const text = formatIntervalLabel(totalMs)
 			const schedules = getCustomSchedules()
 			if (!schedules.some((schedule) => schedule.value === totalMs)) {
 				saveCustomSchedules([...schedules, { value: totalMs, text }])

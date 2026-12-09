@@ -18,15 +18,16 @@ export const DYNAMIC_PLAYLIST_PREFERENCE_KEYS = [
 export type DynamicStorage = Pick<Storage, 'getItem' | 'setItem'>
 
 export function readFilterPresets(storage: DynamicStorage) {
+	const presets = Object.create(null) as Record<string, DynamicFilters>
 	try {
 		const stored: unknown = JSON.parse(
 			storage.getItem(STORAGE_KEY_FILTER_PRESETS) ?? '{}'
 		)
 		if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
-			return stored as Record<string, DynamicFilters>
+			Object.assign(presets, stored)
 		}
 	} catch {
 		// An unreadable preset list is treated as empty.
 	}
-	return {}
+	return presets
 }

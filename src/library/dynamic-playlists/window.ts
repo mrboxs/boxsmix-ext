@@ -1,5 +1,10 @@
 import { penIconSvg, spinnerDownIconSvg } from '../icons.ts'
-import { isJobDue } from '../playlist-schedule.ts'
+import {
+	isJobDue,
+	PLAYLIST_SCHEDULE_LABELS,
+	readPlaylistSchedule,
+	SCHEDULE_INPUT_REQUIRED,
+} from '../playlist-schedule.ts'
 import { firstNonempty } from '../track-format.ts'
 import type { PlaylistSource } from '../playlist-sources.ts'
 import type { DynamicPlaylistDependencies } from './dependencies.ts'
@@ -75,7 +80,7 @@ export function showDynamicPlaylistsWindow(
 		updateLibraryStatus,
 		recordRun,
 	} = store
-	const { isRunning, runJob } = runner
+	const { isRunning, runJob, tryRunJob } = runner
 	const overlay = createOverlay('boxsmix-dynamic-playlist-modal')
 
 	let userLibraryPromise: Promise<Array<PlaylistSource>> | undefined
@@ -184,22 +189,9 @@ export function showDynamicPlaylistsWindow(
 	const renderJobList = () => {
 		if (isClosing) return
 		const jobs = getJobs()
-		const scheduleMap: Record<string, string> = {
-			10800000: 'Every 3 Hours',
-			21600000: 'Every 6 Hours',
-			43200000: 'Every 12 Hours',
-			86400000: 'Daily',
-			172800000: 'Every 2 Days',
-			604800000: 'Weekly',
-			2592000000: 'Monthly',
-			'release-weekly': 'Weekly (on Friday)',
-			'release-every-two-weeks': 'Every Two Weeks (on Friday)',
-			'release-monthly': 'Monthly (on a Friday)',
-			manual: 'Manual Only',
-		}
-		const customSchedules = getCustomSchedules()
-		customSchedules.forEach((schedule) => {
-			scheduleMap[schedule.value] = schedule.text
+		const scheduleMap = new Map(PLAYLIST_SCHEDULE_LABELS)
+		getCustomSchedules().forEach((schedule) => {
+			scheduleMap.set(String(schedule.value), schedule.text)
 		})
 
 		const sortByParent = sorting
@@ -231,27 +223,25 @@ export function showDynamicPlaylistsWindow(
 						? ' (Reversed)'
 						: ''
 				return `
-            <div class="job-item ${job.isDeleted ? 'deleted' : ''}" data-job-id="${job.id}">
+            <div class="job-item ${job.isDeleted ? 'deleted' : ''}">
             <div class="job-cover-art-container">
                 <img
-                    src="${job.coverUrl ?? ''}"
                     alt="${escapeHtml(firstNonempty(job.targetPlaylistName, job.sourceName))}"
                     style="visibility: hidden;"
-                    onerror="this.remove()"
                 >
             </div>
                 <div class="job-details">
                     <span class="job-source-name" title="${escapeHtml(firstNonempty(job.targetPlaylistName, job.sourceName))}">${escapeHtml(firstNonempty(job.targetPlaylistName, job.sourceName))}</span>
-                    <span class="job-info">${escapeHtml(sortTypeMap[job.sortType] || 'Unknown Sort')}${isReversedText} &bull; ${escapeHtml(scheduleMap[job.schedule] || 'Custom')}</span>
+                    <span class="job-info">${escapeHtml(sortTypeMap[job.sortType] || 'Unknown Sort')}${isReversedText} &bull; ${escapeHtml(scheduleMap.get(String(job.schedule)) ?? 'Custom')}</span>
                     <div class="job-status-line">
                         <span class="job-last-run">Last run: ${formatTimeAgo(job.lastRun)}</span>
                         <span class="job-deleted-status">${job.isDeleted ? '• Playlist not in library' : ''}</span>
                     </div>
                 </div>
                 <div class="job-actions">
-                    <button class="job-action-btn job-run-btn" data-job-id="${job.id}" title="Run Now" ${isRunning(job.id) ? 'disabled' : ''}>&#x25B6;</button>
-                    <button class="job-action-btn job-edit-btn" data-job-id="${job.id}" title="Edit Job">${penIconSvg}</button>
-                    <button class="job-action-btn job-delete-btn" data-job-id="${job.id}" title="Delete Job">
+                    <button class="job-action-btn job-run-btn" title="Run Now" ${isRunning(job.id) ? 'disabled' : ''}>&#x25B6;</button>
+                    <button class="job-action-btn job-edit-btn" title="Edit Job">${penIconSvg}</button>
+                    <button class="job-action-btn job-delete-btn" title="Delete Job">
                         ${deleteJobIconSvg}
                     </button>
                 </div>
@@ -266,20 +256,29 @@ export function showDynamicPlaylistsWindow(
 
 		shadowRoot.innerHTML = jobListMarkup(jobsHtml, ui.placeholderSvg)
 
-		const imageElements = shadowRoot.querySelectorAll<HTMLImageElement>(
-			'.job-cover-art-container img'
+		const rows = Array.from(
+			shadowRoot.querySelectorAll<HTMLElement>('.job-item')
 		)
-		imageElements.forEach((img) => {
-			const showImage = () => {
+		for (const [index, job] of jobs.entries()) {
+			const row = rows[index]
+			row.dataset.jobId = job.id
+			for (const button of row.querySelectorAll<HTMLButtonElement>(
+				'.job-action-btn'
+			)) {
+				button.dataset.jobId = job.id
+			}
+			const img = requiredElement<HTMLImageElement>(
+				row,
+				'.job-cover-art-container img'
+			)
+			img.addEventListener('load', () => {
 				img.style.visibility = 'visible'
-			}
-
-			if (img.complete) {
-				showImage()
-			} else {
-				img.addEventListener('load', showImage)
-			}
-		})
+			})
+			img.addEventListener('error', () => {
+				img.style.visibility = 'hidden'
+			})
+			if (job.coverUrl) img.src = job.coverUrl
+		}
 
 		requiredElement<HTMLButtonElement>(
 			shadowRoot,
@@ -311,20 +310,25 @@ export function showDynamicPlaylistsWindow(
 					targetJob: DynamicJob,
 					isInitial = false
 				) => {
+					const run = tryRunJob(
+						targetJob,
+						isInitial,
+						isInitial || isJobDue(targetJob, Date.now())
+					)
+					if (!run) {
+						showNotification(
+							'This Dynamic Playlist job is already running.',
+							true
+						)
+						return
+					}
 					closeModal()
 					const stickyNotification = showNotification(
 						`${isInitial ? 'Creating' : 'Updating'} Dynamic Playlist: ${targetJob.targetPlaylistName}...`,
 						'sticky'
 					)
 					try {
-						const shouldUpdateSchedule = isInitial
-							? true
-							: isJobDue(targetJob, Date.now())
-						const updatedJob = await runJob(
-							targetJob,
-							isInitial,
-							shouldUpdateSchedule
-						)
+						const updatedJob = await run
 						updatedJob.isDeleted = false
 						recordRun(targetJob, updatedJob)
 						stickyNotification.remove()
@@ -355,16 +359,26 @@ export function showDynamicPlaylistsWindow(
 							getTargetPlaylistsLibraryPromise(),
 							(selectedData) => {
 								const picked = selectedData.at(0)
-								if (!picked) return
-								job.targetPlaylistUri = picked.uri
-								job.targetPlaylistName = firstNonempty(
-									picked.name,
-									job.targetPlaylistName
-								)
-								job.coverUrl = firstNonempty(picked.coverUrl, job.coverUrl)
-								job.isDeleted = false
-								updateJob(job)
-								void executeJobRun(job, false)
+								const current = getJobs().find((item) => item.id === job.id)
+								if (!picked || !current) return
+								if (isRunning(current.id)) {
+									showNotification(
+										'This Dynamic Playlist job is already running.',
+										true
+									)
+									return
+								}
+								const linked = updateJob({
+									...current,
+									targetPlaylistUri: picked.uri,
+									targetPlaylistName: firstNonempty(
+										picked.name,
+										current.targetPlaylistName
+									),
+									coverUrl: firstNonempty(picked.coverUrl, current.coverUrl),
+									isDeleted: false,
+								})
+								if (linked) void executeJobRun(linked, false)
 							},
 							false,
 							'Select an existing playlist you own or paste its link.',
@@ -428,101 +442,65 @@ export function showDynamicPlaylistsWindow(
 				const items = await playlists.getRootlistItems()
 				if (!isOpen()) return
 				const userPlaylistUris = new Set(getAllPlaylistUris(items))
-				const updatePromises = jobs.map(async (job) => {
+				const updatePromises = jobs.map(async (job, index) => {
 					if (!job.targetPlaylistUri) return
-
-					const getJobEl = () =>
-						overlay.isConnected
-							? shadowRoot.querySelector<HTMLElement>(
-									`.job-item[data-job-id="${job.id}"]`
-								)
-							: null
-					const jobItemElement = getJobEl()
+					const row = rows[index]
+					const patch: Pick<
+						DynamicJob,
+						'isDeleted' | 'coverUrl' | 'targetPlaylistName'
+					> = {}
 
 					if (!userPlaylistUris.has(job.targetPlaylistUri)) {
-						if (!job.isDeleted) {
-							updateLibraryStatus(job, { isDeleted: true })
-						}
-						if (
-							jobItemElement &&
-							!jobItemElement.classList.contains('deleted')
-						) {
-							jobItemElement.classList.add('deleted')
-							const deletedStatusElement =
-								jobItemElement.querySelector<HTMLElement>('.job-deleted-status')
-							if (deletedStatusElement) {
-								deletedStatusElement.textContent = '• Playlist not in library'
+						if (!job.isDeleted) patch.isDeleted = true
+					} else {
+						try {
+							const meta = await playlists.getMetadata(job.targetPlaylistUri)
+							if (job.isDeleted) patch.isDeleted = false
+							const coverUrl = meta.images?.at(-1)?.url
+							if (coverUrl && coverUrl !== job.coverUrl) {
+								patch.coverUrl = coverUrl
 							}
+							if (meta.name && meta.name !== job.targetPlaylistName) {
+								patch.targetPlaylistName = meta.name
+							}
+						} catch (error) {
+							console.warn(
+								`[BoxsMix Dynamic] Could not verify details for "${job.sourceName}".`,
+								error
+							)
+							return
 						}
-						return
 					}
 
-					try {
-						const meta = await playlists.getMetadata(job.targetPlaylistUri)
-						const playlistData = {
-							name: meta.name,
-							images: meta.images,
-						}
-						if (!isOpen()) return
-						const liveJobEl = getJobEl()
-						const patch: Pick<
-							DynamicJob,
-							'isDeleted' | 'coverUrl' | 'targetPlaylistName'
-						> = {}
+					if (
+						!isOpen() ||
+						!row.isConnected ||
+						Object.keys(patch).length === 0
+					) {
+						return
+					}
+					const current = updateLibraryStatus(job, patch)
+					if (!current) return
 
-						if (job.isDeleted) {
-							patch.isDeleted = false
-							if (liveJobEl) {
-								liveJobEl.classList.remove('deleted')
-								const deletedStatusElement =
-									liveJobEl.querySelector<HTMLElement>('.job-deleted-status')
-								if (deletedStatusElement) {
-									deletedStatusElement.textContent = ''
-								}
-								const lastRunElement =
-									liveJobEl.querySelector<HTMLElement>('.job-last-run')
-								if (lastRunElement) {
-									lastRunElement.textContent = `Last run: ${formatTimeAgo(job.lastRun)}`
-								}
-							}
-						}
-
-						const currentCoverUrl = playlistData.images?.length
-							? (
-									playlistData.images[playlistData.images.length - 1] ||
-									playlistData.images[0]
-								).url
-							: null
-						if (
-							currentCoverUrl &&
-							(!job.coverUrl || currentCoverUrl !== job.coverUrl)
-						) {
-							patch.coverUrl = currentCoverUrl
-							const imgElement = liveJobEl?.querySelector<HTMLImageElement>(
-								'.job-cover-art-container img'
-							)
-							if (imgElement) {
-								imgElement.style.visibility = 'hidden'
-								imgElement.src = currentCoverUrl
-							}
-						}
-
-						const currentName = playlistData.name
-						if (currentName && currentName !== job.targetPlaylistName) {
-							patch.targetPlaylistName = currentName
-							const nameElement =
-								liveJobEl?.querySelector<HTMLElement>('.job-source-name')
-							if (nameElement) {
-								nameElement.textContent = currentName
-								nameElement.title = currentName
-							}
-						}
-						if (Object.keys(patch).length > 0) updateLibraryStatus(job, patch)
-					} catch (error) {
-						console.warn(
-							`[BoxsMix Dynamic] Could not verify details for "${job.sourceName}".`,
-							error
+					if (patch.isDeleted !== undefined) {
+						row.classList.toggle('deleted', patch.isDeleted)
+						requiredElement(row, '.job-deleted-status').textContent =
+							patch.isDeleted ? '• Playlist not in library' : ''
+						requiredElement(row, '.job-last-run').textContent =
+							`Last run: ${formatTimeAgo(current.lastRun)}`
+					}
+					if (patch.coverUrl) {
+						const img = requiredElement<HTMLImageElement>(
+							row,
+							'.job-cover-art-container img'
 						)
+						img.style.visibility = 'hidden'
+						img.src = patch.coverUrl
+					}
+					if (patch.targetPlaylistName) {
+						const name = requiredElement(row, '.job-source-name')
+						name.textContent = patch.targetPlaylistName
+						name.title = patch.targetPlaylistName
 					}
 				})
 
@@ -869,7 +847,7 @@ export function showDynamicPlaylistsWindow(
 					: 'Updates this playlist in-place'
 				targetExistingContainer.innerHTML = `
                     <div class="target-linked-card ${linkedTargetPlaylist.isDeleted ? 'deleted' : ''}">
-                        <img src="${firstNonempty(linkedTargetPlaylist.coverUrl) ?? FALLBACK_COVER_URI}" class="source-cover-art-small" onerror="this.src='${FALLBACK_COVER_URI}'">
+                        <img class="source-cover-art-small" onerror="this.src='${FALLBACK_COVER_URI}'">
                         <div class="source-text-info">
                             <div class="source-name" title="${escapeHtml(linkedTargetPlaylist.name, '')}">${escapeHtml(linkedTargetPlaylist.name, '')}</div>
                             <div class="source-info">${statusText}</div>
@@ -877,6 +855,11 @@ export function showDynamicPlaylistsWindow(
                         <button type="button" class="target-change-btn" id="change-target-playlist-btn">Change</button>
                     </div>
                 `
+				requiredElement<HTMLImageElement>(
+					targetExistingContainer,
+					'.source-cover-art-small'
+				).src =
+					firstNonempty(linkedTargetPlaylist.coverUrl) ?? FALLBACK_COVER_URI
 				targetExistingContainer
 					.querySelector<HTMLButtonElement>('#change-target-playlist-btn')
 					?.addEventListener('click', openTargetPlaylistPicker)
@@ -1029,25 +1012,25 @@ export function showDynamicPlaylistsWindow(
 						source.totalTracks !== null &&
 						source.totalTracks !== '?' &&
 						source.totalTracks !== 'N/A'
-							? ` • ${source.totalTracks} tracks`
+							? ` • ${escapeHtml(String(source.totalTracks))} tracks`
 							: ''
 
 					return `
-                <div class="source-item" data-uri="${source.uri}">
-                    <img src="${firstNonempty(source.coverUrl) ?? FALLBACK_COVER_URI}" class="source-cover-art-small" onerror="this.src='${FALLBACK_COVER_URI}'">
+                <div class="source-item" data-uri="${escapeHtml(source.uri, '')}">
+                    <img src="${escapeHtml(firstNonempty(source.coverUrl) ?? FALLBACK_COVER_URI)}" class="source-cover-art-small" onerror="this.src='${FALLBACK_COVER_URI}'">
                     <div class="source-text-info">
                         <div class="source-name" title="${escapeHtml(source.name, '')}">${escapeHtml(source.name, '')}</div>
                         <div class="source-info">${escapeHtml(source.info, '')}${trackCountDisplay}</div>
-                        <div class="source-limit-wrapper" style="display: none; margin-top: 6px; align-items: center;">
+                        <div class="source-limit-wrapper" style="display: ${limitTracksToggle.checked ? 'flex' : 'none'}; margin-top: 6px; align-items: center;">
                             <button class="source-limit-toggle-btn ${limitBtnClass}" data-index="${index}" title="Toggle limit for this source">Limit</button>
                             <div class="limit-controls-container" style="display: flex; align-items: center; transition: opacity 0.2s; ${limitControlsStyle}">
                                 <div class="limit-input-group">
                                     <input type="number"
                                         class="source-limit-input"
                                         data-index="${index}"
-                                        value="${firstNonempty(source.limit) ?? 10}"
+                                        value="${escapeHtml(String(firstNonempty(source.limit) ?? 10))}"
                                         min="1"
-                                        max="${isPercent ? 100 : (firstNonempty(source.totalTracks) ?? '')}">
+                                        max="${isPercent ? 100 : escapeHtml(String(firstNonempty(source.totalTracks) ?? ''), '')}">
                                     <div class="limit-spinners">
                                         <button class="limit-spinner-btn up" data-index="${index}" title="Increase">
                                             ${spinnerUpIconSvg}
@@ -1206,10 +1189,6 @@ export function showDynamicPlaylistsWindow(
 			})
 		}
 
-		if (limitTracksToggle.checked) {
-			toggleLimitInputs(true)
-		}
-
 		limitTracksToggle.addEventListener('change', (e) => {
 			toggleLimitInputs((e.target as HTMLInputElement).checked)
 		})
@@ -1326,8 +1305,6 @@ export function showDynamicPlaylistsWindow(
 		).addEventListener('click', () => {
 			sources.length = 0
 			renderSources()
-			toggleLimitInputs(limitTracksToggle.checked)
-			updateFormState()
 		})
 
 		requiredElement<HTMLButtonElement>(
@@ -1349,7 +1326,6 @@ export function showDynamicPlaylistsWindow(
 						}
 					})
 					renderSources()
-					toggleLimitInputs(limitTracksToggle.checked)
 				},
 				true,
 				'Search for source, paste a link, or select from your library.',
@@ -1418,9 +1394,6 @@ export function showDynamicPlaylistsWindow(
 			onScheduleChange: (val) => {
 				storage.setItem(STORAGE_KEY_DYNAMIC_SCHEDULE, String(val))
 			},
-			onClearSchedules: () => {
-				renderJobForm(jobToEdit)
-			},
 		})
 
 		const transitionToList = () => {
@@ -1449,6 +1422,14 @@ export function showDynamicPlaylistsWindow(
 			async () => {
 				if (sources.length === 0) {
 					showNotification('Please add at least one source.', true)
+					return
+				}
+				const schedule = readPlaylistSchedule(
+					requiredElement<HTMLSelectElement>(shadowRoot, '#schedule-select')
+						.value
+				)
+				if (schedule === null) {
+					showNotification(SCHEDULE_INPUT_REQUIRED, true)
 					return
 				}
 
@@ -1503,7 +1484,14 @@ export function showDynamicPlaylistsWindow(
 						})
 				}
 
-				const originalSources = jobToEdit?.sources
+				const currentJob =
+					jobToEdit && getJobs().find((job) => job.id === jobToEdit.id)
+				if (isEditing && !currentJob) {
+					showNotification('This Dynamic Playlist job was removed.', true)
+					return
+				}
+
+				const originalSources = currentJob?.sources
 				if (originalSources) {
 					sources.forEach((source) => {
 						const originalSource = originalSources.find(
@@ -1515,10 +1503,6 @@ export function showDynamicPlaylistsWindow(
 					})
 				}
 
-				const scheduleValue = requiredElement<HTMLSelectElement>(
-					shadowRoot,
-					'#schedule-select'
-				).value
 				const enteredName = requiredElement<HTMLInputElement>(
 					shadowRoot,
 					'#playlist-name-input'
@@ -1541,9 +1525,7 @@ export function showDynamicPlaylistsWindow(
 					sortDirection: sortDirectionSelectUI.value,
 					deduplicate: currentDeduplicate,
 					updateFromSource: currentUpdateFromSource,
-					schedule: isNaN(parseInt(scheduleValue))
-						? scheduleValue
-						: parseInt(scheduleValue),
+					schedule,
 					filters: jobFilters,
 				}
 
@@ -1558,22 +1540,20 @@ export function showDynamicPlaylistsWindow(
 						.catch(() => undefined)
 				}
 
-				if (isEditing && targetMode === 'existing' && linkedTargetPlaylist) {
+				if (currentJob && targetMode === 'existing' && linkedTargetPlaylist) {
 					const targetChanged =
-						linkedTargetPlaylist.uri !== jobToEdit.targetPlaylistUri
+						linkedTargetPlaylist.uri !== currentJob.targetPlaylistUri
 					const updatedJob = {
-						...jobToEdit,
+						...currentJob,
 						...jobData,
 						targetPlaylistUri: linkedTargetPlaylist.uri,
 						coverUrl: targetChanged
 							? (firstNonempty(linkedTargetPlaylist.coverUrl) ?? null)
 							: firstNonempty(
-									linkedTargetPlaylist.coverUrl,
-									jobToEdit.coverUrl
+									currentJob.coverUrl,
+									linkedTargetPlaylist.coverUrl
 								),
-						isDeleted: targetChanged
-							? false
-							: Boolean(linkedTargetPlaylist.isDeleted),
+						isDeleted: targetChanged ? false : Boolean(currentJob.isDeleted),
 					}
 					updateJob(updatedJob)
 					transitionToList()
@@ -1614,20 +1594,28 @@ export function showDynamicPlaylistsWindow(
 								`Error updating dynamic playlist "${newJob.targetPlaylistName}"`
 							)
 						})
-				} else if (isEditing && targetMode === 'new') {
+				} else if (currentJob && targetMode === 'new') {
 					const jobToRecreate = {
-						...jobToEdit,
+						...currentJob,
 						...jobData,
 						isDeleted: false,
 					}
 
+					const run = tryRunJob(jobToRecreate, true)
+					if (!run) {
+						showNotification(
+							'This Dynamic Playlist job is already running.',
+							true
+						)
+						return
+					}
 					closeModal()
 
 					const stickyNotification = showNotification(
 						`Creating Dynamic Playlist: ${jobToRecreate.targetPlaylistName}...`,
 						'sticky'
 					)
-					void runJob(jobToRecreate, true)
+					void run
 						.then((completedJob) => {
 							completedJob.isDeleted = false
 							updateJob(completedJob)
@@ -1720,8 +1708,9 @@ export function showDynamicPlaylistsWindow(
 
 						if (sourceName) {
 							if (
-								!overlay.isConnected ||
-								!shadowRoot.contains(sourceListContainer)
+								!isOpen() ||
+								!shadowRoot.contains(sourceListContainer) ||
+								sources.some((source) => source.uri === sourceUri)
 							) {
 								return
 							}
@@ -1734,13 +1723,6 @@ export function showDynamicPlaylistsWindow(
 								totalTracks: totalTracks,
 							})
 							renderSources()
-							updateFormState()
-							const limitToggle = shadowRoot.querySelector<HTMLInputElement>(
-								'#limit-tracks-toggle'
-							)
-							if (limitToggle?.checked) {
-								toggleLimitInputs(true)
-							}
 						}
 					} catch (e) {
 						console.error('Could not fetch source details', e)

@@ -117,3 +117,14 @@ test.each(['onabort', 'onerror'] as const)(
 		await expect(cache.getAll('trackMetadata')).resolves.toEqual({})
 	}
 )
+
+test('an aborted committed history write does not become readable in memory', async () => {
+	const { cache, pending, read } = await setup({ writeEvent: 'onabort' })
+	await expect(
+		cache.setCommitted('jobHistory', 'job', 'uncommitted')
+	).rejects.toThrow('IndexedDB write did not commit')
+	const reading = cache.get('jobHistory', 'job')
+	expect(read).toHaveBeenCalledOnce()
+	pending[0]('previously committed')
+	await expect(reading).resolves.toBe('previously committed')
+})

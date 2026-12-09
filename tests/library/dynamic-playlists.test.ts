@@ -5,9 +5,12 @@ import {
 	jobHistoryKey,
 } from '../../src/library/dynamic-playlists/jobs.ts'
 import type { JobHistory } from '../../src/library/dynamic-playlists/jobs.ts'
+import { replaceDynamicPlaylistTracks } from '../../src/library/dynamic-playlists/playlist-replacement.ts'
 import { createDynamicJobRunner } from '../../src/library/dynamic-playlists/runner.ts'
 import {
+	readFilterPresets,
 	STORAGE_KEY_DYNAMIC_PLAYLIST_JOBS,
+	STORAGE_KEY_FILTER_PRESETS,
 	STORAGE_KEY_HISTORY_MIGRATION,
 } from '../../src/library/dynamic-playlists/settings.ts'
 import {
@@ -22,6 +25,7 @@ import type {
 import {
 	createCustomSchedulePicker,
 	isJobDue,
+	readPlaylistSchedule,
 	STORAGE_KEY_DYNAMIC_PLAYLIST_CUSTOM_SCHEDULES,
 } from '../../src/library/playlist-schedule.ts'
 
@@ -225,6 +229,7 @@ function fixture() {
 
 afterEach(() => {
 	vi.restoreAllMocks()
+	vi.useRealTimers()
 })
 
 describe('Dynamic Playlist jobs', () => {
@@ -258,12 +263,42 @@ describe('Dynamic Playlist jobs', () => {
 			targetPlaylistUri: 'spotify:playlist:relinked',
 		}
 		store.updateJob(relinked)
+		expect(
+			store.updateLibraryStatus(migrated, { targetPlaylistName: 'Stale name' })
+		).toBeUndefined()
 		store.recordRun(migrated, { ...migrated, lastRun: 4000 })
 		expect(store.getJobs()).toEqual([relinked])
 		await store.deleteJob(migrated.id)
 		store.updateLibraryStatus(migrated, { isDeleted: false })
 		expect(store.getJobs()).toEqual([])
 		expect(await history.readAll()).toEqual({})
+	})
+
+	it('keeps inline history after an aborted migration and retries on startup', async () => {
+		const { store, storage, history } = fixture()
+		const persisted = {
+			...job,
+			sources: [{ ...source, usedTrackURIs: [rock.uri] }],
+		}
+		const key = jobHistoryKey(job.id, sourceUri)
+		storage.setItem(
+			STORAGE_KEY_DYNAMIC_PLAYLIST_JOBS,
+			JSON.stringify([persisted])
+		)
+		vi.spyOn(history, 'write').mockRejectedValueOnce(
+			new Error('transaction aborted')
+		)
+		const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+		await store.migrateJobHistory()
+		expect(log).toHaveBeenCalledOnce()
+		expect(store.getJobs()).toEqual([persisted])
+		expect(storage.getItem(STORAGE_KEY_HISTORY_MIGRATION)).toBeNull()
+
+		await store.migrateJobHistory()
+		expect(store.getJobs()).toEqual([{ ...job, sources: [source] }])
+		expect(await history.read(key)).toEqual([rock.uri])
+		expect(storage.getItem(STORAGE_KEY_HISTORY_MIGRATION)).toBe('true')
 	})
 
 	it('keeps nested editable target candidates and validates ownership, conflicts, and refreshed metadata', async () => {
@@ -430,20 +465,108 @@ describe('Dynamic Playlist jobs', () => {
 		spotify.replacePlaylistTracks.mockRejectedValueOnce(failure)
 		const running = runner.checkAndRunJobs()
 		expect(runner.isRunning(due.id)).toBe(true)
+		expect(runner.tryRunJob(due, true)).toBeNull()
 		await runner.checkAndRunJobs()
 		await running
 		expect(spotify.replacePlaylistTracks).toHaveBeenCalledTimes(1)
+		expect(spotify.createPlaylist).not.toHaveBeenCalled()
 		expect(ui.showDetailedError).toHaveBeenCalledWith(
 			failure,
 			'Failed to run dynamic playlist job for "Target"'
 		)
 		expect(notice.remove).toHaveBeenCalledOnce()
+		expect(ui.showNotification).toHaveBeenLastCalledWith(
+			expect.stringContaining('1 failed'),
+			'warning'
+		)
 		expect(runner.isRunning(due.id)).toBe(false)
 		expect(store.getJobs().map((item) => item.lastRun)).toEqual([
 			900000, 1000, 1000,
 		])
 		expect(await history.read(jobHistoryKey(due.id, sourceUri))).toBeUndefined()
 	})
+
+	it('propagates an append failure before updating the sampling history', async () => {
+		const { runner, spotify, history } = fixture()
+		const error = new Error('Spotify could not add tracks')
+		spotify.prependTracks.mockRejectedValueOnce(error)
+		await expect(
+			runner.runJob({
+				...job,
+				updateMode: 'append',
+				limitEnabled: true,
+				sources: [{ ...source, limit: 1 }],
+			})
+		).rejects.toBe(error)
+		expect(await history.readAll()).toEqual({})
+		expect(runner.isRunning(job.id)).toBe(false)
+	})
+})
+
+describe('Dynamic Playlist replacement', () => {
+	it('does not append anything if clearing the target fails', async () => {
+		const append = vi.fn(asyncNoop)
+		const failure = new Error('Spotify refused to clear the playlist')
+		await expect(
+			replaceDynamicPlaylistTracks([rock.uri], {
+				clear: () => Promise.reject(failure),
+				append,
+				readUris: emptyTracks,
+			})
+		).rejects.toMatchObject({
+			message: 'Could not clear the target playlist.',
+			cause: failure,
+		})
+		expect(append).not.toHaveBeenCalled()
+	})
+
+	it('accepts a rejected request only when its complete batch landed in order', async () => {
+		vi.useFakeTimers()
+		const batch = [rock.uri, jazz.uri]
+		const append = vi.fn(() => Promise.reject(new Error('response lost')))
+		const writing = replaceDynamicPlaylistTracks(batch, {
+			clear: asyncNoop,
+			append,
+			readUris: () => Promise.resolve(batch),
+		})
+		await vi.runAllTimersAsync()
+		await writing
+		expect(append).toHaveBeenCalledOnce()
+	})
+
+	it.each([true, false])(
+		'reports an incomplete later batch after earlier writes succeeded (partial write: %s)',
+		async (partialWrite) => {
+			vi.useFakeTimers()
+			const tracks = Array.from(
+				{ length: 1506 },
+				(_, index) => `spotify:track:track${index}`
+			)
+			const actual: Array<string> = []
+			const append = vi
+				.fn((batch: Array<string>) => {
+					if (partialWrite && actual.length === 1500) {
+						actual.push(...batch.slice(0, 5))
+					}
+					return Promise.reject<void>(new Error('batch failed'))
+				})
+				.mockImplementationOnce((batch) => {
+					actual.push(...batch)
+					return Promise.resolve()
+				})
+			const result = expect(
+				replaceDynamicPlaylistTracks(tracks, {
+					clear: asyncNoop,
+					append,
+					readUris: () => Promise.resolve(actual),
+				})
+			).rejects.toThrow('Could not finish adding tracks')
+			await vi.runAllTimersAsync()
+			await result
+			expect(actual).toEqual(tracks.slice(0, partialWrite ? 1505 : 1500))
+			expect(append).toHaveBeenCalledTimes(partialWrite ? 2 : 12)
+		}
+	)
 })
 
 describe('shared playlist schedules', () => {
@@ -500,4 +623,35 @@ describe('shared playlist schedules', () => {
 			'Clear Custom Schedules...'
 		)
 	})
+
+	it('keeps the active interval after clearing presets and rejects the unfinished custom choice', () => {
+		const { storage } = fixture()
+		const picker = createCustomSchedulePicker(
+			storage,
+			() => Promise.resolve('confirm'),
+			vi.fn()
+		)
+		const options = picker.getCustomScheduleDropdownHtml(1020000)
+		expect(options).toContain(
+			'<option value="1020000" selected>Every 17m</option>'
+		)
+		expect(options).not.toContain('Clear Custom Schedules...')
+		expect(picker.getCustomScheduleDropdownHtml(86400000)).not.toContain(
+			'86400000'
+		)
+		expect(readPlaylistSchedule('custom')).toBeNull()
+		expect(readPlaylistSchedule('manual')).toBe('manual')
+		expect(readPlaylistSchedule('1020000')).toBe(1020000)
+	})
+})
+
+it('round-trips a filter preset named like a JavaScript object property', () => {
+	const { storage } = fixture()
+	const presets = readFilterPresets(storage)
+	const name = '__proto__'
+	presets[name] = { maxPlayCount: 0, releasedWithinDays: 0, addedWithinDays: 0 }
+	storage.setItem(STORAGE_KEY_FILTER_PRESETS, JSON.stringify(presets))
+	const saved = readFilterPresets(storage)
+	expect(Object.keys(saved)).toEqual([name])
+	expect(saved[name]).toEqual(presets[name])
 })

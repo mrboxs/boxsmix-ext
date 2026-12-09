@@ -121,18 +121,15 @@ export function createDynamicJobRunner(
 			: (firstNonempty(job.updateMode) ?? 'replace')
 
 		let result: Awaited<ReturnType<typeof executeSortOperation>> | undefined
+		let newUris: Array<string> = []
 		let failed = false
 		try {
 			if (mode === 'append') {
-				const sampled = await executeSortOperation(job, deps)
-				if (sampled.trackUris.length > 0) {
+				result = await executeSortOperation(job, deps)
+				if (result.trackUris.length > 0) {
 					const target = await sources.getPlaylistTracks(playlistId)
 					const present = new Set(target.map((track) => track.uri))
-					const newUris = sampled.trackUris.filter((uri) => !present.has(uri))
-					if (newUris.length > 0) {
-						await playlists.prependTracks(playlistUri, newUris)
-					}
-					await saveHistory(job.id, sampled.newUsedUrisBySource)
+					newUris = result.trackUris.filter((uri) => !present.has(uri))
 				}
 			} else if (mode === 'merge') {
 				result = await executeSortOperation(
@@ -154,8 +151,14 @@ export function createDynamicJobRunner(
 			console.error(context, error)
 			failed = true
 		}
-		if (result?.trackUris.length) {
-			await playlists.replacePlaylistTracks(playlistId, result.trackUris)
+		if (!failed && result?.trackUris.length) {
+			if (mode === 'append') {
+				if (newUris.length > 0) {
+					await playlists.prependTracks(playlistUri, newUris)
+				}
+			} else {
+				await playlists.replacePlaylistTracks(playlistId, result.trackUris)
+			}
 			await saveHistory(job.id, result.newUsedUrisBySource)
 		} else if (failed) {
 			const message = `Sort failed for "${job.targetPlaylistName}". Job saved/kept and will retry later.`
@@ -181,20 +184,19 @@ export function createDynamicJobRunner(
 
 	const isRunning = (id: string) => runningJobIds.has(id)
 
-	async function runJob(
-		job: DynamicJob,
-		initial = false,
-		updateSchedule = true
-	) {
-		if (isRunning(job.id)) {
-			throw new Error('This Dynamic Playlist job is already running.')
-		}
+	function tryRunJob(job: DynamicJob, initial = false, updateSchedule = true) {
+		if (isRunning(job.id)) return null
 		runningJobIds.add(job.id)
-		try {
-			return await executeJob(job, initial, updateSchedule)
-		} finally {
+		return executeJob(job, initial, updateSchedule).finally(() => {
 			runningJobIds.delete(job.id)
-		}
+		})
+	}
+
+	function runJob(job: DynamicJob, initial = false, updateSchedule = true) {
+		return (
+			tryRunJob(job, initial, updateSchedule) ??
+			Promise.reject(new Error('This Dynamic Playlist job is already running.'))
+		)
 	}
 
 	async function checkAndRunJobs() {
@@ -208,6 +210,7 @@ export function createDynamicJobRunner(
 			`Starting Dynamic Updates (0/${due.length})...`,
 			'sticky'
 		)
+		let failedJobs = 0
 		try {
 			for (const [index, scheduled] of due.entries()) {
 				const job = store.getJobs().find((item) => item.id === scheduled.id)
@@ -219,6 +222,7 @@ export function createDynamicJobRunner(
 					const updated = await runJob(job)
 					store.recordRun(job, updated)
 				} catch (error) {
+					failedJobs++
 					ui.showDetailedError(
 						error,
 						`Failed to run dynamic playlist job for "${job.targetPlaylistName}"`
@@ -229,11 +233,20 @@ export function createDynamicJobRunner(
 			}
 		} finally {
 			notice.remove()
-			ui.showNotification(`Finished updating ${due.length} dynamic playlists.`)
+			if (failedJobs > 0) {
+				ui.showNotification(
+					`Dynamic playlist updates finished with ${failedJobs} failed.`,
+					'warning'
+				)
+			} else {
+				ui.showNotification(
+					`Finished updating ${due.length} dynamic playlists.`
+				)
+			}
 		}
 	}
 
-	return { isRunning, runJob, checkAndRunJobs }
+	return { isRunning, runJob, tryRunJob, checkAndRunJobs }
 }
 
 export type DynamicJobRunner = ReturnType<typeof createDynamicJobRunner>

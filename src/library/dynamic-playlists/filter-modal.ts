@@ -75,6 +75,7 @@ export function showDynamicFilterModal(
 			firstNonempty(currentFilters.followedFilter) ?? 'all'
 
 		let isClosing = false
+		let closePresetDropdown: (() => void) | undefined
 		const overlay = createOverlay('filter-overlay')
 		overlay.className = 'boxsmix-font-scope'
 		overlay.style.cssText = `
@@ -130,13 +131,10 @@ export function showDynamicFilterModal(
 				) {
 					return
 				}
-				const openPresetDropdown = document.querySelector<HTMLElement>(
-					'.load-preset-dropdown'
-				)
-				if (openPresetDropdown) {
+				if (closePresetDropdown) {
 					e.preventDefault()
 					e.stopPropagation()
-					openPresetDropdown.remove()
+					closePresetDropdown()
 					return
 				}
 				e.preventDefault()
@@ -149,7 +147,7 @@ export function showDynamicFilterModal(
 		const cleanup = () => {
 			abortController.abort()
 			document.removeEventListener('keydown', onDynamicFilterKeyDown, true)
-			document.querySelector<HTMLElement>('.load-preset-dropdown')?.remove()
+			closePresetDropdown?.()
 		}
 		overlay._cleanup = () => {
 			cleanup()
@@ -346,12 +344,26 @@ export function showDynamicFilterModal(
 			})
 		})
 
+		const restoreRangeInputs = (filters: DynamicFilters) => {
+			const setValue = (id: string, value: FilterValue | undefined) => {
+				const input = shadowRoot.querySelector<HTMLInputElement>(`#${id}`)
+				if (input) input.value = String(value ?? '')
+			}
+			for (const { id, base } of rangeConfigs) {
+				setValue(`filter-min-${id}`, filters[`min${base}`])
+				setValue(`filter-max-${id}`, filters[`max${base}`])
+			}
+			setValue('filter-released-within', filters.releasedWithinDays)
+			setValue('filter-added-within', filters.addedWithinDays)
+		}
+
 		requiredElement<HTMLButtonElement>(
 			shadowRoot,
 			'#load-preset-btn'
 		).addEventListener('click', (e) => {
 			e.preventDefault()
 			e.stopPropagation()
+			closePresetDropdown?.()
 
 			const loadBtn = e.currentTarget as HTMLElement
 			const savedPresets = readFilterPresets(storage)
@@ -361,11 +373,6 @@ export function showDynamicFilterModal(
 				showNotification('No saved presets found.')
 				return
 			}
-
-			const existingDropdown = document.querySelector<HTMLElement>(
-				'.load-preset-dropdown'
-			)
-			if (existingDropdown) existingDropdown.remove()
 
 			const dropdown = document.createElement('div')
 			dropdown.className = 'load-preset-dropdown'
@@ -383,6 +390,17 @@ export function showDynamicFilterModal(
                   .remove-icon { width: 12px; height: 12px; fill: currentColor; }
                 </style>
             `
+
+			const dismiss = () => {
+				dropdown.remove()
+				document.removeEventListener('click', onOutsideClick)
+				closePresetDropdown = undefined
+			}
+			const onOutsideClick = (evt: MouseEvent) => {
+				const path = evt.composedPath()
+				if (!path.includes(dropdown) && !path.includes(loadBtn)) dismiss()
+			}
+			closePresetDropdown = dismiss
 
 			presetNames.forEach((presetName) => {
 				const option = document.createElement('div')
@@ -412,16 +430,7 @@ export function showDynamicFilterModal(
 					setSegmentedControl('liked-filter-control', likedFilterMode)
 					setSegmentedControl('followed-filter-control', followedFilterMode)
 
-					const setVal = (id: string, val: FilterValue | undefined) => {
-						const el = shadowRoot.querySelector<HTMLInputElement>(`#${id}`)
-						if (el) el.value = String(firstNonempty(val) ?? '')
-					}
-					rangeConfigs.forEach((cfg) => {
-						setVal(`filter-min-${cfg.id}`, state[`min${cfg.base}`])
-						setVal(`filter-max-${cfg.id}`, state[`max${cfg.base}`])
-					})
-					setVal('filter-released-within', state.releasedWithinDays)
-					setVal('filter-added-within', state.addedWithinDays)
+					restoreRangeInputs(state)
 
 					keywordFilterToggle.checked = Boolean(state.keywordFilterEnabled)
 					keywordFilterWrapper.classList.toggle(
@@ -486,7 +495,7 @@ export function showDynamicFilterModal(
 
 					updateSummary()
 					showNotification(`Loaded preset "${presetName}"`)
-					dropdown.remove()
+					dismiss()
 				})
 
 				removeButton.addEventListener('click', (evt) => {
@@ -499,7 +508,7 @@ export function showDynamicFilterModal(
 					option.remove()
 					showNotification(`Removed preset "${presetName}"`)
 					if (Object.keys(savedPresets).length === 0) {
-						dropdown.remove()
+						dismiss()
 					}
 				})
 
@@ -523,20 +532,7 @@ export function showDynamicFilterModal(
 			dropdown.style.top = `${clampedTop}px`
 			dropdown.style.left = `${clampedLeft}px`
 
-			const removeDropdown = (evt: MouseEvent) => {
-				const path = evt.composedPath()
-				if (!path.includes(dropdown) && !path.includes(loadBtn)) {
-					dropdown.remove()
-					document.removeEventListener('click', removeDropdown)
-				}
-			}
-			setTimeout(
-				() =>
-					document.addEventListener('click', removeDropdown, {
-						signal: abortController.signal,
-					}),
-				0
-			)
+			document.addEventListener('click', onOutsideClick)
 		})
 
 		const setupSegmentedControl = (
@@ -740,36 +736,7 @@ export function showDynamicFilterModal(
 			followedFilterMode = val
 		})
 
-		rangeConfigs.forEach((cfg) => {
-			const minEl = shadowRoot.querySelector<HTMLInputElement>(
-				`#filter-min-${cfg.id}`
-			)
-			const maxEl = shadowRoot.querySelector<HTMLInputElement>(
-				`#filter-max-${cfg.id}`
-			)
-			if (minEl) {
-				minEl.value = String(
-					firstNonempty(currentFilters[`min${cfg.base}`]) ?? ''
-				)
-			}
-			if (maxEl) {
-				maxEl.value = String(
-					firstNonempty(currentFilters[`max${cfg.base}`]) ?? ''
-				)
-			}
-		})
-		const relWithinEl = shadowRoot.querySelector<HTMLInputElement>(
-			'#filter-released-within'
-		)
-		if (relWithinEl) {
-			relWithinEl.value = String(currentFilters.releasedWithinDays ?? '')
-		}
-		const addWithinEl = shadowRoot.querySelector<HTMLInputElement>(
-			'#filter-added-within'
-		)
-		if (addWithinEl) {
-			addWithinEl.value = String(currentFilters.addedWithinDays ?? '')
-		}
+		restoreRangeInputs(currentFilters)
 
 		keywordFilterToggle.checked = Boolean(currentFilters.keywordFilterEnabled)
 		keywordFilterWrapper.classList.toggle(
