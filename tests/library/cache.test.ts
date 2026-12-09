@@ -5,9 +5,11 @@ import type { BoxsmixStore } from '../../src/library/cache.ts'
 async function setup({
 	writeEvent = 'oncomplete',
 	readAllEvent = 'oncomplete',
+	existingKey,
 }: {
 	writeEvent?: 'oncomplete' | 'onabort' | 'onerror'
 	readAllEvent?: 'oncomplete' | 'onabort' | 'onerror'
+	existingKey?: IDBValidKey
 } = {}) {
 	const pending: Array<(value: string | null) => void> = []
 	const read = vi.fn(() => {
@@ -37,6 +39,8 @@ async function setup({
 		}
 		return tx
 	})
+	const add =
+		vi.fn<(item: { val: string; ts: number }, key: IDBValidKey) => void>()
 	const db = {
 		transaction: (_stores: Array<string>, mode: IDBTransactionMode) => {
 			if (mode === 'readonly') return read()
@@ -44,9 +48,23 @@ async function setup({
 				oncomplete: undefined as (() => void) | undefined,
 				onabort: undefined as (() => void) | undefined,
 				onerror: undefined as (() => void) | undefined,
-				objectStore: () => ({ put: vi.fn(), delete: vi.fn(), clear: vi.fn() }),
+				objectStore: () => ({
+					put: vi.fn(),
+					add,
+					delete: vi.fn(),
+					clear: vi.fn(),
+					getKey: () => {
+						const request: { result?: IDBValidKey; onsuccess?: () => void } = {
+							result: existingKey,
+						}
+						if (writeEvent === 'oncomplete') {
+							queueMicrotask(() => request.onsuccess?.())
+						}
+						return request
+					},
+				}),
 			}
-			queueMicrotask(() => tx[writeEvent]?.())
+			queueMicrotask(() => queueMicrotask(() => tx[writeEvent]?.()))
 			return tx
 		},
 	}
@@ -61,7 +79,7 @@ async function setup({
 	})
 	const cache = createBoxsmixCache<Record<BoxsmixStore, string>>()
 	await cache.init()
-	return { cache, pending, read }
+	return { cache, pending, read, add }
 }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -127,4 +145,26 @@ test('an aborted committed history write does not become readable in memory', as
 	expect(read).toHaveBeenCalledOnce()
 	pending[0]('previously committed')
 	await expect(reading).resolves.toBe('previously committed')
+})
+
+test('a committed history insert only adds an absent key', async () => {
+	const missing = await setup()
+	await missing.cache.insertIfAbsentCommitted('jobHistory', 'job', 'legacy')
+	expect(missing.add).toHaveBeenCalledOnce()
+	const [item, key] = missing.add.mock.calls[0]
+	expect(item.val).toBe('legacy')
+	expect(item.ts).toBeGreaterThan(0)
+	expect(key).toBe('job')
+
+	const existing = await setup({ existingKey: 'job' })
+	await existing.cache.insertIfAbsentCommitted('jobHistory', 'job', 'legacy')
+	expect(existing.add).not.toHaveBeenCalled()
+})
+
+test('an aborted history lookup fails instead of inserting a record', async () => {
+	const { cache, add } = await setup({ writeEvent: 'onabort' })
+	await expect(
+		cache.insertIfAbsentCommitted('jobHistory', 'job', 'legacy')
+	).rejects.toThrow('IndexedDB write did not commit')
+	expect(add).not.toHaveBeenCalled()
 })

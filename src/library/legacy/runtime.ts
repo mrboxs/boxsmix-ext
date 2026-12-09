@@ -3354,11 +3354,18 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const customSchedules = createCustomSchedulePicker(localStorage, showConfirmationModal, showNotification);
   const { getCustomScheduleDropdownHtml, setupCustomSchedulePicker } = customSchedules;
   const dynamicPlaylists = createDynamicPlaylists({
-    storage: localStorage,
+    storage: {
+      ...localStorage,
+      setItemCommitted: (key, value) => {
+        memorySettings[key] = value;
+        return idb.setCommitted('settings', key, value);
+      },
+    },
     schedules: customSchedules,
     history: {
       read: key => idb.get('jobHistory', key),
       write: (key, uris) => idb.setCommitted('jobHistory', key, uris),
+      insertIfAbsent: (key, uris) => idb.insertIfAbsentCommitted('jobHistory', key, uris),
       remove: keys => idb.delMany('jobHistory', keys),
       readAll: () => idb.getAll('jobHistory'),
       restore: async entries => {

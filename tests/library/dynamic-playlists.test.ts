@@ -68,12 +68,20 @@ function fixture() {
 		setItem: (key: string, value: string) => {
 			values.set(key, value)
 		},
+		setItemCommitted: vi.fn((key: string, value: string) => {
+			values.set(key, value)
+			return Promise.resolve()
+		}),
 	}
 	const histories = new Map<string, Array<string>>()
 	const history: JobHistory = {
 		read: (key) => Promise.resolve(histories.get(key)),
 		write: (key, uris) => {
 			histories.set(key, uris)
+			return Promise.resolve()
+		},
+		insertIfAbsent: (key, uris) => {
+			if (!histories.has(key)) histories.set(key, uris)
 			return Promise.resolve()
 		},
 		remove: (keys) => {
@@ -220,6 +228,7 @@ function fixture() {
 		history,
 		store,
 		spotify,
+		deps,
 		runner: createDynamicJobRunner(deps, store),
 		ui,
 		notice,
@@ -285,7 +294,7 @@ describe('Dynamic Playlist jobs', () => {
 			STORAGE_KEY_DYNAMIC_PLAYLIST_JOBS,
 			JSON.stringify([persisted])
 		)
-		vi.spyOn(history, 'write').mockRejectedValueOnce(
+		vi.spyOn(history, 'insertIfAbsent').mockRejectedValueOnce(
 			new Error('transaction aborted')
 		)
 		const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
@@ -299,6 +308,35 @@ describe('Dynamic Playlist jobs', () => {
 		expect(store.getJobs()).toEqual([{ ...job, sources: [source] }])
 		expect(await history.read(key)).toEqual([rock.uri])
 		expect(storage.getItem(STORAGE_KEY_HISTORY_MIGRATION)).toBe('true')
+	})
+
+	it('preserves newer committed history after a partially migrated job resumes', async () => {
+		const { store, storage, history } = fixture()
+		const second = { ...source, uri: 'spotify:playlist:second' }
+		const key = jobHistoryKey(job.id, sourceUri)
+		store.addJob({
+			...job,
+			sources: [
+				{ ...source, usedTrackURIs: [rock.uri] },
+				{ ...second, usedTrackURIs: [jazz.uri] },
+			],
+		})
+		const insert = history.insertIfAbsent
+		vi.spyOn(history, 'insertIfAbsent')
+			.mockImplementationOnce(insert)
+			.mockRejectedValueOnce(new Error('second insert aborted'))
+		const read = vi.spyOn(history, 'read').mockResolvedValue(null)
+		vi.spyOn(console, 'error').mockImplementation(() => undefined)
+		await store.migrateJobHistory()
+		expect(storage.getItem(STORAGE_KEY_HISTORY_MIGRATION)).toBeNull()
+		await history.write(key, [rock.uri, short.uri])
+		await store.migrateJobHistory()
+		expect(read).not.toHaveBeenCalled()
+		expect(await history.readAll()).toEqual({
+			[key]: [rock.uri, short.uri],
+			[jobHistoryKey(job.id, second.uri)]: [jazz.uri],
+		})
+		expect(store.getJobs()[0].sources).toEqual([source, second])
 	})
 
 	it('keeps nested editable target candidates and validates ownership, conflicts, and refreshed metadata', async () => {
@@ -364,8 +402,60 @@ describe('Dynamic Playlist jobs', () => {
 		expect(created.lastRun).toBeGreaterThan(job.lastRun ?? 0)
 	})
 
+	it.each(['Spotify replacement', 'history commit'])(
+		'keeps a created target linked when %s fails and retries its initial fill',
+		async (failureStage) => {
+			const { runner, spotify, history, store, getPlaylistTracks } = fixture()
+			const failure = new Error('initial fill failed')
+			if (failureStage === 'history commit') {
+				vi.spyOn(history, 'write').mockRejectedValueOnce(failure)
+			}
+			spotify.replacePlaylistTracks.mockImplementationOnce(() => {
+				expect(store.getJobs()[0]).toMatchObject({
+					targetPlaylistUri: 'spotify:playlist:created',
+					initialFillPending: true,
+					lastRun: null,
+				})
+				return failureStage === 'Spotify replacement'
+					? Promise.reject(failure)
+					: Promise.resolve()
+			})
+			await expect(
+				runner.runJob(
+					{
+						...job,
+						updateMode: 'append',
+						limitEnabled: true,
+						sources: [{ ...source, limit: 1 }],
+					},
+					true
+				)
+			).rejects.toBe(failure)
+			const [linked] = store.getJobs()
+			expect(linked.pendingReplacement?.trackUris).toEqual([rock.uri])
+			expect(await history.readAll()).toEqual({})
+			getPlaylistTracks.mockClear()
+
+			const completed = await runner.runJob(linked, false, false)
+			expect(completed.lastRun).toBeGreaterThan(0)
+			expect(completed.initialFillPending).toBeUndefined()
+			expect(completed.pendingReplacement).toBeUndefined()
+			expect(getPlaylistTracks).not.toHaveBeenCalled()
+			expect(spotify.createPlaylist).toHaveBeenCalledOnce()
+			expect(spotify.prependTracks).not.toHaveBeenCalled()
+			expect(spotify.replacePlaylistTracks.mock.calls).toEqual([
+				['created', [rock.uri]],
+				['created', [rock.uri]],
+			])
+			expect(await history.read(jobHistoryKey(job.id, sourceUri))).toEqual([
+				rock.uri,
+			])
+		}
+	)
+
 	it('combines legacy liked and numeric criteria with genre rules in a manual run', async () => {
-		const { runner, spotify } = fixture()
+		const { runner, spotify, store } = fixture()
+		store.addJob(job)
 		const updated = await runner.runJob(
 			{
 				...job,
@@ -393,7 +483,9 @@ describe('Dynamic Playlist jobs', () => {
 	})
 
 	it('prepends only new tracks, rotates source history, and supports merging and target-only resorting', async () => {
-		const { runner, spotify, contents, history, getPlaylistTracks } = fixture()
+		const { runner, spotify, contents, history, getPlaylistTracks, store } =
+			fixture()
+		store.addJob(job)
 		contents.set('source', [rock, jazz])
 		const key = jobHistoryKey(job.id, sourceUri)
 		await history.write(key, [rock.uri])
@@ -440,13 +532,62 @@ describe('Dynamic Playlist jobs', () => {
 	})
 
 	it('does not clear a target when filtering produces no tracks', async () => {
-		const { runner, spotify, ui } = fixture()
+		const { runner, spotify, ui, store } = fixture()
+		store.addJob(job)
 		await runner.runJob({ ...job, filters: { minDuration: '999' } })
 		expect(spotify.replacePlaylistTracks).not.toHaveBeenCalled()
 		expect(ui.showNotification).toHaveBeenCalledWith(
 			expect.stringContaining('resulted in 0 tracks'),
 			'warning'
 		)
+	})
+
+	it('reuses the committed replacement after a target-only run fails with an empty target', async () => {
+		const {
+			runner,
+			spotify,
+			store,
+			contents,
+			storage,
+			history,
+			deps,
+			getPlaylistTracks,
+		} = fixture()
+		const resortingTarget = { ...job, updateFromSource: false }
+		store.addJob(resortingTarget)
+		contents.set('target', [jazz, rock])
+		const failure = new Error('Could not verify playlist')
+		spotify.replacePlaylistTracks.mockImplementationOnce(() => {
+			expect(storage.setItemCommitted).toHaveBeenCalledOnce()
+			expect(store.getJobs()[0].pendingReplacement?.trackUris).toEqual([
+				rock.uri,
+				jazz.uri,
+			])
+			contents.set('target', [])
+			return Promise.reject(failure)
+		})
+		await expect(runner.runJob(resortingTarget)).rejects.toBe(failure)
+		expect(store.getJobs()[0].lastRun).toBe(job.lastRun)
+
+		const reloaded = createDynamicJobStore(storage, history)
+		getPlaylistTracks.mockClear()
+		await createDynamicJobRunner(deps, reloaded).runJob(reloaded.getJobs()[0])
+		expect(getPlaylistTracks).not.toHaveBeenCalled()
+		expect(spotify.replacePlaylistTracks).toHaveBeenLastCalledWith('target', [
+			rock.uri,
+			jazz.uri,
+		])
+		expect(reloaded.getJobs()[0].pendingReplacement).toBeUndefined()
+	})
+
+	it('does not begin replacement when its recovery snapshot cannot commit', async () => {
+		const { runner, spotify, store, storage } = fixture()
+		store.addJob(job)
+		const failure = new Error('recovery transaction aborted')
+		storage.setItemCommitted.mockRejectedValueOnce(failure)
+		await expect(runner.runJob(job)).rejects.toBe(failure)
+		expect(spotify.replacePlaylistTracks).not.toHaveBeenCalled()
+		expect(store.getJobs()[0].lastRun).toBe(job.lastRun)
 	})
 
 	it('runs due jobs once and releases the run and sticky notification after a failed API write', async () => {
@@ -462,6 +603,8 @@ describe('Dynamic Playlist jobs', () => {
 		store.addJob({ ...job, id: 'deleted', isDeleted: true, schedule: 600000 })
 		store.addJob({ ...job, id: 'manual' })
 		const failure = new Error('mock Spotify write failed')
+		const onRunState = vi.fn()
+		const unsubscribe = runner.onRunStateChange(onRunState)
 		spotify.replacePlaylistTracks.mockRejectedValueOnce(failure)
 		const running = runner.checkAndRunJobs()
 		expect(runner.isRunning(due.id)).toBe(true)
@@ -480,10 +623,18 @@ describe('Dynamic Playlist jobs', () => {
 			'warning'
 		)
 		expect(runner.isRunning(due.id)).toBe(false)
+		expect(onRunState.mock.calls).toEqual([
+			[due.id, true],
+			[due.id, false],
+		])
 		expect(store.getJobs().map((item) => item.lastRun)).toEqual([
-			900000, 1000, 1000,
+			1000, 1000, 1000,
 		])
 		expect(await history.read(jobHistoryKey(due.id, sourceUri))).toBeUndefined()
+		unsubscribe()
+		await runner.checkAndRunJobs()
+		expect(onRunState).toHaveBeenCalledTimes(2)
+		expect(store.getJobs()[0]).toMatchObject({ lastRun: 900000 })
 	})
 
 	it('propagates an append failure before updating the sampling history', async () => {
@@ -500,6 +651,43 @@ describe('Dynamic Playlist jobs', () => {
 		).rejects.toBe(error)
 		expect(await history.readAll()).toEqual({})
 		expect(runner.isRunning(job.id)).toBe(false)
+	})
+
+	it('counts sort errors as failures and retries at the next scheduler check across Friday midnight', async () => {
+		const friday = new Date(2026, 11, 4, 23, 59).getTime()
+		const saturday = new Date(2026, 11, 5, 0, 10).getTime()
+		const clock = vi.spyOn(Date, 'now').mockReturnValue(friday)
+		const { runner, store, spotify, deps, ui } = fixture()
+		const firstRun = {
+			...job,
+			schedule: 'release-weekly',
+			lastRun: null,
+			createdAt: friday,
+		}
+		store.addJob(firstRun)
+		const failure = new Error('sorting failed')
+		vi.spyOn(deps.metadata, 'enrichTracksWithPlayCounts').mockRejectedValueOnce(
+			failure
+		)
+		await runner.checkAndRunJobs()
+		expect(spotify.replacePlaylistTracks).not.toHaveBeenCalled()
+		expect(ui.showDetailedError).toHaveBeenCalledWith(
+			failure,
+			expect.stringContaining('Failed to run')
+		)
+		expect(ui.showNotification).toHaveBeenLastCalledWith(
+			expect.stringContaining('1 failed'),
+			'warning'
+		)
+		const [retry] = store.getJobs()
+		expect(retry).toMatchObject({ lastRun: null, retryScheduledRun: true })
+		expect(isJobDue(retry, saturday)).toBe(false)
+
+		clock.mockReturnValue(saturday)
+		await runner.checkAndRunJobs()
+		expect(spotify.replacePlaylistTracks).toHaveBeenCalledOnce()
+		expect(store.getJobs()[0].lastRun).toBe(saturday)
+		expect(store.getJobs()[0].retryScheduledRun).toBeUndefined()
 	})
 })
 
@@ -524,13 +712,60 @@ describe('Dynamic Playlist replacement', () => {
 		vi.useFakeTimers()
 		const batch = [rock.uri, jazz.uri]
 		const append = vi.fn(() => Promise.reject(new Error('response lost')))
+		const readUris = vi
+			.fn(() => Promise.resolve(batch))
+			.mockRejectedValueOnce(new Error('read failed'))
 		const writing = replaceDynamicPlaylistTracks(batch, {
 			clear: asyncNoop,
 			append,
-			readUris: () => Promise.resolve(batch),
+			readUris,
 		})
 		await vi.runAllTimersAsync()
 		await writing
+		expect(append).toHaveBeenCalledOnce()
+		expect(readUris).toHaveBeenCalledTimes(2)
+	})
+
+	it('retries append only after a successful read confirms the batch did not land', async () => {
+		vi.useFakeTimers()
+		const append = vi
+			.fn(asyncNoop)
+			.mockRejectedValueOnce(new Error('append failed'))
+		const readUris = vi
+			.fn(emptyTracks)
+			.mockRejectedValueOnce(new Error('read failed'))
+		const writing = replaceDynamicPlaylistTracks([rock.uri], {
+			clear: asyncNoop,
+			append,
+			readUris,
+		})
+		await vi.runAllTimersAsync()
+		await writing
+		expect(readUris).toHaveBeenCalledTimes(2)
+		expect(append).toHaveBeenCalledTimes(2)
+		expect(append.mock.invocationCallOrder[1]).toBeGreaterThan(
+			readUris.mock.invocationCallOrder[1]
+		)
+	})
+
+	it('abandons verification after bounded reads without retrying an ambiguous append', async () => {
+		vi.useFakeTimers()
+		const append = vi
+			.fn(asyncNoop)
+			.mockRejectedValueOnce(new Error('connection lost'))
+		const readUris = vi.fn(
+			() => new Promise<ReadonlyArray<string>>(() => undefined)
+		)
+		const result = expect(
+			replaceDynamicPlaylistTracks([rock.uri], {
+				clear: asyncNoop,
+				append,
+				readUris,
+			})
+		).rejects.toThrow('Could not verify the track batch')
+		await vi.runAllTimersAsync()
+		await result
+		expect(readUris).toHaveBeenCalledTimes(3)
 		expect(append).toHaveBeenCalledOnce()
 	})
 

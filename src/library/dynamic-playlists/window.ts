@@ -1,6 +1,5 @@
 import { penIconSvg, spinnerDownIconSvg } from '../icons.ts'
 import {
-	isJobDue,
 	PLAYLIST_SCHEDULE_LABELS,
 	readPlaylistSchedule,
 	SCHEDULE_INPUT_REQUIRED,
@@ -12,6 +11,7 @@ import { createOverlay, listenAsync, requiredElement } from './dialog-dom.ts'
 import { showDynamicFilterModal } from './filter-modal.ts'
 import { showDynamicGenreFilterModal } from './genre-modal.ts'
 import type { DynamicJobStore } from './jobs.ts'
+import { isDynamicJobDue } from './runner.ts'
 import type { DynamicJobRunner } from './runner.ts'
 import {
 	STORAGE_KEY_DYNAMIC_SCHEDULE,
@@ -38,6 +38,13 @@ function getAllPlaylistUris(
 		if (item.type === 'playlist') return [item.uri]
 		return item.type === 'folder' ? getAllPlaylistUris(item.items) : []
 	})
+}
+
+function jobStatusText(job: DynamicJob) {
+	if (job.isDeleted) return '• Playlist not in library'
+	if (job.initialFillPending) return '• First update pending'
+	if (job.pendingReplacement) return '• Update pending'
+	return ''
 }
 
 export function showDynamicPlaylistsWindow(
@@ -72,15 +79,8 @@ export function showDynamicPlaylistsWindow(
 		getCustomSchedules,
 		setupCustomSchedulePicker,
 	} = schedules
-	const {
-		addJob,
-		deleteJob,
-		getJobs,
-		updateJob,
-		updateLibraryStatus,
-		recordRun,
-	} = store
-	const { isRunning, runJob, tryRunJob } = runner
+	const { addJob, deleteJob, getJobs, updateJob, updateLibraryStatus } = store
+	const { isRunning, onRunStateChange, runJob, tryRunJob } = runner
 	const overlay = createOverlay('boxsmix-dynamic-playlist-modal')
 
 	let userLibraryPromise: Promise<Array<PlaylistSource>> | undefined
@@ -151,6 +151,7 @@ export function showDynamicPlaylistsWindow(
 	overlay._cleanup = () => {
 		isClosing = true
 		document.removeEventListener('keydown', onDynamicWindowKeyDown, true)
+		stopWatchingRuns()
 	}
 
 	const closeModal = () => {
@@ -185,6 +186,24 @@ export function showDynamicPlaylistsWindow(
 		if (interval > 1) return Math.floor(interval) + ' minutes ago'
 		return 'Just now'
 	}
+
+	const stopWatchingRuns = onRunStateChange((id, running) => {
+		for (const button of shadowRoot.querySelectorAll<HTMLButtonElement>(
+			'.job-run-btn'
+		)) {
+			if (button.dataset.jobId !== id) continue
+			button.disabled = running
+			if (running) continue
+			const row = button.closest<HTMLElement>('.job-item')
+			const job = getJobs().find((item) => item.id === id)
+			if (row && job) {
+				requiredElement(row, '.job-last-run').textContent =
+					`Last run: ${formatTimeAgo(job.lastRun)}`
+				requiredElement(row, '.job-deleted-status').textContent =
+					jobStatusText(job)
+			}
+		}
+	})
 
 	const renderJobList = () => {
 		if (isClosing) return
@@ -235,7 +254,7 @@ export function showDynamicPlaylistsWindow(
                     <span class="job-info">${escapeHtml(sortTypeMap[job.sortType] || 'Unknown Sort')}${isReversedText} &bull; ${escapeHtml(scheduleMap.get(String(job.schedule)) ?? 'Custom')}</span>
                     <div class="job-status-line">
                         <span class="job-last-run">Last run: ${formatTimeAgo(job.lastRun)}</span>
-                        <span class="job-deleted-status">${job.isDeleted ? '• Playlist not in library' : ''}</span>
+                        <span class="job-deleted-status">${jobStatusText(job)}</span>
                     </div>
                 </div>
                 <div class="job-actions">
@@ -313,7 +332,7 @@ export function showDynamicPlaylistsWindow(
 					const run = tryRunJob(
 						targetJob,
 						isInitial,
-						isInitial || isJobDue(targetJob, Date.now())
+						isInitial || isDynamicJobDue(targetJob, Date.now())
 					)
 					if (!run) {
 						showNotification(
@@ -329,8 +348,6 @@ export function showDynamicPlaylistsWindow(
 					)
 					try {
 						const updatedJob = await run
-						updatedJob.isDeleted = false
-						recordRun(targetJob, updatedJob)
 						stickyNotification.remove()
 						showNotification(
 							`Dynamic playlist "${updatedJob.targetPlaylistName}" was ${isInitial ? 'created and ' : ''}updated.`
@@ -377,6 +394,9 @@ export function showDynamicPlaylistsWindow(
 									),
 									coverUrl: firstNonempty(picked.coverUrl, current.coverUrl),
 									isDeleted: false,
+									initialFillPending: undefined,
+									pendingReplacement: undefined,
+									retryScheduledRun: undefined,
 								})
 								if (linked) void executeJobRun(linked, false)
 							},
@@ -485,7 +505,7 @@ export function showDynamicPlaylistsWindow(
 					if (patch.isDeleted !== undefined) {
 						row.classList.toggle('deleted', patch.isDeleted)
 						requiredElement(row, '.job-deleted-status').textContent =
-							patch.isDeleted ? '• Playlist not in library' : ''
+							jobStatusText(current)
 						requiredElement(row, '.job-last-run').textContent =
 							`Last run: ${formatTimeAgo(current.lastRun)}`
 					}
@@ -1554,6 +1574,15 @@ export function showDynamicPlaylistsWindow(
 									linkedTargetPlaylist.coverUrl
 								),
 						isDeleted: targetChanged ? false : Boolean(currentJob.isDeleted),
+						initialFillPending: targetChanged
+							? undefined
+							: currentJob.initialFillPending,
+						pendingReplacement: targetChanged
+							? undefined
+							: currentJob.pendingReplacement,
+						retryScheduledRun: targetChanged
+							? undefined
+							: currentJob.retryScheduledRun,
 					}
 					updateJob(updatedJob)
 					transitionToList()
@@ -1581,7 +1610,6 @@ export function showDynamicPlaylistsWindow(
 					)
 					void runJob(newJob, false, true)
 						.then((completedJob) => {
-							recordRun(newJob, completedJob)
 							stickyNotification.remove()
 							showNotification(
 								`Dynamic playlist "${completedJob.targetPlaylistName}" linked and updated successfully!`
@@ -1617,8 +1645,6 @@ export function showDynamicPlaylistsWindow(
 					)
 					void run
 						.then((completedJob) => {
-							completedJob.isDeleted = false
-							updateJob(completedJob)
 							stickyNotification.remove()
 							showNotification(
 								`Dynamic playlist "${completedJob.targetPlaylistName}" created and linked!`
@@ -1646,7 +1672,6 @@ export function showDynamicPlaylistsWindow(
 					)
 					void runJob(newJob, true)
 						.then((completedJob) => {
-							addJob(completedJob)
 							stickyNotification.remove()
 							showNotification(
 								`Dynamic playlist "${completedJob.targetPlaylistName}" created successfully!`

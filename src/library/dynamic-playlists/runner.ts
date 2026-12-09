@@ -8,6 +8,11 @@ import type { DynamicJobStore } from './jobs.ts'
 import { executeSortOperation } from './sort.ts'
 import type { DynamicJob } from './types.ts'
 
+export function isDynamicJobDue(job: DynamicJob, now: number) {
+	if (job.isDeleted || job.schedule === 'manual') return false
+	return job.retryScheduledRun === true || isJobDue(job, now)
+}
+
 function getSortLabels(items: ReadonlyArray<SortMenuItem>) {
 	const options = items.flatMap((item) =>
 		item.type === 'parent' && item.children
@@ -29,8 +34,10 @@ export function createDynamicJobRunner(
 ) {
 	const { playlists, sources, sorting, history, ui } = deps
 	const runningJobIds = new Set<string>()
+	const runListeners = new Set<(id: string, running: boolean) => void>()
 
 	async function createTarget(job: DynamicJob) {
+		const previous = store.getJobs().find((item) => item.id === job.id)
 		const sortLabel =
 			getSortLabels(sorting.getMenuItems()).get(job.sortType) ??
 			job.sortType
@@ -44,7 +51,18 @@ export function createDynamicJobRunner(
 			(combined ? 'Combined Dynamic Playlist' : `${source.name} (Dynamic)`)
 		const description = `Dynamically sorted by ${sortLabel}. Source${combined ? 's' : ''}: ${combined ? 'multiple sources' : (firstNonempty(source.name) ?? 'Unknown Source')}. Managed by BoxsMix.`
 		const playlist = await playlists.createPlaylist(name, description)
-		let coverUrl = playlist.images?.at(-1)?.url ?? null
+		const createdJob: DynamicJob = {
+			...job,
+			targetPlaylistUri: playlist.uri,
+			targetPlaylistName: name,
+			coverUrl: playlist.images?.at(-1)?.url ?? null,
+			lastRun: null,
+			isDeleted: false,
+			initialFillPending: true,
+			pendingReplacement: undefined,
+			retryScheduledRun: undefined,
+		}
+		await store.saveCreatedJob(previous, createdJob)
 		if (
 			!combined &&
 			source.coverUrl &&
@@ -55,7 +73,8 @@ export function createDynamicJobRunner(
 					? await playlists.toBase64(source.coverUrl)
 					: await playlists.imageUrlToBase64(source.coverUrl)
 				await playlists.setPlaylistImage(playlist.id, image)
-				coverUrl = source.coverUrl
+				createdJob.coverUrl = source.coverUrl
+				store.updateLibraryStatus(createdJob, { coverUrl: source.coverUrl })
 			} catch (error) {
 				console.warn(
 					`[BoxsMix Dynamic] Could not apply original source cover for "${source.name}":`,
@@ -64,12 +83,7 @@ export function createDynamicJobRunner(
 			}
 		}
 		await playlists.addPlaylistToLibrary(playlist.uri)
-		return {
-			...job,
-			targetPlaylistUri: playlist.uri,
-			targetPlaylistName: name,
-			coverUrl,
-		}
+		return createdJob
 	}
 
 	async function getUpdatedDescription(job: DynamicJob, playlistUri: string) {
@@ -116,58 +130,54 @@ export function createDynamicJobRunner(
 		const description = initial
 			? undefined
 			: await getUpdatedDescription(job, playlistUri)
-		const mode = initial
+		const mode = job.initialFillPending
 			? 'replace'
 			: (firstNonempty(job.updateMode) ?? 'replace')
+		const savedReplacement = job.pendingReplacement
+		const recovery =
+			savedReplacement?.targetPlaylistUri === playlistUri
+				? savedReplacement
+				: undefined
 
-		let result: Awaited<ReturnType<typeof executeSortOperation>> | undefined
-		let newUris: Array<string> = []
-		let failed = false
-		try {
-			if (mode === 'append') {
-				result = await executeSortOperation(job, deps)
-				if (result.trackUris.length > 0) {
-					const target = await sources.getPlaylistTracks(playlistId)
-					const present = new Set(target.map((track) => track.uri))
-					newUris = result.trackUris.filter((uri) => !present.has(uri))
-				}
-			} else if (mode === 'merge') {
-				result = await executeSortOperation(
-					job,
-					deps,
-					await sources.getPlaylistTracks(playlistId)
-				)
-			} else {
-				const selected =
-					initial || job.updateFromSource || !job.lastRun
-						? job.sources
-						: [{ uri: playlistUri, totalTracks: 0 }]
-				result = await executeSortOperation({ ...job, sources: selected }, deps)
-			}
-		} catch (error) {
-			const context = initial
-				? '[BoxsMix Dynamic] Initial run execution failed:'
-				: `[BoxsMix Dynamic] Run execution failed for ${job.targetPlaylistName}:`
-			console.error(context, error)
-			failed = true
-		}
-		if (!failed && result?.trackUris.length) {
-			if (mode === 'append') {
+		if (mode === 'append' && !recovery) {
+			const result = await executeSortOperation(job, deps)
+			if (result.trackUris.length > 0) {
+				const target = await sources.getPlaylistTracks(playlistId)
+				const present = new Set(target.map((track) => track.uri))
+				const newUris = result.trackUris.filter((uri) => !present.has(uri))
 				if (newUris.length > 0) {
 					await playlists.prependTracks(playlistUri, newUris)
 				}
-			} else {
-				await playlists.replacePlaylistTracks(playlistId, result.trackUris)
+				await saveHistory(job.id, result.newUsedUrisBySource)
 			}
-			await saveHistory(job.id, result.newUsedUrisBySource)
-		} else if (failed) {
-			const message = `Sort failed for "${job.targetPlaylistName}". Job saved/kept and will retry later.`
-			console.warn(`[BoxsMix Dynamic] ${message}`)
-			if (!initial) ui.showNotification(message, 'warning')
-		} else if (mode !== 'append') {
-			const message = `[BoxsMix Dynamic] Job for "${job.targetPlaylistName}" resulted in 0 tracks. Check filters or audio data.`
-			console.warn(message)
-			ui.showNotification(message, 'warning')
+		} else {
+			let plan = recovery
+			if (!plan) {
+				const selected =
+					mode === 'merge' ||
+					job.initialFillPending ||
+					job.updateFromSource ||
+					!job.lastRun
+						? job.sources
+						: [{ uri: playlistUri, totalTracks: 0 }]
+				const additional =
+					mode === 'merge' ? await sources.getPlaylistTracks(playlistId) : []
+				const result = await executeSortOperation(
+					{ ...job, sources: selected },
+					deps,
+					additional
+				)
+				plan = { ...result, targetPlaylistUri: playlistUri }
+			}
+			if (plan.trackUris.length > 0) {
+				await store.savePendingReplacement(job, plan)
+				await playlists.replacePlaylistTracks(playlistId, plan.trackUris)
+				await saveHistory(job.id, plan.newUsedUrisBySource)
+			} else {
+				const message = `[BoxsMix Dynamic] Job for "${job.targetPlaylistName}" resulted in 0 tracks. Check filters or audio data.`
+				console.warn(message)
+				ui.showNotification(message, 'warning')
+			}
 		}
 
 		if (description) {
@@ -178,17 +188,33 @@ export function createDynamicJobRunner(
 			}
 		}
 
-		if (updateSchedule) job.lastRun = Date.now()
-		return job
+		const completed: DynamicJob = {
+			...job,
+			lastRun:
+				updateSchedule || job.initialFillPending ? Date.now() : job.lastRun,
+			initialFillPending: undefined,
+			pendingReplacement: undefined,
+			retryScheduledRun: undefined,
+		}
+		return store.recordRun(job, completed) ?? completed
 	}
 
 	const isRunning = (id: string) => runningJobIds.has(id)
 
+	function onRunStateChange(listener: (id: string, running: boolean) => void) {
+		runListeners.add(listener)
+		return () => {
+			runListeners.delete(listener)
+		}
+	}
+
 	function tryRunJob(job: DynamicJob, initial = false, updateSchedule = true) {
 		if (isRunning(job.id)) return null
 		runningJobIds.add(job.id)
+		for (const listener of runListeners) listener(job.id, true)
 		return executeJob(job, initial, updateSchedule).finally(() => {
 			runningJobIds.delete(job.id)
+			for (const listener of runListeners) listener(job.id, false)
 		})
 	}
 
@@ -203,7 +229,7 @@ export function createDynamicJobRunner(
 		const now = Date.now()
 		const due = store
 			.getJobs()
-			.filter((job) => !isRunning(job.id) && isJobDue(job, now))
+			.filter((job) => !isRunning(job.id) && isDynamicJobDue(job, now))
 		if (due.length === 0) return
 
 		const notice = ui.showNotification(
@@ -214,20 +240,20 @@ export function createDynamicJobRunner(
 		try {
 			for (const [index, scheduled] of due.entries()) {
 				const job = store.getJobs().find((item) => item.id === scheduled.id)
-				if (!job || isRunning(job.id) || !isJobDue(job, now)) continue
+				if (!job || isRunning(job.id) || !isDynamicJobDue(job, now)) continue
 				notice.update(
 					`Updating Dynamic Playlists (${index + 1}/${due.length}): ${job.targetPlaylistName}`
 				)
 				try {
-					const updated = await runJob(job)
-					store.recordRun(job, updated)
+					await runJob(job)
 				} catch (error) {
 					failedJobs++
 					ui.showDetailedError(
 						error,
 						`Failed to run dynamic playlist job for "${job.targetPlaylistName}"`
 					)
-					store.recordRun(job, { ...job, lastRun: now })
+					// The shared scheduler retries on its next check. lastRun tracks success.
+					store.scheduleRetry(job)
 				}
 				if (index < due.length - 1) await wait(1500)
 			}
@@ -246,7 +272,7 @@ export function createDynamicJobRunner(
 		}
 	}
 
-	return { isRunning, runJob, tryRunJob, checkAndRunJobs }
+	return { isRunning, onRunStateChange, runJob, tryRunJob, checkAndRunJobs }
 }
 
 export type DynamicJobRunner = ReturnType<typeof createDynamicJobRunner>

@@ -181,6 +181,26 @@ export function createBoxsmixCache<
 		)
 	}
 
+	function insertIfAbsentCommitted<S extends BoxsmixStore>(
+		store: S,
+		key: IDBValidKey,
+		value: Values[S]
+	) {
+		memory.get(store)?.delete(key)
+		return write(
+			store,
+			(target) => {
+				const existing = target.getKey(key)
+				existing.onsuccess = () => {
+					if (existing.result === undefined) {
+						target.add({ val: value, ts: Date.now() }, key)
+					}
+				}
+			},
+			true
+		)
+	}
+
 	function setMany<S extends BoxsmixStore>(
 		store: S,
 		entries: ReadonlyArray<Entry<IDBValidKey, Values[S]>>
@@ -260,6 +280,7 @@ export function createBoxsmixCache<
 		getMany,
 		set,
 		setCommitted,
+		insertIfAbsentCommitted,
 		setMany,
 		del: remove,
 		delMany: removeMany,

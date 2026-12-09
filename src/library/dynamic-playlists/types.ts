@@ -49,6 +49,12 @@ export type DynamicFilters = Partial<
 	genreFilterSettings?: GenreFilterSettings
 }
 
+export type PendingPlaylistReplacement = {
+	targetPlaylistUri: string
+	trackUris: Array<string>
+	newUsedUrisBySource: Record<string, Array<string>>
+}
+
 export type DynamicJob = {
 	id: string
 	sources?: Array<DynamicSource>
@@ -67,6 +73,9 @@ export type DynamicJob = {
 	limitEnabled?: boolean
 	filters?: DynamicFilters
 	isDeleted?: boolean
+	initialFillPending?: boolean
+	retryScheduledRun?: boolean
+	pendingReplacement?: PendingPlaylistReplacement
 }
 
 type Artist = { id?: string; uri?: string; name?: string }

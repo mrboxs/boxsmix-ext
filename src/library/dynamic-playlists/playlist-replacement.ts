@@ -9,6 +9,32 @@ type PlaylistWrites = {
 const BATCH_SIZE = 1500
 const MAX_RETRIES = 10
 const RETRY_DELAY_MS = 2000
+const VERIFICATION_ATTEMPTS = 3
+const VERIFICATION_TIMEOUT_MS = 8000
+
+async function readAfterAppendError(readUris: PlaylistWrites['readUris']) {
+	let lastError: unknown
+	for (let attempt = 0; attempt < VERIFICATION_ATTEMPTS; attempt++) {
+		await wait(RETRY_DELAY_MS)
+		let timer: ReturnType<typeof setTimeout> | undefined
+		try {
+			const deadline = new Promise<never>((_resolve, reject) => {
+				timer = setTimeout(
+					() => reject(new Error('Playlist verification timed out.')),
+					VERIFICATION_TIMEOUT_MS
+				)
+			})
+			return await Promise.race([Promise.resolve().then(readUris), deadline])
+		} catch (error) {
+			lastError = error
+		} finally {
+			clearTimeout(timer)
+		}
+	}
+	throw new Error('Could not verify the track batch on the target playlist.', {
+		cause: lastError,
+	})
+}
 
 export async function replaceDynamicPlaylistTracks(
 	trackUris: Array<string>,
@@ -28,15 +54,7 @@ export async function replaceDynamicPlaylistTracks(
 				await append(batch)
 				break
 			} catch (cause) {
-				await wait(RETRY_DELAY_MS)
-				const actual = await readUris().catch((readError: unknown) => {
-					throw new Error(
-						'Could not verify the track batch on the target playlist.',
-						{
-							cause: readError,
-						}
-					)
-				})
+				const actual = await readAfterAppendError(readUris)
 				const matches = actual.every((uri, index) => uri === trackUris[index])
 				if (matches && actual.length === end) break
 

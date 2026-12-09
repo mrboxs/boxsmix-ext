@@ -3,11 +3,16 @@ import {
 	STORAGE_KEY_HISTORY_MIGRATION,
 } from './settings.ts'
 import type { DynamicStorage } from './settings.ts'
-import type { DynamicJob } from './types.ts'
+import type { DynamicJob, PendingPlaylistReplacement } from './types.ts'
+
+export type DynamicJobStorage = DynamicStorage & {
+	setItemCommitted: (key: string, value: string) => Promise<void>
+}
 
 export type JobHistory = {
 	read: (key: string) => Promise<Array<string> | null | undefined>
 	write: (key: string, uris: Array<string>) => Promise<void>
+	insertIfAbsent: (key: string, uris: Array<string>) => Promise<void>
 	remove: (keys: Array<string>) => Promise<void>
 	readAll: () => Promise<Record<string, Array<string>>>
 	restore: (entries: Record<string, Array<string>>) => Promise<void>
@@ -23,7 +28,7 @@ function parseJobs(raw: string | null) {
 }
 
 export function createDynamicJobStore(
-	storage: DynamicStorage,
+	storage: DynamicJobStorage,
 	history: JobHistory
 ) {
 	function getJobs() {
@@ -38,6 +43,13 @@ export function createDynamicJobStore(
 		storage.setItem(STORAGE_KEY_DYNAMIC_PLAYLIST_JOBS, JSON.stringify(jobs))
 	}
 
+	function commitJobs(jobs: Array<DynamicJob>) {
+		return storage.setItemCommitted(
+			STORAGE_KEY_DYNAMIC_PLAYLIST_JOBS,
+			JSON.stringify(jobs)
+		)
+	}
+
 	function addJob(job: DynamicJob) {
 		saveJobs([...getJobs(), job])
 	}
@@ -49,6 +61,56 @@ export function createDynamicJobStore(
 		jobs[index] = job
 		saveJobs(jobs)
 		return job
+	}
+
+	function saveCreatedJob(
+		previous: DynamicJob | undefined,
+		created: DynamicJob
+	) {
+		const jobs = getJobs()
+		const index = jobs.findIndex((item) => item.id === created.id)
+		if (previous) {
+			if (
+				index === -1 ||
+				jobs[index].targetPlaylistUri !== previous.targetPlaylistUri
+			) {
+				throw new Error('The Dynamic Playlist job changed during creation.')
+			}
+			jobs[index] = created
+		} else if (index === -1) {
+			jobs.push(created)
+		} else {
+			throw new Error('The Dynamic Playlist job already exists.')
+		}
+		return commitJobs(jobs)
+	}
+
+	async function savePendingReplacement(
+		job: DynamicJob,
+		pending: PendingPlaylistReplacement
+	) {
+		const jobs = getJobs()
+		const index = jobs.findIndex(
+			(item) =>
+				item.id === job.id &&
+				item.targetPlaylistUri === pending.targetPlaylistUri
+		)
+		if (index === -1) {
+			throw new Error('The Dynamic Playlist target changed before updating.')
+		}
+		jobs[index] = { ...jobs[index], pendingReplacement: pending }
+		await commitJobs(jobs)
+		if (
+			!getJobs().some(
+				(item) =>
+					item.id === job.id &&
+					item.targetPlaylistUri === pending.targetPlaylistUri &&
+					item.pendingReplacement?.targetPlaylistUri ===
+						pending.targetPlaylistUri
+			)
+		) {
+			throw new Error('The Dynamic Playlist target changed before updating.')
+		}
 	}
 
 	function updateLibraryStatus(
@@ -66,24 +128,21 @@ export function createDynamicJobStore(
 		if (!current || current.targetPlaylistUri !== started.targetPlaylistUri) {
 			return
 		}
-		const {
-			targetPlaylistUri,
-			targetPlaylistName,
-			coverUrl,
-			lastRun,
-			isDeleted,
-		} = completed
-		const target =
-			targetPlaylistUri === started.targetPlaylistUri
-				? {}
-				: { targetPlaylistUri, targetPlaylistName, coverUrl }
-		updateJob({
+		const { lastRun } = completed
+		return updateJob({
 			...current,
-			...target,
 			lastRun: lastRun === started.lastRun ? current.lastRun : lastRun,
-			isDeleted:
-				isDeleted === started.isDeleted ? current.isDeleted : isDeleted,
+			initialFillPending: undefined,
+			pendingReplacement: undefined,
+			retryScheduledRun: undefined,
 		})
+	}
+
+	function scheduleRetry(job: DynamicJob) {
+		const current = getJobs().find((item) => item.id === job.id)
+		if (current && current.targetPlaylistUri === job.targetPlaylistUri) {
+			updateJob({ ...current, retryScheduledRun: true })
+		}
 	}
 
 	async function deleteJob(id: string) {
@@ -110,9 +169,7 @@ export function createDynamicJobStore(
 						source.usedTrackURIs.length > 0
 					) {
 						const key = jobHistoryKey(job.id, source.uri)
-						if (!(await history.read(key))) {
-							await history.write(key, source.usedTrackURIs)
-						}
+						await history.insertIfAbsent(key, source.usedTrackURIs)
 						delete source.usedTrackURIs
 						changed = true
 					}
@@ -132,8 +189,11 @@ export function createDynamicJobStore(
 		getJobs,
 		addJob,
 		updateJob,
+		saveCreatedJob,
+		savePendingReplacement,
 		updateLibraryStatus,
 		recordRun,
+		scheduleRetry,
 		deleteJob,
 		migrateJobHistory,
 	}

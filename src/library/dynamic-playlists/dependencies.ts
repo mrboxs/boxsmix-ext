@@ -10,8 +10,7 @@ import type {
 	PlaylistSource,
 	ShowChangeSourceModal,
 } from '../playlist-sources.ts'
-import type { JobHistory } from './jobs.ts'
-import type { DynamicStorage } from './settings.ts'
+import type { DynamicJobStorage, JobHistory } from './jobs.ts'
 import type {
 	AudioStats,
 	DynamicTrack,
@@ -241,7 +240,7 @@ export type DynamicUi = {
 }
 
 export type DynamicPlaylistDependencies = {
-	storage: DynamicStorage
+	storage: DynamicJobStorage
 	history: JobHistory
 	schedules: CustomSchedulePicker
 	sources: DynamicTrackSources
