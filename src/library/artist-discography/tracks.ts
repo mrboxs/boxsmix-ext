@@ -6,6 +6,7 @@ export type ArtistTrack = Omit<
 	'track' | 'releaseDate' | 'artistUris'
 > & {
 	artistUris?: Array<string | null | undefined>
+	durationMilis?: number
 	releaseDate?: string | number | null
 	trueAlbumName?: string
 	_isAppearsOn?: boolean

@@ -196,7 +196,7 @@ export interface PlaylistAPI {
 	move?(
 		playlist: string,
 		rows: Array<Track>,
-		position: { before: Track }
+		position: { before: Track | 'start' }
 	): Promise<void>
 	add?(
 		playlist: string,
