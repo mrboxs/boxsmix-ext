@@ -26100,7 +26100,6 @@ ${genreTagStyles}
     let failedCount = 0;
     const MAX_RETRIES = 3;
     const DELAY_BETWEEN_BATCHES_MS = 50;
-    const removedTracks: Array<{ uri: string }> = [];
 
     for (let i = 0; i < validUris.length; i += batchSize) {
       const batch = validUris.slice(i, i + batchSize);
@@ -26112,8 +26111,6 @@ ${genreTagStyles}
         try {
           await Spicetify.Platform.LibraryAPI.remove({ uris: batch });
           success = true;
-          unlikedCount += batch.length;
-          for (const uri of batch) removedTracks.push({ uri });
         } catch (err) {
           attempt++;
           if (attempt >= MAX_RETRIES) {
@@ -26126,6 +26123,11 @@ ${genreTagStyles}
         }
       }
 
+      if (success) {
+        unlikedCount += batch.length;
+        likeButton.library.recordChanges(batch.map(uri => ({ uri })), false);
+      }
+
       const pct = Math.floor(((i + batch.length) / validUris.length) * 100);
       updateProgress(`Unliking ${Math.min(100, pct)}%`);
 
@@ -26133,8 +26135,6 @@ ${genreTagStyles}
         await wait(DELAY_BETWEEN_BATCHES_MS);
       }
     }
-
-    if (removedTracks.length) likeButton.library.recordChanges(removedTracks, false);
 
     return { unlikedCount, failedCount };
   }
