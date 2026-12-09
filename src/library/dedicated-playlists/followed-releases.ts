@@ -4,6 +4,7 @@ import type {
 	DedicatedPlaylistDependencies,
 	DedicatedTrackSources,
 	GeneratorOptions,
+	GeneratorResult,
 	ReleaseAlbum,
 } from './dependencies.ts'
 import type { DedicatedPreferences } from './settings.ts'
@@ -81,7 +82,7 @@ export async function generateFollowedReleasesChronological(
 	},
 	preferences: DedicatedPreferences,
 	targets: Pick<DedicatedTargets, 'savePlaylist'>
-) {
+): Promise<GeneratorResult> {
 	const {
 		tracks: {
 			getAllFollowedArtists,
@@ -726,7 +727,7 @@ export async function generateFollowedReleasesChronological(
 		)
 
 		if (!isHeadless) await navigateToPlaylist(newPlaylist)
-		return true
+		return 'saved'
 	} catch (error) {
 		console.error('Error generating Chronological Followed Releases:', error)
 		const message = error instanceof Error ? error.message : String(error)
@@ -735,7 +736,7 @@ export async function generateFollowedReleasesChronological(
 			message.includes('No genuinely new tracks found') ||
 			message.includes('not following any artists')
 		showNotification(message, isNotFound ? 'warning' : true)
-		return false
+		return 'failed'
 	} finally {
 		if (!isHeadless) {
 			resetButtons()

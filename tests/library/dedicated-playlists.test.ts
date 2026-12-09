@@ -284,7 +284,7 @@ describe('Dedicated playlist writes', () => {
 			fixture.targets
 		)
 		await vi.runAllTimersAsync()
-		await expect(run).resolves.toBe(true)
+		await expect(run).resolves.toBe('saved')
 		expect(getTopTracks).toHaveBeenCalledWith('short_term', 100)
 		expect(fixture.playlists.createPlaylist).toHaveBeenCalledWith(
 			'Custom top tracks',
@@ -394,6 +394,46 @@ describe('Dedicated playlist writes', () => {
 })
 
 describe('Dedicated scheduled and foreground runs', () => {
+	it.each([604800000, 'release-weekly'])(
+		'keeps the weekly schedule after fetching no Top Tracks (%s)',
+		async (schedule) => {
+			vi.useFakeTimers()
+			const now = new Date(2026, 11, 4, 12).getTime()
+			vi.setSystemTime(now)
+			const fixture = dedicatedFixture()
+			const job = {
+				id: 'weekly',
+				dedicatedType: fixtureType,
+				targetPlaylistName: 'Fixture',
+				schedule,
+				lastRun: null,
+			}
+			fixture.store.addJob(job)
+			fixture.tracks.getTopTracks.mockResolvedValue([])
+
+			await fixture.dedicated.checkAndRunJobs()
+			await vi.advanceTimersByTimeAsync(600000)
+			await fixture.dedicated.checkAndRunJobs()
+
+			expect(fixture.store.getJobs()).toEqual([{ ...job, lastRun: now }])
+			expect(fixture.tracks.getTopTracks).toHaveBeenCalledOnce()
+			expect(fixture.playlists.writeTracks).not.toHaveBeenCalled()
+			expect(
+				fixture.ui.showNotification.mock.calls.filter(
+					([message]) => message === 'No top tracks found for "This Month".'
+				)
+			).toHaveLength(1)
+			expect(fixture.ui.showNotification).not.toHaveBeenCalledWith(
+				expect.stringContaining('Finished updating')
+			)
+
+			vi.setSystemTime(now + 604800001)
+			await fixture.dedicated.checkAndRunJobs()
+			expect(fixture.tracks.getTopTracks).toHaveBeenCalledTimes(2)
+			expect(fixture.store.getJobs()).toEqual([{ ...job, lastRun: Date.now() }])
+		}
+	)
+
 	it('keeps a job due after an unverified append and records its successful retry', async () => {
 		vi.useFakeTimers()
 		vi.spyOn(console, 'error').mockImplementation(noop)
@@ -458,11 +498,11 @@ describe('Dedicated scheduled and foreground runs', () => {
 		await vi.advanceTimersByTimeAsync(0)
 		expect(fixture.append).toHaveBeenCalledOnce()
 		await expect(fixture.dedicated.runSort(fixtureType, {})).resolves.toBe(
-			false
+			'busy'
 		)
 		await expect(
 			fixture.dedicated.runSort(fixtureType, { isHeadless: true })
-		).resolves.toBe(false)
+		).resolves.toBe('busy')
 		await fixture.dedicated.checkAndRunJobs()
 		const busyNotices = fixture.ui.showNotification.mock.calls.filter(
 			([message]) => message === 'This playlist is already updating.'
@@ -504,7 +544,7 @@ describe('Dedicated scheduled and foreground runs', () => {
 		]
 		jobs.forEach(store.addJob)
 		const run = vi
-			.fn(() => Promise.resolve(true))
+			.fn(() => Promise.resolve('saved' as const))
 			.mockRejectedValueOnce(new Error('Playlist write failed'))
 		const ui = uiFixture()
 		const check = createDedicatedJobRunner(
@@ -580,7 +620,7 @@ it('keeps distinct releases, deduplicates repeat tracks, and reports the accepte
 		isHeadless: true,
 	})
 	await vi.runAllTimersAsync()
-	await expect(run).resolves.toBe(true)
+	await expect(run).resolves.toBe('saved')
 	expect(playlists.writeTracks).toHaveBeenCalledExactlyOnceWith(
 		'new',
 		['spotify:track:run', 'spotify:track:stay', 'spotify:track:shared'],
@@ -687,7 +727,7 @@ it('updates scheduled lastRun on legacy jobs without overwriting schedule edits'
 	store.addJob({ ...due, id: 'manual', schedule: 'manual' })
 	const run = vi.fn(() => {
 		store.updateJob(due.id, { schedule: 1800000 })
-		return Promise.resolve(true)
+		return Promise.resolve('saved' as const)
 	})
 	const notice = { update: vi.fn(), remove: vi.fn() }
 	const check = createDedicatedJobRunner(

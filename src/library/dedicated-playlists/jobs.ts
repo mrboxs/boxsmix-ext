@@ -1,7 +1,7 @@
 import { wait } from '../effects.ts'
 import { isJobDue } from '../playlist-schedule.ts'
 import { playlistCardsData } from './cards.ts'
-import type { DedicatedUi } from './dependencies.ts'
+import type { DedicatedRunResult, DedicatedUi } from './dependencies.ts'
 import { DEDICATED_KEYS, readSaved } from './settings.ts'
 import type { DedicatedStorage } from './settings.ts'
 
@@ -49,7 +49,7 @@ const brokenTypes = new Set<string>(
 export function createDedicatedJobRunner(
 	store: DedicatedJobStore,
 	showNotification: DedicatedUi['showNotification'],
-	runDedicatedJob: (type: string) => Promise<boolean>,
+	runDedicatedJob: (type: string) => Promise<DedicatedRunResult>,
 	isRunning: (type: string) => boolean
 ) {
 	return async function checkAndRunJobs() {
@@ -78,10 +78,11 @@ export function createDedicatedJobRunner(
 						`Updating Dedicated Playlists (${index + 1}/${due.length}): ${job.targetPlaylistName}`
 					)
 					try {
-						if (await runDedicatedJob(job.dedicatedType)) {
+						const result = await runDedicatedJob(job.dedicatedType)
+						if (result === 'saved' || result === 'no-tracks') {
 							store.updateJob(job.id, { lastRun: Date.now() })
-							updated++
 						}
+						if (result === 'saved') updated++
 					} catch (error) {
 						console.error(
 							`Failed to run dedicated playlist job for "${job.targetPlaylistName}":`,

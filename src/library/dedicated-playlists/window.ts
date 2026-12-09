@@ -8,7 +8,10 @@ import {
 	playlistCardsData,
 } from './cards.ts'
 import type { DedicatedCard, DedicatedType } from './cards.ts'
-import type { DedicatedPlaylistDependencies } from './dependencies.ts'
+import type {
+	DedicatedPlaylistDependencies,
+	DedicatedRunResult,
+} from './dependencies.ts'
 import { createOverlay, listenAsync, requiredElement } from './dialog-dom.ts'
 import type { DedicatedJobStore } from './jobs.ts'
 import { showDedicatedScheduleModal } from './schedule-modal.ts'
@@ -34,7 +37,7 @@ export function showCreatePlaylistModal(
 	settings: DedicatedSettings,
 	store: DedicatedJobStore,
 	targets: DedicatedTargets,
-	runCard: (type: DedicatedType) => Promise<boolean>
+	runCard: (type: DedicatedType) => Promise<DedicatedRunResult>
 ) {
 	const {
 		storage,

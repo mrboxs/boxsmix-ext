@@ -3,6 +3,7 @@ import type {
 	DedicatedUi,
 	DedicatedPlaylistOperations,
 	GeneratorOptions,
+	GeneratorResult,
 } from './dependencies.ts'
 import type { DedicatedPreferences } from './settings.ts'
 import type { DedicatedTargets } from './targets.ts'
@@ -45,7 +46,7 @@ export async function generateTopTracks(
 	},
 	preferences: DedicatedPreferences,
 	targets: Pick<DedicatedTargets, 'savePlaylist'>
-) {
+): Promise<GeneratorResult> {
 	const { isHeadless = false, progressCallback } = options
 	const showProcessing = !isHeadless && !progressCallback
 	const updateProgress =
@@ -63,7 +64,7 @@ export async function generateTopTracks(
 		)
 		if (topTracks.length === 0) {
 			ui.showNotification(`No top tracks found for "${name}".`, true)
-			return false
+			return 'no-tracks'
 		}
 		const trackUris = topTracks.map((track) => track.uri)
 		updateProgress('Creating...')
@@ -77,11 +78,11 @@ export async function generateTopTracks(
 			`Playlist "My Top Tracks: ${name}" ${wasUpdated ? 'updated' : 'created'} successfully!`
 		)
 		if (!isHeadless) await playlists.navigateToPlaylist(playlist)
-		return true
+		return 'saved'
 	} catch (error) {
 		console.error('Error creating top tracks playlist:', error)
 		ui.showNotification('Failed to create top tracks playlist.', true)
-		return false
+		return 'failed'
 	} finally {
 		if (showProcessing) ui.resetButtons()
 	}

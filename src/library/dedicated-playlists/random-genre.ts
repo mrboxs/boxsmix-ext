@@ -1,6 +1,7 @@
 import type {
 	DedicatedPlaylistDependencies,
 	GeneratorOptions,
+	GeneratorResult,
 	DedicatedGenreSources,
 	DedicatedTrackSources,
 	GenreCandidate,
@@ -199,7 +200,7 @@ export async function generateRandomGenrePlaylist(
 	>,
 	preferences: DedicatedPreferences,
 	targets: DedicatedTargets
-) {
+): Promise<GeneratorResult> {
 	const { discoveryPlaylistSize } = preferences
 	const { startProcessing, resetButtons, showNotification, setProgress } = ui
 	const { getCatalog, shuffleArray, fetchAllTrackGenres } = genres
@@ -324,14 +325,14 @@ export async function generateRandomGenrePlaylist(
 			`Playlist "${playlistName}" ${wasUpdated ? 'updated' : 'created'}!`
 		)
 		if (!isHeadless) await playlists.navigateToPlaylist(newPlaylist)
-		return true
+		return 'saved'
 	} catch (error) {
 		console.error('Error in Random Genre Explorer:', error)
 		showNotification(
 			error instanceof Error ? error.message : String(error),
 			true
 		)
-		return false
+		return 'failed'
 	} finally {
 		if (!isHeadless) {
 			resetButtons()

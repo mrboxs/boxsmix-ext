@@ -1216,7 +1216,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				`Playlist "${playlistName}" ${wasUpdated ? 'updated' : 'created'} successfully!`
 			)
 			if (!isHeadless) await navigateToPlaylist(newPlaylist)
-			return true
+			return 'saved'
 		}
 
 		if (vibeType === 'recommendRecentVibe') {
@@ -2089,7 +2089,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				`Playlist "${playlistName}" ${wasUpdated ? 'updated' : 'created'} successfully!`
 			)
 			if (!isHeadless) await navigateToPlaylist(newPlaylist)
-			return true
+			return 'saved'
 		}
 
 		if (vibeType === 'recommendAllTime') {
@@ -2863,9 +2863,9 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				`Playlist "${playlistName}" ${wasUpdated ? 'updated' : 'created'} successfully!`
 			)
 			if (!isHeadless) await navigateToPlaylist(newPlaylist)
-			return true
+			return 'saved'
 		}
-		return false
+		return 'failed'
 	} catch (error) {
 		console.error(
 			`Error in generateSpotifyRecommendations (${vibeType}):`,
@@ -2875,7 +2875,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 			error instanceof Error ? error.message : String(error),
 			true
 		)
-		return false
+		return 'failed'
 	} finally {
 		if (!isHeadless) {
 			resetButtons()

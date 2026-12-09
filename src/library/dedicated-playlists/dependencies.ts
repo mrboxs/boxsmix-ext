@@ -10,6 +10,9 @@ export type GeneratorOptions = {
 	progressCallback?: (message: string) => void
 }
 
+export type GeneratorResult = 'saved' | 'no-tracks' | 'failed'
+export type DedicatedRunResult = GeneratorResult | 'busy'
+
 export type PlaylistTarget = { uri: string; id: string; name?: string }
 type PlaylistAttributes = { name?: string; description?: string }
 type RootlistItem = { type: string; uri: string; items?: Array<RootlistItem> }
@@ -303,4 +306,4 @@ export type DiscoveryGenerator = (
 	>,
 	preferences: DedicatedPreferences,
 	targets: DedicatedTargets
-) => Promise<boolean>
+) => Promise<GeneratorResult>

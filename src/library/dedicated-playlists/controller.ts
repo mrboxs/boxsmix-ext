@@ -3,8 +3,10 @@ import type { DedicatedType } from './cards.ts'
 import { createDedicatedCoverBackup } from './cover-backup.ts'
 import type {
 	DedicatedPlaylistDependencies,
+	DedicatedRunResult,
 	DiscoveryGenerator,
 	GeneratorOptions,
+	GeneratorResult,
 } from './dependencies.ts'
 import { generateFollowedReleasesChronological } from './followed-releases.ts'
 import { createDedicatedJobRunner, createDedicatedJobStore } from './jobs.ts'
@@ -28,7 +30,7 @@ export function createDedicatedPlaylists(
 		type: DedicatedType,
 		options: GeneratorOptions,
 		fromCard = false
-	) {
+	): Promise<DedicatedRunResult> {
 		if (running.has(type)) {
 			if (!options.isHeadless) {
 				deps.ui.showNotification(
@@ -36,7 +38,7 @@ export function createDedicatedPlaylists(
 					'warning'
 				)
 			}
-			return false
+			return 'busy'
 		}
 		running.add(type)
 		try {
@@ -44,15 +46,17 @@ export function createDedicatedPlaylists(
 				? store.getJobs().find((saved) => saved.dedicatedType === type)
 				: undefined
 			const args = [options, deps, settings.preferences, targets] as const
-			let saved: boolean
-			if (isTopTracksType(type)) saved = await generateTopTracks(type, ...args)
+			let result: GeneratorResult
+			if (isTopTracksType(type)) result = await generateTopTracks(type, ...args)
 			else if (type === 'followedReleasesChronological') {
-				saved = await generateFollowedReleasesChronological(...args)
+				result = await generateFollowedReleasesChronological(...args)
 			} else if (type === 'randomGenreExplorer') {
-				saved = await generateRandomGenrePlaylist(...args)
-			} else saved = await generateDiscovery(type, ...args)
-			if (saved && job) store.updateJob(job.id, { lastRun: Date.now() })
-			return saved
+				result = await generateRandomGenrePlaylist(...args)
+			} else result = await generateDiscovery(type, ...args)
+			if (result === 'saved' && job) {
+				store.updateJob(job.id, { lastRun: Date.now() })
+			}
+			return result
 		} finally {
 			running.delete(type)
 		}
