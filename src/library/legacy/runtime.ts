@@ -24,7 +24,6 @@ import {
   infoIconSvg, loadIconSVG, removeIconSVG, resetIconSvg, saveIconSVG, settingsSvg, spinnerDownIconSvg,
   closeModalIcon18Svg, copyIconSVG, createPlaylistIconSvg, pauseIconSvg, playIconSvg, threeDotsSvg,
   closeIcon16Svg, searchIconSvg, checkSvgIcon, tagAddIconSvg, tagRemoveIconSvg, closeModalIcon20Svg, penIconSvg,
-  LIKE_BUTTON_ICON_ISRC_LIKED, LIKE_BUTTON_ICON_LIKED, LIKE_BUTTON_ICON_NOT_LIKED,
 } from '../icons.ts';
 import { STORAGE_KEY_CF_KEY_MODE, STORAGE_KEY_CF_RELEASE_DATE_FORMAT, STORAGE_KEY_COLUMN_LAYOUT } from '../custom-filter/columns.ts';
 import { customFilterIconSvg } from '../custom-filter/icons.ts';
@@ -41,7 +40,12 @@ import { GENRE_UMBRELLAS } from '../data/genre-umbrellas.ts';
 import type { BoxsmixHost } from '../../spotify/host.ts';
 import type { ConfirmationOptions, GenreSource, GenreSources,  MetadataClient, ModalChoice, RangeConfig, BoxsmixBackup, BoxsmixStoreValues, SortMenuItem, SortTrack } from '../models.ts';
 import type { ClientData } from '../../spotify/host.ts';
-import { getTracklistTrackUri } from '../../spotify/tracklist-host.ts';
+import { createLikeButtonFeature } from '../like-button/controller.ts';
+import type { LikedTrack } from '../like-button/dependencies.ts';
+import { DEFAULT_LIKE_BUTTON_STORAGE_VALUES, LIKE_BUTTON_SETTINGS_KEYS } from '../like-button/settings.ts';
+import { createLikeButtonSpotify } from '../like-button/spotify.ts';
+import { likeWrapperSelector } from '../like-button/styles.ts';
+import { getLikeTrackId } from '../like-button/tracks.ts';
 import { createExtraColumns } from '../extra-columns/controller.ts';
 import { COLUMN_SELECTOR_ID } from '../extra-columns/selector.ts';
 import { EXTRA_COLUMNS_SETTINGS_KEYS, EXTRA_COLUMNS_WINDOW_POSITION_KEY, isDefaultExtraColumnsSetting } from '../extra-columns/settings.ts';
@@ -50,7 +54,7 @@ import { analyzeCurrentView } from '../playlist-analysis/controller.ts';
 import { STORAGE_KEY_ANALYSIS_GENRE_SOURCES } from '../playlist-analysis/settings.ts';
 import { auditCurrentView } from '../playlist-audit/controller.ts';
 import { STORAGE_KEY_BACKUP_DUPLICATES_ON_REMOVE, STORAGE_KEY_BACKUP_UNAVAILABLE_ON_REMOVE } from '../playlist-audit/settings.ts';
-import type { AuditLikeTrack, AuditMode } from '../playlist-audit/types.ts';
+import type { AuditMode } from '../playlist-audit/types.ts';
 import { getTrackDisplayInfo } from '../track-details.ts';
 import { hydrateLibrarySettings, isLibrarySettingsKey } from '../settings.ts';
 import { formatPlayCount, formatReleaseDate } from '../track-format.ts';
@@ -122,8 +126,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const STORAGE_KEY_FILTER_NOISE_GENRES = "boxsmix-filter-noise-genres";
 
   const STORAGE_KEY_KEY_DISPLAY_MODE = "boxsmix-key-display-mode";
-  const STORAGE_KEY_SHOW_LIKE_BUTTON = "boxsmix-show-like-button";
-  const STORAGE_KEY_LIKE_BUTTON_CONFIG = "boxsmix-like-button-config";
 
   const STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE = "boxsmix-artist-discography-dedup-mode";
 
@@ -167,7 +169,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     STORAGE_KEY_MATCH_ALL_GENRES,
     STORAGE_KEY_GROUP_SIMILAR_GENRES, STORAGE_KEY_FILTER_NOISE_GENRES,
      STORAGE_KEY_KEY_DISPLAY_MODE,
-    STORAGE_KEY_SHOW_LIKE_BUTTON, STORAGE_KEY_LIKE_BUTTON_CONFIG,
+    ...LIKE_BUTTON_SETTINGS_KEYS,
     STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE,
     STORAGE_KEY_FILTER_PRESETS,
     STORAGE_KEY_KEYWORD_GROUPS, STORAGE_KEY_TITLE_ALBUM_KEYWORDS,
@@ -216,9 +218,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   let useEnergyWaveShuffle = false;
   let energyWaveShuffleLimit = 'all';
 
-  let showLikeButton = false;
-  let likeButtonConfig = { trackRows: true, nowPlayingBar: true, nowPlayingView: true, watchFeed: true };
-
   let matchAllGenres = false;
   let groupSimilarGenres = true;
   let filterNoiseGenres = true;
@@ -252,20 +251,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         _normalizedSet?: Set<string>;
   } = null;
 
-  let likeButton_tracklistObserver;
-  let likeButton_observerInitialized = false;
-  let likeButton_connectObserver = () => {};
-  let likeButton_processTracklist: (mainView?: Element) => void = () => {};
-  let likeButton_hideTooltip = () => {};
-  let closeLikeButtonMenu = () => {};
-  let likeButton_likedTracksById = new Map();
-  let likeButton_likedTracksByIsrc = new Map();
-  let likeButton_addLikedTrack: (trackData: ClientData, isUserAction?: boolean) => void = () => {};
-  let likeButton_removeLikedTrack: (trackId: string, isUserAction?: boolean) => void = () => {};
   let updateDebounceTimeout;
-  let mountLikeButton_debounceTimer = null;
-  let mountLikeButton_isRunning = false;
-  let mountLikeButton_failedAttempts = 0;
 
   let showArtistDiscographyContextMenu = false;
   let showShuffleContextMenu = true;
@@ -555,6 +541,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   let cachedLikedSongs = null;
   let cachedLikedSongsTimestamp = 0;
   let activeLikedSongsPromise = null;
+  let likedSongsAccount: string | null = null;
+  let likedSongsRevision = 0;
+  let likedSongsIndexRevision = -1;
   let activeLikedUriSet = null;
   let activeLikedIsrcSet = null;
   const CACHE_EXPIRE_LIKED_SONGS = 2 * 60 * 1000;
@@ -743,15 +732,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     { id: 'rainy', label: 'Rainy / Melancholy', icon: rainyIconSvg, color: '#4A6FA5', desc: 'Sad, slow-tempo, and moody tracks ideal for quiet, thoughtful moments or a grey day.', long_desc: 'Low energy combined with low valence. Moody, sad, and thoughtful tracks ideal for quiet moments or staying indoors on a rainy day.' },
     { id: 'pregame', label: 'Festival / Anthem', icon: pregameIconSvg, color: '#F15BB5', desc: 'Very high energy and highly danceable tracks with massive drops designed to bring pure excitement.', long_desc: 'Very high energy and highly danceable. Build-up hype tracks with massive drops and driving beats designed to bring pure joy, excitement, and festival-level energy.' }
   ];
-
-  const likeMenuStatusLikedIconSvg = `<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor">${LIKE_BUTTON_ICON_LIKED}</svg>`;
-  const likeMenuStatusAlternateIconSvg = `<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor">${LIKE_BUTTON_ICON_ISRC_LIKED}</svg>`;
-  const likeMenuStatusWarningIconSvg = `<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path fill-rule="evenodd" d="M8.884 1.55a1.014 1.014 0 0 0-1.768 0l-6.87 11.9A1.015 1.015 0 0 0 1.13 15h13.74a1.015 1.015 0 0 0 .884-1.55l-6.87-11.9zM7.25 6a.75.75 0 0 1 1.5 0v3.5a.75.75 0 0 1-1.5 0V6zM8 13.1a.85.85 0 1 0 0-1.7.85.85 0 0 0 0 1.7z"/></svg>`;
-  const likeMenuStatusUnlikedIconSvg = `<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor">${LIKE_BUTTON_ICON_NOT_LIKED}</svg>`;
-  const likeMenuGoToAlbumIconSvg = `<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path fill-rule="evenodd" d="M8 0a8 8 0 1 0 0 16A8 8 0 0 0 8 0zm0 1.4a6.6 6.6 0 1 1 0 13.2 6.6 6.6 0 0 1 0-13.2zM8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6zM8 6.6a1.4 1.4 0 1 1 0 2.8 1.4 1.4 0 0 1 0-2.8z"></path></svg>`;
-  const likeMenuViewVersionsIconSvg = `<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M 7 1.75 a 5.25 5.25 0 1 0 0 10.5 a 5.25 5.25 0 0 0 0 -10.5 M 0.25 7 a 6.75 6.75 0 1 1 12.096 4.12 l 3.184 3.185 a 0.75 0.75 0 1 1 -1.06 1.06 L 11.304 12.2 A 6.75 6.75 0 0 1 0.25 7"></path></svg>`;
-  const likeMenuCopyIsrcIconSvg = copyIconSVG;
-  const likeMenuUnlikeIconSvg = deleteJobIconSvg;
 
   const ICON_PATHS = {
     sortAsc: "M.998 8.81A.749.749 0 0 1 .47 7.53L7.99 0l7.522 7.53a.75.75 0 1 1-1.06 1.06L8.74 2.87v12.38a.75.75 0 1 1-1.498 0V2.87L1.528 8.59a.751.751 0 0 1-.53.22z",
@@ -3280,7 +3260,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       "boxsmix-dynamic-sort-direction", STORAGE_KEY_USE_ENERGY_WAVE_SHUFFLE, STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT,
       ...NOW_PLAYING_SETTINGS_KEYS,
       ...EXTRA_COLUMNS_SETTINGS_KEYS, STORAGE_KEY_RELEASE_DATE_FORMAT,
-      STORAGE_KEY_KEY_DISPLAY_MODE, STORAGE_KEY_SHOW_LIKE_BUTTON, STORAGE_KEY_LIKE_BUTTON_CONFIG,
+      STORAGE_KEY_KEY_DISPLAY_MODE, ...LIKE_BUTTON_SETTINGS_KEYS,
         STORAGE_KEY_CUSTOM_FILTER_PAGE_SIZE,
       STORAGE_KEY_ACTIVE_RANGE_FILTER, STORAGE_KEY_FILTER_TITLE, STORAGE_KEY_FILTER_ALBUM, STORAGE_KEY_FILTER_ARTIST,
       STORAGE_KEY_MATCH_WHOLE_WORD,  STORAGE_KEY_COLUMN_LAYOUT,
@@ -3372,6 +3352,68 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   };
 
   const idb = createBoxsmixCache<BoxsmixStoreValues>();
+
+  const likeButtonSpotify = createLikeButtonSpotify(Spicetify, () => extraColumns.isSyntheticPlaylistUpdate());
+  const likeButton = createLikeButtonFeature({
+    storage: localStorage,
+    spotify: likeButtonSpotify,
+    cache: {
+      load: key => idb.get('staticData', key),
+      save: (key, tracks) => idb.set('staticData', key, tracks),
+    },
+    metadata: {
+      readTrack: id => idb.get('trackMetadata', id),
+      fetchTrack: async id => {
+        const fetched = await fetchInternalTrackMetadata(id);
+        if (!fetched) return null;
+        const existing = await idb.get('trackMetadata', id);
+        const merged = mergeTrackCacheData(existing, fetched, Boolean(fetched.albumType || fetched.album?.album_type));
+        await idb.set('trackMetadata', id, merged);
+        return merged;
+      },
+      readCachedIsrcs: async ids => {
+        const stored = await idb.getMany('trackMetadata', ids, CACHE_EXPIRE_METADATA);
+        const isrcs = new Map<string, string>();
+        for (const [id, meta] of stored) {
+          if (typeof meta?.external_ids?.isrc === 'string') isrcs.set(id, meta.external_ids.isrc);
+        }
+        return isrcs;
+      },
+      fetchIsrcs: async uris => {
+        const tracks = await fetchCoreMetadataBatch(uris);
+        const isrcs = new Map<string, string>();
+        for (const uri of uris) {
+          const isrc = tracks.get(uri)?.isrc;
+          if (typeof isrc === 'string') isrcs.set(uri, isrc);
+        }
+        return isrcs;
+      },
+      searchIsrc: async isrc => (await searchTracks(`isrc:${isrc}`, 20)).tracks.items,
+    },
+    readLikedSongs,
+    invalidateLikedSongs: invalidateLikedSongsCache,
+    onMembershipChanged: updateLikedSongsIndex,
+    getCurrentUri,
+    getPathname: () => Platform.History.location?.pathname,
+    isArtist: uri => URI.isArtist(uri),
+    isAlbum: uri => URI.isAlbum(uri),
+    navigate: path => Platform.History.push(path),
+    notify: showNotification,
+    closeAllMenus,
+    styleMenu: menu => applyNativeMenuStyles(menu, menuContainer),
+    getMenuTextColor: getNativeMenuTextColor,
+    parseMenuIcon: svg => parseAndResizeIcon(svg),
+    openLocationSettings: (toggleOptions, save) => showSimpleInputModal({
+      title: "Like Button Locations",
+      toggleOptions,
+      onSave: (result, _saveButton, closeModal) => {
+        save(result);
+        closeModal();
+      },
+    }),
+    onSettingsChange: saveSettings,
+    onLocationsChange: () => extraColumns.onPageChange(),
+  });
 
   const nowPlayingData = createNowPlayingData({
     storage: localStorage,
@@ -4003,15 +4045,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     const setDedicatedCoversStored = localStorage.getItem(STORAGE_KEY_SET_DEDICATED_PLAYLIST_COVERS);
     setDedicatedPlaylistCovers = setDedicatedCoversStored === null ? true : setDedicatedCoversStored === "true";
     chatController.loadVisibility();
-    showLikeButton = localStorage.getItem(STORAGE_KEY_SHOW_LIKE_BUTTON) === "true";
-    likeButtonConfig = { trackRows: true, nowPlayingBar: true, nowPlayingView: true, watchFeed: true };
-    const storedLikeBtnConfig = localStorage.getItem(STORAGE_KEY_LIKE_BUTTON_CONFIG);
-    if (storedLikeBtnConfig) {
-        try {
-            const parsed = JSON.parse(storedLikeBtnConfig);
-            likeButtonConfig = { ...likeButtonConfig, ...parsed };
-        } catch(e) {}
-    }
+    likeButton.loadSettings();
     useEnergyWaveShuffle = localStorage.getItem(STORAGE_KEY_USE_ENERGY_WAVE_SHUFFLE) === "true";
     energyWaveShuffleLimit = localStorage.getItem(STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT) || 'all';
 
@@ -4086,8 +4120,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     localStorage.setItem(STORAGE_KEY_OVERWRITE_CUSTOM_DESCRIPTION, overwriteCustomDescription);
     localStorage.setItem(STORAGE_KEY_SET_DEDICATED_PLAYLIST_COVERS, setDedicatedPlaylistCovers);
     chatController.saveVisibility();
-    localStorage.setItem(STORAGE_KEY_SHOW_LIKE_BUTTON, showLikeButton);
-    localStorage.setItem(STORAGE_KEY_LIKE_BUTTON_CONFIG, JSON.stringify(likeButtonConfig));
+    likeButton.saveSettings();
     localStorage.setItem(STORAGE_KEY_USE_ENERGY_WAVE_SHUFFLE, useEnergyWaveShuffle);
     localStorage.setItem(STORAGE_KEY_ENERGY_WAVE_SHUFFLE_LIMIT, energyWaveShuffleLimit);
     nowPlayingData.saveSettings();
@@ -4196,8 +4229,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
           [STORAGE_KEY_FILTER_NOISE_GENRES]: "true",
 
           [STORAGE_KEY_KEY_DISPLAY_MODE]: "standard",
-          [STORAGE_KEY_SHOW_LIKE_BUTTON]: "false",
-          [STORAGE_KEY_LIKE_BUTTON_CONFIG]: JSON.stringify({ trackRows: true, nowPlayingBar: true, nowPlayingView: true, watchFeed: true }),
+          ...DEFAULT_LIKE_BUTTON_STORAGE_VALUES,
 
           [STORAGE_KEY_ARTIST_DISCOGRAPHY_DEDUP_MODE]: "default",
 
@@ -4369,10 +4401,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       loadSettings();
       document.querySelectorAll<HTMLElement>(".submenu").forEach(sm => sm.remove());
       areSubMenusCreated = false;
-      if (showLikeButton && !likeButton_isFeatureInitialized) {
-        try { initializeLikeButtonFeature(); } catch (e) {}
-      }
-      try { document.dispatchEvent(new CustomEvent("boxsmix_likeButtonConfigChanged")); } catch (e) {}
+      likeButton.applySettings();
       try { genreTags.updateGenresContextMenu(); } catch (e) {}
 
       try { updateArtistDiscographyContextMenu(); } catch (e) {}
@@ -4664,7 +4693,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       getKeyDisplayMode: () => keyDisplayMode,
       formatKey,
       getCamelotSortValue,
-      hasLikeButtonOnRows: () => showLikeButton && likeButtonConfig.trackRows,
+      hasLikeButtonOnRows: likeButton.hasTrackRows,
       saveSettings,
       closeAllMenus,
       preventDragCloseModal,
@@ -5313,24 +5342,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     </div>
     <div style="border-bottom: 1px solid #555; margin-top: -3px;"></div>
 
-    <div class="setting-row" id="showLikeButtonSetting">
-        <label class="col description">
-            Show Old Like Button
-            <span class="tooltip-container">
-                ${infoIconSvg}
-                <span class="custom-tooltip">Adds a heart button to track rows, the play bar, and the Now Playing view.</span>
-            </span>
-        </label>
-        <div class="col action">
-            <button id="likeButtonSettingsBtn" class="column-settings-button" title="Configure Like Button Locations">
-                ${settingsSvg}
-            </button>
-            <label class="switch">
-                <input type="checkbox" id="showLikeButtonToggle" ${showLikeButton ? 'checked' : ''}>
-                <span class="sliderx"></span>
-            </label>
-        </div>
-    </div>
+    ${likeButton.settingsRow()}
 
     <div class="setting-row" id="showGenreTagsSetting">
         <label class="col description">
@@ -5675,77 +5687,15 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     const changeTitleOnModifyToggle = modalContainer.querySelector<HTMLInputElement>("#changeTitleOnModifyToggle");
     const changeDescriptionOnModifyToggle = modalContainer.querySelector<HTMLInputElement>("#changeDescriptionOnModifyToggle");
     const overwriteCustomDescriptionToggle = modalContainer.querySelector<HTMLInputElement>("#overwriteCustomDescriptionToggle");
-    const showLikeButtonToggle = modalContainer.querySelector<HTMLInputElement>("#showLikeButtonToggle");
-    const likeButtonSettingsBtn = modalContainer.querySelector<HTMLButtonElement>("#likeButtonSettingsBtn");
     const showGenreTagsToggle = modalContainer.querySelector<HTMLInputElement>("#showGenreTagsToggle");
     const showGenresContextMenuToggle = modalContainer.querySelector<HTMLInputElement>("#showGenresContextMenuToggle");
     const genreSourcesSettingsBtn = modalContainer.querySelector<HTMLButtonElement>("#genreSourcesSettingsBtn");
     const autoHideDiscographyNotificationToggle = modalContainer.querySelector<HTMLInputElement>("#autoHideDiscographyNotificationToggle");
     genreBlacklist.bindSettings(modalContainer);
     nowPlayingData.bindSettings(modalContainer);
+    likeButton.bindSettings(modalContainer);
     const useEnergyWaveShuffleToggle = modalContainer.querySelector<HTMLInputElement>("#useEnergyWaveShuffleToggle");
     const energyWaveSettingsBtn = modalContainer.querySelector<HTMLButtonElement>("#energyWaveSettingsBtn");
-
-    likeButtonSettingsBtn.disabled = !showLikeButtonToggle.checked;
-
-    likeButtonSettingsBtn.addEventListener("click", () => {
-        if (!likeButtonSettingsBtn.disabled) {
-            showSimpleInputModal({
-                title: "Like Button Locations",
-                toggleOptions: [
-                    { id: 'trackRows', label: 'Track Rows', checked: likeButtonConfig.trackRows },
-                    { id: 'nowPlayingBar', label: 'Now Playing Bar (Bottom)', checked: likeButtonConfig.nowPlayingBar },
-                    { id: 'nowPlayingView', label: 'Now Playing View (Sidebar)', checked: likeButtonConfig.nowPlayingView },
-                    { id: 'watchFeed', label: 'Track Preview Feed', checked: likeButtonConfig.watchFeed }
-                ],
-                onSave: (results, saveBtn, closeModal) => {
-                    likeButtonConfig.trackRows = results.trackRows;
-                    likeButtonConfig.nowPlayingBar = results.nowPlayingBar;
-                    likeButtonConfig.nowPlayingView = results.nowPlayingView;
-                    likeButtonConfig.watchFeed = results.watchFeed;
-                    saveSettings();
-                    document.dispatchEvent(new CustomEvent('boxsmix_likeButtonConfigChanged'));
-                    closeModal();
-                }
-            });
-        }
-    });
-
-
-    showLikeButtonToggle.addEventListener("change", () => {
-        showLikeButton = showLikeButtonToggle.checked;
-        likeButtonSettingsBtn.disabled = !showLikeButtonToggle.checked;
-        saveSettings();
-
-        const actionContainer = showLikeButtonToggle.closest<HTMLElement>('.col.action');
-        const toggleLabel = actionContainer.querySelector<HTMLElement>('.switch');
-
-        if (actionContainer && toggleLabel && !actionContainer.querySelector<HTMLElement>('.reload-button')) {
-            const reloadButton = document.createElement('button');
-            reloadButton.textContent = 'Reload';
-            reloadButton.className = 'main-buttons-button reload-button';
-            reloadButton.title = 'Reload Spotify to apply';
-            reloadButton.style.cssText = `
-                margin-right: 10px;
-                padding: 2px 12px;
-                height: 24px;
-                border-radius: 12px;
-                border: 1px solid #878787;
-                cursor: pointer;
-                background-color: transparent;
-                color: white;
-                font-weight: 500;
-                font-size: 12px;
-                transition: background-color 0.2s ease;
-            `;
-            reloadButton.addEventListener('click', () => {
-                location.reload();
-            });
-            reloadButton.addEventListener('mouseenter', () => reloadButton.style.backgroundColor = '#ffffff1a');
-            reloadButton.addEventListener('mouseleave', () => reloadButton.style.backgroundColor = 'transparent');
-            actionContainer.insertBefore(reloadButton, toggleLabel);
-        }
-    });
 
     showGenreTagsToggle.addEventListener("change", () => {
         genreTags.settings.showGenreTags = showGenreTagsToggle.checked;
@@ -11739,8 +11689,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       },
       likes: {
         isDirectlyLiked: isTrackDirectlyLiked,
-        isIsrcLiked: (isrc) => activeLikedIsrcSet?.has(isrc) ?? false,
-        setTrackLiked: setTrackLibraryMembership,
+        isIsrcLiked: isTrackRecordingLiked,
+        setTrackLiked: likeButton.library.setMembership,
       },
       ui: {
         showNotification,
@@ -21886,10 +21836,6 @@ shadowRoot.innerHTML = `
       visibility: visible;
       opacity: 1;
     }
-    .main-trackList-trackListRow .boxsmix-like-button[aria-checked="true"],
-    div[role="row"][aria-selected] .boxsmix-like-button[aria-checked="true"] {
-        opacity: 1 !important;
-    }
     .loader {
       position: relative;
       width: 8px;
@@ -21946,7 +21892,6 @@ shadowRoot.innerHTML = `
     }
 ${extraColumnGridStyles}
 ${nowPlayingDataStyles}
-    button:where(.likeControl-wrapper-npv > .boxsmix-like-button){margin-inline-start:var(--sp-npv-like-ml,10px)}
 ${genreTagStyles}
   `;
   document.head.appendChild(styleElement);
@@ -22006,6 +21951,11 @@ ${genreTagStyles}
   }
 
   async function getLikedSongs(forceRefresh = false) {
+    return (await readLikedSongs(forceRefresh)) ?? [];
+  }
+
+  async function readLikedSongs(forceRefresh = false) {
+    syncLikedSongsAccount();
     if (!forceRefresh && cachedLikedSongs && (Date.now() - cachedLikedSongsTimestamp < CACHE_EXPIRE_LIKED_SONGS)) {
       return cachedLikedSongs;
     }
@@ -22014,7 +21964,7 @@ ${genreTagStyles}
       return await activeLikedSongsPromise;
     }
 
-    activeLikedSongsPromise = (async () => {
+    const request = (async () => {
       try {
         let rawItems = null;
 
@@ -22031,7 +21981,7 @@ ${genreTagStyles}
           const libraryRes = await Spicetify.Platform.LibraryAPI.getTracks({
             limit: Number.MAX_SAFE_INTEGER,
           });
-          rawItems = libraryRes?.items || [];
+          rawItems = Array.isArray(libraryRes) ? libraryRes : libraryRes?.items || [];
         }
 
         const validRawItems = (rawItems || []).filter((item) => item && item.uri);
@@ -22085,96 +22035,98 @@ ${genreTagStyles}
           };
         });
 
-        cachedLikedSongs = likedTracks;
-        cachedLikedSongsTimestamp = Date.now();
         return likedTracks;
       } catch (error) {
         console.error("Error fetching liked songs:", error);
         showNotification("Failed to fetch liked songs.", true);
-        return [];
-      } finally {
-        activeLikedSongsPromise = null;
+        return null;
       }
     })();
 
-    return await activeLikedSongsPromise;
+    activeLikedSongsPromise = request;
+    try {
+      const tracks = await request;
+      syncLikedSongsAccount();
+      if (tracks && activeLikedSongsPromise === request) {
+        cachedLikedSongs = tracks;
+        cachedLikedSongsTimestamp = Date.now();
+      }
+      return tracks;
+    } finally {
+      if (activeLikedSongsPromise === request) activeLikedSongsPromise = null;
+    }
   }
 
-  function invalidateLikedSongsCache() {
+  function clearLikedSongsCache() {
+    likedSongsRevision++;
     cachedLikedSongs = null;
     cachedLikedSongsTimestamp = 0;
     activeLikedSongsPromise = null;
+  }
+
+  function syncLikedSongsAccount() {
+    const account = likeButtonSpotify.getAccount();
+    if (likedSongsAccount === account) return;
+    likedSongsAccount = account;
+    clearLikedSongsCache();
+    activeLikedUriSet = null;
+    activeLikedIsrcSet = null;
+  }
+
+  function invalidateLikedSongsCache() {
+    clearLikedSongsCache();
     genreBlacklist.invalidatePrefetch({ retryLive: true });
   }
 
   async function ensureLikedSongsIndex() {
-    if (!activeLikedUriSet || (Date.now() - cachedLikedSongsTimestamp >= CACHE_EXPIRE_LIKED_SONGS)) {
-      const liked = await getLikedSongs();
-      activeLikedUriSet = new Set<ClientData>(liked.map(s => s.uri));
-      liked.forEach(s => {
-        if (s.uri?.startsWith("spotify:track:")) {
-          activeLikedUriSet.add(s.uri.split(":")[2]);
-        }
-      });
-      try {
-        activeLikedIsrcSet = await getLikedIsrcsSet(liked);
-      } catch (_) {
-        activeLikedIsrcSet = new Set<ClientData>();
-      }
+    syncLikedSongsAccount();
+    while (likedSongsIndexRevision !== likedSongsRevision || Date.now() - cachedLikedSongsTimestamp >= CACHE_EXPIRE_LIKED_SONGS) {
+      const revision = likedSongsRevision;
+      const liked = await readLikedSongs();
+      if (!liked) return;
+      const isrcs = await getLikedIsrcsSet(liked).catch(() => new Set<string>());
+      syncLikedSongsAccount();
+      if (revision !== likedSongsRevision) continue;
+      activeLikedUriSet = new Set<string>(liked.flatMap(song => [song.uri, getLikeTrackId(song.uri)]));
+      activeLikedIsrcSet = isrcs;
+      likedSongsIndexRevision = revision;
+      return;
     }
-    if (typeof likeButton_likedTracksById !== 'undefined' && likeButton_likedTracksById?.size > 0) {
-      likeButton_likedTracksById.forEach((entry, id) => {
-        activeLikedUriSet.add(id);
-        if (entry.uri) activeLikedUriSet.add(entry.uri);
-        if (entry.isrc && activeLikedIsrcSet) activeLikedIsrcSet.add(entry.isrc);
-      });
-    }
-    return { likedUriSet: activeLikedUriSet, likedIsrcSet: activeLikedIsrcSet || new Set<ClientData>() };
   }
 
   function isTrackDirectlyLiked(track) {
     if (!track) return false;
+    syncLikedSongsAccount();
     const uri = track.uri || (track.trackId ? `spotify:track:${track.trackId}` : null);
     if (!uri) return false;
-    if (activeLikedUriSet?.has(uri)) return true;
-    const id = uri.startsWith("spotify:track:") ? uri.split(":")[2] : uri;
-    if (activeLikedUriSet?.has(id)) return true;
-    if (typeof likeButton_likedTracksById !== 'undefined' && likeButton_likedTracksById?.has(id)) return true;
-    return false;
+    const id = getLikeTrackId(uri);
+    return Boolean(activeLikedUriSet?.has(uri) || activeLikedUriSet?.has(id) || likeButton.library.has(id));
+  }
+
+  function isTrackRecordingLiked(isrc: string) {
+    syncLikedSongsAccount();
+    return Boolean(activeLikedIsrcSet?.has(isrc) || likeButton.library.hasIsrc(isrc));
   }
 
   function getTrackLikedRank(track) {
     if (!track) return 0;
     if (isTrackDirectlyLiked(track)) return 2;
     const isrc = track.isrc || track.track?.external_ids?.isrc || track.external_ids?.isrc;
-    if (isrc && activeLikedIsrcSet?.has(isrc)) return 1;
+    if (isrc && isTrackRecordingLiked(isrc)) return 1;
     return 0;
   }
 
-  async function setTrackLibraryMembership({ uri, name, isrc }: AuditLikeTrack, liked: boolean) {
-    const id = uri.startsWith("spotify:track:") ? uri.split(":")[2] : uri;
+  function updateLikedSongsIndex({ uri, trackId, isrc }: LikedTrack, liked: boolean) {
+    syncLikedSongsAccount();
     if (liked) {
-      await Platform.LibraryAPI.add({ uris: [uri] });
       activeLikedUriSet?.add(uri);
-      activeLikedUriSet?.add(id);
+      activeLikedUriSet?.add(trackId);
       if (isrc) activeLikedIsrcSet?.add(isrc);
-      if (typeof likeButton_addLikedTrack === 'function') {
-        likeButton_addLikedTrack({ trackId: id, uri, name, albumId: null, albumName: "Album", isrc: isrc || null, artistIds: [] }, true);
-      }
     } else {
-      await Platform.LibraryAPI.remove({ uris: [uri] });
       activeLikedUriSet?.delete(uri);
-      activeLikedUriSet?.delete(id);
-      if (typeof likeButton_removeLikedTrack === 'function') likeButton_removeLikedTrack(id);
-      if (isrc && !likeButton_likedTracksByIsrc?.get(isrc)?.size) activeLikedIsrcSet?.delete(isrc);
+      activeLikedUriSet?.delete(trackId);
+      if (isrc && !likeButton.library.hasIsrc(isrc)) activeLikedIsrcSet?.delete(isrc);
     }
-    invalidateLikedSongsCache();
-    if (typeof PlaylistAPI.resync === 'function') {
-      try {
-        void Promise.resolve(PlaylistAPI.resync("spotify:user:@me:collection")).catch(() => {});
-      } catch (error) {}
-    }
-    document.dispatchEvent(new CustomEvent('likeButton_likedTracksChange'));
   }
 
   async function getLocalFilesTracks() {
@@ -25568,7 +25520,7 @@ ${genreTagStyles}
     hideAllSubMenus();
     removeAllMenuTooltips();
     resetSubMenuHoverStates(menuContainer);
-    closeLikeButtonMenu();
+    likeButton.closeOverlays();
 
     mainButton.style.filter = "brightness(1)";
 
@@ -26148,6 +26100,7 @@ ${genreTagStyles}
     let failedCount = 0;
     const MAX_RETRIES = 3;
     const DELAY_BETWEEN_BATCHES_MS = 50;
+    const removedTracks: Array<{ uri: string }> = [];
 
     for (let i = 0; i < validUris.length; i += batchSize) {
       const batch = validUris.slice(i, i + batchSize);
@@ -26160,6 +26113,7 @@ ${genreTagStyles}
           await Spicetify.Platform.LibraryAPI.remove({ uris: batch });
           success = true;
           unlikedCount += batch.length;
+          for (const uri of batch) removedTracks.push({ uri });
         } catch (err) {
           attempt++;
           if (attempt >= MAX_RETRIES) {
@@ -26180,16 +26134,7 @@ ${genreTagStyles}
       }
     }
 
-    invalidateLikedSongsCache();
-    try {
-      if (typeof Spicetify.Platform?.PlaylistAPI?.resync === 'function') {
-        Spicetify.Platform.PlaylistAPI.resync("spotify:user:@me:collection");
-      }
-    } catch (_) {}
-
-    try {
-      document.dispatchEvent(new CustomEvent('likeButton_likedTracksChange'));
-    } catch (_) {}
+    if (removedTracks.length) likeButton.library.recordChanges(removedTracks, false);
 
     return { unlikedCount, failedCount };
   }
@@ -37514,2294 +37459,15 @@ ${genreTagStyles}
     });
   }
 
-  let likeButton_isFeatureInitialized = false;
-
-  function initializeLikeButtonFeature() {
-    if (likeButton_isFeatureInitialized) return;
-    likeButton_isFeatureInitialized = true;
-
-    const styleId = 'boxsmix-like-button-tooltip-style';
-    if (!document.getElementById(styleId)) {
-        const style = document.createElement('style');
-        style.id = styleId;
-        style.innerHTML = `
-            .like-button-tooltip { background-color: #282828; color: #ffffff; border-radius: 4px; padding: 4px 8px; font-size: 14px; font-family: 'SpotifyMixUI', 'CircularSp', 'Circular', 'Helvetica', 'Arial', sans-serif; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5); z-index: 1001; max-width: 300px; text-align: center; pointer-events: none; opacity: 0; transition: opacity 200ms ease-in-out; }
-            .like-button-tooltip.visible { opacity: 1 !important; }
-            .boxsmix-like-menu-root { scrollbar-width: none; }
-            .boxsmix-like-menu-root::-webkit-scrollbar { display: none; }
-            .boxsmix-like-menu-sub { font-size: 11px; color: #b3b3b3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.2; margin-top: 1px; }
-        `;
-        document.head.appendChild(style);
-    }
-
-    const visibilityStyleId = 'boxsmix-like-button-visibility-style';
-    if (!document.getElementById(visibilityStyleId)) {
-        const style = document.createElement('style');
-        style.id = visibilityStyleId;
-        style.innerHTML = `
-            .main-trackList-trackListRow .boxsmix-like-button[aria-checked="true"], div[role="row"] .boxsmix-like-button[aria-checked="true"], .main-trackList-trackListRow:hover .boxsmix-like-button, div[role="row"]:hover .boxsmix-like-button, div[role="row"]:focus-within .boxsmix-like-button { opacity: 1 !important; }
-            div[role="row"] .boxsmix-like-button[aria-checked="false"] { opacity: 0; }
-            div[role="row"]:hover .boxsmix-like-button[aria-checked="false"], div[role="row"]:focus-within .boxsmix-like-button[aria-checked="false"] { opacity: 1 !important; }
-        `;
-        document.head.appendChild(style);
-    }
-
-    let likeButton_activeMenu = null;
-    let likeButton_activeMenuAbort = null;
-    var likeButton_likedTracksChangeEvent = new CustomEvent('likeButton_likedTracksChange');
-    const isrcCountCache = new Map();
-    const likeButton_localActionTimestamps = new Map();
-    let likeButton_saveCacheTimer = null;
-    let likeButton_isSyncing = false;
-    let likeButton_needsResync = false;
-    let likeButton_resyncDebounceTimer = null;
-    let likeButton_periodicSyncTimer = null;
-    let likeButton_cachedReservedMargin = 44;
-
-    function likeButton_getReservedMargin(btn = null) {
-        if (!btn) {
-            btn = document.querySelector('.main-trackList-trackListRow button[data-testid="add-button"], div[role="row"] button[data-testid="add-button"], .main-trackList-trackListRow button[aria-checked]:not(.boxsmix-like-button), div[role="row"] button[aria-checked]:not(.boxsmix-like-button)');
-        }
-        if (btn && btn.isConnected) {
-            const rect = btn.getBoundingClientRect();
-            if (rect.width > 0) {
-                const comp = window.getComputedStyle(btn);
-                const mr = parseFloat(comp.marginRight) || 0;
-                const ml = parseFloat(comp.marginLeft) || 0;
-                likeButton_cachedReservedMargin = Math.round(rect.width + mr + ml + 12);
-            }
-        }
-        return likeButton_cachedReservedMargin;
-    }
-
-    function likeButton_scheduleSync(delayMs) {
-        clearTimeout(likeButton_periodicSyncTimer);
-        likeButton_periodicSyncTimer = setTimeout(likeButton_syncWithServer, delayMs);
-    }
-
-    function likeButton_getCacheKey() {
-        const username = Spicetify.Platform?.Session?.username || Spicetify.Platform?.UserAPI?._user?.username || "default";
-        return `liked_songs_cache_${username}`;
-    }
-
-    function likeButton_scheduleSaveCache() {
-        clearTimeout(likeButton_saveCacheTimer);
-        likeButton_saveCacheTimer = setTimeout(async () => {
-            try {
-                const list = Array.from(likeButton_likedTracksById.values());
-                await idb.set('staticData', likeButton_getCacheKey(), list);
-            } catch (_) {}
-        }, 600);
-    }
-
-    function likeButton_getMatchingSavedTracks(isrc, candidateArtistIds = []) {
-        if (!isrc || !likeButton_likedTracksByIsrc.has(isrc)) return [];
-        const tracks = Array.from<ClientData>(likeButton_likedTracksByIsrc.get(isrc).values());
-        if (!candidateArtistIds?.length) return tracks;
-        return tracks.filter(t => {
-            if (!t.artistIds?.length) return true;
-            return t.artistIds.some(id => candidateArtistIds.includes(id));
-        });
-    }
-
-    async function fetchIsrcTrackCount(isrc, candidateArtistIds = [], artistName = null, trackName = null) {
-        if (!isrc) return null;
-        const cacheKey = `${isrc}:${(candidateArtistIds[0] || artistName || "").toLowerCase().trim()}`;
-        if (isrcCountCache.has(cacheKey)) return isrcCountCache.get(cacheKey);
-
-        try {
-            const res = await searchTracks(`isrc:${isrc}`, 20);
-            const rawItems = res?.tracks?.items || [];
-            if (rawItems.length === 0) return { count: 0, tag: null };
-
-            let matchingItems = rawItems;
-            if (candidateArtistIds?.length > 0) {
-                const idFiltered = rawItems.filter(t =>
-                    t.artists?.some(a => a.id && candidateArtistIds.includes(a.id))
-                );
-                if (idFiltered.length > 0) matchingItems = idFiltered;
-            } else if (artistName) {
-                const targetArtistLower = artistName.toLowerCase().trim();
-                const strFiltered = rawItems.filter(t =>
-                    t.artists?.some(a => {
-                        const aName = a.name?.toLowerCase().trim();
-                        return aName && (aName.includes(targetArtistLower) || targetArtistLower.includes(aName));
-                    })
-                );
-                if (strFiltered.length > 0) matchingItems = strFiltered;
-            }
-
-            const count = matchingItems.length;
-            const isCapped = rawItems.length >= 20;
-            const tag = (count >= 20 && isCapped) ? "(20+)" : `(${count})`;
-            const result = { count, tag };
-            isrcCountCache.set(cacheKey, result);
-            return result;
-        } catch (e) {
-            return null;
-        }
-    }
-
-    likeButton_addLikedTrack = (trackData, isUserAction = false) => {
-        if (!trackData || !trackData.trackId) return;
-        likeButton_likedTracksById.set(trackData.trackId, trackData);
-        if (trackData.isrc) {
-            if (!likeButton_likedTracksByIsrc.has(trackData.isrc)) {
-                likeButton_likedTracksByIsrc.set(trackData.isrc, new Map());
-            }
-            likeButton_likedTracksByIsrc.get(trackData.isrc).set(trackData.trackId, trackData);
-        }
-        if (isUserAction) {
-            likeButton_localActionTimestamps.set(trackData.trackId, Date.now());
-        }
-        likeButton_scheduleSaveCache();
-    };
-
-    likeButton_removeLikedTrack = (trackId, isUserAction = true) => {
-        const item = likeButton_likedTracksById.get(trackId);
-        likeButton_likedTracksById.delete(trackId);
-        if (item?.isrc && likeButton_likedTracksByIsrc.has(item.isrc)) {
-            const isrcMap = likeButton_likedTracksByIsrc.get(item.isrc);
-            isrcMap.delete(trackId);
-            if (isrcMap.size === 0) {
-                likeButton_likedTracksByIsrc.delete(item.isrc);
-            }
-        }
-        if (isUserAction) {
-            likeButton_localActionTimestamps.set(trackId, Date.now());
-        }
-        likeButton_scheduleSaveCache();
-    };
-
-    async function likeButton_initiateLikedSongs() {
-        const cacheKey = likeButton_getCacheKey();
-        let hasLoadedFromCache = false;
-
-        try {
-            const cachedList = await idb.get('staticData', cacheKey);
-            if (Array.isArray(cachedList) && cachedList.length > 0) {
-                const newById = new Map();
-                const newByIsrc = new Map();
-                cachedList.forEach(entry => {
-                    if (!entry?.trackId) return;
-                    newById.set(entry.trackId, entry);
-                    if (entry.isrc) {
-                        if (!newByIsrc.has(entry.isrc)) newByIsrc.set(entry.isrc, new Map());
-                        newByIsrc.get(entry.isrc).set(entry.trackId, entry);
-                    }
-                });
-                likeButton_likedTracksById = newById;
-                likeButton_likedTracksByIsrc = newByIsrc;
-                hasLoadedFromCache = true;
-                document.dispatchEvent(likeButton_likedTracksChangeEvent);
-            }
-        } catch (_) {}
-
-        if (!hasLoadedFromCache) {
-            try {
-                const fastRes = await Spicetify.Platform?.LibraryAPI?.getTracks({ limit: Number.MAX_SAFE_INTEGER });
-                const fastItems = Array.isArray(fastRes) ? fastRes : (fastRes?.items || []);
-                if (fastItems.length > 0) {
-                    const newById = new Map();
-                    fastItems.forEach(item => {
-                        const trackId = item.uri?.startsWith("spotify:local:") ? item.uri : item.uri?.replace("spotify:track:", "");
-                        if (!trackId) return;
-                        const albumUri = item.album?.uri || (item.album?.id ? `spotify:album:${item.album.id}` : "");
-                        const albumId = albumUri.split(":")[2] || item.album?.id || null;
-                        const albumName = item.album?.name || "Album";
-                        const name = item.name || "Track";
-                        const artistIds = (item.artists || []).map(a => a.uri?.split(":")[2] || a.id).filter(Boolean);
-                        newById.set(trackId, { trackId, uri: item.uri, name, albumId, albumName, isrc: null, artistIds });
-                    });
-                    if (likeButton_likedTracksById.size === 0) {
-                        likeButton_likedTracksById = newById;
-                        document.dispatchEvent(likeButton_likedTracksChangeEvent);
-                    }
-                }
-            } catch (_) {}
-        }
-
-        likeButton_syncWithServer();
-    }
-
-    async function likeButton_syncWithServer() {
-        if (likeButton_isSyncing) {
-            likeButton_needsResync = true;
-            return;
-        }
-        likeButton_isSyncing = true;
-        clearTimeout(likeButton_periodicSyncTimer);
-        likeButton_periodicSyncTimer = null;
-        const fetchStartTime = Date.now();
-
-        try {
-            let likedTracks;
-            try {
-                likedTracks = await getLikedSongs();
-            } catch (_) {
-                likeButton_scheduleSync(30000);
-                return;
-            }
-
-            if (!likedTracks || !Array.isArray(likedTracks)) {
-                likeButton_scheduleSync(10000);
-                return;
-            }
-
-            if ((likedTracks.length === 0 || (likedTracks.length < 10 && likeButton_likedTracksById.size > 100)) && likeButton_likedTracksById.size > 20) {
-                console.warn("[BoxsMix] Liked tracks sync returned suspicious item count while cache has items. Aborting sync.");
-                likeButton_scheduleSync(60000);
-                return;
-            }
-
-            const freshTrackMap = new Map();
-            const missingIsrcIds = [];
-
-            likedTracks.forEach(item => {
-                const trackId = item.uri?.startsWith("spotify:local:") ? item.uri : item.uri?.replace("spotify:track:", "");
-                if (!trackId) return;
-                const isLocal = trackId.startsWith("spotify:local:");
-                const albumUri = item.albumUri || item.album?.uri || "";
-                const albumId = albumUri.split(":")[2] || item.track?.album?.id || null;
-                const albumName = item.albumName || item.album?.name || item.track?.album?.name || "Album";
-                const name = item.name || "Track";
-                const artistIds = (item.artists || []).map(a => a.uri?.split(":")[2] || a.id).filter(Boolean);
-
-                const existing = likeButton_likedTracksById.get(trackId);
-                const isrc = isLocal ? null : (existing?.isrc || null);
-                const entry = { trackId, uri: item.uri, name, albumId, albumName, isrc, artistIds };
-                freshTrackMap.set(trackId, entry);
-
-                if (!isrc && !isLocal) {
-                    missingIsrcIds.push(trackId);
-                }
-            });
-
-            if (missingIsrcIds.length > 0) {
-                const cachedMeta = await idb.getMany('trackMetadata', missingIsrcIds, CACHE_EXPIRE_METADATA);
-                const stillMissing = [];
-
-                missingIsrcIds.forEach(id => {
-                    const meta = cachedMeta.get(id);
-                    const entry = freshTrackMap.get(id);
-                    if (meta?.external_ids?.isrc && entry) {
-                        entry.isrc = meta.external_ids.isrc;
-                    } else if (!id.startsWith("spotify:local:")) {
-                        stillMissing.push(id);
-                    }
-                });
-
-                if (stillMissing.length > 0) {
-                    for (let i = 0; i < stillMissing.length; i += 500) {
-                        const batchIds = stillMissing.slice(i, i + 500);
-                        const batchUris = batchIds.map(id => `spotify:track:${id}`);
-                        try {
-                            const fetchedMetaMap = await fetchCoreMetadataBatch(batchUris);
-                            for (const id of batchIds) {
-                                const meta = fetchedMetaMap.get(`spotify:track:${id}`);
-                                const entry = freshTrackMap.get(id);
-                                if (meta?.isrc && entry) {
-                                    entry.isrc = meta.isrc;
-                                }
-                            }
-                        } catch (_) {}
-                    }
-                }
-            }
-
-            const reconciledById = new Map();
-            const reconciledByIsrc = new Map();
-
-            freshTrackMap.forEach((entry, trackId) => {
-                const localActionTime = likeButton_localActionTimestamps.get(trackId) || 0;
-                if (localActionTime > fetchStartTime && !likeButton_likedTracksById.has(trackId)) {
-                    return;
-                }
-                reconciledById.set(trackId, entry);
-                if (entry.isrc) {
-                    if (!reconciledByIsrc.has(entry.isrc)) reconciledByIsrc.set(entry.isrc, new Map());
-                    reconciledByIsrc.get(entry.isrc).set(trackId, entry);
-                }
-            });
-
-            likeButton_likedTracksById.forEach((entry, trackId) => {
-                const localActionTime = likeButton_localActionTimestamps.get(trackId) || 0;
-                if (localActionTime > fetchStartTime && !reconciledById.has(trackId)) {
-                    reconciledById.set(trackId, entry);
-                    if (entry.isrc) {
-                        if (!reconciledByIsrc.has(entry.isrc)) reconciledByIsrc.set(entry.isrc, new Map());
-                        reconciledByIsrc.get(entry.isrc).set(trackId, entry);
-                    }
-                }
-            });
-
-            for (const [id, time] of likeButton_localActionTimestamps.entries()) {
-                if (time <= fetchStartTime) likeButton_localActionTimestamps.delete(id);
-            }
-
-            likeButton_likedTracksById = reconciledById;
-            likeButton_likedTracksByIsrc = reconciledByIsrc;
-
-            document.dispatchEvent(likeButton_likedTracksChangeEvent);
-            likeButton_scheduleSaveCache();
-
-        } finally {
-            likeButton_isSyncing = false;
-            if (likeButton_needsResync) {
-                likeButton_needsResync = false;
-                likeButton_scheduleSync(1000);
-            } else if (!likeButton_periodicSyncTimer) {
-                likeButton_scheduleSync(600000);
-            }
-        }
-    }
-
-    let likeButton_tooltipEl = null;
-    let likeButton_tooltipTimer = null;
-    let likeButton_tooltipAbort = null;
-    let likeButton_tooltipAnchor = null;
-
-    likeButton_hideTooltip = () => {
-        likeButton_tooltipAnchor = null;
-        if (likeButton_tooltipTimer) {
-            clearTimeout(likeButton_tooltipTimer);
-            likeButton_tooltipTimer = null;
-        }
-        if (likeButton_tooltipAbort) {
-            likeButton_tooltipAbort.abort();
-            likeButton_tooltipAbort = null;
-        }
-        if (likeButton_tooltipEl) {
-            likeButton_tooltipEl.remove();
-            likeButton_tooltipEl = null;
-        }
-        document.querySelectorAll<HTMLElement>('.like-button-tooltip').forEach(el => el.remove());
-    };
-
-    function likeButton_showTooltip(anchorEl, text) {
-        likeButton_hideTooltip();
-        if (!anchorEl || !text) return;
-
-        likeButton_tooltipAnchor = anchorEl;
-        likeButton_tooltipTimer = setTimeout(() => {
-            if (!anchorEl || !document.body.contains(anchorEl)) return;
-
-            const tooltip = document.createElement('div');
-            tooltip.className = 'like-button-tooltip boxsmix-font-scope';
-            tooltip.textContent = text;
-            tooltip.style.cssText = 'position: fixed; z-index: 100000; pointer-events: none;';
-            document.body.appendChild(tooltip);
-            likeButton_tooltipEl = tooltip;
-
-            const rect = anchorEl.getBoundingClientRect();
-            const tipRect = tooltip.getBoundingClientRect();
-            const viewportWidth = window.innerWidth;
-            const margin = 8;
-
-            let top = rect.top - tipRect.height - 8;
-            if (top < margin) {
-                top = rect.bottom + 8;
-            }
-
-            let left = rect.left + (rect.width / 2) - (tipRect.width / 2);
-            if (left < margin) left = margin;
-            else if (left + tipRect.width > viewportWidth - margin) left = viewportWidth - tipRect.width - margin;
-
-            tooltip.style.top = `${top}px`;
-            tooltip.style.left = `${left}px`;
-
-            requestAnimationFrame(() => {
-                if (likeButton_tooltipEl === tooltip) tooltip.classList.add('visible');
-            });
-
-            likeButton_tooltipAbort = new AbortController();
-            const signal = likeButton_tooltipAbort.signal;
-
-            window.addEventListener('wheel', likeButton_hideTooltip, { capture: true, passive: true, signal });
-            window.addEventListener('scroll', likeButton_hideTooltip, { capture: true, passive: true, signal });
-            window.addEventListener('pointerdown', likeButton_hideTooltip, { capture: true, signal });
-            window.addEventListener('keydown', likeButton_hideTooltip, { signal });
-            window.addEventListener('blur', likeButton_hideTooltip, { signal });
-            window.addEventListener('resize', likeButton_hideTooltip, { signal });
-        }, 150);
-    }
-
-    closeLikeButtonMenu = () => {
-        likeButton_hideTooltip();
-        document.querySelectorAll<HTMLElement>('.boxsmix-custom-tooltip').forEach(el => el.remove());
-        if (likeButton_activeMenuAbort) {
-            likeButton_activeMenuAbort.abort();
-            likeButton_activeMenuAbort = null;
-        }
-        if (likeButton_activeMenu) {
-            likeButton_activeMenu.remove();
-            likeButton_activeMenu = null;
-        }
-    };
-
-    function openLikeButtonMenu({ anchorEl, uri, isrc, currentAlbumInfo, artistIds = [] }) {
-        let candidateArtistIds = [...artistIds];
-        const trackIdForArtists = uri.startsWith("spotify:local:") ? uri : uri.replace("spotify:track:", "");
-        if (!candidateArtistIds.length && (trackIdForArtists === Spicetify.Player.data?.item?.uri?.split(':')[2] || uri === Spicetify.Player.data?.item?.uri)) {
-            candidateArtistIds = (Spicetify.Player.data?.item?.artists || []).map(a => a.uri?.split(':')[2] || a.id).filter(Boolean);
-        }
-        if (!candidateArtistIds.length && anchorEl) {
-            const row = anchorEl.closest?.('.main-trackList-trackListRow, div[role="row"], [data-testid="watch-feed-view"]');
-            if (row) {
-                const domArtistLinks = row.querySelectorAll('a[href*="/artist/"], a[href*=":artist:"]');
-                domArtistLinks.forEach(a => {
-                    const href = a.getAttribute('href') || '';
-                    const match = href.match(/artist[/:]([a-zA-Z0-9]+)/);
-                    if (match && !candidateArtistIds.includes(match[1])) candidateArtistIds.push(match[1]);
-                });
-            }
-        }
-        closeAllMenus();
-        closeLikeButtonMenu();
-        const trackId = uri.startsWith("spotify:local:") ? uri : uri.replace("spotify:track:", "");
-        const isLocal = uri.startsWith("spotify:local:");
-
-        const resolvedCurrentAlbum = { ...currentAlbumInfo };
-        const likedInfo = likeButton_likedTracksById.get(trackId);
-        if (likedInfo) {
-            resolvedCurrentAlbum.id = resolvedCurrentAlbum.id || likedInfo.albumId;
-            resolvedCurrentAlbum.name = resolvedCurrentAlbum.name || likedInfo.albumName;
-        }
-
-        const playerItem = Spicetify.Player.data?.item;
-        const playerTrackId = playerItem?.uri?.split(':')[2];
-        if (trackId === playerTrackId) {
-            resolvedCurrentAlbum.id = resolvedCurrentAlbum.id
-                || playerItem?.album?.uri?.split(':')[2]
-                || playerItem?.metadata?.album_uri?.split(':')[2]
-                || playerItem?.album?.id;
-            resolvedCurrentAlbum.name = resolvedCurrentAlbum.name
-                || playerItem?.album?.name
-                || playerItem?.metadata?.album_title;
-        }
-
-        const curUri = getCurrentUri();
-        if (curUri && Spicetify.URI.isAlbum(curUri)) {
-            resolvedCurrentAlbum.id = resolvedCurrentAlbum.id || curUri.split(':')[2];
-            resolvedCurrentAlbum.name = resolvedCurrentAlbum.name || document.querySelector<HTMLElement>(".encore-text.encore-text-headline-large, h1")?.textContent?.trim() || "Album";
-        }
-
-        let resolvedIsrc = isrc || likeButton_likedTracksById.get(trackId)?.isrc;
-
-        const menu = document.createElement("div");
-        menu.className = "main-contextMenu-menu encore-dark-theme encore-layout-themes boxsmix-font-scope boxsmix-like-menu-root";
-        menu.setAttribute("role", "menu");
-        menu.style.position = "fixed";
-        menu.style.display = "flex";
-        menu.style.flexDirection = "column";
-        menu.style.zIndex = "2005";
-        menu.style.padding = "4px";
-        menu.style.borderRadius = "4px";
-        menu.style.boxShadow = "0 16px 24px rgba(var(--spice-rgb-shadow), .3), 0 6px 8px rgba(var(--spice-rgb-shadow), .2)";
-        menu.style.backdropFilter = "blur(8px)";
-        menu.style.userSelect = "none";
-        menu.style.width = "270px";
-        menu.style.maxWidth = "270px";
-        menu.style.boxSizing = "border-box";
-        menu.style.maxHeight = "calc(100vh - 24px)";
-        menu.style.overflowY = "auto";
-        menu.style.overflowX = "hidden";
-        applyNativeMenuStyles(menu, menuContainer);
-
-        const nativeMenuColor = getNativeMenuTextColor();
-
-        const updatePosition = () => {
-            const rect = anchorEl.getBoundingClientRect();
-            const menuHeight = menu.offsetHeight || 200;
-            const menuWidth = 260;
-            const viewportHeight = window.innerHeight;
-            const viewportWidth = window.innerWidth;
-            const margin = 8;
-
-            let top = rect.bottom + 8;
-            if (top + menuHeight > viewportHeight - margin || rect.top > viewportHeight - 150) {
-                top = Math.max(margin, rect.top - menuHeight - 8);
-            }
-
-            let left = rect.left + (rect.width / 2) - (menuWidth / 2);
-            if (left + menuWidth > viewportWidth - margin) left = viewportWidth - menuWidth - margin;
-            if (left < margin) left = margin;
-
-            menu.style.top = `${top}px`;
-            menu.style.left = `${left}px`;
-        };
-
-        const createButton = ({ text, textTag = null, subtext = null, subtextTag = null, iconSvg, onClick, disabled = false, innerButton = null }) => {
-            const btn = document.createElement("button");
-            btn.style.cssText = `
-                background-color: transparent;
-                color: ${nativeMenuColor};
-                border: none;
-                border-radius: 2px;
-                margin: 0;
-                padding: ${subtext ? "5px 10px 5px 8px" : "4px 10px 4px 8px"};
-                font-weight: 400;
-                font-size: 0.875rem;
-                height: ${subtext ? "auto" : "37px"};
-                min-height: ${subtext ? "42px" : "37px"};
-                width: 100%;
-                min-width: 0;
-                max-width: 100%;
-                box-sizing: border-box;
-                text-align: left;
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                cursor: ${disabled ? "default" : "pointer"};
-                opacity: ${disabled ? "0.4" : "1"};
-                pointer-events: ${disabled ? "none" : "auto"};
-                overflow: hidden;
-            `;
-
-            const leftContent = document.createElement("div");
-            leftContent.style.cssText = "display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; overflow: hidden;";
-
-            if (iconSvg) {
-                const icon = (parseAndResizeIcon(iconSvg) as HTMLElement);
-                if (icon) {
-                    icon.style.fill = 'currentColor';
-                    icon.style.flexShrink = '0';
-                    leftContent.appendChild(icon);
-                }
-            }
-
-            const textGroup = document.createElement("div");
-            textGroup.style.cssText = "display: flex; flex-direction: column; min-width: 0; flex: 1; text-align: left; overflow: hidden;";
-
-            const titleContainer = document.createElement("div");
-            titleContainer.style.cssText = "display: flex; align-items: center; min-width: 0; width: 100%; overflow: hidden;";
-
-            const titleSpan = document.createElement("span");
-            titleSpan.textContent = text;
-            titleSpan.style.cssText = "overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex-shrink: 1;";
-            titleContainer.appendChild(titleSpan);
-
-            let currentTextTag = textTag;
-            const tagSpan = document.createElement("span");
-            tagSpan.textContent = textTag || "";
-            tagSpan.style.cssText = `flex-shrink: 0; white-space: nowrap; margin-left: 4px; color: #a7a7a7; font-size: 11px; opacity: ${textTag ? '1' : '0'}; transition: opacity 0.15s ease-in;`;
-            titleContainer.appendChild(tagSpan);
-
-            textGroup.appendChild(titleContainer);
-
-            btn._updateTag = (newTag, isDisabled = false) => {
-                currentTextTag = newTag;
-                tagSpan.textContent = newTag || "";
-                tagSpan.style.opacity = newTag ? "1" : "0";
-                titleContainer.removeAttribute("title");
-                if (isDisabled) {
-                    btn.style.opacity = "0.4";
-                    btn.style.pointerEvents = "none";
-                    btn.style.cursor = "default";
-                } else {
-                    btn.style.opacity = "1";
-                    btn.style.pointerEvents = "auto";
-                    btn.style.cursor = "pointer";
-                }
-            };
-
-            let subContainer = null;
-            let subTextSpan = null;
-            if (subtext) {
-                subContainer = document.createElement("div");
-                subContainer.className = "boxsmix-like-menu-sub";
-                subContainer.style.cssText = "display: flex; align-items: center; min-width: 0; width: 100%; overflow: hidden; margin-top: 1px;";
-
-                subTextSpan = document.createElement("span");
-                subTextSpan.textContent = subtext;
-                subTextSpan.style.cssText = "overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex-shrink: 1;";
-                subContainer.appendChild(subTextSpan);
-
-                if (subtextTag) {
-                    const subTagSpan = document.createElement("span");
-                    subTagSpan.textContent = subtextTag;
-                    subTagSpan.style.cssText = "flex-shrink: 0; white-space: nowrap; margin-left: 4px; color: #1ed760; font-weight: 500;";
-                    subContainer.appendChild(subTagSpan);
-                }
-                textGroup.appendChild(subContainer);
-            }
-
-            leftContent.appendChild(textGroup);
-            btn.appendChild(leftContent);
-
-            if (innerButton) {
-                btn.appendChild(innerButton);
-            }
-
-            btn.addEventListener("mouseenter", () => {
-                if (!disabled) {
-                    btn.style.backgroundColor = "rgba(var(--spice-rgb-selected-row), 0.1)";
-                }
-                if (titleSpan.scrollWidth > titleSpan.clientWidth) {
-                    titleContainer.title = currentTextTag ? `${text} ${currentTextTag}` : text;
-                } else {
-                    titleContainer.removeAttribute("title");
-                }
-                if (subContainer && subTextSpan) {
-                    if (subTextSpan.scrollWidth > subTextSpan.clientWidth) {
-                        subContainer.title = subtextTag ? `${subtext} ${subtextTag}` : subtext;
-                    } else {
-                        subContainer.removeAttribute("title");
-                    }
-                }
-            });
-
-            if (!disabled) {
-                btn.addEventListener("mouseleave", () => {
-                    btn.style.backgroundColor = "transparent";
-                });
-                btn.addEventListener("click", (e) => {
-                    e.stopPropagation();
-                    onClick(e);
-                });
-            }
-
-            return btn;
-        };
-
-        const createDivider = () => {
-            const hr = document.createElement("hr");
-            hr.style.cssText = "width: 100%; border: none; height: 1px; background-color: rgba(255, 255, 255, 0.1); margin: 0 auto;";
-            return hr;
-        };
-
-        const renderMenuContent = () => {
-            menu.innerHTML = "";
-
-            const currentSavedList = likeButton_getMatchingSavedTracks(resolvedIsrc, candidateArtistIds);
-            const currentCount = currentSavedList.length;
-            const isDirectlyLiked = likeButton_likedTracksById.has(trackId);
-
-            let headerText = "NOT IN LIKED SONGS";
-            let statusIcon = likeMenuStatusUnlikedIconSvg;
-
-            if (currentCount > 1) {
-                headerText = `${currentCount} VERSIONS IN LIKED SONGS`;
-                statusIcon = likeMenuStatusWarningIconSvg;
-            } else if (isDirectlyLiked) {
-                headerText = "IN LIKED SONGS";
-                statusIcon = likeMenuStatusLikedIconSvg;
-            } else if (currentCount === 1) {
-                headerText = "DIFFERENT VERSION IN LIKED SONGS";
-                statusIcon = likeMenuStatusAlternateIconSvg;
-            }
-
-            const header = document.createElement("div");
-            const headerColor = isDirectlyLiked ? "#1ed760" : (currentCount > 1 ? "#ffc107" : "#a7a7a7");
-            header.style.cssText = `
-                color: ${headerColor};
-                font-size: 0.625rem;
-                font-weight: 700;
-                letter-spacing: .08em;
-                line-height: 16px;
-                text-transform: uppercase;
-                padding: 6px 10px 8px 12px;
-                pointer-events: none;
-                user-select: none;
-                display: flex;
-                align-items: center;
-                justify-content: space-between;
-                gap: 8px;
-            `;
-            const headerSpan = document.createElement("span");
-            headerSpan.textContent = headerText;
-            header.appendChild(headerSpan);
-
-            const headerIcon = (parseAndResizeIcon(statusIcon) as HTMLElement);
-            if (headerIcon) {
-                headerIcon.style.fill = headerColor;
-                headerIcon.style.flexShrink = "0";
-                headerIcon.style.opacity = isDirectlyLiked || currentCount > 0 ? "1" : "0.6";
-                header.appendChild(headerIcon);
-            }
-
-            menu.appendChild(header);
-            menu.appendChild(createDivider());
-
-            if (currentCount > 1) {
-                currentSavedList.forEach((sTrack) => {
-                    const isThisExact = sTrack.trackId === trackId;
-                    const innerUnlikeBtn = document.createElement("button");
-                    innerUnlikeBtn.style.cssText = `
-                        background-color: transparent;
-                        border: none;
-                        border-radius: 2px;
-                        padding: 0;
-                        cursor: pointer;
-                        display: flex;
-                        align-items: center;
-                        justify-content: center;
-                        width: 28px;
-                        height: 28px;
-                        margin-left: 8px;
-                        flex-shrink: 0;
-                        color: #b3b3b3;
-                        transition: color 0.1s ease;
-                    `;
-                    const unlikeIcon = (parseAndResizeIcon(likeMenuUnlikeIconSvg) as HTMLElement);
-                    if (unlikeIcon) {
-                        unlikeIcon.style.fill = "currentColor";
-                        innerUnlikeBtn.appendChild(unlikeIcon);
-                    }
-
-                    innerUnlikeBtn.addEventListener("mouseenter", () => {
-                        innerUnlikeBtn.style.color = "#f15e6c";
-                        const tip = document.createElement("div");
-                        tip.className = "boxsmix-custom-tooltip";
-                        tip.textContent = "Unlike this version";
-                        tip.style.cssText = "position: fixed; background-color: #282828; color: #fff; padding: 5px 10px; border-radius: 4px; font-size: 12px; box-shadow: 0 4px 8px rgba(0,0,0,0.4); z-index: 10000; pointer-events: none; white-space: nowrap;";
-                        document.body.appendChild(tip);
-                        const bRect = innerUnlikeBtn.getBoundingClientRect();
-                        const tRect = tip.getBoundingClientRect();
-                        tip.style.left = `${bRect.left + (bRect.width / 2) - (tRect.width / 2)}px`;
-                        tip.style.top = `${bRect.top - tRect.height - 6}px`;
-                        innerUnlikeBtn._tip = tip;
-                    });
-                    innerUnlikeBtn.addEventListener("mouseleave", () => {
-                        innerUnlikeBtn.style.color = "#b3b3b3";
-                        if (innerUnlikeBtn._tip) {
-                            innerUnlikeBtn._tip.remove();
-                            innerUnlikeBtn._tip = null;
-                        }
-                    });
-
-                    innerUnlikeBtn.addEventListener("click", async (e) => {
-                        e.stopPropagation();
-                        if (innerUnlikeBtn._tip) {
-                            innerUnlikeBtn._tip.remove();
-                            innerUnlikeBtn._tip = null;
-                        }
-                        if (sTrack.uri && Spicetify.Platform?.LibraryAPI?.remove) {
-                            try {
-                                await Spicetify.Platform.LibraryAPI.remove({ uris: [sTrack.uri] });
-                                invalidateLikedSongsCache();
-                                try {
-                                    if (typeof Spicetify.Platform?.PlaylistAPI?.resync === 'function') {
-                                        Spicetify.Platform.PlaylistAPI.resync("spotify:user:@me:collection");
-                                    }
-                                } catch (_) {}
-                                likeButton_removeLikedTrack(sTrack.trackId);
-                                document.dispatchEvent(likeButton_likedTracksChangeEvent);
-                                renderMenuContent();
-                            } catch (err) {
-                                showNotification("Failed to unlike song.", true);
-                            }
-                        }
-                    });
-
-                    const rowBtn = createButton({
-                        text: sTrack.name || "Track",
-                        subtext: sTrack.albumName || "Album",
-                        subtextTag: isThisExact ? "(This Track)" : null,
-                        iconSvg: likeMenuGoToAlbumIconSvg,
-                        innerButton: innerUnlikeBtn,
-                        onClick: () => {
-                            if (sTrack.albumId) Spicetify.Platform.History.push(`/album/${sTrack.albumId.replace('spotify:album:', '')}`);
-                            closeLikeButtonMenu();
-                        }
-                    });
-                    menu.appendChild(rowBtn);
-                });
-            } else if (currentCount === 1 && !isDirectlyLiked) {
-                const sTrack = currentSavedList[0];
-                const likedAlbumBtn = createButton({
-                    text: "Go to Album",
-                    textTag: "(Liked Version)",
-                    subtext: sTrack.albumName || "Album",
-                    iconSvg: likeMenuGoToAlbumIconSvg,
-                    onClick: () => {
-                        if (sTrack.albumId) Spicetify.Platform.History.push(`/album/${sTrack.albumId.replace('spotify:album:', '')}`);
-                        closeLikeButtonMenu();
-                    }
-                });
-                menu.appendChild(likedAlbumBtn);
-            }
-
-            let isAlreadyShowingCurrent = false;
-            if (currentCount > 1) {
-                isAlreadyShowingCurrent = currentSavedList.some(s => s.albumId && s.albumId === resolvedCurrentAlbum.id);
-            } else if (currentCount === 1 && !isDirectlyLiked) {
-                isAlreadyShowingCurrent = (currentSavedList[0]?.albumId === resolvedCurrentAlbum.id);
-            }
-
-            const isCurrentAlbumKnown = !!(resolvedCurrentAlbum.id || resolvedCurrentAlbum.name);
-            if (isCurrentAlbumKnown && !isAlreadyShowingCurrent) {
-                if (currentCount > 1) {
-                    menu.appendChild(createDivider());
-                }
-                const isAltCase = currentCount > 0 && !isDirectlyLiked;
-                const isNavigableAlbum = !isLocal && Boolean(resolvedCurrentAlbum.id && !resolvedCurrentAlbum.id.startsWith("spotify:local:"));
-                const currentAlbumBtn = createButton({
-                    text: isLocal ? "Search Album on Spotify" : "Go to Album",
-                    textTag: isAltCase ? "(Current)" : null,
-                    subtext: resolvedCurrentAlbum.name || "Album",
-                    iconSvg: likeMenuGoToAlbumIconSvg,
-                    disabled: isLocal ? !resolvedCurrentAlbum.name : !isNavigableAlbum,
-                    onClick: () => {
-                        if (isLocal && resolvedCurrentAlbum.name) {
-                            Spicetify.Platform.History.push(`/search/${encodeURIComponent(resolvedCurrentAlbum.name)}/albums`);
-                        } else if (isNavigableAlbum) {
-                            Spicetify.Platform.History.push(`/album/${resolvedCurrentAlbum.id.replace('spotify:album:', '')}`);
-                        }
-                        closeLikeButtonMenu();
-                    }
-                });
-                menu.appendChild(currentAlbumBtn);
-            }
-
-            menu.appendChild(createDivider());
-
-            let resolvedArtist = currentAlbumInfo?.artistName || null;
-            let resolvedTitle = currentAlbumInfo?.trackName || null;
-
-            if (!resolvedArtist || !resolvedTitle) {
-                if (trackId === Spicetify.Player.data?.item?.uri?.split(':')[2] || uri === Spicetify.Player.data?.item?.uri) {
-                    resolvedArtist = resolvedArtist || Spicetify.Player.data?.item?.artists?.[0]?.name || Spicetify.Player.data?.item?.metadata?.artist_name;
-                    resolvedTitle = resolvedTitle || Spicetify.Player.data?.item?.name || Spicetify.Player.data?.item?.metadata?.title;
-                }
-                const row = anchorEl.closest?.('.main-trackList-trackListRow, div[role="row"], [data-testid="watch-feed-view"]');
-                if (row) {
-                    resolvedArtist = resolvedArtist || row.querySelector('a[href*="/artist/"]')?.textContent?.trim();
-                    resolvedTitle = resolvedTitle || row.querySelector('.main-trackList-rowTitle, [data-testid="tracklist-row-title"], a[href*="/track/"], [data-flip-id^="wf-title-"]')?.textContent?.trim();
-                }
-                if (isLocal && !resolvedTitle) {
-                    const parts = uri.split(':');
-                    if (parts.length >= 5) resolvedTitle = decodeURIComponent(parts[4].replace(/\+/g, ' '));
-                }
-            }
-
-            const cacheKey = resolvedIsrc ? `${resolvedIsrc}:${(candidateArtistIds[0] || resolvedArtist || "").toLowerCase().trim()}` : null;
-            const cachedResult = cacheKey ? isrcCountCache.get(cacheKey) : undefined;
-            const hasValidCached = typeof cachedResult?.count === "number" && cachedResult.count > 0;
-
-            const viewAllBtn = createButton({
-                text: isLocal ? "Search Track on Spotify" : "View All Versions on Spotify",
-                textTag: (!isLocal && hasValidCached) ? cachedResult.tag : null,
-                iconSvg: likeMenuViewVersionsIconSvg,
-                disabled: isLocal ? !resolvedTitle : !resolvedIsrc,
-                onClick: () => {
-                    if (isLocal && resolvedTitle) {
-                        const q = resolvedArtist ? `${resolvedTitle} ${resolvedArtist}` : resolvedTitle;
-                        Spicetify.Platform.History.push(`/search/${encodeURIComponent(q)}/tracks`);
-                    } else if (resolvedIsrc) {
-                        Spicetify.Platform.History.push(`/search/${encodeURIComponent('isrc:' + resolvedIsrc)}/tracks`);
-                    }
-                    closeLikeButtonMenu();
-                }
-            });
-            menu.appendChild(viewAllBtn);
-
-            if (!isLocal && resolvedIsrc && !hasValidCached) {
-                fetchIsrcTrackCount(resolvedIsrc, candidateArtistIds, resolvedArtist, resolvedTitle).then(res => {
-                    if (likeButton_activeMenu !== menu) return;
-                    if (typeof res?.count === "number" && res.count > 0) {
-                        viewAllBtn._updateTag(res.tag, false);
-                    }
-                });
-            }
-
-            const copyIsrcBtn = createButton({
-                text: isLocal ? "Copy Track URI" : (resolvedIsrc ? "Copy Track ISRC" : "ISRC Unavailable"),
-                iconSvg: likeMenuCopyIsrcIconSvg,
-                disabled: !isLocal && !resolvedIsrc,
-                onClick: () => {
-                    if (isLocal) {
-                        navigator.clipboard.writeText(uri);
-                        showNotification(`URI copied to clipboard: ${uri}`);
-                    } else if (resolvedIsrc) {
-                        navigator.clipboard.writeText(resolvedIsrc);
-                        showNotification(`ISRC copied to clipboard: ${resolvedIsrc}`);
-                    }
-                    closeLikeButtonMenu();
-                }
-            });
-            menu.appendChild(copyIsrcBtn);
-
-            applyNativeMenuStyles(menu, menuContainer);
-            if (menu.isConnected) {
-                updatePosition();
-            }
-        };
-
-        renderMenuContent();
-        document.body.appendChild(menu);
-        updatePosition();
-
-        if (!isLocal && (!resolvedIsrc || !resolvedCurrentAlbum.id || !resolvedCurrentAlbum.name || !candidateArtistIds.length)) {
-            (async () => {
-                let updated = false;
-                const cached = await idb.get('trackMetadata', trackId);
-                if (cached) {
-                    if (!resolvedIsrc && cached.external_ids?.isrc) {
-                        resolvedIsrc = cached.external_ids.isrc;
-                        updated = true;
-                    }
-                    if ((!resolvedCurrentAlbum.id || !resolvedCurrentAlbum.name) && cached.album?.id) {
-                        resolvedCurrentAlbum.id = resolvedCurrentAlbum.id || cached.album.id;
-                        resolvedCurrentAlbum.name = resolvedCurrentAlbum.name || cached.album.name;
-                        updated = true;
-                    }
-                    if (!candidateArtistIds.length && cached.artists?.length) {
-                        candidateArtistIds = cached.artists.map(a => a.id || a.uri?.split(':')[2]).filter(Boolean);
-                        updated = true;
-                    }
-                }
-                if ((!resolvedIsrc || !resolvedCurrentAlbum.id || !resolvedCurrentAlbum.name || !candidateArtistIds.length) && !trackId.startsWith("spotify:local:")) {
-                    try {
-                        const meta = await fetchInternalTrackMetadata(trackId);
-                        if (meta) {
-                            const formatted = formatTrackCacheData(meta);
-                            if (cached) {
-                                if (cached.external_ids) formatted.external_ids = { ...cached.external_ids, ...formatted.external_ids };
-                                if (cached.album) formatted.album = { ...cached.album, ...formatted.album };
-                                if (cached.albumType) formatted.albumType = cached.albumType;
-                            }
-                            idb.set('trackMetadata', trackId, formatted);
-                            if (!resolvedIsrc && formatted.external_ids?.isrc) {
-                                resolvedIsrc = formatted.external_ids.isrc;
-                                updated = true;
-                            }
-                            if (formatted.album?.id) {
-                                resolvedCurrentAlbum.id = resolvedCurrentAlbum.id || formatted.album.id;
-                                resolvedCurrentAlbum.name = resolvedCurrentAlbum.name || formatted.album.name;
-                                updated = true;
-                            }
-                            if (!candidateArtistIds.length && formatted.artists?.length) {
-                                candidateArtistIds = formatted.artists.map(a => a.id || a.uri?.split(':')[2]).filter(Boolean);
-                                updated = true;
-                            }
-                        }
-                    } catch (e) {}
-                }
-                if (!resolvedIsrc && !trackId.startsWith("spotify:local:")) {
-                    try {
-                        const meta = await fetchCoreMetadataBatch([uri]);
-                        const core = meta.get(uri);
-                        if (core?.isrc) {
-                            resolvedIsrc = core.isrc;
-                            updated = true;
-                        }
-                    } catch (e) {}
-                }
-                if (updated && likeButton_activeMenu === menu) {
-                    renderMenuContent();
-                }
-            })();
-        }
-
-        likeButton_activeMenu = menu;
-        likeButton_activeMenuAbort = new AbortController();
-        const signal = likeButton_activeMenuAbort.signal;
-
-        window.addEventListener('pointerdown', (e) => {
-            if (!menu.contains((e.target as Node)) && !anchorEl.contains(e.target)) closeLikeButtonMenu();
-        }, { capture: true, signal });
-
-        window.addEventListener('click', (e) => {
-            if (!menu.contains((e.target as Node)) && !anchorEl.contains(e.target)) closeLikeButtonMenu();
-        }, { capture: true, signal });
-
-        window.addEventListener('contextmenu', (e) => {
-            if (!menu.contains((e.target as Node)) && !anchorEl.contains(e.target)) closeLikeButtonMenu();
-        }, { capture: true, signal });
-
-        window.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape') closeLikeButtonMenu();
-        }, { signal });
-
-        window.addEventListener('wheel', (e) => {
-            if (!menu.contains((e.target as Node))) closeLikeButtonMenu();
-        }, { passive: true, signal });
-
-        window.addEventListener('scroll', (e) => {
-            if (!menu.contains((e.target as Node))) closeLikeButtonMenu();
-        }, { capture: true, passive: true, signal });
-
-        window.addEventListener('resize', closeLikeButtonMenu, { signal });
-    }
-
-    const LikeButton = Spicetify.React.memo(function LikeButton({ uri, classList, size = 16.3, dynamicSizeSelector = null, buttonStyle = { marginRight: "12px" }, currentAlbum = null, artistIds = [] }) {
-        const trackId = uri.startsWith("spotify:local:") ? uri : uri.replace("spotify:track:", "");
-        const artistIdsKey = (artistIds || []).filter(Boolean).join(",");
-        const [currentSize, setCurrentSize] = Spicetify.React.useState(size);
-        const [isrc, setISRC] = Spicetify.React.useState(null);
-        const [effectiveArtistIds, setEffectiveArtistIds] = Spicetify.React.useState(() => artistIdsKey ? artistIdsKey.split(",") : []);
-        const [isLiked, setIsLiked] = Spicetify.React.useState(likeButton_likedTracksById.has(trackId));
-        const [savedCount, setSavedCount] = Spicetify.React.useState(0);
-        const [isHovered, setIsHovered] = Spicetify.React.useState(false);
-        const buttonRef = Spicetify.React.useRef(null);
-        const prevTrackIdRef = Spicetify.React.useRef(trackId);
-
-        const hasISRCLiked = savedCount > 0 && !isLiked;
-
-        let tooltipContent = "Add to Liked Songs (Right-click for options)";
-        if (savedCount > 1) {
-            tooltipContent = `\u26A0\uFE0F ${savedCount} versions saved in Liked Songs (Right-click for options)`;
-        } else if (isLiked) {
-            tooltipContent = "Saved in Liked Songs (Right-click for options)";
-        } else if (hasISRCLiked) {
-            tooltipContent = "Another version is in your Liked Songs (Right-click for options)";
-        }
-
-        Spicetify.React.useEffect(() => {
-            return () => {
-                if (likeButton_tooltipAnchor === buttonRef.current) {
-                    likeButton_hideTooltip();
-                }
-            };
-        }, []);
-
-        Spicetify.React.useEffect(() => {
-            if (!dynamicSizeSelector) return;
-            const buttonSelector = dynamicSizeSelector.split(',').map(s => s.replace(' svg', '')).join(',');
-            const referenceElement = document.querySelector(buttonSelector) || document.querySelector(dynamicSizeSelector);
-            if (!referenceElement) return;
-
-            const updateSize = () => {
-                const targetSvg = document.querySelector(dynamicSizeSelector);
-                if (targetSvg) {
-                    const rect = targetSvg.getBoundingClientRect();
-                    const newSize = rect.height || rect.width;
-                    if (newSize > 0) setCurrentSize(newSize);
-                }
-            };
-
-            const resizeObserver = new ResizeObserver(() => updateSize());
-            resizeObserver.observe(referenceElement);
-            updateSize();
-            return () => resizeObserver.disconnect();
-        }, [dynamicSizeSelector]);
-
-        Spicetify.React.useEffect(() => {
-            let cancelled = false;
-            const initialArtistIds = artistIdsKey ? artistIdsKey.split(",") : [];
-            if (prevTrackIdRef.current !== trackId) {
-                prevTrackIdRef.current = trackId;
-                setISRC(null);
-                setSavedCount(0);
-            }
-            setIsLiked(likeButton_likedTracksById.has(trackId));
-            setEffectiveArtistIds(initialArtistIds);
-
-            async function initISRC() {
-                try {
-                    if (trackId.startsWith("spotify:local:")) {
-                        setISRC(null);
-                        setSavedCount(0);
-                        return;
-                    }
-                    const likedEntry = likeButton_likedTracksById.get(trackId);
-                    let currentIsrc = likedEntry?.isrc || null;
-                    let resolvedIds = initialArtistIds.length > 0 ? [...initialArtistIds] : (likedEntry?.artistIds?.length ? [...likedEntry.artistIds] : []);
-
-                    if (!currentIsrc || resolvedIds.length === 0) {
-                        const meta = await idb.get('trackMetadata', trackId);
-                        if (cancelled) return;
-                        if (meta) {
-                            if (!currentIsrc && meta.external_ids?.isrc) currentIsrc = meta.external_ids.isrc;
-                            if (resolvedIds.length === 0 && meta.artists?.length) {
-                                resolvedIds = meta.artists.map(a => a.id || a.uri?.split(':')[2]).filter(Boolean);
-                            }
-                        }
-                        const needsArtistVerification = resolvedIds.length === 0 && Boolean(currentIsrc && likeButton_likedTracksByIsrc.has(currentIsrc));
-                        if ((!currentIsrc || needsArtistVerification) && trackId && !trackId.startsWith("spotify:local:")) {
-                            const track = await fetchInternalTrackMetadata(trackId);
-                            if (cancelled) return;
-                            if (track) {
-                                if (!currentIsrc && track.external_ids?.isrc) currentIsrc = track.external_ids.isrc;
-                                if (resolvedIds.length === 0 && track.artists?.length) {
-                                    resolvedIds = track.artists.map(a => a.id || a.uri?.split(':')[2]).filter(Boolean);
-                                }
-                                const formatted = formatTrackCacheData(track);
-                                if (meta) {
-                                    if (meta.external_ids) formatted.external_ids = { ...meta.external_ids, ...formatted.external_ids };
-                                    if (meta.album) formatted.album = { ...meta.album, ...formatted.album };
-                                    if (meta.albumType) formatted.albumType = meta.albumType;
-                                }
-                                idb.set('trackMetadata', trackId, formatted);
-                            }
-                        }
-                    }
-
-                    if (cancelled) return;
-
-                    if (resolvedIds.length > 0 && resolvedIds.join(",") !== initialArtistIds.join(",")) {
-                        setEffectiveArtistIds(resolvedIds);
-                    }
-
-                    if (currentIsrc) {
-                        setISRC(currentIsrc);
-                        if (likeButton_likedTracksById.has(trackId)) {
-                            const entry = likeButton_likedTracksById.get(trackId);
-                            if (entry && (!entry.isrc || (!entry.artistIds?.length && resolvedIds.length > 0))) {
-                                if (!entry.isrc) entry.isrc = currentIsrc;
-                                if (!entry.artistIds?.length && resolvedIds.length > 0) entry.artistIds = resolvedIds;
-                                likeButton_addLikedTrack(entry);
-                            }
-                        }
-                        const count = likeButton_getMatchingSavedTracks(currentIsrc, resolvedIds).length;
-                        setSavedCount(count);
-                    } else {
-                        setISRC(null);
-                        setSavedCount(0);
-                    }
-                } catch (error) {}
-            }
-            initISRC();
-            return () => { cancelled = true; };
-        }, [trackId, artistIdsKey]);
-
-        Spicetify.React.useEffect(() => {
-            let cancelled = false;
-            const handleLikedTracksChange = async () => {
-                setIsLiked(likeButton_likedTracksById.has(trackId));
-                const currentIsrc = isrc || likeButton_likedTracksById.get(trackId)?.isrc;
-                if (!currentIsrc) return;
-                if (!isrc) setISRC(currentIsrc);
-                let ids = effectiveArtistIds;
-                if (ids.length === 0 && likeButton_likedTracksByIsrc.has(currentIsrc) && !trackId.startsWith("spotify:local:")) {
-                    const meta = await idb.get('trackMetadata', trackId);
-                    if (cancelled) return;
-                    if (meta?.artists?.length) {
-                        ids = meta.artists.map(a => a.id || a.uri?.split(':')[2]).filter(Boolean);
-                    } else {
-                        const track = await fetchInternalTrackMetadata(trackId);
-                        if (cancelled) return;
-                        if (track?.artists?.length) {
-                            ids = track.artists.map(a => a.id || a.uri?.split(':')[2]).filter(Boolean);
-                            const formatted = formatTrackCacheData(track);
-                            if (meta) {
-                                if (meta.external_ids) formatted.external_ids = { ...meta.external_ids, ...formatted.external_ids };
-                                if (meta.album) formatted.album = { ...meta.album, ...formatted.album };
-                                if (meta.albumType) formatted.albumType = meta.albumType;
-                            }
-                            idb.set('trackMetadata', trackId, formatted);
-                        }
-                    }
-                    if (ids.length > 0) setEffectiveArtistIds(ids);
-                }
-                setSavedCount(likeButton_getMatchingSavedTracks(currentIsrc, ids).length);
-            };
-
-            document.addEventListener('likeButton_likedTracksChange', handleLikedTracksChange);
-            return () => {
-                cancelled = true;
-                document.removeEventListener('likeButton_likedTracksChange', handleLikedTracksChange);
-            };
-        }, [trackId, isrc, effectiveArtistIds]);
-
-        const handleClick = async function () {
-            likeButton_hideTooltip();
-            if (!Spicetify.Platform?.LibraryAPI?.add || !Spicetify.Platform?.LibraryAPI?.remove) return;
-            if (isLiked) {
-                try {
-                    await Spicetify.Platform.LibraryAPI.remove({ uris: [uri] });
-                    invalidateLikedSongsCache();
-                    try {
-                        if (typeof Spicetify.Platform?.PlaylistAPI?.resync === 'function') {
-                            Spicetify.Platform.PlaylistAPI.resync("spotify:user:@me:collection");
-                        }
-                    } catch (_) {}
-                    likeButton_removeLikedTrack(trackId);
-                    document.dispatchEvent(likeButton_likedTracksChangeEvent);
-                } catch (error) {
-                    showNotification("Failed to unlike song.", true);
-                }
-            } else {
-                try {
-                    await Spicetify.Platform.LibraryAPI.add({ uris: [uri] });
-                    invalidateLikedSongsCache();
-                    try {
-                        if (typeof Spicetify.Platform?.PlaylistAPI?.resync === 'function') {
-                            Spicetify.Platform.PlaylistAPI.resync("spotify:user:@me:collection");
-                        }
-                    } catch (_) {}
-                    let currentAlbumId = currentAlbum?.id;
-                    let currentAlbumName = currentAlbum?.name;
-                    let trackTitle = currentAlbum?.trackName || null;
-                    let currentArtistIds = effectiveArtistIds?.length ? [...effectiveArtistIds] : [...artistIds];
-                    if (trackId === Spicetify.Player.data?.item?.uri?.split(':')[2] || uri === Spicetify.Player.data?.item?.uri) {
-                        currentAlbumId = currentAlbumId || Spicetify.Player.data?.item?.album?.uri?.split(':')[2];
-                        currentAlbumName = currentAlbumName || Spicetify.Player.data?.item?.album?.name;
-                        trackTitle = trackTitle || Spicetify.Player.data?.item?.name;
-                        if (!currentArtistIds.length) {
-                            currentArtistIds = (Spicetify.Player.data?.item?.artists || []).map(a => a.uri?.split(':')[2] || a.id).filter(Boolean);
-                        }
-                    }
-                    if (!trackTitle && buttonRef.current) {
-                        const row = buttonRef.current.closest?.('.main-trackList-trackListRow, div[role="row"], [data-testid="watch-feed-view"]');
-                        if (row) {
-                            trackTitle = row.querySelector('.main-trackList-rowTitle, [data-testid="tracklist-row-title"], a[href*="/track/"], [data-flip-id^="wf-title-"]')?.textContent?.trim() || null;
-                        }
-                    }
-                    if (!trackTitle && trackId.startsWith("spotify:local:")) {
-                        const parts = uri.split(':');
-                        if (parts.length >= 5) trackTitle = decodeURIComponent(parts[4].replace(/\+/g, ' '));
-                        if (!currentAlbumName && parts.length >= 4) currentAlbumName = decodeURIComponent(parts[3].replace(/\+/g, ' '));
-                    }
-                    let resolvedIsrc = isrc;
-                    if ((!trackTitle || !currentAlbumId || !currentAlbumName || !currentArtistIds.length || !resolvedIsrc) && !trackId.startsWith("spotify:local:")) {
-                        let cached = await idb.get('trackMetadata', trackId);
-                        if (!cached?.name || !cached?.album?.id || !cached?.artists?.length) {
-                            const fetched = await fetchInternalTrackMetadata(trackId);
-                            if (fetched) {
-                                const formatted = formatTrackCacheData(fetched);
-                                if (cached) {
-                                    if (cached.external_ids) formatted.external_ids = { ...cached.external_ids, ...formatted.external_ids };
-                                    if (cached.album) formatted.album = { ...cached.album, ...formatted.album };
-                                    if (cached.albumType) formatted.albumType = cached.albumType;
-                                }
-                                cached = formatted;
-                                idb.set('trackMetadata', trackId, cached);
-                            }
-                        }
-                        trackTitle = trackTitle || cached?.name;
-                        currentAlbumId = currentAlbumId || cached?.album?.id;
-                        currentAlbumName = currentAlbumName || cached?.album?.name;
-                        resolvedIsrc = resolvedIsrc || cached?.external_ids?.isrc || null;
-                        if (!currentArtistIds.length && cached?.artists) {
-                            currentArtistIds = cached.artists.map(a => a.id || a.uri?.split(':')[2]).filter(Boolean);
-                        }
-                    }
-                    likeButton_addLikedTrack({ trackId, uri, name: trackTitle || "Track", albumId: currentAlbumId, albumName: currentAlbumName || "Album", isrc: resolvedIsrc, artistIds: currentArtistIds }, true);
-                    document.dispatchEvent(likeButton_likedTracksChangeEvent);
-                } catch (error) {
-                    showNotification("Failed to like song.", true);
-                }
-            }
-        };
-
-        const handleContextMenu = (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            likeButton_hideTooltip();
-            openLikeButtonMenu({
-                anchorEl: buttonRef.current,
-                uri,
-                isrc,
-                currentAlbumInfo: currentAlbum || {},
-                artistIds: effectiveArtistIds
-            });
-        };
-
-        const finalClassName = `${classList} boxsmix-like-button`;
-
-        return Spicetify.React.createElement("button", {
-            ref: buttonRef,
-            className: finalClassName,
-            title: "",
-            "aria-label": tooltipContent,
-            "aria-checked": isLiked || hasISRCLiked,
-            onClick: handleClick,
-            onContextMenu: handleContextMenu,
-            onPointerDown: (e) => {
-                if (e.button === 2) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                }
-            },
-            onPointerUp: (e) => {
-                if (e.button === 2) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                }
-            },
-            onMouseDown: (e) => {
-                likeButton_hideTooltip();
-                if (e.button === 2) { e.preventDefault(); e.stopPropagation(); }
-            },
-            onMouseUp: (e) => {
-                if (e.button === 2) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                }
-            },
-            onMouseEnter: () => {
-                setIsHovered(true);
-                likeButton_showTooltip(buttonRef.current, tooltipContent);
-            },
-            onMouseLeave: () => {
-                setIsHovered(false);
-                likeButton_hideTooltip();
-            },
-            style: buttonRef.current?.style?.marginRight ? { ...buttonStyle, marginRight: buttonRef.current.style.marginRight } : buttonStyle
-        }, Spicetify.React.createElement("span", {
-            className: "Wrapper-sm-only Wrapper-small-only",
-            style: { display: 'flex', alignItems: 'center', justifyContent: 'center' }
-        }, Spicetify.React.createElement("svg", {
-            role: "img", height: currentSize, width: currentSize, viewBox: "0 0 16 16",
-            className: (isLiked || hasISRCLiked) ? "Svg-sc-ytk21e-0 Svg-img-icon-small-textBrightAccent" : "Svg-sc-ytk21e-0 Svg-img-icon-small",
-            style: {
-                fill: (isLiked || hasISRCLiked) ? "var(--text-bright-accent)" : "var(--text-subdued)",
-                filter: isHovered ? 'brightness(1.1)' : 'none',
-                transform: (hasISRCLiked && !isLiked) ? 'translateY(1px)' : 'none',
-                transition: 'filter 0.1s ease-in-out'
-            },
-            dangerouslySetInnerHTML: {
-                __html: isLiked
-                    ? LIKE_BUTTON_ICON_LIKED
-                    : (hasISRCLiked
-                        ? LIKE_BUTTON_ICON_ISRC_LIKED
-                        : LIKE_BUTTON_ICON_NOT_LIKED)
-            }
-        })));
-    });
-
-    async function mountLikeButton(isDebouncedOrUri = false, targetUri = null) {
-        let isDebounced = false;
-        let uriParam = targetUri;
-
-        if (typeof isDebouncedOrUri === 'boolean') {
-            isDebounced = isDebouncedOrUri;
-        } else if (typeof isDebouncedOrUri === 'string') {
-            uriParam = isDebouncedOrUri;
-            isDebounced = false;
-        }
-
-        if (!isDebounced) {
-            clearTimeout(mountLikeButton_debounceTimer);
-            mountLikeButton_debounceTimer = setTimeout(() => {
-                mountLikeButton(true, uriParam);
-            }, 150);
-            return;
-        }
-
-        if (mountLikeButton_isRunning) {
-            return;
-        }
-        mountLikeButton_isRunning = true;
-
-        const MAX_RETRIES = 10;
-        let retryDelay = 250;
-
-        try {
-            const uri = uriParam || Spicetify.Player.data?.item?.uri || "";
-            const getNowPlayingWidget = () => document.querySelector<HTMLElement>(
-                '.main-nowPlayingWidget-nowPlaying, [data-testid="now-playing-widget"], [data-testid="now-playing-widget-v2"], .main-nowPlayingBar-left [data-testid^="now-playing-widget"]:not([data-testid*="byline"]), [data-testid="now-playing-bar"] [data-testid^="now-playing-widget"]:not([data-testid*="byline"]), .main-nowPlayingBar-left [role="region"][aria-label]'
-            );
-            const getNativeActionButton = (widget) =>
-                widget.querySelector('.main-nowPlayingWidget-actionButtonWrapper button:not(.boxsmix-like-button)') ||
-                widget.querySelector('button[aria-label*="Liked Songs"]:not(.boxsmix-like-button), button[aria-label*="Add to playlist"]:not(.boxsmix-like-button)') ||
-                widget.querySelector('button[aria-checked="false"]:not(.boxsmix-like-button), button[aria-checked="true"]:not(.boxsmix-like-button)');
-
-            let nowPlayingWidget = getNowPlayingWidget();
-            let container = nowPlayingWidget ? nowPlayingWidget.querySelector<HTMLElement>(".likeControl-wrapper") : null;
-
-            const isSupportedTrackUri = typeof uri === "string" && (uri.startsWith("spotify:track:") || uri.startsWith("spotify:local:"));
-            if (!likeButtonConfig.nowPlayingBar || !isSupportedTrackUri) {
-                if (container) {
-                    Spicetify.ReactDOM.unmountComponentAtNode(container);
-                    container.remove();
-                }
-                mountLikeButton_isRunning = false;
-                return;
-            }
-
-            for (let i = 0; i < MAX_RETRIES; i++) {
-                nowPlayingWidget = getNowPlayingWidget();
-                if (!nowPlayingWidget) {
-                    await wait(retryDelay);
-                    retryDelay = Math.min(retryDelay * 1.5, 2000);
-                    continue;
-                }
-
-                const nativeLikeButton = getNativeActionButton(nowPlayingWidget);
-                if (!nativeLikeButton || !nativeLikeButton.parentNode) {
-                    await wait(retryDelay);
-                    retryDelay = Math.min(retryDelay * 2, 3000);
-                    continue;
-                }
-
-                container = nowPlayingWidget.querySelector<HTMLElement>(".likeControl-wrapper");
-
-                if (container && container.dataset.renderedUri === uri && container.firstChild) {
-                    mountLikeButton_failedAttempts = 0;
-                    mountLikeButton_isRunning = false;
-                    return;
-                }
-
-                if (!container) {
-                    container = document.createElement("div");
-                    container.className = "likeControl-wrapper";
-
-                    const currentNativeLikeButton = getNativeActionButton(nowPlayingWidget);
-                    if (!currentNativeLikeButton || !currentNativeLikeButton.parentNode) {
-                        await wait(retryDelay);
-                        retryDelay = Math.min(retryDelay * 2, 3000);
-                        continue;
-                    }
-
-                    try {
-                        currentNativeLikeButton.parentNode.insertBefore(container, currentNativeLikeButton.nextSibling);
-                    } catch (error) {
-                        await wait(retryDelay);
-                        retryDelay = Math.min(retryDelay * 2, 3000);
-                        continue;
-                    }
-                }
-
-                try {
-                    const currentNativeLikeButton = getNativeActionButton(nowPlayingWidget);
-                    if (!currentNativeLikeButton) {
-                        await wait(retryDelay);
-                        retryDelay = Math.min(retryDelay * 2, 3000);
-                        continue;
-                    }
-
-                    const curAlbumId = Spicetify.Player.data?.item?.album?.uri?.split(':')[2] || Spicetify.Player.data?.item?.metadata?.album_uri?.split(':')[2] || null;
-                    const curAlbumName = Spicetify.Player.data?.item?.album?.name || Spicetify.Player.data?.item?.metadata?.album_title || null;
-                    const curArtistIds = (Spicetify.Player.data?.item?.artists || []).map(a => a.uri?.split(':')[2] || a.id).filter(Boolean);
-                    const cleanClassList = (currentNativeLikeButton.className || '')
-                        .replace(/\bboxsmix-like-button\b/g, '')
-                        .replace(/\bencore-internal-color-text-bright-accent\b/g, '')
-                        .replace(/\bencore-internal-color-text-subdued\b/g, '')
-                        .trim();
-                    Spicetify.ReactDOM.render(
-                        Spicetify.React.createElement(LikeButton, {
-                            uri: uri,
-                            key: uri,
-                            classList: cleanClassList,
-                            buttonStyle: { marginRight: "0px" },
-                            currentAlbum: { id: curAlbumId, name: curAlbumName },
-                            artistIds: curArtistIds
-                        }),
-                        container
-                    );
-
-                    await wait(50);
-
-                    if (!container.firstChild) {
-                        await wait(retryDelay);
-                        retryDelay = Math.min(retryDelay * 2, 3000);
-                        continue;
-                    }
-
-                    container.dataset.renderedUri = uri;
-
-                    mountLikeButton_failedAttempts = 0;
-                    mountLikeButton_isRunning = false;
-                    return;
-
-                } catch (error) {
-                    await wait(retryDelay);
-                    retryDelay = Math.min(retryDelay * 2, 3000);
-                    continue;
-                }
-            }
-
-            mountLikeButton_failedAttempts++;
-            if (mountLikeButton_failedAttempts < 3) {
-                setTimeout(() => mountLikeButton(true, uriParam), 2000);
-            }
-        } finally {
-            mountLikeButton_isRunning = false;
-        }
-    }
-
-    async function mountLikeButtonNowPlayingView(targetUri = null) {
-        const uri = targetUri || Spicetify.Player.data?.item?.uri || "";
-        const isSupportedTrackUri = typeof uri === "string" && (uri.startsWith("spotify:track:") || uri.startsWith("spotify:local:"));
-
-        if (!likeButtonConfig.nowPlayingView || !isSupportedTrackUri) {
-            document.querySelectorAll<HTMLElement>(".likeControl-wrapper-npv").forEach(el => {
-                Spicetify.ReactDOM.unmountComponentAtNode(el);
-                el.remove();
-            });
-            return;
-        }
-
-        const getRightPanel = () => {
-            return document.querySelector<HTMLElement>('.main-nowPlayingView-contextItemInfo')
-                || document.querySelector<HTMLElement>('[data-testid="NPV_Panel_OpenDiv"]')
-                || document.querySelector<HTMLElement>('.Root__right-sidebar')
-                || document.querySelector<HTMLElement>('[data-testid="now-playing-view"]')
-                || Array.from(document.querySelectorAll<HTMLElement>('aside, section, div')).find(el => {
-                    const rect = el.getBoundingClientRect();
-                    return rect.right >= window.innerWidth - 30 && rect.top > 40 && rect.width > 180 && rect.height > 250 && !el.classList.contains('main-nowPlayingBar-container');
-                }) || null;
-        };
-
-        const panel = getRightPanel();
-        if (!panel) return;
-
-        const isHeaderButton = (btn) => {
-            if (!btn) return true;
-            if (btn.classList.contains('boxsmix-like-button') || btn.closest('.likeControl-wrapper-npv')) return true;
-            const label = (btn.getAttribute('aria-label') || '').toLowerCase();
-            const isHeaderHide = label.includes('hide') && !label.includes('playlist') && !label.includes('song') && !label.includes('track');
-            if (isHeaderHide || label.includes('close') || label.includes('expand') || label.includes('collapse') || label.includes('more options') || label.includes('queue') || label.includes('show all')) return true;
-            if (btn.closest('.main-nowPlayingView-headerWrapper, .WU7dTdoNA51czqGivj8T, .cciGXIL4H2kwy1SlhFHO, header, [data-testid="now-playing-view-header"]')) return true;
-            return false;
-        };
-
-        const trackScope = (panel.getAttribute?.('data-testid') === 'NPV_Panel_OpenDiv' || panel.classList?.contains('main-nowPlayingView-contextItemInfo'))
-            ? panel
-            : (panel.querySelector<HTMLElement>('[data-testid="NPV_Panel_OpenDiv"], .main-nowPlayingView-contextItemInfo') || panel);
-
-        let targetBtn = Array.from(trackScope.querySelectorAll('button')).find(btn => {
-            if (btn.classList.contains('boxsmix-like-button') || btn.closest<HTMLElement>('.likeControl-wrapper-npv')) return false;
-            if (isHeaderButton(btn)) return false;
-            const label = (btn.getAttribute('aria-label') || '').toLowerCase();
-            const hasChecked = btn.hasAttribute('aria-checked');
-            const hasTestId = btn.getAttribute('data-testid') === 'add-button';
-            const isPlusWrapper = btn.closest<HTMLElement>('.CAVVGuPYPRDhrbGiFOc1, .main-nowPlayingWidget-plusButtonWrapper, .wlaBAYQk3K1M_lNqOKNw');
-            return label.includes('playlist') || label.includes('library') || label.includes('liked songs') || hasChecked || hasTestId || !!isPlusWrapper;
-        }) || null;
-
-        if (!targetBtn && trackScope !== panel) {
-            const shareBtn = trackScope.querySelector<HTMLButtonElement>('button[aria-label="Copy link to Song"], button[aria-label*="link" i], button[aria-label*="share" i]');
-            if (shareBtn && !isHeaderButton(shareBtn)) {
-                const siblingBtn = shareBtn.nextElementSibling?.querySelector('button') || shareBtn.nextElementSibling;
-                if (siblingBtn?.tagName === 'BUTTON' && !isHeaderButton(siblingBtn) && !siblingBtn.classList.contains('boxsmix-like-button')) {
-                    targetBtn = siblingBtn as HTMLButtonElement;
-                } else {
-                    targetBtn = shareBtn;
-                }
-            }
-        }
-
-        if (!targetBtn || isHeaderButton(targetBtn) || !targetBtn?.parentElement) return;
-
-        const btnWrapper = (targetBtn.parentElement.children.length === 1 && targetBtn.parentElement !== trackScope && targetBtn.parentElement !== panel)
-            ? targetBtn.parentElement
-            : targetBtn;
-
-        const allNpvContainers = document.querySelectorAll<HTMLElement>(".likeControl-wrapper-npv");
-        if (allNpvContainers.length > 1) {
-            allNpvContainers.forEach((el, idx) => {
-                if (idx > 0) {
-                    Spicetify.ReactDOM.unmountComponentAtNode(el);
-                    el.remove();
-                }
-            });
-        }
-
-        let container = document.querySelector<HTMLElement>(".likeControl-wrapper-npv");
-
-        if (container && (container.parentElement !== btnWrapper.parentElement || container.nextSibling !== btnWrapper)) {
-            Spicetify.ReactDOM.unmountComponentAtNode(container);
-            container.remove();
-            container = null;
-        }
-
-        if (!container) {
-            container = document.createElement("div");
-            container.className = "likeControl-wrapper-npv";
-            container.style.display = "contents";
-            try {
-                btnWrapper.parentElement.insertBefore(container, btnWrapper);
-            } catch (error) {
-                return;
-            }
-        }
-
-        if (container.dataset.renderedUri === uri && container.firstChild) {
-            return;
-        }
-
-        try {
-            const playerItem = (Spicetify.Player.data?.item?.uri === uri) ? Spicetify.Player.data.item : null;
-            const curAlbumId = playerItem?.album?.uri?.split(':')[2] || playerItem?.metadata?.album_uri?.split(':')[2] || null;
-            const curAlbumName = playerItem?.album?.name || playerItem?.metadata?.album_title || null;
-            const curArtistIds = (playerItem?.artists || []).map(a => a.uri?.split(':')[2] || a.id).filter(Boolean);
-            const rawSvgWidth = targetBtn.querySelector('svg')?.getBoundingClientRect().width || 16;
-            const measuredSize = (rawSvgWidth > 10 && rawSvgWidth < 40) ? rawSvgWidth : 16;
-
-            const shareBtn = trackScope.querySelector<HTMLButtonElement>('button[aria-label="Copy link to Song"], button[aria-label*="link" i], button[aria-label*="share" i]');
-            const templateBtn = shareBtn || targetBtn;
-
-            const cleanClassList = templateBtn.className
-                .replace(/\bboxsmix-like-button\b/g, '')
-                .replace(/\bencore-internal-color-text-bright-accent\b/g, '')
-                .replace(/\bencore-internal-color-text-subdued\b/g, '')
-                .trim();
-
-            const parentStyle = window.getComputedStyle(btnWrapper.parentElement);
-            const templateStyle = window.getComputedStyle(templateBtn);
-            const wrapperMarginLeft = parseFloat(window.getComputedStyle(btnWrapper).marginLeft) || 0;
-            const hasNativeSpacing = (parseFloat(parentStyle.columnGap) || parseFloat(parentStyle.gap) || 0) > 0 ||
-                (shareBtn && (parseFloat(window.getComputedStyle(shareBtn).marginRight) || 0) > 0) ||
-                ((parseFloat(templateStyle.paddingLeft) || 0) + (parseFloat(templateStyle.paddingRight) || 0)) >= 8;
-            const fallbackMarginLeft = wrapperMarginLeft > 0 ? `${wrapperMarginLeft}px` : "10px";
-            container.style.setProperty("--sp-npv-like-ml", hasNativeSpacing ? "-2px" : fallbackMarginLeft);
-
-            Spicetify.ReactDOM.render(
-                Spicetify.React.createElement(LikeButton, {
-                    uri: uri,
-                    key: uri,
-                    classList: cleanClassList,
-                    size: measuredSize,
-                    dynamicSizeSelector: null,
-                    buttonStyle: { marginRight: "0px" },
-                    currentAlbum: { id: curAlbumId, name: curAlbumName },
-                    artistIds: curArtistIds
-                }),
-                container
-            );
-
-            container.dataset.renderedUri = uri;
-        } catch (error) {}
-    }
-
-    let mountLikeButtonWf_retryTimer = null;
-
-    function mountLikeButtonWatchFeed(_uri?: string) {
-        if (mountLikeButtonWf_retryTimer) {
-            clearTimeout(mountLikeButtonWf_retryTimer);
-            mountLikeButtonWf_retryTimer = null;
-        }
-
-        const watchFeedViews = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="watch-feed-view"]'));
-        if (likeButtonConfig.watchFeed === false || watchFeedViews.length === 0) {
-            document.querySelectorAll<HTMLElement>(".likeControl-wrapper-wf").forEach(el => {
-                Spicetify.ReactDOM.unmountComponentAtNode(el);
-                el.remove();
-            });
-            return;
-        }
-
-        const findUriInProps = (obj, maxDepth = 5, visited = new Set<ClientData>()) => {
-            if (!obj || typeof obj !== 'object' || maxDepth <= 0 || visited.has(obj)) return null;
-            visited.add(obj);
-            if (typeof obj.uri === 'string' && obj.uri.startsWith('spotify:track:')) return obj.uri;
-            if (typeof obj.trackUri === 'string' && obj.trackUri.startsWith('spotify:track:')) return obj.trackUri;
-            for (const k in obj) {
-                if (['children', 'props', 'memoizedProps', 'pendingProps', 'value', 'item', 'track', 'data', 'entity', 'onAction', 'onClick'].includes(k) || !isNaN(Number(k))) {
-                    const res = findUriInProps(obj[k], maxDepth - 1, visited);
-                    if (res) return res;
-                }
-            }
-            return null;
-        };
-
-        let attempt = 0;
-        const MAX_RETRIES = 15;
-
-        const processViews = () => {
-            mountLikeButtonWf_retryTimer = null;
-            const currentViews = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="watch-feed-view"]'));
-            if (likeButtonConfig.watchFeed === false || currentViews.length === 0) return;
-
-            let needsRetry = false;
-
-            for (const currentWatchFeedView of currentViews) {
-                let uri = null;
-                const trackLink = currentWatchFeedView.querySelector<HTMLAnchorElement>('a[href^="/track/"], a[href*="/track/"]');
-                const titleNode = currentWatchFeedView.querySelector<HTMLElement>('[data-flip-id^="wf-title-spotify:track:"]');
-
-                if (trackLink) {
-                    const href = trackLink.getAttribute('href') || '';
-                    const match = href.match(/\/track\/([a-zA-Z0-9]+)/);
-                    if (match) uri = `spotify:track:${match[1]}`;
-                } else if (titleNode) {
-                    uri = titleNode.getAttribute('data-flip-id').replace('wf-title-', '');
-                }
-
-                const queueBtn = currentWatchFeedView.querySelector<HTMLButtonElement>('button[data-testid="add-button"]');
-                const shareBtn = currentWatchFeedView.querySelector<HTMLElement>('.main-watchFeed-shareButton, button[aria-label="Copy link to Song"], button[aria-label*="link" i]');
-                const actionContainer = queueBtn ? queueBtn.parentElement : (shareBtn ? shareBtn.parentElement : null);
-
-                if (!uri && actionContainer) {
-                    let curr = queueBtn || shareBtn || actionContainer;
-                    while (curr && !uri && curr !== document.body) {
-                        const propsKey = Object.keys(curr).find(k => k.startsWith("__reactProps$"));
-                        if (propsKey) {
-                            uri = findUriInProps(curr[propsKey], 6);
-                        }
-                        if (!uri) {
-                            const fiberKey = Object.keys(curr).find(k => k.startsWith("__reactFiber$"));
-                            let fiber = fiberKey ? curr[fiberKey] : null;
-                            let fDepth = 0;
-                            while (fiber && !uri && fDepth < 10) {
-                                if (fiber.stateNode instanceof Element && !currentWatchFeedView.contains(fiber.stateNode)) break;
-                                uri = findUriInProps(fiber.pendingProps || fiber.memoizedProps, 4);
-                                fiber = fiber.return;
-                                fDepth++;
-                            }
-                        }
-                        if (curr === currentWatchFeedView) break;
-                        curr = curr.parentElement;
-                    }
-                }
-
-                if (!uri || !actionContainer) {
-                    needsRetry = true;
-                    continue;
-                }
-
-                const playlistBtn = actionContainer.querySelector<HTMLElement>('button[aria-label="Add to playlist"]:not(.boxsmix-like-button)') ||
-                                    actionContainer.querySelector<HTMLElement>('button[aria-label="Add to Liked Songs"]:not(.boxsmix-like-button)') ||
-                                    actionContainer.querySelector<HTMLButtonElement>('button[aria-checked="true"]:not(.boxsmix-like-button)') ||
-                                    actionContainer.querySelector<HTMLButtonElement>('button[aria-checked="false"]:not(.boxsmix-like-button)');
-
-                const templateButton = playlistBtn || queueBtn || shareBtn || actionContainer.querySelector<HTMLButtonElement>('button:not(.boxsmix-like-button)');
-                if (!templateButton) {
-                    needsRetry = true;
-                    continue;
-                }
-
-                const curArtistIds = [];
-                let curArtistName = null;
-                currentWatchFeedView.querySelectorAll<HTMLAnchorElement>('a[href*="/artist/"], a[href*=":artist:"]').forEach(a => {
-                    const href = a.getAttribute('href') || '';
-                    const match = href.match(/artist[/:]([a-zA-Z0-9]+)/);
-                    if (match && !curArtistIds.includes(match[1])) curArtistIds.push(match[1]);
-                    if (!curArtistName) curArtistName = a.textContent?.trim() || null;
-                });
-
-                let curAlbumId = null;
-                let curAlbumName = null;
-                const albumLink = currentWatchFeedView.querySelector<HTMLAnchorElement>('a[href*="/album/"], a[href*=":album:"]');
-                if (albumLink) {
-                    const albHref = albumLink.getAttribute('href') || '';
-                    const albMatch = albHref.match(/album[/:]([a-zA-Z0-9]+)/);
-                    if (albMatch) curAlbumId = albMatch[1];
-                    curAlbumName = albumLink.textContent?.trim() || null;
-                }
-
-                let curTrackName = trackLink?.textContent?.trim() || titleNode?.textContent?.trim() || null;
-
-                const playerItem = (Spicetify.Player.data?.item?.uri === uri) ? Spicetify.Player.data.item : null;
-                if (playerItem) {
-                    curAlbumId = curAlbumId || playerItem.album?.uri?.split(':')[2] || playerItem.metadata?.album_uri?.split(':')[2] || null;
-                    curAlbumName = curAlbumName || playerItem.album?.name || playerItem.metadata?.album_title || null;
-                    curTrackName = curTrackName || playerItem.name || playerItem.metadata?.title || null;
-                    curArtistName = curArtistName || playerItem.artists?.[0]?.name || playerItem.metadata?.artist_name || null;
-                    (playerItem.artists || []).forEach(a => {
-                        const id = a.uri?.split(':')[2] || a.id;
-                        if (id && !curArtistIds.includes(id)) curArtistIds.push(id);
-                    });
-                    if (!curArtistIds.length && playerItem.metadata?.artist_uri) {
-                        const id = playerItem.metadata.artist_uri.split(':')[2];
-                        if (id) curArtistIds.push(id);
-                    }
-                }
-
-                const existingWrappers = actionContainer.querySelectorAll<HTMLElement>(".likeControl-wrapper-wf");
-                if (existingWrappers.length > 1) {
-                    existingWrappers.forEach((el, idx) => {
-                        if (idx > 0) {
-                            Spicetify.ReactDOM.unmountComponentAtNode(el);
-                            el.remove();
-                        }
-                    });
-                }
-                let wrapper = existingWrappers[0] || null;
-                if (!wrapper) {
-                    wrapper = document.createElement("div");
-                    wrapper.className = "likeControl-wrapper-wf";
-                    wrapper.style.display = "contents";
-                    const stopSecondary = (e) => {
-                        if (e.button === 2) {
-                            e.preventDefault();
-                            e.stopPropagation();
-                        }
-                    };
-                    wrapper.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); });
-                    wrapper.addEventListener('mousedown', stopSecondary);
-                    wrapper.addEventListener('pointerdown', stopSecondary);
-                    wrapper.addEventListener('mouseup', stopSecondary);
-                    wrapper.addEventListener('pointerup', stopSecondary);
-                    try {
-                        if (playlistBtn) {
-                            playlistBtn.insertAdjacentElement('beforebegin', wrapper);
-                        } else if (queueBtn) {
-                            queueBtn.insertAdjacentElement('afterend', wrapper);
-                        } else {
-                            actionContainer.appendChild(wrapper);
-                        }
-                    } catch (error) {
-                        needsRetry = true;
-                        continue;
-                    }
-                }
-
-                if (playlistBtn && wrapper.nextElementSibling !== playlistBtn) {
-                    try {
-                        playlistBtn.insertAdjacentElement('beforebegin', wrapper);
-                    } catch (_) {}
-                }
-
-                const artistsKey = curArtistIds.join(",");
-                if (wrapper.dataset.renderedUri === uri && wrapper.dataset.renderedArtists === artistsKey && wrapper.firstChild) {
-                    continue;
-                }
-
-                try {
-                    const cleanClassList = templateButton.className
-                        .replace(/\bboxsmix-like-button\b/g, '')
-                        .replace(/\bencore-internal-color-text-bright-accent\b/g, '')
-                        .replace(/\bencore-internal-color-text-subdued\b/g, '')
-                        .replace(/\bboFkCF4QGEeMQzn5\b/g, '')
-                        .trim();
-
-                    Spicetify.ReactDOM.render(
-                        Spicetify.React.createElement(LikeButton, {
-                            uri: uri,
-                            key: uri,
-                            classList: cleanClassList,
-                            size: 30,
-                            dynamicSizeSelector: null,
-                            buttonStyle: { marginRight: "0px", marginTop: "1px", display: "flex", alignItems: "center", justifyContent: "center" },
-                            currentAlbum: { id: curAlbumId, name: curAlbumName, artistName: curArtistName, trackName: curTrackName },
-                            artistIds: curArtistIds
-                        }),
-                        wrapper
-                    );
-
-                    wrapper.dataset.renderedUri = uri;
-                    wrapper.dataset.renderedArtists = artistsKey;
-                } catch (error) {
-                    console.error(`[BoxsMix Like Button WF] React render error`, error);
-                    needsRetry = true;
-                }
-            }
-
-            if (needsRetry && attempt < MAX_RETRIES) {
-                attempt++;
-                const delayMs = Math.min(200 * Math.pow(1.4, attempt - 1), 1000);
-                mountLikeButtonWf_retryTimer = setTimeout(processViews, delayMs);
-            }
-        };
-
-        processViews();
-    }
-
-    (async function initialize() {
-        likeButton_initiateLikedSongs();
-
-        const handleNativeLikeChange = () => {
-            if (extraColumns.isSyntheticPlaylistUpdate()) return;
-            invalidateLikedSongsCache();
-            clearTimeout(likeButton_resyncDebounceTimer);
-            likeButton_resyncDebounceTimer = setTimeout(() => {
-                likeButton_syncWithServer();
-            }, 800);
-        };
-
-        const handlePlaylistOperation = (evt) => {
-            const data = evt?.data || evt;
-            const op = data?.operation;
-            if (op !== "add" && op !== "remove") return;
-            const rawItems = data?.items || [];
-            const trackUris = rawItems.map(item => typeof item === "string" ? item : item?.uri).filter(u => u?.startsWith("spotify:track:") || u?.startsWith("spotify:local:"));
-            if (trackUris.length === 0) return;
-
-            invalidateLikedSongsCache();
-            const targetUri = data?.uri || "";
-            const isCollection = targetUri.includes("collection") || targetUri.includes("37i9dQZF1F5p3rmiWPIYgZ") || targetUri.includes("tracks");
-
-            if (isCollection) {
-                trackUris.forEach(u => {
-                    const id = u.startsWith("spotify:local:") ? u : u.replace("spotify:track:", "");
-                    if (op === "add") {
-                        likeButton_addLikedTrack({ trackId: id, uri: u, name: "Track", albumId: null, albumName: "Album", isrc: null, artistIds: [] }, false);
-                    } else if (op === "remove") {
-                        likeButton_removeLikedTrack(id, false);
-                    }
-                });
-                document.dispatchEvent(likeButton_likedTracksChangeEvent);
-            }
-
-            clearTimeout(likeButton_resyncDebounceTimer);
-            likeButton_resyncDebounceTimer = setTimeout(() => {
-                likeButton_syncWithServer();
-            }, 800);
-        };
-
-        try {
-            const plEvents = Spicetify.Platform?.PlaylistAPI?.getEvents?.();
-            if (plEvents?.addListener) {
-                plEvents.addListener("operation", handlePlaylistOperation);
-                plEvents.addListener("update", handleNativeLikeChange);
-            }
-        } catch (e) {}
-
-        try {
-            const rlEvents = Spicetify.Platform?.RootlistAPI?.getEvents?.();
-            if (rlEvents?.addListener) {
-                rlEvents.addListener("update", handleNativeLikeChange);
-            }
-        } catch (e) {}
-
-        try {
-            const libEvents = Spicetify.Platform?.LibraryAPI?.getEvents?.();
-            if (libEvents?.addListener) {
-                libEvents.addListener("update", handleNativeLikeChange);
-            }
-        } catch (e) {}
-
-        while (!Spicetify?.Player?.data?.item || !document.querySelector<HTMLElement>('.main-nowPlayingWidget-nowPlaying, [data-testid="now-playing-widget"], [data-testid="now-playing-widget-v2"], .main-nowPlayingBar-left [data-testid^="now-playing-widget"]:not([data-testid*="byline"]), .main-nowPlayingBar-left [role="region"][aria-label]')) {
-            await wait(100);
-        }
-
-        await wait(500);
-
-        await mountLikeButton();
-        await mountLikeButtonNowPlayingView();
-        await mountLikeButtonWatchFeed();
-
-        Spicetify.Player.addEventListener("songchange", (event) => {
-            const newUri = event?.data?.item?.uri || Spicetify.Player.data?.item?.uri || "";
-            mountLikeButton(newUri);
-            mountLikeButtonNowPlayingView(newUri);
-            mountLikeButtonWatchFeed(newUri);
-        });
-    })();
-
-    function likeButton_findVal(obj, key, maxDepth = 15, visited = new Set<ClientData>()) {
-        if (!obj || typeof obj !== 'object' || maxDepth <= 0 || visited.has(obj)) return undefined;
-        visited.add(obj);
-        if (obj.hasOwnProperty(key)) return obj[key];
-        for (const k in obj) {
-            if (obj.hasOwnProperty(k)) {
-                const result = likeButton_findVal(obj[k], key, maxDepth - 1, visited);
-                if (result !== undefined) return result;
-            }
-        }
-        return undefined;
-    }
-
-    const likeButton_addLikeButtonToRow = (row) => {
-        if (!likeButtonConfig.trackRows) return;
-        let targetRow = row;
-        if (row.getAttribute('role') === 'row' && row.hasAttribute('aria-rowindex')) {
-            const inner = row.querySelector('.main-trackList-trackListRow');
-            if (inner) targetRow = inner;
-        }
-
-        if (!targetRow.closest('.main-trackList-indexable, .main-trackList-trackList, div[data-testid="track-list"], div[aria-label*="search results" i], div[role="grid"]:not([aria-colcount="1"])')) return;
-
-        const gridCells = Array.from((targetRow.querySelectorAll('[role="gridcell"]') as ArrayLike<HTMLElement>));
-        let actionButtonsContainer = (gridCells.length > 0 ? gridCells[gridCells.length - 1] : null as HTMLElement | null);
-        if (!actionButtonsContainer) return;
-
-        if (targetRow.closest('[data-testid*="recommend" i], [aria-label*="recommend" i], .playlist-playlist-playlistRecommendations') ||
-            targetRow.querySelector('[data-testid="add-to-playlist-button"]')) {
-            const existing = actionButtonsContainer.querySelector<HTMLElement>(".likeControl-wrapper") || targetRow.querySelector(".likeControl-wrapper");
-            if (existing) {
-                Spicetify.ReactDOM.unmountComponentAtNode(existing);
-                existing.remove();
-            }
-            targetRow.classList.remove("boxsmix-like-button-injected");
-            return;
-        }
-
-        const isTrackOrLocal = (u) => typeof u === "string" && (u.startsWith("spotify:track:") || u.startsWith("spotify:local:"));
-        let uri = targetRow.getAttribute("data-sp-track-uri");
-        if (!isTrackOrLocal(uri)) {
-            const reactPropsKey = Object.keys(targetRow).find(key => key.startsWith("__reactProps$"));
-            if (reactPropsKey) {
-                const props = targetRow[reactPropsKey];
-                uri = props?.children?.props?.value?.item?.uri;
-                if (!isTrackOrLocal(uri)) {
-                    uri = likeButton_findVal(props, "uri");
-                }
-            }
-        }
-
-        if (!isTrackOrLocal(uri)) {
-            uri = getTracklistTrackUri(targetRow);
-        }
-
-        if (!isTrackOrLocal(uri)) {
-            const trackLink = targetRow.querySelector('a[href*="/track/"]');
-            if (trackLink) {
-                const match = (trackLink.getAttribute("href") || "").match(/\/track\/([a-zA-Z0-9]+)/);
-                if (match) uri = `spotify:track:${match[1]}`;
-            }
-        }
-
-        if (!isTrackOrLocal(uri)) return;
-
-        let durationEl = null;
-        let nativeAddBtn = null;
-        const children = Array.from((actionButtonsContainer.children as HTMLCollectionOf<HTMLElement>));
-
-        for (const child of children) {
-            if (child.classList?.contains('likeControl-wrapper')) continue;
-            if (!durationEl && (/^\s*\d{1,2}:\d{2}\s*$/.test(child.textContent || '') || child.getAttribute?.('data-encore-id') === 'text')) {
-                durationEl = child;
-                continue;
-            }
-            const btn = child.tagName === 'BUTTON' ? child : child.querySelector?.('button');
-            if (btn && !btn.classList.contains('boxsmix-like-button')) {
-                const isMore = btn.hasAttribute('aria-haspopup') ||
-                               btn.getAttribute('data-testid') === 'more-button' ||
-                               (btn.getAttribute('aria-label') || '').toLowerCase().includes('more');
-                const isAdd = !isMore && (
-                    btn.hasAttribute('aria-checked') ||
-                    btn.getAttribute('data-testid') === 'add-button' ||
-                    /add|save|playlist|library|liked/i.test(btn.getAttribute('aria-label') || '')
-                );
-                if (isAdd) {
-                    nativeAddBtn = btn;
-                    break;
-                }
-            }
-        }
-
-        const reservedMargin = nativeAddBtn ? 12 : likeButton_getReservedMargin();
-        if (nativeAddBtn) likeButton_getReservedMargin(nativeAddBtn);
-
-        const insertionTarget = nativeAddBtn || durationEl || actionButtonsContainer.firstChild;
-
-        const existingWrapper = actionButtonsContainer.querySelector<HTMLElement>(".likeControl-wrapper");
-        if (existingWrapper) {
-            if (existingWrapper.dataset.renderedUri === uri && existingWrapper.firstChild) {
-                if (insertionTarget && existingWrapper.nextElementSibling !== insertionTarget && existingWrapper !== insertionTarget) {
-                    actionButtonsContainer.insertBefore(existingWrapper, insertionTarget);
-                }
-                const existingBtn = existingWrapper.querySelector<HTMLElement>('.boxsmix-like-button');
-                if (existingBtn) existingBtn.style.marginRight = `${reservedMargin}px`;
-                targetRow.classList.add("boxsmix-like-button-injected");
-                return;
-            }
-            Spicetify.ReactDOM.unmountComponentAtNode(existingWrapper);
-            existingWrapper.remove();
-            targetRow.classList.remove("boxsmix-like-button-injected");
-        }
-
-        let artistIds = [];
-        const domArtistLinks = targetRow.querySelectorAll('a[href*="/artist/"], a[href*=":artist:"]');
-        domArtistLinks.forEach(a => {
-            const href = a.getAttribute('href') || '';
-            const match = href.match(/artist[/:]([a-zA-Z0-9]+)/);
-            if (match && !artistIds.includes(match[1])) artistIds.push(match[1]);
-        });
-        if (artistIds.length === 0) {
-            const pageUri = getCurrentUri();
-            if (pageUri && Spicetify.URI.isArtist(pageUri)) {
-                const pageArtistId = pageUri.split(':')[2];
-                if (pageArtistId) artistIds.push(pageArtistId);
-            } else if (pageUri && Spicetify.URI.isAlbum(pageUri)) {
-                document.querySelectorAll<HTMLElement>('[data-testid="creator-link"][href*="/artist/"], .main-entityHeader-headerText a[href*="/artist/"], [data-testid="entity-header"] a[href*="/artist/"]').forEach(a => {
-                    const href = a.getAttribute('href') || '';
-                    const match = href.match(/artist[/:]([a-zA-Z0-9]+)/);
-                    if (match && !artistIds.includes(match[1])) artistIds.push(match[1]);
-                });
-            }
-        }
-
-        targetRow.classList.add("boxsmix-like-button-injected");
-
-        const likeButtonWrapper = document.createElement("div");
-        likeButtonWrapper.className = "likeControl-wrapper";
-        likeButtonWrapper.style.display = "contents";
-        likeButtonWrapper.dataset.renderedUri = uri;
-
-        try {
-            let currentAlbum = null;
-            const albumLink = targetRow.querySelector('a[href^="/album/"]');
-            if (albumLink) {
-                const albHref = albumLink.getAttribute('href') || "";
-                currentAlbum = {
-                    id: albHref.split('?')[0].split('/album/')[1] || null,
-                    name: albumLink.textContent?.trim() || null
-                };
-            } else if (uri.startsWith("spotify:local:")) {
-                const albumCell = targetRow.querySelector('[aria-colindex="3"], .Ls6nEJWHqujNmm7FHebW');
-                const albumText = albumCell?.textContent?.trim();
-                if (albumText) currentAlbum = { id: null, name: albumText };
-            }
-            const stopSecondary = (e) => {
-                if (e.button === 2) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                }
-            };
-            likeButtonWrapper.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); });
-            likeButtonWrapper.addEventListener('mousedown', stopSecondary);
-            likeButtonWrapper.addEventListener('pointerdown', stopSecondary);
-            likeButtonWrapper.addEventListener('mouseup', stopSecondary);
-            likeButtonWrapper.addEventListener('pointerup', stopSecondary);
-
-            if (insertionTarget) {
-                actionButtonsContainer.insertBefore(likeButtonWrapper, insertionTarget);
-            } else {
-                actionButtonsContainer.appendChild(likeButtonWrapper);
-            }
-
-            const templateBtn = nativeAddBtn || actionButtonsContainer.querySelector('button:not(.boxsmix-like-button)');
-            const classList = (templateBtn?.className || '')
-                .replace(/\bboxsmix-like-button\b/g, '')
-                .replace(/\bencore-internal-color-text-bright-accent\b/g, '')
-                .replace(/\bencore-internal-color-text-subdued\b/g, '')
-                .trim();
-            Spicetify.ReactDOM.render(Spicetify.React.createElement(LikeButton, {
-                uri,
-                classList,
-                buttonStyle: { marginRight: `${reservedMargin}px` },
-                currentAlbum,
-                artistIds
-            }), likeButtonWrapper);
-        } catch (e) {
-            targetRow.classList.remove("boxsmix-like-button-injected");
-        }
-    };
-
-    likeButton_processTracklist = (mainView) => {
-        const tracklists = Array.from((mainView.querySelectorAll('.main-trackList-indexable, .main-trackList-trackList, div[data-testid="track-list"], div[aria-label*="search results" i], div[role="grid"]:not([aria-colcount="1"])') as ArrayLike<HTMLElement>));
-        if (tracklists.length > 0) {
-            tracklists.forEach(tracklist => {
-                if (tracklist.closest<HTMLElement>('[data-testid*="recommend" i], [aria-label*="recommend" i], .playlist-playlist-playlistRecommendations')) return;
-                tracklist.querySelectorAll<HTMLElement>('.main-trackList-trackListRow, div[role="row"]:not([aria-rowindex="1"])').forEach(likeButton_addLikeButtonToRow);
-            });
-        } else {
-            mainView.querySelectorAll<HTMLElement>('.main-trackList-trackListRow, div[role="row"]:not([aria-rowindex="1"])').forEach(likeButton_addLikeButtonToRow);
-        }
-    };
-
-    likeButton_connectObserver = () => {
-        if (likeButton_observerInitialized) {
-            return;
-        }
-
-        if (likeButton_tracklistObserver) {
-            likeButton_tracklistObserver.disconnect();
-        }
-        const mainView = document.querySelector<HTMLElement>(".Root__main-view") || document.querySelector("main") || document.body;
-        if (!mainView) {
-            setTimeout(likeButton_connectObserver, 250);
-            return;
-        }
-
-        likeButton_processTracklist(mainView);
-        mountLikeButton();
-        mountLikeButtonNowPlayingView();
-        mountLikeButtonWatchFeed();
-
-        const INTERNAL_LIKE_SELECTOR = '.likeControl-wrapper, .likeControl-wrapper-npv, .likeControl-wrapper-wf, .like-button-tooltip, .boxsmix-custom-tooltip, .boxsmix-like-menu-root, .sp-extra-col-header, .sp-extra-col-cell, .sp-extra-col-skel, .sp-col-resizer, .sp-artist-header-wrapper';
-        const isInternalLikeElement = (el) => Boolean(
-            el?.classList && (
-                el.classList.contains('likeControl-wrapper') ||
-                el.classList.contains('likeControl-wrapper-npv') ||
-                el.classList.contains('likeControl-wrapper-wf') ||
-                el.classList.contains('like-button-tooltip') ||
-                el.classList.contains('boxsmix-custom-tooltip') ||
-                el.classList.contains('boxsmix-like-menu-root') ||
-                el.classList.contains('sp-extra-col-header') ||
-                el.classList.contains('sp-extra-col-cell') ||
-                el.classList.contains('sp-extra-col-skel') ||
-                el.classList.contains('sp-col-resizer') ||
-                el.classList.contains('sp-artist-header-wrapper')
-            )
-        );
-
-        likeButton_tracklistObserver = new MutationObserver((mutations) => {
-            let hasExternalMutation = false;
-            const rowsToProcess = new Set<ClientData>();
-
-            for (const mutation of mutations) {
-                const target = (mutation.target as HTMLElement);
-                if (!target || target.nodeType !== Node.ELEMENT_NODE) continue;
-                if (isInternalLikeElement(target) || target.closest?.(INTERNAL_LIKE_SELECTOR)) {
-                    continue;
-                }
-
-                let addedOrRemovedExternal = mutation.type === 'attributes';
-                for (const node of mutation.addedNodes) {
-                    if (node.nodeType === Node.ELEMENT_NODE && !isInternalLikeElement(node)) {
-                        addedOrRemovedExternal = true;
-                        if ((node as HTMLElement).getAttribute?.('role') === 'row' || (node as HTMLElement).classList?.contains('main-trackList-trackListRow')) {
-                            rowsToProcess.add(node);
-                        } else if ((node as HTMLElement).querySelectorAll) {
-                            (node as HTMLElement).querySelectorAll<HTMLElement>('.main-trackList-trackListRow, div[role="row"]:not([aria-rowindex="1"])').forEach(r => rowsToProcess.add(r));
-                        }
-                    }
-                }
-                if (!addedOrRemovedExternal) {
-                    for (const node of mutation.removedNodes) {
-                        if (node.nodeType === Node.ELEMENT_NODE && !isInternalLikeElement(node)) {
-                            addedOrRemovedExternal = true;
-                            break;
-                        }
-                    }
-                }
-
-                if (!addedOrRemovedExternal) continue;
-                hasExternalMutation = true;
-
-                const parentRow = target.closest?.('.main-trackList-trackListRow, div[role="row"]:not([aria-rowindex="1"])');
-                if (parentRow) rowsToProcess.add(parentRow);
-            }
-
-          if (!hasExternalMutation) return;
-
-          const currentUri = Spicetify.Player.data?.item?.uri;
-          if (currentUri && (currentUri.startsWith("spotify:track:") || currentUri.startsWith("spotify:local:"))) {
-              const npBar = document.querySelector<HTMLElement>('.main-nowPlayingWidget-nowPlaying .likeControl-wrapper, [data-testid^="now-playing-widget"] .likeControl-wrapper, .main-nowPlayingBar-left .likeControl-wrapper');
-              if (likeButtonConfig.nowPlayingBar && (!npBar || npBar.dataset.renderedUri !== currentUri)) {
-                  mountLikeButton(currentUri);
-              }
-
-              const rightSidebar = document.querySelector<HTMLElement>('.main-nowPlayingView-contextItemInfo, [data-testid="NPV_Panel_OpenDiv"], .Root__right-sidebar, aside:not(.main-nowPlayingBar-container)');
-              if (likeButtonConfig.nowPlayingView && rightSidebar) {
-                  const trackScope = document.querySelector<HTMLElement>('.main-nowPlayingView-contextItemInfo, [data-testid="NPV_Panel_OpenDiv"]');
-                  const npvContainer = document.querySelector<HTMLElement>('.likeControl-wrapper-npv');
-                  if (!npvContainer || (trackScope && !trackScope.contains(npvContainer)) || npvContainer.dataset.renderedUri !== currentUri) {
-                      mountLikeButtonNowPlayingView(currentUri);
-                  }
-              }
-          }
-
-          const watchFeedView = document.querySelector<HTMLElement>('[data-testid="watch-feed-view"]');
-          if (watchFeedView) {
-              mountLikeButtonWatchFeed();
-          }
-            rowsToProcess.forEach(likeButton_addLikeButtonToRow);
-        });
-
-        likeButton_tracklistObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-rowindex'] });
-        likeButton_observerInitialized = true;
-    };
-
-    likeButton_connectObserver();
-
-    document.addEventListener('boxsmix_likeButtonConfigChanged', () => {
-        if (!likeButtonConfig.trackRows) {
-            document.querySelectorAll<HTMLElement>('div[role="row"] .likeControl-wrapper, .main-trackList-trackListRow .likeControl-wrapper').forEach(el => {
-                Spicetify.ReactDOM.unmountComponentAtNode(el);
-                el.remove();
-            });
-            document.querySelectorAll<HTMLElement>('.boxsmix-like-button-injected').forEach(el => el.classList.remove('boxsmix-like-button-injected'));
-        } else {
-            const mainView = document.querySelector<HTMLElement>(".Root__main-view") || document.querySelector("main") || document.body;
-            if (mainView) likeButton_processTracklist(mainView);
-        }
-        mountLikeButton();
-        mountLikeButtonNowPlayingView();
-        mountLikeButtonWatchFeed();
-    });
-  }
-
   function onPageChange() {
-    likeButton_hideTooltip();
+    likeButton.onPageChange();
     insertButton();
     genreTags.updateArtistPageGenres();
     extraColumns.onPageChange();
-
-    if (showLikeButton) {
-        likeButton_connectObserver();
-        const currentUri = getCurrentUri();
-        const isSearch = Platform.History.location?.pathname?.startsWith('/search');
-        const mainView = document.querySelector('main');
-        if ((currentUri || isSearch) && likeButtonConfig.trackRows && mainView) likeButton_processTracklist(mainView);
-    }
   }
 
   const isOwnNpNode = (node) =>
-      node.nodeType === 1 && (
-          node.classList?.contains(NOW_PLAYING_DATA_CLASS) ||
-          node.classList?.contains('boxsmix-genre-container') ||
-          node.classList?.contains('likeControl-wrapper') ||
-          node.classList?.contains('likeControl-wrapper-npv')
-      );
+      node instanceof Element && node.matches(`.${NOW_PLAYING_DATA_CLASS}, .boxsmix-genre-container, ${likeWrapperSelector}`);
 
   const mainPageObserver = new MutationObserver((mutations) => {
       let shouldTrigger = false;
@@ -39809,7 +37475,7 @@ ${genreTagStyles}
       for (const mutation of mutations) {
           if (!shouldCheckNowPlaying && mutation.target?.nodeType === 1) {
               const inNpBar = (mutation.target as HTMLElement).closest?.('.main-nowPlayingBar-left, [data-testid^="now-playing-widget"]');
-              if (inNpBar && !inNpBar.closest<HTMLElement>('.main-nowPlayingView-panel') && !(mutation.target as HTMLElement).closest?.(`.${NOW_PLAYING_DATA_CLASS}, .boxsmix-genre-container, .likeControl-wrapper`)) {
+              if (inNpBar && !inNpBar.closest<HTMLElement>('.main-nowPlayingView-panel') && !(mutation.target as HTMLElement).closest?.(`.${NOW_PLAYING_DATA_CLASS}, .boxsmix-genre-container, ${likeWrapperSelector}`)) {
                   for (const n of mutation.addedNodes) {
                       if (n.nodeType === 1 && !isOwnNpNode(n)) {
                           shouldCheckNowPlaying = true;
@@ -39944,9 +37610,7 @@ ${genreTagStyles}
   loadSettings();
   getGenreMapping().catch(() => {});
 
-  if (showLikeButton) {
-    initializeLikeButtonFeature();
-  }
+  likeButton.applySettings();
 
   startBoxsmixScheduler(checkAndRunDedicatedJobs, checkAndRunJobs, SCHEDULER_INTERVAL_MINUTES * 60 * 1000);
 
