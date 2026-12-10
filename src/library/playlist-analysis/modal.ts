@@ -307,6 +307,7 @@ export async function showPlaylistAnalysisModal(
 					const features = (id ? statsMap[id] : undefined) ?? {}
 					return {
 						...track,
+						uri: track.uri,
 						features,
 						vibeScores: services.getVibeScores(features),
 					}
@@ -341,6 +342,7 @@ function showGenreSettings(
       </div>
     `
 	services.showSimpleInputModal({
+		mode: 'togglesAndNumber',
 		title: 'Genre Sources',
 		descriptionHtml,
 		saveButtonText: 'Done',
@@ -372,7 +374,14 @@ function showGenreSettings(
 			placeholder: '0',
 			disableWhenAllFalse: ['everynoise_artist'],
 		},
-		onSave: (nextConfig, _button, close) => {
+		onSave: (values, _button, close) => {
+			const nextConfig: AnalysisGenreConfig = {
+				spotify_track: values.spotify_track === true,
+				spotify_artist: values.spotify_artist === true,
+				everynoise_artist: values.everynoise_artist === true,
+				artist_limit:
+					typeof values.artist_limit === 'number' ? values.artist_limit : 0,
+			}
 			if (!hasAnalysisGenreSource(nextConfig)) {
 				services.showNotification(
 					'Please keep at least one genre source enabled.',

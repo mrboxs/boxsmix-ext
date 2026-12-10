@@ -1,5 +1,8 @@
 import { fetchMetadataWithTimeout } from '../effects.ts'
-import type { MetadataQuery, MetadataResponse } from '../models.ts'
+import type {
+	MetadataQuery,
+	MetadataResponse,
+} from '../../spotify/metadata/types.ts'
 import type {
 	ColumnAudioStats,
 	ColumnTrack,

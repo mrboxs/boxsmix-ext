@@ -1,4 +1,4 @@
-import type { ClientData } from '../../spotify/host.ts'
+import type { ClientData } from '../spotify/host.ts'
 
 type SaveFileType = {
 	description: string

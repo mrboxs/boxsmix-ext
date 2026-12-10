@@ -200,7 +200,10 @@ export function createDisplayGenres(
 			(missingSpotify.length > 0 || artists.length === 0)
 		const needSharedTrack =
 			needSpotifyTrackFallback || (deezer && isrc && !cachedDeezer)
-		const prefetchedKey = isrc && prefetchedTracks.has(isrc) ? isrc : track.uri
+		const prefetchedKey =
+			isrc && (prefetchedTracks.has(isrc) || !prefetchedTracks.get(track.uri))
+				? isrc
+				: track.uri
 		const needFreshTrack =
 			needSharedTrack && !prefetchedTracks.has(prefetchedKey)
 		const trackKey = isrc ?? track.uri

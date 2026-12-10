@@ -1,7 +1,9 @@
+import type { NumberSettingsDialogOptions } from '../ui/dialog-options.ts'
+import type { VibeScores, VibeSource, VibeTrack } from '../vibe-filter/types.ts'
 import type { BoxsmixHost } from '../../spotify/host.ts'
 import type { ArtistGenreRead } from '../artist-genres.ts'
 import type { ProgressCallback } from '../batch.ts'
-import type { AnalysisGenreConfig, AnalysisStorage } from './settings.ts'
+import type { AnalysisStorage } from './settings.ts'
 import type {
 	AnalysisAudioFeatures,
 	AnalysisAudioStats,
@@ -68,44 +70,12 @@ export type AnalysisGenreDependencies = {
 	isMoodDescriptor: (genre: string) => boolean
 }
 
-type GenreSettingsModal = {
-	title: string
-	descriptionHtml: string
-	saveButtonText: string
-	toggleOptions: Array<{
-		id: keyof AnalysisGenreConfig
-		label: string
-		checked: boolean
-	}>
-	numberOption: {
-		id: keyof AnalysisGenreConfig
-		label: string
-		subtext: string
-		value: number
-		min: number
-		step: number
-		placeholder: string
-		disableWhenAllFalse: Array<keyof AnalysisGenreConfig>
-	}
-	onSave: (
-		config: AnalysisGenreConfig,
-		button: HTMLButtonElement,
-		close: () => void
-	) => void
-}
-
 export type AnalysisVibeDefinition = {
 	id: string
 	label: string
 	icon: string
 	color: string
 	desc: string
-}
-
-type VibeScores = Partial<Record<string, number>>
-type TrackWithVibes = AnalysisTrack & {
-	features: AnalysisAudioFeatures
-	vibeScores: VibeScores
 }
 
 export type AnalysisModalDependencies = {
@@ -119,11 +89,11 @@ export type AnalysisModalDependencies = {
 	getVibeScores: (features: AnalysisAudioFeatures) => VibeScores
 	vibeDefinitions: ReadonlyArray<AnalysisVibeDefinition>
 	showNotification: (message: string, type: true | 'warning') => void
-	showSimpleInputModal: (options: GenreSettingsModal) => void
+	showSimpleInputModal: (options: NumberSettingsDialogOptions) => void
 	showVibeFilter: (
-		tracks: Array<TrackWithVibes>,
+		tracks: Array<VibeTrack>,
 		uri: string | null,
-		source: AnalysisSource
+		source: VibeSource
 	) => Promise<unknown>
 }
 

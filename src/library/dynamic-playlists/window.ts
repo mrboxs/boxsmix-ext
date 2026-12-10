@@ -400,11 +400,13 @@ export function showDynamicPlaylistsWindow(
 								})
 								if (linked) void executeJobRun(linked, false)
 							},
-							false,
-							'Select an existing playlist you own or paste its link.',
-							null,
-							false,
-							(selectedData) => validateTarget(selectedData, job.id)
+							{
+								isMultiSelect: false,
+								descriptionText:
+									'Select an existing playlist you own or paste its link.',
+								validateSelection: (selectedData) =>
+									validateTarget(selectedData, job.id),
+							}
 						)
 					} else if (recoveryChoice === 'neutral') {
 						await executeJobRun(job, true)
@@ -824,12 +826,13 @@ export function showDynamicPlaylistsWindow(
 					hasUserEditedName = true
 					renderTargetPlaylistSection()
 				},
-				false,
-				'Select an existing playlist you own to update in-place, or paste its link.',
-				null,
-				false,
-				(selectedData) =>
-					validateTarget(selectedData, isEditing ? jobToEdit.id : null)
+				{
+					isMultiSelect: false,
+					descriptionText:
+						'Select an existing playlist you own to update in-place, or paste its link.',
+					validateSelection: (selectedData) =>
+						validateTarget(selectedData, isEditing ? jobToEdit.id : null),
+				}
 			)
 		}
 
@@ -1106,10 +1109,7 @@ export function showDynamicPlaylistsWindow(
 								} else sources.splice(indexToChange, 1)
 								renderSources()
 							},
-							true,
-							'Search for source, paste a link, or select from your library.',
-							null,
-							true
+							{ isMultiSelect: true, isDynamic: true }
 						)
 					})
 				})
@@ -1347,10 +1347,7 @@ export function showDynamicPlaylistsWindow(
 					})
 					renderSources()
 				},
-				true,
-				'Search for source, paste a link, or select from your library.',
-				null,
-				true
+				{ isMultiSelect: true, isDynamic: true }
 			)
 		})
 
