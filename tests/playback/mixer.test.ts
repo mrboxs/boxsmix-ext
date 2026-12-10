@@ -22,6 +22,10 @@ const tracks: Array<Track> = ['a', 'b', 'c'].map((id) => ({
 	provider: 'context',
 }))
 const context = 'spotify:playlist:mix'
+const playlistOrigin = {
+	featureIdentifier: 'playlist',
+	referrerIdentifier: 'other',
+}
 const recipe = {
 	overlap: {
 		startAMs: 90000,
@@ -80,16 +84,14 @@ function setup({
 	)
 	const emit = vi.fn<(type: string, event?: unknown) => void>()
 	const events = { emit }
-	const play = vi.fn<PlayerAPI['play']>(
-		(_, __, { skipTo, seekTo: position }) => {
-			inPreview = false
-			at(
-				tracks.findIndex((track) => track.uri === skipTo.uri),
-				position,
-				{ repeat: state.repeat }
-			)
-		}
-	)
+	const play = vi.fn<PlayerAPI['play']>((_, __, options) => {
+		inPreview = false
+		at(
+			tracks.findIndex((track) => track.uri === options?.skipTo?.uri),
+			options?.seekTo ?? 0,
+			{ repeat: state.repeat }
+		)
+	})
 	const player: PlayerAPI = {
 		getState: () => state,
 		getQueue,
@@ -304,12 +306,13 @@ test('Premium chains previews and hands seek back to the original playback conte
 })
 
 test.each([
-	{ timesOut: false, hasMetadata: true },
-	{ timesOut: true, hasMetadata: true },
-	{ timesOut: true, hasMetadata: false },
+	{ outcome: 'continues', hasMetadata: true },
+	{ outcome: 'times out', hasMetadata: true },
+	{ outcome: 'times out', hasMetadata: false },
+	{ outcome: 'replays the original row', hasMetadata: false },
 ])(
-	'keeps the outgoing row during a rollback (timeout: $timesOut, metadata: $hasMetadata)',
-	async ({ timesOut, hasMetadata }) => {
+	'keeps the outgoing row during a rollback until the preview $outcome (metadata: $hasMetadata)',
+	async ({ outcome, hasMetadata }) => {
 		const app = setup()
 		const previewItem = (track: Track) => ({
 			...track,
@@ -344,7 +347,36 @@ test.each([
 			nextUp: [tracks[2]],
 		})
 
-		if (timesOut) {
+		if (outcome === 'replays the original row') {
+			const skipTo = { uri: tracks[0].uri, uid: tracks[0].uid }
+			app.play.mockImplementationOnce(
+				(_, __, options) =>
+					new Promise<void>((resolve) => {
+						setTimeout(() => {
+							app.at(0, options?.seekTo ?? 88500)
+							resolve()
+						}, 400)
+					})
+			)
+			await advance(1850)
+			const replay = app.player.play({ uri: context }, playlistOrigin, {
+				skipTo,
+			})
+			await advance(2200)
+			await replay
+			expect(app.play).toHaveBeenCalledExactlyOnceWith(
+				{ uri: context },
+				playlistOrigin,
+				{ skipTo, seekTo: 0 }
+			)
+			expect(app.player.getState()).toMatchObject({
+				item: tracks[0],
+				positionAsOfTimestamp: 0,
+			})
+			expect(app.mixer.session).toBeNull()
+			return
+		}
+		if (outcome === 'times out') {
 			await advance(2200)
 			expect(app.play).toHaveBeenCalledExactlyOnceWith(
 				{ uri: context },
@@ -384,6 +416,68 @@ test('notifies once at the beat-match overlap using a late-registered notifier',
 	await advance(1800)
 	expect(notify).toHaveBeenCalledTimes(1)
 })
+
+test.each([
+	{ startup: 'signal', replaySucceeds: true },
+	{ startup: 'failure', replaySucceeds: true },
+	{ startup: 'signal', replaySucceeds: false },
+	{ startup: 'signal', replaySucceeds: true, rejectSecondReplay: true },
+])(
+	'a chained preview waits for a pending replay ($startup, replay succeeds: $replaySucceeds, second rejects: $rejectSecondReplay)',
+	async ({ startup, replaySucceeds, rejectSecondReplay }) => {
+		const app = setup()
+		await advance()
+		app.at(0, 88500)
+		await advance()
+		app.at(1, 3000)
+		await advance(1600)
+
+		app.sendSignal.mockImplementationOnce(async () => {
+			if (rejectSecondReplay) {
+				await new Promise((resolve) => setTimeout(resolve, 2250))
+			}
+			app.at(2, 3000)
+		})
+		app.playTransitionPreview.mockImplementationOnce(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 250))
+			if (startup === 'failure') throw new Error('preview startup failed')
+			await app.player.sendSignal('automix-preview', previewSignal)
+		})
+		app.at(1, 88500)
+		await advance()
+		expect(app.mixer.session?.pendingIndex).toBe(2)
+		app.play.mockImplementationOnce(async (_, __, options) => {
+			if (startup === 'failure') app.stopPreview()
+			await new Promise((resolve) => setTimeout(resolve, 2200))
+			if (!replaySucceeds) throw new Error('replay failed')
+			app.stopPreview()
+			app.at(0, options?.seekTo ?? 88500)
+		})
+		const skipTo = { uri: tracks[0].uri, uid: tracks[0].uid }
+		const result = Promise.resolve(
+			app.player.play({ uri: context }, playlistOrigin, { skipTo })
+		).catch((error: unknown) => error)
+		if (rejectSecondReplay) {
+			app.play.mockRejectedValueOnce(new Error('second replay failed'))
+			await expect(
+				app.player.play({ uri: context }, playlistOrigin, { skipTo })
+			).rejects.toThrow('second replay failed')
+		}
+
+		await advance(1800)
+		const signalsBeforeReplay = app.sendSignal.mock.calls.length
+		const nativeBrokenBeforeReplay = app.mixer.nativeState.broken
+		await advance(1000)
+		expect(await result).toEqual(
+			replaySucceeds ? undefined : new Error('replay failed')
+		)
+		expect(app.player.getState()?.item).toEqual(tracks[replaySucceeds ? 0 : 2])
+		expect(signalsBeforeReplay).toBe(1)
+		expect(nativeBrokenBeforeReplay).toBe(false)
+		expect(app.sendSignal).toHaveBeenCalledTimes(replaySucceeds ? 1 : 2)
+		expect(app.mixer.nativeState.broken).toBe(false)
+	}
+)
 
 test.each([true, false])(
 	'respects notify=%s at Smooth fade start',
@@ -1074,6 +1168,36 @@ test('switching to Smooth fade during a native session replans the song already 
 	})
 })
 
+test.each([
+	{ delay: 100, input: { uri: context }, confirmed: false },
+	{ delay: 1600, input: context, confirmed: true },
+])(
+	'replaying the outgoing playlist row starts at zero (confirmed: $confirmed)',
+	async ({ delay, input, confirmed }) => {
+		const app = setup()
+		await advance()
+		app.at(0, 88500)
+		await advance()
+		app.at(1, 12000)
+		await advance(delay)
+		expect(app.mixer.session?.confirmed).toBe(confirmed)
+
+		const skipTo = { uri: tracks[0].uri, uid: tracks[0].uid, index: 0 }
+		const unhandled = Symbol('passed through')
+		app.play.mockReturnValueOnce(unhandled)
+		expect(app.player.play(null, playlistOrigin, { skipTo })).toBe(unhandled)
+		expect(app.play).toHaveBeenLastCalledWith(null, playlistOrigin, { skipTo })
+
+		await app.player.play(input, playlistOrigin, { skipTo })
+		expect(app.play).toHaveBeenLastCalledWith(input, playlistOrigin, {
+			skipTo,
+			seekTo: 0,
+		})
+		expect(app.mixer.session).toBeNull()
+		expect(app.mixer.nativeState.broken).toBe(false)
+	}
+)
+
 test('releases native preview hooks and falls back if the Spotify call rejects', async () => {
 	const app = setup()
 	app.playTransitionPreview.mockRejectedValueOnce(
@@ -1534,8 +1658,8 @@ test('a Boxsmix session selects the saved row hidden by a view with a duplicate 
 	app.player.play = playFromView
 	const rows = [tracks[0], tracks[1]]
 	recordPlaylistView(app.player, { uri: context, rows })
-	app.play.mockImplementationOnce((_, __, { seekTo }) =>
-		app.at(1, seekTo, { item: duplicate })
+	app.play.mockImplementationOnce((_, __, options) =>
+		app.at(1, options?.seekTo ?? 0, { item: duplicate })
 	)
 
 	await app.mixer.playLocalMix({
@@ -1568,9 +1692,9 @@ test('preview handback uses the original view order and selects the exact duplic
 	await advance()
 	app.at(1, 3000, { item: duplicate })
 	recordPlaylistView(app.player, { uri: context, rows: [tracks[1], tracks[2]] })
-	app.play.mockImplementationOnce((_, __, { seekTo }) => {
+	app.play.mockImplementationOnce((_, __, options) => {
 		app.stopPreview()
-		app.at(1, seekTo, { item: duplicate })
+		app.at(1, options?.seekTo ?? 0, { item: duplicate })
 	})
 
 	await app.player.seekTo(4000)
@@ -1588,18 +1712,31 @@ test('preview handback uses the original view order and selects the exact duplic
 	expect(app.mixer.session).toBeNull()
 })
 
-test('a Boxsmix session can advance normally when a pair has no transition', async () => {
+test('a Boxsmix session restarts the row that began its first preview after advancing normally', async () => {
 	const app = setup()
 	await app.mixer.playLocalMix({
 		context,
 		queue: [tracks[0], tracks[2], tracks[1]],
-		recipes: [null, null],
+		recipes: [null, recipe],
 	})
 	app.at(0, 119800)
 	await advance(400)
 	expect(app.player.getState()?.item).toEqual(tracks[2])
 	expect(app.mixer.upNext()).toEqual(tracks[1])
 	expect(app.playTransitionPreview).not.toHaveBeenCalled()
+
+	app.at(2, 88500)
+	await advance()
+	app.at(1, 12000)
+	await advance(1600)
+	expect(app.mixer.session?.index).toBe(2)
+	const skipTo = { uri: tracks[2].uri, uid: tracks[2].uid, index: 1 }
+	await app.player.play({ uri: context }, playlistOrigin, { skipTo })
+	expect(app.play).toHaveBeenLastCalledWith({ uri: context }, playlistOrigin, {
+		skipTo,
+		seekTo: 0,
+	})
+	expect(app.mixer.localMix).toBeUndefined()
 })
 
 test.each([1500, null])(
@@ -1696,7 +1833,7 @@ test.each(['disabled', 'repeat-one', 'enabled'])(
 		expect(app.player.getState()?.item).toEqual(
 			mode === 'enabled' ? tracks[1] : tracks[2]
 		)
-		const seekTo = app.play.mock.lastCall?.[2].seekTo ?? -1
+		const seekTo = app.play.mock.lastCall?.[2]?.seekTo ?? -1
 		if (mode === 'enabled') expect(seekTo).toBe(0)
 		else expect(seekTo).toBeGreaterThanOrEqual(119800)
 	}

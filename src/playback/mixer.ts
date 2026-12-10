@@ -1,3 +1,5 @@
+import { TimeoutError } from 'effect/Cause'
+import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import {
 	playSavedPlaylistRow,
@@ -48,6 +50,7 @@ interface LocalMix {
 
 interface Session {
 	context?: string
+	suspendedRow: Pick<Track, 'uri' | 'uid'>
 	playlistView?: ReturnType<typeof snapshotPlaylistView>
 	queue: Array<Track>
 	index: number
@@ -58,6 +61,7 @@ interface Session {
 	plan: NativePlan
 	confirmed: boolean
 	started: boolean
+	replays: Set<{ deadline: number; done: Deferred.Deferred<void> }>
 }
 
 interface Fade {
@@ -544,6 +548,29 @@ export function createMixer(spicetify: ReadySpicetify) {
 		)
 	}
 
+	function pendingReplay(active: Session) {
+		if (session !== active) return
+		const now = Date.now()
+		for (const replay of active.replays) {
+			if (now < replay.deadline) return replay
+		}
+	}
+
+	function waitForReplay(active: Session) {
+		return Effect.gen(function* () {
+			for (
+				let replay = pendingReplay(active);
+				replay;
+				replay = pendingReplay(active)
+			) {
+				yield* Deferred.await(replay.done).pipe(
+					Effect.timeout(Math.max(0, replay.deadline - Date.now())),
+					Effect.ignore
+				)
+			}
+		})
+	}
+
 	function playPreview(
 		next: NativePlan,
 		activeSession: Session,
@@ -565,11 +592,21 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 
 		return Effect.gen(function* () {
+			const runPromise = Effect.runPromiseWith(yield* Effect.context())
 			// The editor would pause playback and stop the running preview before starting a new one.
 			player.pause = () => Promise.resolve()
 			previewPlayer.isTransitionPreviewActive = () => false
-			player.sendSignal = function (signal, payload, ...args) {
-				if (signal === 'automix-preview') {
+			player.sendSignal = function sendSignal(signal, payload, ...args) {
+				if (signal !== 'automix-preview') {
+					return send.call(this, signal, payload, ...args)
+				}
+				const forward = (): unknown => {
+					if (session !== activeSession || player.sendSignal !== sendSignal) {
+						return Promise.resolve()
+					}
+					if (pendingReplay(activeSession)) {
+						return runPromise(waitForReplay(activeSession)).then(forward)
+					}
 					// Spotify can spend time preparing the preview before it sends the signal.
 					const current = state()
 					const startMs = sameTrack(current?.item, next.from)
@@ -580,12 +617,22 @@ export function createMixer(spicetify: ReadySpicetify) {
 					else {
 						log('could not patch preview position, using the Spotify lead-in')
 					}
-				}
-				if (signal === 'automix-preview') {
 					activeSession.signalSentAt ??= Date.now()
+					return send.call(this, signal, payload, ...args)
 				}
-				return send.call(this, signal, payload, ...args)
+				return forward()
 			}
+			const startupDeadline = Effect.gen(function* () {
+				yield* Effect.sleep(PREVIEW_START_TIMEOUT_MS)
+				while (pendingReplay(activeSession)) {
+					yield* waitForReplay(activeSession)
+					if (session !== activeSession) return
+					yield* Effect.sleep(PREVIEW_START_TIMEOUT_MS)
+				}
+				if (activeSession.signalSentAt === null) {
+					return yield* new TimeoutError()
+				}
+			})
 			yield* spotifyCall(async () => {
 				try {
 					await mixingAPI.playTransitionPreview?.(
@@ -604,12 +651,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 						planKey = ''
 					}
 				}
-			}).pipe(
-				Effect.timeout(PREVIEW_START_TIMEOUT_MS),
-				Effect.catchTag('TimeoutError', (error) =>
-					activeSession.signalSentAt !== null ? Effect.void : Effect.fail(error)
-				)
-			)
+			}).pipe(Effect.raceFirst(startupDeadline))
 		}).pipe(
 			Effect.ensuring(
 				Effect.sync(() => {
@@ -628,6 +670,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		busy = true
 		plan = null
 		planKey = ''
+		let firedSession: Session | null = null
 		Effect.runFork(
 			Effect.gen(function* () {
 				const chainFrom = session ? state() : undefined
@@ -661,6 +704,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 					preparedQueue = undefined
 					session = {
 						context: latest.context?.uri,
+						suspendedRow: { uri: latest.item.uri, uid: latest.item.uid },
 						playlistView: localMix
 							? undefined
 							: snapshotPlaylistView(
@@ -688,6 +732,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 						plan: next,
 						confirmed: false,
 						started: false,
+						replays: new Set(),
 					}
 				}
 				const previewOverlap = { ...next.overlap }
@@ -703,6 +748,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 				}
 				session.confirmed = false
 				session.started = false
+				firedSession = session
 
 				yield* playPreview(
 					session.plan,
@@ -711,7 +757,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 				)
 			}).pipe(
 				Effect.catchCause((error) =>
-					Effect.sync(() => {
+					Effect.gen(function* () {
+						if (firedSession) {
+							yield* waitForReplay(firedSession)
+							if (session !== firedSession) return
+						}
 						log('native transition failed', error)
 						if (session?.signalSentAt != null) return
 						if (!previewActive()) {
@@ -1172,7 +1222,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			active.signalSentAt !== null &&
 			item?.provider !== 'automix/preview' &&
 			item?.metadata?.is_transition_preview !== 'true' &&
-			sameTrack(item, active.queue[0])
+			sameTrack(item, active.suspendedRow)
 		)
 	}
 
@@ -1461,6 +1511,33 @@ export function createMixer(spicetify: ReadySpicetify) {
 	}
 
 	function installControls() {
+		const play = player.play.bind(player)
+		player.play = (...args) => {
+			const [context, , options] = args
+			const uri = typeof context === 'string' ? context : context?.uri
+			const active = session
+			if (
+				handingBack ||
+				!active?.context ||
+				uri !== active.context ||
+				!options?.skipTo ||
+				!sameTrack(options.skipTo, active.suspendedRow)
+			) {
+				return play(...args)
+			}
+			const raw = state()
+			const current = playbackDuringChain(raw)
+			const playing = currentTrack(active, current?.item)
+			if (
+				!playing ||
+				sameTrack(playing, active.suspendedRow) ||
+				(current === raw && !previewActive(current))
+			) {
+				return play(...args)
+			}
+			if (options.seekTo === undefined) args[2] = { ...options, seekTo: 0 }
+			return replaySuspendedRow(active, () => play(...args))
+		}
 		if (original.queue) {
 			const getQueue = original.queue
 			player.getQueue = () => {
@@ -1584,7 +1661,33 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 	}
 
+	async function replaySuspendedRow(active: Session, play: () => unknown) {
+		const replay = {
+			deadline: Date.now() + HANDOFF_OPERATION_TIMEOUT_MS,
+			done: Deferred.makeUnsafe<void>(),
+		}
+		active.replays.add(replay)
+		try {
+			const result = await play()
+			if (session === active) {
+				session = null
+				for (const pending of active.replays) {
+					Deferred.doneUnsafe(pending.done, Effect.void)
+				}
+				active.replays.clear()
+				replan()
+				setLocalMix(undefined)
+			}
+			return result
+		} finally {
+			if (active.replays.delete(replay)) {
+				Deferred.doneUnsafe(replay.done, Effect.void)
+			}
+		}
+	}
+
 	function checkSession(active: Session, current: PlaybackState, item: Track) {
+		if (pendingReplay(active)) return
 		const sinceFire = Date.now() - active.firedAt
 		if (!previewActive(current)) {
 			const confirmationDeadline =
