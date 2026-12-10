@@ -46,16 +46,21 @@ export interface PlayerAPI {
 	canSendSignal?(signal: string): boolean
 	skipTo?(track: Track): unknown
 	play(
-		context: {
-			uri?: string
-			url?: string
-			pages?: Array<{ items: ReadonlyArray<Pick<Track, 'uri' | 'uid'>> }>
-		},
+		context:
+			| {
+					uri?: string
+					url?: string
+					pages?: Array<{ items: ReadonlyArray<Pick<Track, 'uri' | 'uid'>> }>
+			  }
+			| string
+			| null
+			| undefined,
 		origin: { featureIdentifier: string; referrerIdentifier: string },
-		options: {
-			skipTo: { uri: string; uid?: string; index?: number }
-			seekTo: number
-		}
+		options?: {
+			skipTo?: { uri: string; uid?: string; index?: number }
+			seekTo?: number
+		},
+		...args: Array<unknown>
 	): unknown
 	pause: (this: PlayerAPI) => unknown
 	seekTo: (this: PlayerAPI, ms: number, ...args: Array<unknown>) => unknown

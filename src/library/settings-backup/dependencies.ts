@@ -1,3 +1,4 @@
+import type { SingleInputDialogOptions } from '../ui/dialog-options.ts'
 import type { createArtistDiscography } from '../artist-discography/controller.ts'
 import type { createChatController } from '../chat/controller.ts'
 import type { createDedicatedPlaylists } from '../dedicated-playlists/controller.ts'
@@ -12,15 +13,6 @@ import type { BoxsmixBackup } from './backup.ts'
 import type { NotificationHistory } from './notification-history.ts'
 import type { createLibraryPreferences } from './preferences.ts'
 import type { createSettingsStorage, SettingsStorage } from './storage.ts'
-
-type SettingsInput = {
-	title: string
-	inputLabel: string
-	inputValue: string
-	dropdownOptions?: Array<{ value: string; label: string }>
-	subtextHtml?: string
-	onSave: (value: string, button: HTMLButtonElement, close: () => void) => void
-}
 
 export type SettingsModalDependencies = {
 	storage: SettingsStorage
@@ -69,7 +61,7 @@ export type SettingsModalDependencies = {
 		escapeHtml: (text: string, fallback?: string) => string
 		preventDragCloseModal(signal: AbortSignal): void
 		closeMenu(): void
-		showSimpleInputModal(options: SettingsInput): void
+		showSimpleInputModal(options: SingleInputDialogOptions): void
 	}
 }
 

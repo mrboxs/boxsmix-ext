@@ -186,7 +186,9 @@ export function calculateAnalysisStatistics(
 			const tempo = audio.tempo ? Number(audio.tempo) : 120
 			if (tempo > 0) tempoList.push(tempo)
 
-			const scores = Object.entries(services.getVibeScores(audio))
+			const scores = Object.entries<number | undefined>(
+				services.getVibeScores(audio)
+			)
 			const sum = scores.reduce((total, [, score]) => total + (score ?? 0), 0)
 			if (sum > 0) {
 				totalContextTracks++

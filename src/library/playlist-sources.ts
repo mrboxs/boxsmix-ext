@@ -11,13 +11,17 @@ export type PlaylistSource = {
 	isPinned?: boolean
 }
 
+export type PlaylistSourcePickerOptions = {
+	isMultiSelect?: boolean
+	descriptionText?: string
+	onCancel?: (() => void) | null
+	isDynamic?: boolean
+	validateSelection?: ((sources: Array<PlaylistSource>) => Promise<void>) | null
+}
+
 export type ShowChangeSourceModal = (
 	title: string,
 	library: Promise<Array<PlaylistSource>>,
 	onSourceChanged: (sources: Array<PlaylistSource>) => void,
-	isMultiSelect?: boolean,
-	description?: string,
-	onCancel?: (() => void) | null,
-	isDynamic?: boolean,
-	validateSelection?: ((sources: Array<PlaylistSource>) => Promise<void>) | null
+	options?: PlaylistSourcePickerOptions
 ) => Promise<void>

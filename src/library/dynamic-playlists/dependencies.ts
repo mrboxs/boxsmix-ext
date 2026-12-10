@@ -1,3 +1,4 @@
+import type { SingleInputDialogOptions } from '../ui/dialog-options.ts'
 import type { BoxsmixHost } from '../../spotify/host.ts'
 import type { GenreCatalog } from '../genre-tags/types.ts'
 import type {
@@ -39,6 +40,7 @@ type Tracks = Array<DynamicTrack>
 type GenreResults = {
 	rawTrackGenres: ReadonlyMap<string, RawTrackGenres>
 	trackGenreMap: ReadonlyMap<string, Array<GenreTag>>
+	deezerIncomplete?: boolean
 }
 
 export type DynamicTrackSources = {
@@ -187,17 +189,6 @@ export type DynamicPlaylists = {
 	toBase64: (url: string) => Promise<string>
 }
 
-type SimpleInputOptions = {
-	title: string
-	inputLabel: string
-	inputPlaceholder: string
-	onSave: (
-		value: string,
-		button: HTMLButtonElement,
-		close: () => void
-	) => void | Promise<void>
-}
-
 export type DynamicUi = {
 	showNotification: (
 		text: string,
@@ -207,7 +198,7 @@ export type DynamicUi = {
 	showConfirmationModal: (
 		options: ConfirmationOptions & { checkboxLabel?: undefined }
 	) => Promise<string>
-	showSimpleInputModal: (options: SimpleInputOptions) => void
+	showSimpleInputModal: (options: SingleInputDialogOptions) => void
 	showChangeSourceModal: ShowChangeSourceModal
 	escapeHtml: (value: string | null | undefined, fallback?: string) => string
 	placeholderSvg: string
