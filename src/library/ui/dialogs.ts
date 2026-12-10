@@ -216,7 +216,7 @@ export function createLibraryDialogs(
                     ${opt.subtext ? `<span style="color: #b3b3b3; font-size: 13px; margin-top: 4px; line-height: 1.4;">${opt.subtext}</span>` : ''}
                 </div>
                 <label class="sp-simple-switch" style="flex-shrink: 0;">
-                    <input type="checkbox" id="sp-toggle-${opt.id}" ${opt.checked ? 'checked' : ''}>
+                    <input type="checkbox" id="sp-toggle-${escapeHtml(opt.id, '')}" ${opt.checked ? 'checked' : ''}>
                     <span class="sp-simple-slider"></span>
                 </label>
             </div>
@@ -227,10 +227,10 @@ export function createLibraryDialogs(
 				inputHtml += `
                 <div id="sp-simple-number-row" style="display: flex; justify-content: space-between; align-items: center; gap: 15px; border-top: 1px solid rgba(255,255,255,0.08); margin-top: 8px; padding-top: 14px; transition: opacity 0.2s;">
                     <div style="display: flex; flex-direction: column; flex: 1;">
-                        <label for="sp-number-${numberOption.id}" style="color: #e5e5e5; font-size: 16px;">${numberOption.label}</label>
+                        <label for="sp-number-${escapeHtml(numberOption.id, '')}" style="color: #e5e5e5; font-size: 16px;">${numberOption.label}</label>
                         ${numberOption.subtext ? `<span style="color: #b3b3b3; font-size: 13px; margin-top: 4px; line-height: 1.4;">${numberOption.subtext}</span>` : ''}
                     </div>
-                    <input type="number" id="sp-number-${numberOption.id}" min="${numberOption.min ?? 0}" step="${numberOption.step ?? 50}" value="${numberOption.value ?? 0}" placeholder="${numberOption.placeholder ?? '0'}" style="width: 84px; padding: 7px 10px; border-radius: 8px; border: 1px solid #3a3a3a; background: #282828; color: #fff; font-size: 14px; font-weight: 600; text-align: center; outline: none; flex-shrink: 0;">
+                    <input type="number" id="sp-number-${escapeHtml(numberOption.id, '')}" min="${numberOption.min ?? 0}" step="${numberOption.step ?? 50}" value="${numberOption.value ?? 0}" placeholder="${numberOption.placeholder ?? '0'}" style="width: 84px; padding: 7px 10px; border-radius: 8px; border: 1px solid #3a3a3a; background: #282828; color: #fff; font-size: 14px; font-weight: 600; text-align: center; outline: none; flex-shrink: 0;">
                 </div>
             `
 			}
@@ -344,13 +344,13 @@ export function createLibraryDialogs(
 		addHoverEffect(saveButton, '#1ED760', '#3BE377')
 		addHoverEffect(cancelButton, '#333333', '#444444')
 
-		const numberField = (
-			toggleOptions && numberOption
-				? modalContainer.querySelector<HTMLElement>(
-						`#sp-number-${numberOption.id}`
-					)
-				: null
-		) as HTMLInputElement
+		const getToggle = (id: string) =>
+			shadowRoot.getElementById(`sp-toggle-${id}`) as HTMLInputElement | null
+		const numberField = numberOption
+			? (shadowRoot.getElementById(
+					`sp-number-${numberOption.id}`
+				) as HTMLInputElement | null)
+			: null
 		const numberRow =
 			toggleOptions && numberOption
 				? modalContainer.querySelector<HTMLElement>('#sp-simple-number-row')
@@ -363,17 +363,13 @@ export function createLibraryDialogs(
 		) {
 			const syncNumberRowState = () => {
 				const anyActive = numberOption.disableWhenAllFalse.some(
-					(id) =>
-						modalContainer.querySelector<HTMLInputElement>(`#sp-toggle-${id}`)
-							?.checked
+					(id) => getToggle(id)?.checked
 				)
 				numberField.disabled = !anyActive
 				numberRow.style.opacity = anyActive ? '1' : '0.45'
 			}
 			numberOption.disableWhenAllFalse.forEach((id) => {
-				modalContainer
-					.querySelector<HTMLElement>(`#sp-toggle-${id}`)
-					?.addEventListener('change', syncNumberRowState)
+				getToggle(id)?.addEventListener('change', syncNumberRowState)
 			})
 			syncNumberRowState()
 		}
@@ -393,20 +389,23 @@ export function createLibraryDialogs(
 
 		saveButton.addEventListener('click', () => {
 			if (options.mode === 'toggles' || options.mode === 'togglesAndNumber') {
-				const results: Record<string, boolean> = {}
-				options.toggleOptions.forEach((opt) => {
-					results[opt.id] = modalContainer.querySelector<HTMLInputElement>(
-						`#sp-toggle-${opt.id}`
-					).checked
-				})
-				if (options.mode === 'togglesAndNumber') {
-					const values: Record<string, boolean | number> = results
-					if (numberField) {
-						const parsed = parseInt(numberField.value, 10)
-						values[options.numberOption.id] =
-							Number.isFinite(parsed) && parsed > 0 ? parsed : 0
-					}
-					options.onSave(values, saveButton, closeModal)
+				const results = Object.fromEntries(
+					options.toggleOptions.map(({ id }) => [
+						id,
+						getToggle(id)?.checked ?? false,
+					])
+				)
+				if (options.mode === 'togglesAndNumber' && numberField) {
+					const parsed = parseInt(numberField.value, 10)
+					options.onSave(
+						{
+							...results,
+							[options.numberOption.id]:
+								Number.isFinite(parsed) && parsed > 0 ? parsed : 0,
+						},
+						saveButton,
+						closeModal
+					)
 				} else {
 					options.onSave(results, saveButton, closeModal)
 				}

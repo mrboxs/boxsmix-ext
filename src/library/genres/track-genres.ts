@@ -568,7 +568,7 @@ export function createTrackGenres({
 						cachedGenresByUri.forEach((val) => {
 							val._turso_checked = true
 
-							val._deezer_checked = true
+							val._deezer_checked = Array.isArray(val.deezer_genres)
 							val._sp_artist_checked =
 								readTrackSpotifyArtistGenres(val.spotify_artist_genres) !==
 								undefined
@@ -662,7 +662,9 @@ export function createTrackGenres({
 						const flattenedVal = flattenAudioFeatures(val)
 						flattenedVal._turso_checked = true
 
-						flattenedVal._deezer_checked = true
+						flattenedVal._deezer_checked = Array.isArray(
+							flattenedVal.deezer_genres
+						)
 						flattenedVal._sp_artist_checked =
 							readTrackSpotifyArtistGenres(
 								flattenedVal.spotify_artist_genres
@@ -695,6 +697,8 @@ export function createTrackGenres({
 					const spotifyGenres = readTrackSpotifyArtistGenres(
 						existingData?.spotify_artist_genres
 					)
+					let deezerChecked = existingData?._deezer_checked === true
+					let deezer_genres = existingData?.deezer_genres || []
 					const trackDetails = Spicetify.URI.isLocal(trackUri)
 						? null
 						: preFetchedTrackDetails ||
@@ -707,24 +711,19 @@ export function createTrackGenres({
 						return {
 							isrc: null,
 							spotify_artist_genres: spotifyGenres,
-							deezer_genres: [],
+							deezer_genres,
 							apple_music_genres: [],
 							release_date: null,
 							_turso_checked: true,
-							_deezer_checked: reqSources.deezer,
+							_deezer_checked: deezerChecked,
 							_sp_artist_checked: existingData?._sp_artist_checked === true,
 						}
 					}
 
 					const isrc = trackDetails.external_ids?.isrc || null
-					let deezer_genres = existingData?.deezer_genres || []
-					if (
-						reqSources.deezer &&
-						!existingData?._deezer_checked &&
-						isrc &&
-						deezerGatewayUrl
-					) {
+					if (reqSources.deezer && !deezerChecked && isrc && deezerGatewayUrl) {
 						deezer_genres = await getDeezerGenres(isrc, deezerGatewayUrl)
+						deezerChecked = true
 					}
 
 					const apple_music_genres = existingData?.apple_music_genres || []
@@ -744,7 +743,7 @@ export function createTrackGenres({
 						apple_music_genres,
 						release_date: releaseDateInDays,
 						_turso_checked: true,
-						_deezer_checked: reqSources.deezer || existingData?._deezer_checked,
+						_deezer_checked: deezerChecked,
 						_sp_artist_checked: existingData?._sp_artist_checked === true,
 					}
 				}
@@ -942,6 +941,11 @@ export function createTrackGenres({
 
 		const finalGenresMap = new Map()
 		const trackGenreMap = new Map()
+		const nativeScoresByUri = (
+			nativeTrackMap as Map<string, Array<string>> & {
+				_scoresMap?: Map<string, ClientData>
+			}
+		)._scoresMap
 
 		tracks.forEach((track, idx) => {
 			const uri = track.uri
@@ -951,30 +955,16 @@ export function createTrackGenres({
 			const sessionPrev = sessionGenreCache.get(uri) || null
 			const extData = externalMap.get(uri) || sessionPrev || {}
 
-			let nativeGenres = isLocal
+			const nativeGenres = isLocal
 				? []
-				: (extData.spotify_track_genres ?? sessionPrev?.spotify_track_genres)
-			let nativeScores = isLocal
+				: (nativeTrackMap.get(uri) ??
+					sessionPrev?.spotify_track_genres ??
+					(reqSources.spotify_track ? [] : undefined))
+			const nativeScores = isLocal
 				? null
-				: extData._spotify_track_genre_scores ||
-					sessionPrev?._spotify_track_genre_scores ||
-					null
-			if (reqSources.spotify_track && !isLocal) {
-				nativeGenres =
-					nativeTrackMap.get(uri) ||
-					extData.spotify_track_genres ||
-					sessionPrev?.spotify_track_genres ||
-					[]
-				nativeScores =
-					(
-						nativeTrackMap as Map<string, Array<string>> & {
-							_scoresMap?: Map<string, ClientData>
-						}
-					)._scoresMap?.get(uri) ||
-					extData._spotify_track_genre_scores ||
-					sessionPrev?._spotify_track_genre_scores ||
-					null
-			}
+				: (nativeScoresByUri?.get(uri) ??
+					sessionPrev?._spotify_track_genre_scores ??
+					null)
 
 			const trackArtistIds =
 				!isLocal && (reqSources.everynoise_artist || reqSources.spotify_artist)
@@ -1015,7 +1005,7 @@ export function createTrackGenres({
 				if (!isNaN(ms)) parsedReleaseDate = Math.floor(ms / 86400000)
 			}
 
-			const trackRecord = {
+			const sharedRecord = {
 				isrc:
 					extData.isrc ||
 					sessionPrev?.isrc ||
@@ -1029,17 +1019,13 @@ export function createTrackGenres({
 				apple_music_genres:
 					extData.apple_music_genres || sessionPrev?.apple_music_genres || [],
 				everynoise_artist_genres: enGenres,
-				spotify_track_genres: nativeGenres,
-				_spotify_track_genre_scores: nativeScores,
 				release_date: parsedReleaseDate,
 				_turso_checked: Boolean(
 					extData._turso_checked || sessionPrev?._turso_checked
 				),
 
 				_deezer_checked:
-					extData._deezer_checked ||
-					sessionPrev?._deezer_checked ||
-					reqSources.deezer,
+					extData._deezer_checked ?? sessionPrev?._deezer_checked ?? false,
 				_sp_artist_checked: Boolean(
 					extData._sp_artist_checked ||
 					sessionPrev?._sp_artist_checked ||
@@ -1053,9 +1039,16 @@ export function createTrackGenres({
 					sessionPrev?._everynoise_checked,
 			}
 
+			const trackRecord = {
+				...sharedRecord,
+				spotify_track_genres: nativeGenres,
+				_spotify_track_genre_scores: nativeScores,
+			}
 			finalGenresMap.set(uri, trackRecord)
 			sessionGenreCache.set(uri, trackRecord)
-			if (trackRecord.isrc) sessionGenreCache.set(trackRecord.isrc, trackRecord)
+			if (sharedRecord.isrc) {
+				sessionGenreCache.set(sharedRecord.isrc, sharedRecord)
+			}
 
 			const combined = []
 			if (reqSources.spotify_track && nativeGenres?.length)

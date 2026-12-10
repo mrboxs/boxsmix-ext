@@ -1,6 +1,7 @@
 import type { BoxsmixHost } from '../../spotify/host.ts'
 import { copyIconSVG, pauseIconSvg, playIconSvg } from '../icons.ts'
 import type { SortTrack } from '../models.ts'
+import { copyText } from './clipboard.ts'
 
 const linkIconSVG = `<svg width="14px" height="14px" viewBox="0 0 24 24" fill="none"><path d="M14 7H16C18.7614 7 21 9.23858 21 12C21 14.7614 18.7614 17 16 17H14M10 7H8C5.23858 7 3 9.23858 3 12C3 14.7614 5.23858 17 8 17H10M8 12H16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
 
@@ -49,7 +50,7 @@ export function createTrackPreview(
 				itemsHtml += `<button class="sp-row-menu-item" data-action="copy-album-link">${linkIconSVG}<span>Copy Album Link</span></button>`
 			menuEl.innerHTML = itemsHtml
 
-			menuEl.addEventListener('click', (evt) => {
+			menuEl.addEventListener('click', async (evt) => {
 				evt.stopPropagation()
 				const item = (evt.target as HTMLElement).closest<HTMLElement>(
 					'.sp-row-menu-item'
@@ -60,8 +61,11 @@ export function createTrackPreview(
 				if (action === 'copy-info') textToCopy = `${title} - ${artist}`
 				else if (action === 'copy-track-link') textToCopy = trackLink
 				else if (action === 'copy-album-link') textToCopy = albumLink
-				if (textToCopy) navigator.clipboard.writeText(textToCopy)
-				close()
+				if (!textToCopy) return
+				const copied = await copyText(textToCopy)
+				if (activeMenu !== menuEl) return
+				if (copied) close()
+				else Spicetify.showNotification('Failed to copy to clipboard.', true)
 			})
 
 			shadowRoot.appendChild(menuEl)
@@ -299,7 +303,7 @@ export function createTrackPreview(
 		}
 
 		let currentTrack = null
-		let isDragging = false
+		let dragTrackKey: string | null = null
 		let dragProgressRatio = 0
 		let activeDurationMs = 0
 		let pollTimer = null
@@ -439,7 +443,7 @@ export function createTrackPreview(
 		}
 
 		const tick = () => {
-			if (isDragging) return
+			if (dragTrackKey !== null) return
 			const rawProg = Spicetify.Player.getProgress() || 0
 			const dur = Spicetify.Player.getDuration() || activeDurationMs || 0
 
@@ -486,12 +490,15 @@ export function createTrackPreview(
 		}
 
 		const onSongChange = () => {
+			if (dragTrackKey !== null && dragTrackKey !== getPlayingTrackKey()) {
+				onDragCancel()
+			}
 			const active = getPlayerActiveTrack()
 			if (active) setTrack(active, false)
 		}
 
 		const onBarHoverMove = (e) => {
-			if (isDragging) return
+			if (dragTrackKey !== null) return
 			const clientX = e.touches?.[0]?.clientX ?? e.clientX
 			if (clientX == null) return
 			const rect = progressBar.getBoundingClientRect()
@@ -506,12 +513,12 @@ export function createTrackPreview(
 		}
 
 		const onBarHoverLeave = () => {
-			if (isDragging) return
+			if (dragTrackKey !== null) return
 			progressHover.style.width = '0%'
 		}
 
 		const onDragMove = (e) => {
-			if (!isDragging) return
+			if (dragTrackKey === null) return
 			if (e.cancelable && e.type === 'touchmove') e.preventDefault()
 			const clientX = e.touches?.[0]?.clientX ?? e.clientX
 			if (clientX == null) return
@@ -527,19 +534,39 @@ export function createTrackPreview(
 			tooltipEl.style.left = `${dragProgressRatio * 100}%`
 		}
 
-		const onDragEnd = () => {
-			if (!isDragging) return
-			isDragging = false
+		const getPlayingTrackKey = () => {
+			const item = Spicetify.Player.data?.item
+			return `${item?.uri ?? ''}\n${item?.uid ?? ''}`
+		}
+
+		const clearDrag = () => {
+			if (dragTrackKey === null) return
+			dragTrackKey = null
 			progressBar.classList.remove('is-dragging')
 			progressHover.style.width = '0%'
 			window.removeEventListener('mousemove', onDragMove)
 			window.removeEventListener('mouseup', onDragEnd)
 			window.removeEventListener('touchmove', onDragMove)
 			window.removeEventListener('touchend', onDragEnd)
-			window.removeEventListener('touchcancel', onDragEnd)
+			window.removeEventListener('touchcancel', onDragCancel)
 			window.removeEventListener('blur', onDragEnd)
 			document.removeEventListener('mouseleave', onDragEnd)
+		}
 
+		const onDragCancel = () => {
+			if (dragTrackKey === null) return
+			clearDrag()
+			lastSeekTime = 0
+			tick()
+		}
+
+		const onDragEnd = () => {
+			if (dragTrackKey === null) return
+			if (dragTrackKey !== getPlayingTrackKey()) {
+				onDragCancel()
+				return
+			}
+			clearDrag()
 			const dur = Spicetify.Player.getDuration() || activeDurationMs || 0
 			const seekMs = dragProgressRatio * dur
 			lastSeekTime = Date.now()
@@ -550,12 +577,12 @@ export function createTrackPreview(
 
 		const onDragStart = (e) => {
 			e.stopPropagation()
-			isDragging = true
+			const clientX = e.touches?.[0]?.clientX ?? e.clientX
+			if (clientX == null) return
+			dragTrackKey = getPlayingTrackKey()
 			progressBar.classList.add('is-dragging')
 			activeDurationMs =
 				currentTrack?.durationMs || Spicetify.Player.getDuration() || 0
-			const clientX = e.touches?.[0]?.clientX ?? e.clientX
-			if (clientX == null) return
 			const rect = progressBar.getBoundingClientRect()
 			dragProgressRatio = Math.max(
 				0,
@@ -572,7 +599,7 @@ export function createTrackPreview(
 			window.addEventListener('mouseup', onDragEnd)
 			window.addEventListener('touchmove', onDragMove, { passive: false })
 			window.addEventListener('touchend', onDragEnd)
-			window.addEventListener('touchcancel', onDragEnd)
+			window.addEventListener('touchcancel', onDragCancel)
 			window.addEventListener('blur', onDragEnd)
 			document.addEventListener('mouseleave', onDragEnd)
 		}
@@ -607,13 +634,7 @@ export function createTrackPreview(
 			if (isDestroyed) return
 			isDestroyed = true
 			stopPolling()
-			window.removeEventListener('mousemove', onDragMove)
-			window.removeEventListener('mouseup', onDragEnd)
-			window.removeEventListener('touchmove', onDragMove)
-			window.removeEventListener('touchend', onDragEnd)
-			window.removeEventListener('touchcancel', onDragEnd)
-			window.removeEventListener('blur', onDragEnd)
-			document.removeEventListener('mouseleave', onDragEnd)
+			clearDrag()
 			Spicetify.Player.removeEventListener('onplaypause', onPlayPause)
 			Spicetify.Player.removeEventListener('songchange', onSongChange)
 			element.remove()

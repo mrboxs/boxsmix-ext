@@ -254,6 +254,52 @@ describe('Genre Tags settings and presentation', () => {
 })
 
 describe('Genre Tags provider and Blacklist integration', () => {
+	it('looks up an ISRC discovered during playback after a prefetched track ID miss', async () => {
+		const deps = services()
+		deps.data.prefetchedTracks.set(track.uri, null)
+		deps.data.getCoreIsrc.mockResolvedValue(isrc)
+		const row = { spotify_artist_genres: ['hip hop'], deezer_genres: ['pop'] }
+		deps.data.getSharedTrackGenres.mockResolvedValue(
+			Object.assign(new Map([[isrc, row]]), { _queriedKeys: new Set([isrc]) })
+		)
+		const display = createDisplayGenres(
+			{
+				...defaultGenreTagsSettings,
+				genreSourcesNpSpotify: true,
+				genreSourcesNpDeezer: true,
+			},
+			deps
+		)
+
+		expect(await display.fetchDisplayGenres({ uri: track.uri })).toEqual(
+			genreMap({ 'hip hop': ['Spotify Artist'], pop: ['Deezer Album'] })
+		)
+		expect(deps.data.getSharedTrackGenres).toHaveBeenCalledExactlyOnceWith(
+			[isrc],
+			'isrcs'
+		)
+		expect(deps.data.getDeezerGenres).not.toHaveBeenCalled()
+		expect(deps.data.prefetchedTracks.get(isrc)).toBe(row)
+	})
+
+	it('keeps a prefetched track ID miss when playback still has no ISRC', async () => {
+		const deps = services()
+		deps.data.prefetchedTracks.set(track.uri, null)
+		const display = createDisplayGenres(
+			{
+				...defaultGenreTagsSettings,
+				genreSourcesNpSpotify: true,
+				genreSourcesNpDeezer: true,
+			},
+			deps
+		)
+
+		expect(await display.fetchDisplayGenres({ uri: track.uri })).toEqual(
+			new Map()
+		)
+		expect(deps.data.getSharedTrackGenres).not.toHaveBeenCalled()
+	})
+
 	it('uses shared prefetch and supplies the same source labels to Blacklist readers', async () => {
 		const deps = services()
 		deps.data.spotifyArtists.set('a', ['pop'])

@@ -139,8 +139,8 @@ function genreFetcher(
 		fetchNativeSpotifyTrackGenresBatch: createNativeTrackGenres(() => ({
 			fetch,
 		})).fetchNativeSpotifyTrackGenresBatch,
-		fetchCoreMetadataBatch: () =>
-			Promise.resolve(new Map([[trackUri, { isrc }]])),
+		fetchCoreMetadataBatch: (uris) =>
+			Promise.resolve(new Map(uris.map((uri) => [uri, { isrc }]))),
 		fetchInternalTrackMetadata: () => Promise.resolve(null),
 		getGenreFilterSources: () => ({ ...sources }),
 		setProgress: vi.fn(),
@@ -175,20 +175,64 @@ test('retries failed and omitted genre reads while caching confirmed empty resul
 	})
 })
 
+test('keeps native genre reads isolated between tracks that share an ISRC', async () => {
+	vi.mocked(requestBackend).mockImplementation((url) =>
+		Promise.resolve(
+			Response.json(
+				String(url).includes('/providers/deezer') ? { isNotFound: true } : {}
+			)
+		)
+	)
+	const fetch = vi
+		.fn<MetadataClient['fetch']>()
+		.mockResolvedValueOnce(entityResponse(6, genre(trackUri)))
+		.mockResolvedValueOnce(
+			entityResponse(6, {
+				entityUri: secondUri,
+				header: { statusCode: 503 },
+			})
+		)
+		.mockResolvedValueOnce(entityResponse(6, genre(secondUri)))
+	const fetchGenres = genreFetcher(setup(), fetch, {
+		spotify_track: true,
+		deezer: true,
+	})
+	const secondTrack = { ...track, uri: secondUri }
+	const first = await fetchGenres([track])
+	expect(first.rawTrackGenres.get(trackUri)?.spotify_track_genres).toEqual([
+		'techno',
+	])
+
+	const failed = await fetchGenres([secondTrack])
+	expect(failed.trackGenreMap.get(secondUri)).toEqual([])
+	expect(
+		failed.rawTrackGenres.get(secondUri)?._spotify_track_genre_scores
+	).toBeNull()
+
+	const recovered = await fetchGenres([secondTrack])
+	expect(recovered.rawTrackGenres.get(secondUri)?.spotify_track_genres).toEqual(
+		['techno']
+	)
+	expect(fetch).toHaveBeenCalledTimes(3)
+})
+
 test.each([false, true])(
 	'finishes the Deezer scan after HTTP 503s, with recovery enabled = %s',
 	async (recovers) => {
 		vi.useFakeTimers()
 		let requests = 0
+		let gatewayRecovered = false
 		vi.mocked(requestBackend).mockImplementation((url) => {
 			if (!String(url).includes('/providers/deezer')) {
 				return Promise.resolve(Response.json({}))
 			}
 			requests++
 			return Promise.resolve(
-				recovers && requests > 1
-					? Response.json({ data: { genres: { data: [{ name: 'house' }] } } })
-					: new Response(null, { status: 503 })
+				gatewayRecovered
+					? Response.json({ isNotFound: true })
+					: recovers && requests > 1
+						? Response.json({ data: { genres: { data: [{ name: 'house' }] } } })
+						: new Response(null, { status: 503 })
 			)
 		})
 		const fetch = vi
@@ -211,6 +255,7 @@ test.each([false, true])(
 		expect(complete).toHaveBeenCalledTimes(1)
 		expect(requests).toBe(recovers ? 2 : 10)
 		const result = await scan
+		expect(result.rawTrackGenres.get(trackUri)?._deezer_checked).toBe(recovers)
 		expect(result.rawTrackGenres.get(trackUri)?.deezer_genres).toEqual(
 			recovers ? ['house'] : []
 		)
@@ -219,6 +264,18 @@ test.each([false, true])(
 				expect.objectContaining({ name: 'techno', source: 'spotify_track' }),
 			])
 		)
+		if (!recovers) {
+			gatewayRecovered = true
+			const reopened = fetchGenres([track])
+			await vi.advanceTimersByTimeAsync(1000)
+			const retry = await reopened
+			expect(requests).toBe(11)
+			expect(retry.rawTrackGenres.get(trackUri)?._deezer_checked).toBe(true)
+			expect(retry.rawTrackGenres.get(trackUri)?.deezer_genres).toEqual([])
+
+			await fetchGenres([track])
+			expect(requests).toBe(11)
+		}
 	}
 )
 

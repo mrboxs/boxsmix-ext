@@ -25,6 +25,15 @@ export function createKeywordInput({
 	showNotification,
 	showSimpleInputModal,
 }: KeywordInputDependencies) {
+	function readSavedKeywordGroups() {
+		const groups: Record<string, Array<string>> = Object.create(null)
+		Object.assign(
+			groups,
+			JSON.parse(localStorage.getItem(STORAGE_KEY_KEYWORD_GROUPS) || '{}')
+		)
+		return groups
+	}
+
 	function createKeywordTag(
 		keyword,
 		container,
@@ -33,20 +42,17 @@ export function createKeywordInput({
 	) {
 		const tag = document.createElement('span')
 		tag.className = 'keyword-tag'
-		tag.innerHTML = `
-            ${keyword}
-            <span class="keyword-tag-remove">×</span>
-        `
-
-		tag
-			.querySelector<HTMLElement>('.keyword-tag-remove')
-			.addEventListener('click', (e) => {
-				e.preventDefault()
-				e.stopPropagation()
-				tag.remove()
-				keywordSet.delete(keyword)
-				onUpdateCallback()
-			})
+		const removeButton = document.createElement('span')
+		removeButton.className = 'keyword-tag-remove'
+		removeButton.textContent = '×'
+		tag.append(document.createTextNode(keyword), removeButton)
+		removeButton.addEventListener('click', (e) => {
+			e.preventDefault()
+			e.stopPropagation()
+			tag.remove()
+			keywordSet.delete(keyword)
+			onUpdateCallback()
+		})
 
 		tag.addEventListener('click', (e) => {
 			e.preventDefault()
@@ -73,6 +79,7 @@ export function createKeywordInput({
 		const loadButton = container.querySelector('.keyword-load-button')
 
 		if (!input) return
+		const inputClosed = () => signal?.aborted || !input.isConnected
 
 		let dropdown = null
 		if (type === 'artist') {
@@ -163,6 +170,7 @@ export function createKeywordInput({
 					input.disabled = true
 					try {
 						const { sourceName } = await fetchSourceNameAndArtist(artistUri)
+						if (inputClosed()) return
 						if (
 							sourceName &&
 							sourceName !== 'Unknown Artist' &&
@@ -183,11 +191,15 @@ export function createKeywordInput({
 							showNotification('Could not fetch artist name from link.', true)
 						}
 					} catch (e) {
-						showNotification('Failed to fetch artist name.', true)
+						if (!inputClosed()) {
+							showNotification('Failed to fetch artist name.', true)
+						}
 					} finally {
-						input.disabled = false
-						input.value = ''
-						input.focus()
+						if (!inputClosed()) {
+							input.disabled = false
+							input.value = ''
+							input.focus()
+						}
 					}
 					return
 				}
@@ -273,14 +285,12 @@ export function createKeywordInput({
 					inputPlaceholder: 'Group Name',
 					onSave: async (groupName, btn, closeModal) => {
 						if (groupName) {
-							let savedKeywordGroups = JSON.parse(
-								localStorage.getItem(STORAGE_KEY_KEYWORD_GROUPS) || '{}'
-							)
+							const savedKeywordGroups = readSavedKeywordGroups()
 
-							if (savedKeywordGroups[groupName]) {
+							if (Object.hasOwn(savedKeywordGroups, groupName)) {
 								const confirmReplace = await showConfirmationModal({
 									title: 'Replace Keyword Group?',
-									description: `A group named "${groupName}" already exists. Do you want to replace it?`,
+									description: `A group named "${escapeHtml(groupName)}" already exists. Do you want to replace it?`,
 									confirmText: 'Replace',
 									cancelText: 'Cancel',
 								})
@@ -316,9 +326,7 @@ export function createKeywordInput({
 					return
 				}
 
-				let savedKeywordGroups = JSON.parse(
-					localStorage.getItem(STORAGE_KEY_KEYWORD_GROUPS) || '{}'
-				)
+				const savedKeywordGroups = readSavedKeywordGroups()
 				const groupNames = Object.keys(savedKeywordGroups).reverse()
 
 				if (groupNames.length === 0) {
@@ -393,9 +401,7 @@ export function createKeywordInput({
 					removeButton.addEventListener('click', (e) => {
 						e.stopPropagation()
 
-						let savedKeywordGroups = JSON.parse(
-							localStorage.getItem(STORAGE_KEY_KEYWORD_GROUPS) || '{}'
-						)
+						const savedKeywordGroups = readSavedKeywordGroups()
 						delete savedKeywordGroups[groupName]
 						localStorage.setItem(
 							STORAGE_KEY_KEYWORD_GROUPS,

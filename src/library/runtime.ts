@@ -1850,7 +1850,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
   const { handleVibeFilter, showVibeFilterModal } = createVibeFilter({
     Spicetify, artistDiscography, storage: localStorage, preferences, convertLocalTracksToSpotify,
-    getBatchTrackStats, getArtistImageUrl, fetchSourceNameAndArtist,
+    getBatchTrackStats, getArtistImageUrl, fetchSourceNameAndArtist, stripSortSuffixes,
     sources: {
       getCurrentUri, getPlaylistTracks, getLikedSongs, getLocalFilesTracks, getAlbumTracks, isLikedSongsPage, isLocalFilesPage,
     },
@@ -1858,7 +1858,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       createPlaylist, addTracksToPlaylist, addPlaylistToLibrary, navigateToPlaylist, setPlaylistImage,
       setQueueFromTracks, imageUrlToBase64, toBase64, isDefaultMosaicCover,
     },
-    sorting: { energyWaveSort, randomizedEnergyWaveSort, shuffleArray, possibleSuffixes },
+    sorting: { energyWaveSort, randomizedEnergyWaveSort, shuffleArray },
     ui: { escapeHtml, resetButtons, settingsIconSvg, showNotification, setProgress: setPlaylistActionProgress, startProcessing },
   });
 

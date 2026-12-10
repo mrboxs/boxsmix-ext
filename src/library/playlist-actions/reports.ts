@@ -1,6 +1,7 @@
 import { closeModalIcon18Svg, copyIconSVG, threeDotsSvg } from '../icons.ts'
 import { getTrackDisplayInfo } from '../track-details.ts'
 import type { TrackDisplayOptions } from '../track-details.ts'
+import { copyText } from '../ui/clipboard.ts'
 import type { createTrackPreview } from '../ui/track-preview.ts'
 import type { ConversionReport } from './local-tracks.ts'
 import type { createPlaylistWrites } from './playlists.ts'
@@ -268,7 +269,7 @@ export function createPlaylistReports({
 		modalContainer
 			.querySelectorAll<HTMLElement>('.copy-track-button')
 			.forEach((button) => {
-				button.addEventListener('click', () => {
+				button.addEventListener('click', async () => {
 					const title = button.dataset.title || ''
 					const artist = button.dataset.artist || ''
 					let textToCopy
@@ -283,28 +284,9 @@ export function createPlaylistReports({
 						return
 					}
 
-					const markCopied = () => {
+					if (await copyText(textToCopy)) {
 						button.classList.add('copied')
 						setTimeout(() => button.classList.remove('copied'), 1000)
-					}
-					const fallbackCopy = () => {
-						try {
-							const ta = document.createElement('textarea')
-							ta.value = textToCopy
-							ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none;'
-							document.body.appendChild(ta)
-							ta.select()
-							document.execCommand('copy')
-							ta.remove()
-							markCopied()
-						} catch (e) {}
-					}
-					if (navigator.clipboard?.writeText) {
-						navigator.clipboard
-							.writeText(textToCopy)
-							.then(markCopied, fallbackCopy)
-					} else {
-						fallbackCopy()
 					}
 				})
 			})
@@ -748,7 +730,7 @@ export function createPlaylistReports({
 
 		modalContainer
 			.querySelector<HTMLButtonElement>('#copyAllRemoved')
-			.addEventListener('click', () => {
+			.addEventListener('click', async () => {
 				let trackListText = ''
 				let groupNum = 1
 				for (const group of groups.values()) {
@@ -778,31 +760,10 @@ export function createPlaylistReports({
 					})
 				}
 
-				const textToCopy = trackListText.trim()
-				const fallbackCopy = () => {
-					try {
-						const ta = document.createElement('textarea')
-						ta.value = textToCopy
-						ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none;'
-						document.body.appendChild(ta)
-						ta.select()
-						document.execCommand('copy')
-						ta.remove()
-						showNotification('Tracks copied to clipboard!')
-					} catch (err) {
-						console.error('Failed to copy:', err)
-						showNotification('Failed to copy tracks to clipboard.', true)
-					}
-				}
-				if (navigator.clipboard?.writeText) {
-					navigator.clipboard
-						.writeText(textToCopy)
-						.then(
-							() => showNotification('Tracks copied to clipboard!'),
-							fallbackCopy
-						)
+				if (await copyText(trackListText.trim())) {
+					showNotification('Tracks copied to clipboard!')
 				} else {
-					fallbackCopy()
+					showNotification('Failed to copy tracks to clipboard.', true)
 				}
 			})
 

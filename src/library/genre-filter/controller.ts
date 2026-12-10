@@ -472,6 +472,20 @@ export function createGenreFilter({
 			}
 		}
 
+		const renderGenreCoverage = () => {
+			const tracksWithGenresCount = tracks.filter(
+				(track) => trackGenreMap.get(track.uri)?.length > 0
+			).length
+			totalTracksStat.innerHTML = `
+                <span class="tooltip-container" style="cursor: help;">
+                    Total tracks: ${tracksWithGenresCount} (${tracks.length})
+                    <span class="custom-tooltip" style="text-align: center; white-space: nowrap; font-weight: normal; z-index: 10000;">
+                        Tracks with genres: ${tracksWithGenresCount}<br>Total tracks: ${tracks.length}
+                    </span>
+                </span>
+            `
+		}
+
 		const rebuildGenreMap = (updateDomStat = true) => {
 			trackGenreMap = buildGenreFilterTrackMap(
 				tracks,
@@ -488,18 +502,7 @@ export function createGenreFilter({
 				typeof totalTracksStat !== 'undefined' &&
 				totalTracksStat
 			) {
-				let tracksWithGenresCount = 0
-				trackGenreMap.forEach((genres) => {
-					if (genres.length > 0) tracksWithGenresCount++
-				})
-				totalTracksStat.innerHTML = `
-                <span class="tooltip-container" style="cursor: help;">
-                    Total tracks: ${tracksWithGenresCount} (${tracks.length})
-                    <span class="custom-tooltip" style="text-align: center; white-space: nowrap; font-weight: normal; z-index: 10000;">
-                        Tracks with genres: ${tracksWithGenresCount}<br>Total tracks: ${tracks.length}
-                    </span>
-                </span>
-            `
+				renderGenreCoverage()
 			}
 		}
 
@@ -1558,18 +1561,7 @@ export function createGenreFilter({
 			updateGenreButtons()
 		})
 
-		let tracksWithGenresCount = 0
-		trackGenreMap.forEach((genres) => {
-			if (genres.length > 0) tracksWithGenresCount++
-		})
-		totalTracksStat.innerHTML = `
-        <span class="tooltip-container" style="cursor: help;">
-            Total tracks: ${tracksWithGenresCount} (${tracks.length})
-            <span class="custom-tooltip" style="text-align: center; white-space: nowrap; font-weight: normal; z-index: 10000;">
-                Tracks with genres: ${tracksWithGenresCount}<br>Total tracks: ${tracks.length}
-            </span>
-        </span>
-    `
+		renderGenreCoverage()
 		filteredTracksStat.textContent = `Filtered tracks: 0`
 
 		searchBar.addEventListener('input', () => {
@@ -1878,8 +1870,8 @@ export function createGenreFilter({
 
 					let requestBody: { name?: string; description?: string } = {}
 					if (preferences.changeDescriptionOnModify) {
-						let shouldUpdateDescription = true
-						if (!preferences.overwriteCustomDescription) {
+						let shouldUpdateDescription = preferences.overwriteCustomDescription
+						if (!shouldUpdateDescription) {
 							try {
 								const meta =
 									await Spicetify.Platform.PlaylistAPI.getMetadata(sourceUri)
@@ -1889,12 +1881,8 @@ export function createGenreFilter({
 									textArea.innerHTML = currentDesc
 									currentDesc = textArea.value
 								}
-								if (
-									currentDesc.trim() !== '' &&
-									!currentDesc.includes('BoxsMix')
-								) {
-									shouldUpdateDescription = false
-								}
+								shouldUpdateDescription =
+									currentDesc.trim() === '' || currentDesc.includes('BoxsMix')
 							} catch (e) {}
 						}
 						if (shouldUpdateDescription) {

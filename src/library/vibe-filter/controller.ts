@@ -36,6 +36,7 @@ type VibeFilterDependencies = {
 	fetchSourceNameAndArtist: (
 		uri: string
 	) => Promise<{ sourceName: string; artistName: string }>
+	stripSortSuffixes: (title: string) => string
 	playlists: Pick<
 		ReturnType<typeof createPlaylistWrites>,
 		| 'createPlaylist'
@@ -62,7 +63,6 @@ type VibeFilterDependencies = {
 			options: { persona: string }
 		) => Promise<Array<VibeTrack>>
 		shuffleArray: (tracks: Array<VibeTrack>) => Array<VibeTrack>
-		possibleSuffixes: ReadonlyArray<string>
 	}
 	ui: {
 		escapeHtml: (value: unknown, fallback?: string) => string
@@ -84,6 +84,7 @@ export function createVibeFilter({
 	getBatchTrackStats,
 	getArtistImageUrl,
 	fetchSourceNameAndArtist,
+	stripSortSuffixes,
 	playlists,
 	sorting,
 	ui,
@@ -109,12 +110,7 @@ export function createVibeFilter({
 		toBase64,
 		isDefaultMosaicCover,
 	} = playlists
-	const {
-		energyWaveSort,
-		randomizedEnergyWaveSort,
-		shuffleArray,
-		possibleSuffixes,
-	} = sorting
+	const { energyWaveSort, randomizedEnergyWaveSort, shuffleArray } = sorting
 	const {
 		escapeHtml,
 		resetButtons,
@@ -152,19 +148,13 @@ export function createVibeFilter({
 			if (sourceDetailsOverride.coverImage) {
 				sourceCoverUrl = sourceDetailsOverride.coverImage
 			}
-			let suffixPattern = new RegExp(`\\s*(${possibleSuffixes.join('|')})\\s*`)
-			while (suffixPattern.test(sourceName))
-				sourceName = sourceName.replace(suffixPattern, '')
+			sourceName = stripSortSuffixes(sourceName)
 		} else {
 			try {
 				const { sourceName: fetchedName } =
 					await fetchSourceNameAndArtist(currentUri)
 				if (fetchedName && fetchedName !== 'Source') sourceName = fetchedName
-				let suffixPattern = new RegExp(
-					`\\s*(${possibleSuffixes.join('|')})\\s*`
-				)
-				while (suffixPattern.test(sourceName))
-					sourceName = sourceName.replace(suffixPattern, '')
+				sourceName = stripSortSuffixes(sourceName)
 
 				if (URI.isPlaylistV1OrV2(currentUri)) {
 					const meta =
