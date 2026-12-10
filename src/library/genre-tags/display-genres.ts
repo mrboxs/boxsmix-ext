@@ -198,15 +198,36 @@ export function createDisplayGenres(
 			data.sharedMetadataEnabled &&
 			spotify &&
 			(missingSpotify.length > 0 || artists.length === 0)
-		const needSharedTrack =
-			needSpotifyTrackFallback || (deezer && isrc && !cachedDeezer)
-		const prefetchedKey =
-			isrc && (prefetchedTracks.has(isrc) || !prefetchedTracks.get(track.uri))
-				? isrc
-				: track.uri
-		const needFreshTrack =
-			needSharedTrack && !prefetchedTracks.has(prefetchedKey)
 		const trackKey = isrc ?? track.uri
+		const uriRow = prefetchedTracks.get(track.uri)
+		const withUriFields = (
+			preferred?: SharedTrackGenreRow | null
+		): SharedTrackGenreRow | null => {
+			if (!preferred && !uriRow) return null
+			const spotifyTags = readTrackSpotifyArtistGenres(
+				preferred?.spotify_artist_genres
+			)
+			return {
+				spotify_artist_genres: spotifyTags?.length
+					? spotifyTags
+					: uriRow?.spotify_artist_genres,
+				deezer_genres:
+					Array.isArray(preferred?.deezer_genres) &&
+					preferred.deezer_genres.length > 0
+						? preferred.deezer_genres
+						: uriRow?.deezer_genres,
+			}
+		}
+		const cachedTrack = withUriFields(prefetchedTracks.get(trackKey))
+		const needFreshTrack =
+			!prefetchedTracks.has(trackKey) &&
+			((needSpotifyTrackFallback &&
+				!readTrackSpotifyArtistGenres(cachedTrack?.spotify_artist_genres)
+					?.length) ||
+				(deezer &&
+					isrc &&
+					!cachedDeezer &&
+					!cachedTrack?.deezer_genres?.length))
 		const artistOptions = {
 			includeEveryNoise: missingEveryNoise.length > 0,
 			includeSpotify: missingSpotify.length > 0,
@@ -218,13 +239,11 @@ export function createDisplayGenres(
 			if (rows?._queriedKeys?.has(trackKey)) {
 				data.rememberPrefetchedTrack(trackKey, row)
 			}
-			return row
+			return withUriFields(row)
 		}
 
 		let sharedArtists: Promise<ArtistGenreRead | null> = Promise.resolve(null)
-		let sharedTrack: Promise<SharedTrackGenreRow | null> = Promise.resolve(
-			needSharedTrack ? (prefetchedTracks.get(prefetchedKey) ?? null) : null
-		)
+		let sharedTrack = Promise.resolve(cachedTrack)
 		if (sharedArtistIds.length > 0 && needFreshTrack) {
 			const sync = data
 				.getSharedGenres({
@@ -251,7 +270,7 @@ export function createDisplayGenres(
 						isrc ? 'isrcs' : 'ids'
 					)
 					.then(readTrackRow)
-					.catch(() => null)
+					.catch(() => cachedTrack)
 			}
 		}
 

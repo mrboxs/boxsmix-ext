@@ -166,7 +166,7 @@ export function extractCoreMetadataFromExtKind10(
 	let isrc = null
 	let releaseDate = null
 	let datePrecision = null
-	let albumTypeEnum = 1
+	let albumTypeEnum: number | null = null
 	let albumId = null
 	let albumName = null
 	let albumLabel = null
@@ -422,7 +422,9 @@ export function extractCoreMetadataFromExtKind10(
 	} catch {}
 
 	const ALBUM_TYPE_MAP = { 1: 'album', 2: 'single', 3: 'compilation', 4: 'ep' }
-	const albumType = ALBUM_TYPE_MAP[albumTypeEnum] || 'album'
+	const explicitAlbumType =
+		albumTypeEnum === null ? undefined : ALBUM_TYPE_MAP[albumTypeEnum]
+	const albumType = explicitAlbumType || 'album'
 	const finalId = id || fallbackTrackId
 	const finalPopularity =
 		popularity !== null
@@ -439,6 +441,7 @@ export function extractCoreMetadataFromExtKind10(
 		releaseDate,
 		datePrecision,
 		albumType,
+		hasExplicitAlbumType: Boolean(explicitAlbumType),
 		popularity: finalPopularity,
 		explicit,
 		trackNumber,

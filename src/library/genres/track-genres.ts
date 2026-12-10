@@ -82,9 +82,14 @@ export function createTrackGenres({
 		requestedSources = null
 	) {
 		if (!tracks || tracks.length === 0) {
-			return { trackGenreMap: new Map(), rawTrackGenres: new Map() }
+			return {
+				trackGenreMap: new Map(),
+				rawTrackGenres: new Map(),
+				deezerIncomplete: false,
+			}
 		}
 
+		let deezerIncomplete = false
 		let reqSources
 		if (requestedSources) {
 			reqSources = { ...requestedSources }
@@ -798,7 +803,18 @@ export function createTrackGenres({
 							existingData
 						)
 						if (!result.isrc) result.isrc = item.isrc
+						if (
+							reqSources.deezer &&
+							!gatewayUrl &&
+							result.isrc &&
+							!result._deezer_checked
+						) {
+							deezerIncomplete = true
+						}
 						finalGenresMap.set(item.uri, result)
+						return (
+							result._deezer_checked && existingData?._deezer_checked !== true
+						)
 					}
 
 					if (reqSources.deezer || reqSources.apple_music) {
@@ -833,7 +849,8 @@ export function createTrackGenres({
 										if (!item) break
 
 										try {
-											await processItemResult(item, gateway.url)
+											if (await processItemResult(item, gateway.url))
+												gateway.failures = 0
 											fetchedCount++
 											notifyProgress(
 												'ext',
@@ -1107,11 +1124,13 @@ export function createTrackGenres({
 
 		updateProgress('Ready')
 
-		if (onGenresReadyCallback) {
-			onGenresReadyCallback({ trackGenreMap, rawTrackGenres: finalGenresMap })
+		const result = {
+			trackGenreMap,
+			rawTrackGenres: finalGenresMap,
+			deezerIncomplete,
 		}
-
-		return { trackGenreMap, rawTrackGenres: finalGenresMap }
+		onGenresReadyCallback?.(result)
+		return result
 	}
 
 	return fetchAllTrackGenres

@@ -9,8 +9,11 @@ import { createGenreProviders } from '../../src/library/genres/providers.ts'
 import { createQueueGenrePrefetch } from '../../src/library/genres/queue-prefetch.ts'
 import { createTrackGenres } from '../../src/library/genres/track-genres.ts'
 import { createAlbumMetadata } from '../../src/library/metadata/album.ts'
+import { createColorMetadata } from '../../src/library/metadata/colors.ts'
+import { createCoreMetadata } from '../../src/library/metadata/core.ts'
 import { createPlayCounts } from '../../src/library/metadata/play-counts.ts'
 import { createReleaseDates } from '../../src/library/metadata/release-dates.ts'
+import { createTrackDetails } from '../../src/library/metadata/track-details.ts'
 import type {
 	BoxsmixStoreValues,
 	GenreSources,
@@ -30,6 +33,9 @@ import { writeVarint } from '../../src/spotify/protobuf.ts'
 vi.mock('../../src/library/backend.ts', () => ({
 	boxsmixApi: 'https://metadata.example',
 	requestBackend: vi.fn(),
+}))
+vi.mock('colorthief', () => ({
+	getPaletteSync: () => [{ rgb: () => ({ r: 200, g: 100, b: 50 }) }],
 }))
 
 afterEach(() => {
@@ -255,6 +261,7 @@ test.each([false, true])(
 		expect(complete).toHaveBeenCalledTimes(1)
 		expect(requests).toBe(recovers ? 2 : 10)
 		const result = await scan
+		expect(result.deezerIncomplete).toBe(!recovers)
 		expect(result.rawTrackGenres.get(trackUri)?._deezer_checked).toBe(recovers)
 		expect(result.rawTrackGenres.get(trackUri)?.deezer_genres).toEqual(
 			recovers ? ['house'] : []
@@ -269,6 +276,7 @@ test.each([false, true])(
 			const reopened = fetchGenres([track])
 			await vi.advanceTimersByTimeAsync(1000)
 			const retry = await reopened
+			expect(retry.deezerIncomplete).toBe(false)
 			expect(requests).toBe(11)
 			expect(retry.rawTrackGenres.get(trackUri)?._deezer_checked).toBe(true)
 			expect(retry.rawTrackGenres.get(trackUri)?.deezer_genres).toEqual([])
@@ -278,6 +286,34 @@ test.each([false, true])(
 		}
 	}
 )
+
+test('keeps the Deezer gateway active across intermittent HTTP failures', async () => {
+	vi.useFakeTimers()
+	let requests = 0
+	vi.mocked(requestBackend).mockImplementation(async (url) => {
+		if (!String(url).includes('/providers/deezer')) return Response.json({})
+		requests++
+		return requests % 2 === 1
+			? new Response(null, { status: 503 })
+			: Response.json({ isNotFound: true })
+	})
+	const fetch = vi
+		.fn<MetadataClient['fetch']>()
+		.mockResolvedValue(entityResponse(6))
+	const fetchGenres = genreFetcher(setup(), fetch, { deezer: true })
+	const tracks = Array.from({ length: 12 }, (_, index) => ({
+		...track,
+		uri: `spotify:track:${String(index + 1).padStart(22, '0')}`,
+	}))
+	const scan = fetchGenres(tracks)
+	await vi.advanceTimersByTimeAsync(180_000)
+	const result = await scan
+	expect(requests).toBe(24)
+	expect(result.deezerIncomplete).toBe(false)
+	expect(
+		tracks.every((item) => result.rawTrackGenres.get(item.uri)?._deezer_checked)
+	).toBe(true)
+})
 
 const displayPrefetch = { shouldPrefetchDisplayGenres: true }
 
@@ -368,6 +404,321 @@ test('an in-flight prefetch cannot warm the queue for a later source selection',
 	expect(sync).toHaveBeenCalledTimes(2)
 	expect(sync).toHaveBeenLastCalledWith(
 		expect.objectContaining({ includeEveryNoise: true })
+	)
+})
+
+test.each([false, true])(
+	'retains the newer prefetched row when an older miss arrives (source reset: %s)',
+	async (reset) => {
+		const { idb, Spicetify } = setup()
+		const providers = createGenreProviders(idb)
+		const row = { deezer_genres: ['techno'] }
+		const makeResult = (rows: Map<string, typeof row>) => ({
+			artists: createArtistGenreRead(false, false),
+			tracksByIsrc: new Map(),
+			tracksById: Object.assign(rows, { _queriedKeys: new Set([trackUri]) }),
+		})
+		let finishFirst: () => void
+		const oldMiss = new Promise<ReturnType<typeof makeResult>>((resolve) => {
+			finishFirst = () => resolve(makeResult(new Map()))
+		})
+		const sync = vi
+			.spyOn(providers, 'syncReadFromTurso')
+			.mockReturnValueOnce(oldMiss)
+			.mockResolvedValue(makeResult(new Map([[trackUri, row]])))
+		const queue = createQueueGenrePrefetch({
+			Spicetify,
+			idb,
+			providers,
+			fetchCoreMetadataBatch: async () => new Map(),
+			getBlacklistSources: () => ({}),
+			getDisplaySources: () => ({ deezer: true }),
+		})
+		const old = queue.prefetchQueueTursoCache([track], displayPrefetch)
+		await vi.waitFor(() => expect(sync).toHaveBeenCalledOnce())
+		if (reset) queue.clearQueueGenrePrefetch()
+		await queue.prefetchQueueTursoCache([track], displayPrefetch)
+		finishFirst()
+		await old
+		expect(providers.tursoPrefetchedTrackCache.get(trackUri)).toBe(row)
+	}
+)
+
+test.each([trackUri, secondUri])(
+	'keeps a newer ISRC lookup ahead of delayed core metadata for %s',
+	async (newerUri) => {
+		const { idb, Spicetify } = setup()
+		const providers = createGenreProviders(idb)
+		const tags = { deezer_genres: ['techno'] }
+		const makeResult = (rows: Map<string, typeof tags>) => ({
+			artists: createArtistGenreRead(false, false),
+			tracksByIsrc: Object.assign(rows, { _queriedKeys: new Set([isrc]) }),
+			tracksById: new Map(),
+		})
+		let finishMetadata: () => void
+		const metadata = new Promise<Map<string, { isrc: string }>>((resolve) => {
+			finishMetadata = () => resolve(new Map([[trackUri, { isrc }]]))
+		})
+		let finishLookup: () => void
+		const newerResult = new Promise<ReturnType<typeof makeResult>>(
+			(resolve) => {
+				finishLookup = () => resolve(makeResult(new Map([[isrc, tags]])))
+			}
+		)
+		const sync = vi
+			.spyOn(providers, 'syncReadFromTurso')
+			.mockReturnValueOnce(newerResult)
+			.mockResolvedValue(makeResult(new Map()))
+		const queue = createQueueGenrePrefetch({
+			Spicetify,
+			idb,
+			providers,
+			fetchCoreMetadataBatch: () => metadata,
+			getBlacklistSources: () => ({}),
+			getDisplaySources: () => ({ deezer: true }),
+		})
+
+		const older = queue.prefetchQueueTursoCache([track], displayPrefetch)
+		const newer = queue.prefetchQueueTursoCache(
+			[{ uri: newerUri, metadata: { isrc } }],
+			displayPrefetch
+		)
+		await vi.waitFor(() => expect(sync).toHaveBeenCalledOnce())
+		finishMetadata()
+		await older
+		finishLookup()
+		await newer
+
+		expect(providers.tursoPrefetchedTrackCache.get(isrc)).toBe(tags)
+	}
+)
+
+test('reserves newly discovered ISRCs before reading the Deezer cache', async () => {
+	const { idb, Spicetify } = setup()
+	const providers = createGenreProviders(idb)
+	const row = { deezer_genres: ['techno'] }
+	const makeResult = (rows: Map<string, typeof row>) => ({
+		artists: createArtistGenreRead(false, false),
+		tracksByIsrc: Object.assign(rows, { _queriedKeys: new Set([isrc]) }),
+		tracksById: new Map(),
+	})
+	let finishOlder: () => void
+	const olderResult = new Promise<ReturnType<typeof makeResult>>((resolve) => {
+		finishOlder = () => resolve(makeResult(new Map()))
+	})
+	let finishCacheRead: () => void
+	const cacheRead = new Promise<Map<string, Array<string>>>((resolve) => {
+		finishCacheRead = () => resolve(new Map())
+	})
+	const getMany = vi
+		.spyOn(idb, 'getMany')
+		.mockResolvedValueOnce(new Map())
+		.mockReturnValueOnce(cacheRead)
+	const sync = vi
+		.spyOn(providers, 'syncReadFromTurso')
+		.mockReturnValueOnce(olderResult)
+		.mockResolvedValue(makeResult(new Map([[isrc, row]])))
+	const queue = createQueueGenrePrefetch({
+		Spicetify,
+		idb,
+		providers,
+		fetchCoreMetadataBatch: async () => new Map([[secondUri, { isrc }]]),
+		getBlacklistSources: () => ({}),
+		getDisplaySources: () => ({ deezer: true }),
+	})
+	const older = queue.prefetchQueueTursoCache(
+		[{ uri: trackUri, metadata: { isrc } }],
+		displayPrefetch
+	)
+	await vi.waitFor(() => expect(sync).toHaveBeenCalledOnce())
+	const newer = queue.prefetchQueueTursoCache(
+		[{ uri: secondUri }],
+		displayPrefetch
+	)
+	await vi.waitFor(() =>
+		expect(getMany).toHaveBeenNthCalledWith(2, 'deezerGenres', [isrc])
+	)
+	finishOlder()
+	await older
+	finishCacheRead()
+	await newer
+
+	expect(providers.tursoPrefetchedTrackCache.get(isrc)).toBe(row)
+})
+
+test.each(['ISRC', 'track URI'])(
+	'keeps a confirmed miss provisional while a newer prefetch resolves its %s',
+	async (lookupKey) => {
+		const { idb, Spicetify } = setup()
+		const providers = createGenreProviders(idb)
+		const usesIsrc = lookupKey === 'ISRC'
+		const key = usesIsrc ? isrc : trackUri
+		const row = { deezer_genres: ['techno'] }
+		const makeResult = (found: boolean) => {
+			const tracks = Object.assign(new Map(found ? [[key, row]] : []), {
+				_queriedKeys: new Set([key]),
+			})
+			return {
+				artists: createArtistGenreRead(false, false),
+				tracksByIsrc: usesIsrc ? tracks : new Map(),
+				tracksById: usesIsrc ? new Map() : tracks,
+			}
+		}
+		let finishOlder: () => void
+		const olderResult = new Promise<ReturnType<typeof makeResult>>(
+			(resolve) => {
+				finishOlder = () => resolve(makeResult(false))
+			}
+		)
+		let finishMetadata: () => void
+		const newerMetadata = new Promise<Map<string, { isrc: string }>>(
+			(resolve) => {
+				finishMetadata = () =>
+					resolve(new Map(usesIsrc ? [[trackUri, { isrc }]] : []))
+			}
+		)
+		const fetchCoreMetadataBatch = vi.fn().mockReturnValue(newerMetadata)
+		if (!usesIsrc) fetchCoreMetadataBatch.mockResolvedValueOnce(new Map())
+		const sync = vi
+			.spyOn(providers, 'syncReadFromTurso')
+			.mockReturnValueOnce(olderResult)
+			.mockResolvedValue(makeResult(true))
+		const queue = createQueueGenrePrefetch({
+			Spicetify,
+			idb,
+			providers,
+			fetchCoreMetadataBatch,
+			getBlacklistSources: () => ({}),
+			getDisplaySources: () => ({ deezer: true }),
+		})
+		const older = queue.prefetchQueueTursoCache(
+			[{ uri: trackUri, metadata: usesIsrc ? { isrc } : undefined }],
+			displayPrefetch
+		)
+		await vi.waitFor(() => expect(sync).toHaveBeenCalledOnce())
+		const newer = queue.prefetchQueueTursoCache(
+			[{ uri: trackUri }],
+			displayPrefetch
+		)
+		finishOlder()
+		await older
+		finishMetadata()
+		await newer
+
+		expect(providers.tursoPrefetchedTrackCache.get(key)).toBe(row)
+	}
+)
+
+test.each([
+	'older response first',
+	'newer response first',
+	'newer acknowledged miss',
+	'sources changed',
+])('handles overlapping prefetch acknowledgments (%s)', async (scenario) => {
+	const { idb, Spicetify } = setup()
+	const providers = createGenreProviders(idb)
+	const cacheWrite = vi.spyOn(idb, 'setMany').mockResolvedValue(undefined)
+	const tags = { deezer_genres: ['techno'] }
+	const result = (found: boolean, acknowledged = found) => ({
+		artists: createArtistGenreRead(false, false),
+		tracksByIsrc: Object.assign(new Map(found ? [[isrc, tags]] : []), {
+			_queriedKeys: new Set(acknowledged ? [isrc] : []),
+		}),
+		tracksById: new Map(),
+	})
+	let finishOlder: () => void
+	const olderResponse = new Promise<ReturnType<typeof result>>((resolve) => {
+		finishOlder = () => resolve(result(true))
+	})
+	let finishNewer: () => void
+	const newerResponse = new Promise<ReturnType<typeof result>>((resolve) => {
+		finishNewer = () =>
+			resolve(result(false, scenario === 'newer acknowledged miss'))
+	})
+	const sync = vi
+		.spyOn(providers, 'syncReadFromTurso')
+		.mockReturnValueOnce(olderResponse)
+		.mockReturnValueOnce(newerResponse)
+	const queue = createQueueGenrePrefetch({
+		Spicetify,
+		idb,
+		providers,
+		fetchCoreMetadataBatch: async () => new Map(),
+		getBlacklistSources: () => ({}),
+		getDisplaySources: () => ({ deezer: true }),
+	})
+	const queued = [{ uri: trackUri, metadata: { isrc } }]
+	const older = queue.prefetchQueueTursoCache(queued, displayPrefetch)
+	await vi.waitFor(() => expect(sync).toHaveBeenCalledTimes(1))
+	const newer = queue.prefetchQueueTursoCache(queued, displayPrefetch)
+	await vi.waitFor(() => expect(sync).toHaveBeenCalledTimes(2))
+
+	if (scenario === 'newer response first') {
+		finishNewer()
+		await newer
+		finishOlder()
+		await older
+	} else {
+		finishOlder()
+		await older
+		expect(providers.tursoPrefetchedTrackCache.has(isrc)).toBe(false)
+		if (scenario === 'sources changed') queue.clearQueueGenrePrefetch()
+		finishNewer()
+		await newer
+	}
+
+	const deezerWrites = cacheWrite.mock.calls.filter(
+		([store]) => store === 'deezerGenres'
+	)
+	if (scenario === 'sources changed') {
+		expect(providers.tursoPrefetchedTrackCache.has(isrc)).toBe(false)
+		expect(deezerWrites).toEqual([])
+	} else if (scenario === 'newer acknowledged miss') {
+		expect(providers.tursoPrefetchedTrackCache.get(isrc)).toBeNull()
+		expect(deezerWrites).toEqual([])
+	} else {
+		expect(providers.tursoPrefetchedTrackCache.get(isrc)).toBe(tags)
+		expect(deezerWrites).toEqual([
+			['deezerGenres', [{ key: isrc, val: tags.deezer_genres }]],
+		])
+	}
+})
+
+test('prefetch retries an unacknowledged track after its ISRC is corrected', async () => {
+	const { idb, Spicetify } = setup()
+	const providers = createGenreProviders(idb)
+	const sync = vi
+		.spyOn(providers, 'syncReadFromTurso')
+		.mockImplementation(async ({ trackIsrcs }) => ({
+			artists: createArtistGenreRead(false, false),
+			tracksById: new Map(),
+			tracksByIsrc: Object.assign(new Map(), {
+				_queriedKeys: new Set(
+					trackIsrcs.filter((key) => /^[a-zA-Z0-9]{12}$/.test(key))
+				),
+			}),
+		}))
+	const queue = createQueueGenrePrefetch({
+		Spicetify,
+		idb,
+		providers,
+		fetchCoreMetadataBatch: async () => new Map(),
+		getBlacklistSources: () => ({}),
+		getDisplaySources: () => ({ deezer: true }),
+	})
+	const head = { uri: trackUri, metadata: { isrc } }
+	await queue.prefetchQueueTursoCache(
+		[head, { uri: secondUri, metadata: { isrc: 'invalid' } }],
+		displayPrefetch
+	)
+	const corrected = 'TEST00000002'
+	await queue.prefetchQueueTursoCache(
+		[head, { uri: secondUri, metadata: { isrc: corrected } }],
+		displayPrefetch
+	)
+	expect(sync).toHaveBeenCalledTimes(2)
+	expect(sync).toHaveBeenLastCalledWith(
+		expect.objectContaining({ trackIsrcs: [corrected] })
 	)
 })
 
@@ -490,10 +841,261 @@ test('cleans up the album request after a cancellation callback throws', async (
 			throw new Error('cancel callback failed')
 		})
 	).toEqual([])
-	await vi.advanceTimersByTimeAsync(501)
 	expect(await albums.getReleaseDatesForAlbum(albumId)).toBeNull()
 	expect(request).toHaveBeenCalledTimes(1)
 })
+
+test('resolves the dominant color when a canvas context is unavailable', async () => {
+	const fixture = setup()
+	vi.stubGlobal(
+		'Image',
+		class {
+			onload?: () => void
+			set src(_url: string) {
+				this.onload?.()
+			}
+		}
+	)
+	vi.stubGlobal('document', {
+		createElement: () => ({ getContext: () => null }),
+	})
+	const colors = createColorMetadata({
+		...fixture,
+		maxAssetAge: 1000,
+		fetchAlbumMetadataBatch: async () => new Map(),
+		fetchWithSpotifyAuth: async () => Response.json({}),
+	})
+	expect(await colors.getDominantColor('https://images.example/cover')).toEqual(
+		[40, 40, 40]
+	)
+})
+
+test('uses GraphQL for album art when the HTTP response has no usable images', async () => {
+	const fixture = setup()
+	const coverUrl = 'https://images.example/cover'
+	const loaded = vi.fn()
+	vi.stubGlobal(
+		'Image',
+		class {
+			onload?: () => void
+			set src(url: string) {
+				loaded(url)
+				this.onload?.()
+			}
+		}
+	)
+	vi.mocked(fixture.Spicetify.GraphQL.Request).mockResolvedValue({
+		data: { albumUnion: { coverArt: { sources: [{ url: coverUrl }] } } },
+	})
+	const fetchWithSpotifyAuth = vi.fn(async () =>
+		Response.json({ cover_group: { image: [] } })
+	)
+	const colors = createColorMetadata({
+		...fixture,
+		maxAssetAge: 1000,
+		fetchAlbumMetadataBatch: async () => new Map(),
+		fetchWithSpotifyAuth,
+	})
+	expect(await colors.getAlbumColorAnalysis(trackId)).toMatchObject({
+		isMonochrome: false,
+	})
+	expect(fetchWithSpotifyAuth).toHaveBeenCalledOnce()
+	expect(loaded).toHaveBeenCalledExactlyOnceWith(coverUrl)
+})
+
+test.each([2, 0])(
+	'uses the same true date and position before and after caching (%s)',
+	async (originalPosition) => {
+		const fixture = setup()
+		const cacheWrite = vi.spyOn(fixture.idb, 'set').mockResolvedValue(undefined)
+		const input = {
+			...track,
+			name: 'Song',
+			trackNumber: 8,
+			releaseDate: '2010-01-01',
+			external_ids: { isrc },
+		}
+		const oldItem = {
+			id: secondId,
+			uri: secondUri,
+			name: 'Song',
+			artists: track.artists,
+		}
+		const foundItem = {
+			id: thirdId,
+			uri: thirdUri,
+			name: 'Song',
+			artists: track.artists,
+		}
+		const fetchInternalTrackMetadataHttp = vi.fn(async () => ({
+			...oldItem,
+			trackNumber: originalPosition,
+			discNumber: 1,
+			duration_ms: 0,
+			popularity: 0,
+			explicit: false,
+			external_ids: { isrc },
+			album: {
+				id: 'original',
+				uri: 'spotify:album:original',
+				name: 'Original',
+				album_type: 'album',
+				release_date: '1998-04-02',
+				release_date_precision: 'day',
+				images: [],
+			},
+		}))
+		const fetchPlayCountsBatchNew = vi
+			.fn(
+				async (uris: ReadonlyArray<string>) =>
+					new Map(uris.map((uri) => [uri, 42]))
+			)
+			.mockResolvedValueOnce(new Map())
+		const releaseDates = createReleaseDates({
+			...fixture,
+			getReleaseDatesForAlbum: async () => null,
+			getCachedAlbumTrack: () => undefined,
+			getCleanTitle: (title) => title,
+			fetchCoreMetadataBatch: async () =>
+				new Map([[thirdUri, { releaseDate: '2005-01-01', isrc }]]),
+			fetchInternalTrackMetadata: async () => null,
+			fetchInternalTrackMetadataHttp,
+			searchTracks: async () => ({ tracks: { items: [oldItem, foundItem] } }),
+			fetchPlayCountsBatchNew,
+		})
+		const expected = {
+			trueReleaseDate: '1998-04-02',
+			trueTrackNumber: originalPosition || input.trackNumber,
+		}
+		expect(
+			await releaseDates.processTrueReleaseDatesConcurrently([input])
+		).toMatchObject([expected])
+		expect(fetchInternalTrackMetadataHttp).toHaveBeenCalledExactlyOnceWith(
+			secondId
+		)
+		expect(fetchPlayCountsBatchNew).toHaveBeenNthCalledWith(2, [trackUri])
+		const cached = cacheWrite.mock.calls.find(
+			([store]) => store === 'trueReleaseDates'
+		)?.[2]
+		expect(cached.trackNumber).toBe(originalPosition)
+		vi.spyOn(fixture.idb, 'get').mockResolvedValue(cached)
+		vi.spyOn(fixture.idb, 'getMany').mockResolvedValue(
+			new Map([[trackId, cached]])
+		)
+		expect(
+			await releaseDates.processTrueReleaseDatesConcurrently([input])
+		).toMatchObject([expected])
+		expect(
+			await releaseDates.getTrackDetailsWithTrueReleaseDate(input)
+		).toMatchObject(expected)
+		expect(fetchInternalTrackMetadataHttp).toHaveBeenCalledTimes(1)
+	}
+)
+
+test.each([false, true])(
+	'keeps the known album type unless the native record includes a type (%s)',
+	async (explicitType) => {
+		const fixture = setup()
+		const payload = Uint8Array.from(
+			lengthDelimited(3, explicitType ? [32, 1] : [])
+		)
+		const parsed = extractCoreMetadataFromExtKind10(payload, trackId)
+		const expected = explicitType ? 'album' : 'single'
+		const fetchInternalTrackMetadataHttp = async () => null
+
+		const details = createTrackDetails({
+			...fixture,
+			fetchCoreMetadataBatch: async () => new Map([[trackUri, parsed]]),
+			fetchInternalTrackMetadataHttp,
+		})
+		const [refreshed] = await details.refreshTrackAlbumInfo([
+			{ ...track, albumType: 'single' },
+		])
+		expect(refreshed.albumType).toBe(expected)
+		expect(Boolean(refreshed._hasAccurateType)).toBe(explicitType)
+
+		vi.spyOn(fixture.idb, 'getMany').mockResolvedValue(
+			new Map([
+				[trackId, { albumType: 'single', album: { album_type: 'single' } }],
+			])
+		)
+		const cacheWrite = vi
+			.spyOn(fixture.idb, 'setMany')
+			.mockResolvedValue(undefined)
+		const fetch = vi.fn<MetadataClient['fetch']>().mockResolvedValue(
+			entityResponse(10, {
+				entityUri: trackUri,
+				extensionData: { value: payload },
+			})
+		)
+		const core = createCoreMetadata({
+			...fixture,
+			getMetadataClient: () => ({ fetch }),
+			fetchInternalTrackMetadataHttp,
+			fetchWithSpotifyAuth: async () => Response.json({}),
+			getAlbumTracks: async () => [],
+		})
+		const result = await core.fetchCoreMetadataBatch([trackUri])
+		expect(result.get(trackUri)?.albumType).toBe(expected)
+		expect(cacheWrite).toHaveBeenCalledWith('trackMetadata', [
+			{ key: trackId, val: expect.objectContaining({ albumType: expected }) },
+		])
+	}
+)
+
+test.each([
+	{ type: undefined, cachedType: undefined, expected: 'ep', accurate: false },
+	{ type: 'album', cachedType: undefined, expected: 'album', accurate: true },
+	{ type: 'album', cachedType: 'album', expected: 'album', accurate: true },
+	{ type: 'album', cachedType: 'ep', expected: 'ep', accurate: true },
+])(
+	'uses a reported album type when the cache lacks a confirmed type ($type, $cachedType)',
+	async ({ type, cachedType, expected, accurate }) => {
+		const fixture = setup()
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () =>
+				Response.json({
+					popularity: 42,
+					album: { type },
+				})
+			)
+		)
+		const cacheWrite = vi
+			.spyOn(fixture.idb, 'setMany')
+			.mockResolvedValue(undefined)
+		const cacheRead = vi
+			.spyOn(fixture.idb, 'getMany')
+			.mockResolvedValue(
+				new Map(
+					cachedType ? [[trackId, { album: { album_type: cachedType } }]] : []
+				)
+			)
+		const nativeFetch = vi
+			.fn<MetadataClient['fetch']>()
+			.mockResolvedValue(entityResponse(10))
+		const spotify = createSpotifyMetadataClient(fixture.Spicetify)
+		const core = createCoreMetadata({
+			...fixture,
+			...spotify,
+			getMetadataClient: () => ({ fetch: nativeFetch }),
+			getAlbumTracks: async () => [],
+		})
+		const details = createTrackDetails({ ...fixture, ...spotify, ...core })
+		const input = { ...track, albumType: 'ep' }
+		const [withPopularity] = await details.fetchPopularityForMultipleTracks(
+			[input],
+			vi.fn()
+		)
+		expect(withPopularity.popularity).toBe(42)
+		const [[, [{ val }]]] = cacheWrite.mock.calls
+		cacheRead.mockResolvedValue(new Map([[trackId, val]]))
+
+		const [refreshed] = await details.refreshTrackAlbumInfo([withPopularity])
+		expect(refreshed.albumType).toBe(expected)
+		expect(Boolean(refreshed._hasAccurateType)).toBe(accurate)
+	}
+)
 
 test('preserves track and album image-group aggregation and sort order', () => {
 	const image = (hexByte: number, width: number) =>

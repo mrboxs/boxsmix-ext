@@ -12,6 +12,10 @@ export async function copyText(text: string): Promise<boolean> {
 	const input = document.createElement('textarea')
 	input.value = text
 	input.style.cssText = 'position:fixed;opacity:0;pointer-events:none;'
+	let previousFocus = document.activeElement
+	while (previousFocus?.shadowRoot?.activeElement) {
+		previousFocus = previousFocus.shadowRoot.activeElement
+	}
 	try {
 		document.body.appendChild(input)
 		input.select()
@@ -21,5 +25,13 @@ export async function copyText(text: string): Promise<boolean> {
 		return false
 	} finally {
 		input.remove()
+		if (
+			previousFocus?.isConnected &&
+			'focus' in previousFocus &&
+			typeof previousFocus.focus === 'function'
+		) {
+			const focusable = previousFocus as HTMLElement
+			focusable.focus({ preventScroll: true })
+		}
 	}
 }

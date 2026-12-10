@@ -149,12 +149,13 @@ export function createColorMetadata({
 			const img = new Image()
 			img.crossOrigin = 'Anonymous'
 			img.onload = () => {
-				const canvas = document.createElement('canvas')
-				canvas.width = 50
-				canvas.height = 50
-				const ctx = canvas.getContext('2d')
-				ctx.drawImage(img, 0, 0, 50, 50)
 				try {
+					const canvas = document.createElement('canvas')
+					canvas.width = 50
+					canvas.height = 50
+					const ctx = canvas.getContext('2d')
+					if (!ctx) return resolve([40, 40, 40])
+					ctx.drawImage(img, 0, 0, 50, 50)
 					const data = ctx.getImageData(0, 0, 50, 50).data
 					let r = 0,
 						g = 0,
@@ -408,14 +409,21 @@ export function createColorMetadata({
 					)
 					if (res && res.ok) {
 						const body = await res.json()
-						if (body.cover_group && body.cover_group.image) {
-							const images = body.cover_group.image.map((img) => ({
-								url: `https://i.scdn.co/image/${img.file_id}`,
-								width: img.width || 0,
-								height: img.height || 0,
-							}))
-							images.sort((a, b) => b.width - a.width)
-							albumDetails = { images: images }
+						if (Array.isArray(body.cover_group?.image)) {
+							const images = body.cover_group.image
+								.filter(
+									(img) =>
+										typeof img?.file_id === 'string' && img.file_id.trim()
+								)
+								.map((img) => ({
+									url: `https://i.scdn.co/image/${img.file_id}`,
+									width: img.width || 0,
+									height: img.height || 0,
+								}))
+							if (images.length > 0) {
+								images.sort((a, b) => b.width - a.width)
+								albumDetails = { images }
+							}
 						}
 					}
 				} catch {}

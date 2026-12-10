@@ -373,17 +373,19 @@ export function createAlbumMetadata({
 			return { playCounts: [], releaseDate: null }
 		})())
 
+		const clearRequest = () => {
+			if (inFlightAlbumRequests[albumId] === request) {
+				delete inFlightAlbumRequests[albumId]
+			}
+		}
 		try {
-			return await request
+			const data = await request
+			setTimeout(clearRequest, 500)
+			return data
 		} catch (error) {
+			clearRequest()
 			console.error(`Final failure for unified album ID ${albumId}:`, error)
 			return { playCounts: [], releaseDate: null }
-		} finally {
-			setTimeout(() => {
-				if (inFlightAlbumRequests[albumId] === request) {
-					delete inFlightAlbumRequests[albumId]
-				}
-			}, 500)
 		}
 	}
 

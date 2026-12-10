@@ -40,6 +40,7 @@ type Tracks = Array<DynamicTrack>
 type GenreResults = {
 	rawTrackGenres: ReadonlyMap<string, RawTrackGenres>
 	trackGenreMap: ReadonlyMap<string, Array<GenreTag>>
+	deezerIncomplete?: boolean
 }
 
 export type DynamicTrackSources = {

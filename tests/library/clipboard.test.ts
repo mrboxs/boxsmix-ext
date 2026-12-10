@@ -3,7 +3,7 @@ import { copyText } from '../../src/library/ui/clipboard.ts'
 
 afterEach(() => vi.unstubAllGlobals())
 
-function clipboardDocument() {
+function clipboardDocument(activeElement: unknown = null) {
 	const input = {
 		value: '',
 		style: { cssText: '' },
@@ -14,6 +14,7 @@ function clipboardDocument() {
 	const appendChild = vi.fn()
 	const execCommand = vi.fn<(command: string) => boolean>()
 	vi.stubGlobal('document', {
+		activeElement,
 		createElement,
 		body: { appendChild },
 		execCommand,
@@ -35,7 +36,10 @@ test('uses the available clipboard API without inserting a temporary control', a
 test.each([true, false])(
 	'cleans up the fallback control and reports copy result %s',
 	async (copied) => {
-		const { input, appendChild, execCommand } = clipboardDocument()
+		const focus = vi.fn()
+		const { input, appendChild, execCommand } = clipboardDocument({
+			shadowRoot: { activeElement: { isConnected: true, focus } },
+		})
 		execCommand.mockReturnValue(copied)
 		const writeText = vi
 			.fn<(text: string) => Promise<void>>()
@@ -48,6 +52,7 @@ test.each([true, false])(
 		expect(input.select).toHaveBeenCalledTimes(1)
 		expect(execCommand).toHaveBeenCalledExactlyOnceWith('copy')
 		expect(input.remove).toHaveBeenCalledTimes(1)
+		expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true })
 	}
 )
 

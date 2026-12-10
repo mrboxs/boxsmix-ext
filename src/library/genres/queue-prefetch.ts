@@ -1,4 +1,6 @@
 import type { BoxsmixHost, ClientData } from '../../spotify/host.ts'
+import type { ArtistGenreRead } from '../artist-genres.ts'
+import type { SharedTrackGenreRow } from '../genre-tags/types.ts'
 import type { LibraryMetadataCache } from '../metadata/cache.ts'
 import type { GenreSources } from '../models.ts'
 import type { createGenreProviders } from './providers.ts'
@@ -12,6 +14,22 @@ type QueuePrefetchDependencies = {
 	) => Promise<ReadonlyMap<string, { isrc?: string | null }>>
 	getBlacklistSources: () => GenreSources
 	getDisplaySources: () => GenreSources
+}
+
+type QueuePrefetchOptions = {
+	shouldPrefetchDisplayGenres?: boolean
+	shouldPrefetchBlacklist?: boolean
+}
+
+type TrackPrefetch = {
+	order: number
+	warmedUris: Set<string>
+	keys: Set<string>
+}
+
+type TrackLookup = {
+	pending: Set<number>
+	answer?: { order: number; row: SharedTrackGenreRow | null; isrc?: string }
 }
 
 export function createQueueGenrePrefetch({
@@ -33,13 +51,76 @@ export function createQueueGenrePrefetch({
 		tursoPrefetchedTrackCache,
 	} = providers
 	let tursoQueueWarmedUris = new Set<string>()
+	let prefetchOrder = 0
+	const trackLookups = new Map<string, TrackLookup>()
+	const pendingTrackMetadata = new Set<number>()
+
+	function reserveTrackLookup(prefetch: TrackPrefetch, key: string) {
+		if (prefetch.keys.has(key)) return
+		const lookup = trackLookups.get(key) ?? { pending: new Set<number>() }
+		lookup.pending.add(prefetch.order)
+		trackLookups.set(key, lookup)
+		prefetch.keys.add(key)
+	}
+
+	async function finishTrackLookups(prefetch: TrackPrefetch) {
+		if (prefetch.warmedUris !== tursoQueueWarmedUris) return
+		pendingTrackMetadata.delete(prefetch.order)
+		for (const key of prefetch.keys) {
+			trackLookups.get(key)?.pending.delete(prefetch.order)
+		}
+		prefetch.keys.clear()
+
+		const newestMetadataRead = Math.max(0, ...pendingTrackMetadata)
+		const deezerRows = []
+		for (const [key, { answer, pending }] of trackLookups) {
+			const cached = tursoPrefetchedTrackCache.has(key)
+			// A newer prefetch can still discover this key while reading core metadata.
+			if (!cached && answer?.row === null && newestMetadataRead > answer.order)
+				continue
+			if (pending.size === 0) trackLookups.delete(key)
+			if (
+				!answer ||
+				cached ||
+				Array.from(pending).some((order) => order > answer.order)
+			)
+				continue
+			rememberPrefetchedTrack(key, answer.row)
+			const genres = answer.row?.deezer_genres
+			if (answer.isrc && Array.isArray(genres) && genres.length > 0) {
+				deezerRows.push({ key: answer.isrc, val: genres })
+			}
+		}
+		if (deezerRows.length > 0 && idb.setMany) {
+			await idb.setMany('deezerGenres', deezerRows)
+		}
+	}
 
 	async function prefetchQueueTursoCache(
+		upcomingTracks,
+		options: QueuePrefetchOptions = {}
+	) {
+		const prefetch: TrackPrefetch = {
+			order: ++prefetchOrder,
+			warmedUris: tursoQueueWarmedUris,
+			keys: new Set(),
+		}
+		try {
+			await prefetchGenres(upcomingTracks, options, prefetch)
+		} finally {
+			if (prefetch.keys.size > 0 || pendingTrackMetadata.has(prefetch.order)) {
+				await finishTrackLookups(prefetch)
+			}
+		}
+	}
+
+	async function prefetchGenres(
 		upcomingTracks,
 		{
 			shouldPrefetchDisplayGenres = false,
 			shouldPrefetchBlacklist = false,
-		} = {}
+		}: QueuePrefetchOptions,
+		prefetch: TrackPrefetch
 	) {
 		const headTrack = upcomingTracks?.[0]
 		if (
@@ -48,7 +129,7 @@ export function createQueueGenrePrefetch({
 			Spicetify.URI.isLocal(headTrack.uri)
 		)
 			return
-		const warmedUris = tursoQueueWarmedUris
+		const { warmedUris } = prefetch
 
 		const confSources: GenreSources = shouldPrefetchBlacklist
 			? getBlacklistSources()
@@ -123,9 +204,16 @@ export function createQueueGenrePrefetch({
 				name: t.name || t.metadata?.title || '',
 				artistName: primaryName,
 				primaryArtistId: primaryId,
+				artistIds: artists.flatMap((artist) => (artist.id ? [artist.id] : [])),
 				isrc: t.metadata?.isrc || t.external_ids?.isrc || null,
 			}
 		})
+
+		if (wantDz) {
+			for (const track of parsedTracks) {
+				if (track.isrc) reserveTrackLookup(prefetch, track.isrc)
+			}
+		}
 
 		const allArtistIds = Array.from(artistIdSet)
 
@@ -133,23 +221,28 @@ export function createQueueGenrePrefetch({
 			? parsedTracks.filter((t) => !t.isrc).map((t) => t.uri)
 			: []
 
+		if (urisMissingIsrc.length > 0) pendingTrackMetadata.add(prefetch.order)
 		const metaMap = urisMissingIsrc.length
 			? await fetchCoreMetadataBatch(urisMissingIsrc).catch(() => new Map())
 			: new Map()
-		parsedTracks.forEach((t) => {
-			if (!t.isrc) t.isrc = metaMap.get(t.uri)?.isrc || null
-		})
+		if (warmedUris !== tursoQueueWarmedUris) return
 
-		const isrcsForDz = wantDz
-			? [
-					...new Set<ClientData>(
-						parsedTracks.map((t) => t.isrc).filter(Boolean)
-					),
-				]
-			: []
+		const isrcsForDz = new Set<string>()
+		if (wantDz) {
+			for (const track of parsedTracks) {
+				if (!track.isrc) track.isrc = metaMap.get(track.uri)?.isrc || null
+				if (track.isrc) isrcsForDz.add(track.isrc)
+				if (track.isrc || track.trackId) {
+					reserveTrackLookup(prefetch, track.isrc || track.uri)
+				}
+			}
+		}
+		pendingTrackMetadata.delete(prefetch.order)
 		const cachedDzMap =
-			isrcsForDz.length > 0
-				? await idb.getMany('deezerGenres', isrcsForDz).catch(() => new Map())
+			isrcsForDz.size > 0
+				? await idb
+						.getMany('deezerGenres', [...isrcsForDz])
+						.catch(() => new Map())
 				: new Map()
 
 		const missingSpIds = wantSp
@@ -166,118 +259,110 @@ export function createQueueGenrePrefetch({
 
 		const unionIds = [...new Set([...missingSpIds, ...missingEnIds])]
 
-		const isrcsToQuery = []
-		const trackIdsToQuery = []
-		const trackByIsrc = new Map()
-		const trackByUri = new Map()
+		const isrcsToQuery = new Set<string>()
+		const trackIdsByUri = new Map<string, string>()
+		if (warmedUris !== tursoQueueWarmedUris) return
 		if (wantDz) {
 			parsedTracks.forEach((t) => {
+				const key = t.isrc || t.uri
+				if (
+					(!t.isrc && !t.trackId) ||
+					Array.isArray(cachedDzMap.get(t.isrc)) ||
+					tursoPrefetchedTrackCache.has(key)
+				)
+					return
 				if (t.isrc) {
-					if (
-						!Array.isArray(cachedDzMap.get(t.isrc)) &&
-						!tursoPrefetchedTrackCache.has(t.isrc)
-					) {
-						isrcsToQuery.push(t.isrc)
-						trackByIsrc.set(t.isrc, t)
-					}
-				} else if (t.trackId && !tursoPrefetchedTrackCache.has(t.uri)) {
-					trackIdsToQuery.push(t.trackId)
-					trackByUri.set(t.uri, t)
+					isrcsToQuery.add(t.isrc)
+				} else {
+					trackIdsByUri.set(t.uri, t.trackId)
 				}
 			})
 		}
 
-		let artistQueryOk = true
-		let trackQueryOk = true
+		let queriedArtists: ArtistGenreRead | null = null
 
 		if (
 			unionIds.length > 0 ||
-			isrcsToQuery.length > 0 ||
-			trackIdsToQuery.length > 0
+			isrcsToQuery.size > 0 ||
+			trackIdsByUri.size > 0
 		) {
 			const syncRes = await syncReadFromTurso({
 				artistIds: unionIds,
 				includeEveryNoise: missingEnIds.length > 0,
 
 				includeSpotify: missingSpIds.length > 0,
-				trackIsrcs: isrcsToQuery,
-				trackIds: trackIdsToQuery,
+				trackIsrcs: [...isrcsToQuery],
+				trackIds: [...trackIdsByUri.values()],
 			}).catch(() => null)
+			if (warmedUris !== tursoQueueWarmedUris) return
+			queriedArtists = syncRes?.artists ?? null
 
 			const idbEn = []
 
-			const idbDz = []
-
-			if (unionIds.length > 0) {
-				const tursoMap = syncRes?.artists
-				if (!tursoMap?.queriedIds.size) {
-					artistQueryOk = false
-				} else {
-					missingEnIds.forEach((id) => {
-						const val = tursoMap.rows.get(id)
-						if (val && Array.isArray(val.genres)) {
-							everyNoiseCache.set(id, val.genres)
-							idbEn.push({ key: id, val: val.genres })
-						}
-					})
+			missingEnIds.forEach((id) => {
+				const val = queriedArtists?.rows.get(id)
+				if (Array.isArray(val?.genres)) {
+					everyNoiseCache.set(id, val.genres)
+					idbEn.push({ key: id, val: val.genres })
 				}
-			}
+			})
 
-			const recordRow = (key, row, trackMeta) => {
-				rememberPrefetchedTrack(key, row || null)
-				if (!row) return
+			const recordRow = (
+				key: string,
+				row?: SharedTrackGenreRow,
+				isrc?: string
+			) => {
+				const lookup = trackLookups.get(key)
 				if (
-					wantDz &&
-					trackMeta?.isrc &&
-					Array.isArray(row.deezer_genres) &&
-					row.deezer_genres.length > 0 &&
-					!Array.isArray(cachedDzMap.get(trackMeta.isrc))
+					lookup &&
+					(!lookup.answer || prefetch.order > lookup.answer.order)
 				) {
-					idbDz.push({ key: trackMeta.isrc, val: row.deezer_genres })
+					lookup.answer = { order: prefetch.order, row: row ?? null, isrc }
 				}
 			}
 
-			if (isrcsToQuery.length > 0) {
-				const byIsrcRes = syncRes?.tracksByIsrc
-				if (!byIsrcRes?._queriedKeys?.size) trackQueryOk = false
-				else
-					isrcsToQuery.forEach((isrc) => {
-						if (byIsrcRes._queriedKeys.has(isrc))
-							recordRow(
-								isrc,
-								byIsrcRes.get(isrc) || null,
-								trackByIsrc.get(isrc)
-							)
-					})
+			const byIsrcRes = syncRes?.tracksByIsrc
+			for (const isrc of isrcsToQuery) {
+				if (byIsrcRes?._queriedKeys?.has(isrc))
+					recordRow(isrc, byIsrcRes.get(isrc), isrc)
 			}
-			if (trackIdsToQuery.length > 0) {
-				const byIdRes = syncRes?.tracksById
-				if (!byIdRes?._queriedKeys?.size) trackQueryOk = false
-				else
-					trackByUri.forEach((t, uri) => {
-						if (byIdRes._queriedKeys.has(uri))
-							recordRow(uri, byIdRes.get(uri) || null, t)
-					})
+			const byIdRes = syncRes?.tracksById
+			for (const uri of trackIdsByUri.keys()) {
+				if (byIdRes?._queriedKeys?.has(uri)) recordRow(uri, byIdRes.get(uri))
 			}
-
 			await Promise.all([
-				rememberSpotifyArtistGenres(missingSpIds, syncRes?.artists),
+				finishTrackLookups(prefetch),
+				rememberSpotifyArtistGenres(missingSpIds, queriedArtists),
 				idbEn.length > 0 && idb.setMany
 					? idb.setMany('everyNoiseArtistTags', idbEn)
 					: Promise.resolve(),
-				idbDz.length > 0 && idb.setMany
-					? idb.setMany('deezerGenres', idbDz)
-					: Promise.resolve(),
 			])
+		} else {
+			await finishTrackLookups(prefetch)
 		}
 
-		if (artistQueryOk && trackQueryOk && warmedUris === tursoQueueWarmedUris) {
-			batchTracks.forEach((t) => {
-				warmedUris.add(t.uri)
-				if (warmedUris.size > 300) {
-					warmedUris.delete(warmedUris.values().next().value)
-				}
+		if (warmedUris !== tursoQueueWarmedUris) return
+		for (const track of parsedTracks) {
+			const trackReady =
+				!wantDz ||
+				Array.isArray(cachedDzMap.get(track.isrc)) ||
+				tursoPrefetchedTrackCache.has(track.isrc || track.uri)
+			const artistsReady = track.artistIds.every((id) => {
+				const acknowledged = queriedArtists?.queriedIds.has(id)
+				return (
+					(!wantSp ||
+						artistGenreCache.has(id) ||
+						(acknowledged && queriedArtists?.includeSpotify)) &&
+					(!wantEn ||
+						everyNoiseCache.has(id) ||
+						(acknowledged && queriedArtists?.includeEveryNoise))
+				)
 			})
+			if (!trackReady || !artistsReady) continue
+			warmedUris.add(track.uri)
+			if (warmedUris.size > 300) {
+				warmedUris.delete(warmedUris.values().next().value)
+			}
 		}
 	}
 
@@ -285,6 +370,8 @@ export function createQueueGenrePrefetch({
 		prefetchQueueTursoCache,
 		clearQueueGenrePrefetch: () => {
 			tursoQueueWarmedUris = new Set()
+			trackLookups.clear()
+			pendingTrackMetadata.clear()
 		},
 	}
 }

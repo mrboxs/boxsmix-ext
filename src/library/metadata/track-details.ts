@@ -112,18 +112,25 @@ export function createTrackDetails({
 				return track
 			}
 
+			const fallbackType =
+				track.albumType ||
+				track.album_type ||
+				track.track?.album?.album_type ||
+				'album'
 			const meta = fetchedData.get(track.uri)
 			if (meta) {
-				const accurateType = meta.albumType || 'album'
+				const albumType = meta.hasExplicitAlbumType
+					? meta.albumType
+					: fallbackType
 				const result = {
 					...track,
-					albumType: accurateType,
-					album_type: accurateType,
-					_hasAccurateType: true,
+					albumType,
+					album_type: albumType,
+					...(meta.hasExplicitAlbumType && { _hasAccurateType: true }),
 				}
 
 				if (result.track && result.track.album) {
-					result.track.album.album_type = accurateType
+					result.track.album.album_type = albumType
 				}
 
 				if (meta.releaseDate) {
@@ -147,11 +154,6 @@ export function createTrackDetails({
 				return result
 			}
 
-			const fallbackType =
-				track.albumType ||
-				track.album_type ||
-				track.track?.album?.album_type ||
-				'album'
 			track.albumType = fallbackType
 			track.album_type = fallbackType
 			if (track.track && track.track.album)
@@ -219,7 +221,7 @@ export function createTrackDetails({
 						const merged = mergeTrackCacheData(
 							existing,
 							meta,
-							Boolean(meta.albumType)
+							Boolean(meta.hasExplicitAlbumType)
 						)
 						cachedMetadata.set(id, merged)
 						tracksProcessed++

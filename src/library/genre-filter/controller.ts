@@ -250,7 +250,7 @@ export function createGenreFilter({
 
 			const openModal = async () => {
 				const gfSources = getGenreFilterSources()
-				const { trackGenreMap, rawTrackGenres } = await fetchAllTrackGenres(
+				const { rawTrackGenres, deezerIncomplete } = await fetchAllTrackGenres(
 					tracks,
 					null,
 					null,
@@ -258,9 +258,10 @@ export function createGenreFilter({
 				)
 				const modalPromise = showGenreFilterModal(
 					tracks,
-					trackGenreMap,
 					rawTrackGenres,
-					currentUri
+					currentUri,
+					gfSources,
+					deezerIncomplete ?? false
 				)
 				setTimeout(() => resetButtons(), 100)
 				await modalPromise
@@ -276,14 +277,18 @@ export function createGenreFilter({
 
 	async function showGenreFilterModal(
 		tracks,
-		initialTrackGenreMap,
 		rawGenreData,
-		sourceUri
+		sourceUri,
+		fetchedSources,
+		deezerIncomplete: boolean
 	) {
 		const abortController = new AbortController()
 		let gfSources = getGenreFilterSources()
 		let activeTitleSources = { ...gfSources }
-		const originallyFetchedSources = { ...gfSources }
+		const originallyFetchedSources = {
+			...fetchedSources,
+			deezer: fetchedSources.deezer && !deezerIncomplete,
+		}
 
 		const getDynamicGenreSourcesHtml = (activeSources, fetchedSources) => {
 			const groups = [
@@ -300,8 +305,13 @@ export function createGenreFilter({
 				if (activeKeys.length > 0) {
 					const hasPending = activeKeys.some((k) => !fetchedSources[k])
 					if (hasPending) {
+						const partial = group.keys.includes('deezer') && deezerIncomplete
+						const label = partial ? `${group.label} · Partial` : group.label
+						const detail = partial
+							? 'Some tracks are missing Deezer genres. Reopen Genre Filter to retry.'
+							: 'Source enabled but not fetched. Re-run filter to apply.'
 						activePills.push(
-							`<span title="Source enabled but not fetched. Re-run filter to apply." style="background: rgba(233, 20, 41, 0.15); border: 1px solid rgba(233, 20, 41, 0.4); color: #ffbaba; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 500; cursor: help;">${group.label}</span>`
+							`<span title="${detail}" style="background: rgba(233, 20, 41, 0.15); border: 1px solid rgba(233, 20, 41, 0.4); color: #ffbaba; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 500; cursor: help;">${label}</span>`
 						)
 					} else {
 						activePills.push(
@@ -338,8 +348,10 @@ export function createGenreFilter({
 		let filterNoise = preferences.filterNoiseGenres
 
 		const uriToArtistMap = new Map()
+		const occurrencesByUri = new Map<string, number>()
 		const playlistArtistNames = new Set<ClientData>()
 		tracks.forEach((t) => {
+			occurrencesByUri.set(t.uri, (occurrencesByUri.get(t.uri) ?? 0) + 1)
 			const name = (t.artistName || t.artists?.[0]?.name || '').toLowerCase()
 			if (name) {
 				playlistArtistNames.add(name)
@@ -370,6 +382,7 @@ export function createGenreFilter({
 
 			trackGenreMap.forEach((genres, trackUri) => {
 				const trackArtist = uriToArtistMap.get(trackUri) || ''
+				const occurrences = occurrencesByUri.get(trackUri) ?? 0
 				const nameSet = new Set<ClientData>()
 
 				for (let i = 0; i < genres.length; i++) {
@@ -406,7 +419,7 @@ export function createGenreFilter({
 					if (!nameSet.has(genreName)) {
 						nameSet.add(genreName)
 						allGenres.add(genreName)
-						details.count++
+						details.count += occurrences
 						genreCounts.set(genreName, details.count)
 					}
 				}
@@ -448,13 +461,14 @@ export function createGenreFilter({
 			ungroupedAllGenres.clear()
 			ungroupedGenreCounts.clear()
 			if (groupGenres && trackGenreMap._ungroupedNameSetsMap) {
-				trackGenreMap._ungroupedNameSetsMap.forEach((uSet) => {
+				trackGenreMap._ungroupedNameSetsMap.forEach((uSet, trackUri) => {
+					const occurrences = occurrencesByUri.get(trackUri) ?? 0
 					uSet.forEach((gName) => {
 						if (!allGenres.has(gName)) {
 							ungroupedAllGenres.add(gName)
 							ungroupedGenreCounts.set(
 								gName,
-								(ungroupedGenreCounts.get(gName) || 0) + 1
+								(ungroupedGenreCounts.get(gName) || 0) + occurrences
 							)
 						}
 					})
@@ -1320,7 +1334,7 @@ export function createGenreFilter({
 					updateGenreButtons()
 					if (needsRefetch) {
 						showNotification(
-							'Settings saved. Close and reopen the Genre Filter to fetch newly enabled sources.',
+							'Settings saved. Reopen Genre Filter to fetch missing sources.',
 							'warning'
 						)
 					}
@@ -1869,6 +1883,7 @@ export function createGenreFilter({
 					await replacePlaylistTracks(playlistIdToModify, trackUris)
 
 					let requestBody: { name?: string; description?: string } = {}
+					let descriptionReadFailed = false
 					if (preferences.changeDescriptionOnModify) {
 						let shouldUpdateDescription = preferences.overwriteCustomDescription
 						if (!shouldUpdateDescription) {
@@ -1883,7 +1898,9 @@ export function createGenreFilter({
 								}
 								shouldUpdateDescription =
 									currentDesc.trim() === '' || currentDesc.includes('BoxsMix')
-							} catch (e) {}
+							} catch {
+								descriptionReadFailed = true
+							}
 						}
 						if (shouldUpdateDescription) {
 							requestBody.description = playlistDescription
@@ -1903,7 +1920,14 @@ export function createGenreFilter({
 						} catch (e) {}
 					}
 
-					showNotification('Current playlist modified successfully!')
+					if (descriptionReadFailed) {
+						showNotification(
+							'Playlist tracks updated. The description update was skipped because the existing description could not be read.',
+							'warning'
+						)
+					} else {
+						showNotification('Current playlist modified successfully!')
+					}
 					const currentPathAfterSort =
 						Spicetify.Platform.History.location.pathname
 					const tempPath = '/library'

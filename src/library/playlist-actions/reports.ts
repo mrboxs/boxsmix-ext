@@ -287,6 +287,8 @@ export function createPlaylistReports({
 					if (await copyText(textToCopy)) {
 						button.classList.add('copied')
 						setTimeout(() => button.classList.remove('copied'), 1000)
+					} else {
+						showNotification('Failed to copy track to clipboard.', true)
 					}
 				})
 			})

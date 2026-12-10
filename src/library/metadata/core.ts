@@ -89,6 +89,8 @@ export function createCoreMetadata({
 					releaseDate: meta.album.release_date || null,
 					datePrecision: meta.album.release_date_precision || null,
 					albumType: meta.album.album_type,
+					hasExplicitAlbumType:
+						meta.hasExplicitAlbumType ?? meta.album.album_type !== 'album',
 					popularity: meta.popularity,
 					explicit: Boolean(meta.explicit),
 					trackNumber: meta.trackNumber || 0,
@@ -140,14 +142,21 @@ export function createCoreMetadata({
 									item.extensionData.value,
 									id
 								)
-								batchMap.set(item.entityUri, extracted)
-
 								const existingMeta = cachedMetaMap.get(id)
 								const mergedMeta = mergeTrackCacheData(
 									existingMeta,
 									extracted,
-									Boolean(extracted.albumType)
+									extracted.hasExplicitAlbumType
 								)
+								batchMap.set(item.entityUri, {
+									...extracted,
+									albumType: mergedMeta.albumType,
+									hasExplicitAlbumType: mergedMeta.hasExplicitAlbumType,
+									album: {
+										...extracted.album,
+										album_type: mergedMeta.albumType,
+									},
+								})
 								cachedMetaMap.set(id, mergedMeta)
 								if (
 									mergedMeta.popularity !== undefined &&

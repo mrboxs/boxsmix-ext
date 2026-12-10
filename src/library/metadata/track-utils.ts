@@ -1,8 +1,6 @@
 import type { ClientData } from '../../spotify/host.ts'
 
-function formatTrackCacheData(trackData) {
-	const albumType =
-		trackData.album?.album_type || trackData.albumType || undefined
+function formatTrackCacheData(trackData, albumType: string) {
 	return {
 		name: trackData.name,
 		album: {
@@ -17,7 +15,7 @@ function formatTrackCacheData(trackData) {
 				trackData.album?.release_date_precision ||
 				trackData.datePrecision ||
 				null,
-			album_type: albumType || 'album',
+			album_type: albumType,
 			...(trackData.album?.label ? { label: trackData.album.label } : {}),
 			...(Array.isArray(trackData.album?.images)
 				? { images: trackData.album.images }
@@ -36,22 +34,35 @@ function formatTrackCacheData(trackData) {
 		external_ids: trackData.external_ids || {},
 		id: trackData.id,
 		uri: trackData.uri || `spotify:track:${trackData.id}`,
-		albumType: albumType || 'album',
+		albumType,
 	}
 }
 
 export function mergeTrackCacheData(
 	existing,
 	incomingRaw,
-	hasExplicitAlbumType = true
+	preferIncomingAlbumType = true
 ) {
-	const incoming = formatTrackCacheData(incomingRaw)
-	if (!existing) return incoming
+	const albumType = incomingRaw.album?.album_type || incomingRaw.albumType
+	const incoming = formatTrackCacheData(incomingRaw, albumType || 'album')
+	const existingType = existing?.albumType || existing?.album?.album_type
+	const existingHasExplicitType =
+		existing?.hasExplicitAlbumType ??
+		Boolean(existingType && existingType !== 'album')
+	const incomingHasExplicitType =
+		Boolean(albumType) &&
+		incomingRaw.hasExplicitAlbumType !== false &&
+		(preferIncomingAlbumType || !existingHasExplicitType)
+	if (!existing)
+		return { ...incoming, hasExplicitAlbumType: incomingHasExplicitType }
 
 	const exAlb = existing.album || {}
 	const inAlb: Partial<ReturnType<typeof formatTrackCacheData>['album']> =
 		incoming.album || {}
 	const mergedAlbum = { ...exAlb }
+	const finalAlbumType = incomingHasExplicitType
+		? incoming.albumType
+		: existingType || incoming.albumType
 	if (inAlb.id) mergedAlbum.id = inAlb.id
 	if (inAlb.uri) mergedAlbum.uri = inAlb.uri
 	if (inAlb.name) mergedAlbum.name = inAlb.name
@@ -59,10 +70,7 @@ export function mergeTrackCacheData(
 	if (inAlb.release_date) mergedAlbum.release_date = inAlb.release_date
 	if (inAlb.release_date_precision)
 		mergedAlbum.release_date_precision = inAlb.release_date_precision
-	if (hasExplicitAlbumType && inAlb.album_type)
-		mergedAlbum.album_type = inAlb.album_type
-	else if (exAlb.album_type) mergedAlbum.album_type = exAlb.album_type
-	else if (inAlb.album_type) mergedAlbum.album_type = inAlb.album_type
+	mergedAlbum.album_type = finalAlbumType
 	if (Array.isArray(inAlb.images) && inAlb.images.length > 0)
 		mergedAlbum.images = inAlb.images
 	else if (Array.isArray(exAlb.images)) mergedAlbum.images = exAlb.images
@@ -74,14 +82,6 @@ export function mergeTrackCacheData(
 			if (v !== undefined && v !== null && v !== '') mergedExtIds[k] = v
 		}
 	}
-
-	const finalAlbumType =
-		hasExplicitAlbumType && incoming.albumType
-			? incoming.albumType
-			: existing.albumType ||
-				mergedAlbum.album_type ||
-				incoming.albumType ||
-				'album'
 
 	return {
 		...existing,
@@ -104,6 +104,7 @@ export function mergeTrackCacheData(
 		explicit: incoming.explicit || Boolean(existing.explicit),
 		album: mergedAlbum,
 		albumType: finalAlbumType,
+		hasExplicitAlbumType: incomingHasExplicitType || existingHasExplicitType,
 		external_ids: mergedExtIds,
 	}
 }

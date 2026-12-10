@@ -30,6 +30,17 @@ type ReleaseDateDependencies = {
 	> &
 	Pick<ReturnType<typeof createPlayCounts>, 'fetchPlayCountsBatchNew'>
 
+function getTrueTrackNumber(track, releaseTrackNumber?: number) {
+	return (
+		[
+			releaseTrackNumber,
+			track.trackNumber,
+			track.track_number,
+			track.track?.track_number,
+		].find((number) => number > 0) ?? 0
+	)
+}
+
 export function createReleaseDates({
 	Spicetify,
 	idb,
@@ -228,10 +239,7 @@ export function createReleaseDates({
 					trueReleaseDate: cached.date,
 					trueReleaseDatePrecision:
 						cached.precision || inferDatePrecision(cached.date),
-					trueTrackNumber:
-						cached.trackNumber !== undefined
-							? cached.trackNumber
-							: track.trackNumber,
+					trueTrackNumber: getTrueTrackNumber(track, cached.trackNumber),
 					trueDiscNumber:
 						cached.discNumber !== undefined
 							? cached.discNumber
@@ -275,8 +283,7 @@ export function createReleaseDates({
 			'album'
 		let albumName =
 			track.albumName || track.album?.name || track.track?.album?.name || ''
-		let trackNumber =
-			track.trackNumber || track.track_number || track.track?.track_number || 0
+		const trackNumber = getTrueTrackNumber(track)
 		let albumId =
 			track.albumId || track.album?.id || track.track?.album?.id || ''
 
@@ -444,14 +451,21 @@ export function createReleaseDates({
 
 				allItems.forEach((item) => {
 					const coreData = fetchedCoreMeta.get(item.uri)
-					metaMap.set(item.id, {
-						id: item.id,
+					if (
+						!coreData?.releaseDate ||
+						Number.isNaN(Date.parse(coreData.releaseDate))
+					) {
+						return
+					}
+					const id = item.uri.split(':')[2]
+					metaMap.set(id, {
+						id,
 						name: item.name,
 						duration_ms: item.duration_ms,
 						artists: item.artists,
 						album: {
 							name: item.album?.name,
-							release_date: coreData?.releaseDate || null,
+							release_date: coreData.releaseDate,
 							release_date_precision:
 								coreData?.datePrecision ||
 								inferDatePrecision(coreData?.releaseDate),
@@ -469,26 +483,27 @@ export function createReleaseDates({
 					'[BoxsMix] Fast batch meta fetch failed in True Date, falling back',
 					e
 				)
-				const MAX_META_CONCURRENCY = 50
-				for (let i = 0; i < itemIds.length; i += MAX_META_CONCURRENCY) {
-					const batch = itemIds.slice(i, i + MAX_META_CONCURRENCY)
-					const metaBatch = await Promise.all(
-						batch.map((id) =>
-							fetchInternalTrackMetadataHttp(id).catch(() => null)
-						)
+			}
+			const missingIds = itemIds.filter((id) => !metaMap.has(id))
+			const MAX_META_CONCURRENCY = 50
+			for (let i = 0; i < missingIds.length; i += MAX_META_CONCURRENCY) {
+				const batch = missingIds.slice(i, i + MAX_META_CONCURRENCY)
+				const metaBatch = await Promise.all(
+					batch.map((id) =>
+						fetchInternalTrackMetadataHttp(id).catch(() => null)
 					)
-					metaBatch.forEach((m) => {
-						if (m) {
-							if (!m.album) m.album = {}
-							m.album.albumType = m.albumType || m.album.album_type || 'album'
-							if (!m.album.release_date_precision)
-								m.album.release_date_precision = inferDatePrecision(
-									m.album.release_date
-								)
-							metaMap.set(m.id, m)
-						}
-					})
-				}
+				)
+				metaBatch.forEach((m) => {
+					if (m && !metaMap.has(m.id)) {
+						if (!m.album) m.album = {}
+						m.album.albumType = m.albumType || m.album.album_type || 'album'
+						if (!m.album.release_date_precision)
+							m.album.release_date_precision = inferDatePrecision(
+								m.album.release_date
+							)
+						metaMap.set(m.id, m)
+					}
+				})
 			}
 
 			const playsMap = await fetchPlayCountsBatchNew(itemUris).catch(
@@ -620,8 +635,7 @@ export function createReleaseDates({
 					) {
 						bestDate = meta.album.release_date
 						bestPrecision = candPrec
-						if (meta.trackNumber !== undefined)
-							bestTrackNumber = meta.trackNumber
+						bestTrackNumber = meta.trackNumber > 0 ? meta.trackNumber : 0
 						if (meta.discNumber !== undefined) bestDiscNumber = meta.discNumber
 						if (meta.album.name) bestAlbumName = meta.album.name
 						if (meta.album.id) bestAlbumId = meta.album.id
@@ -654,7 +668,7 @@ export function createReleaseDates({
 			...track,
 			trueReleaseDate: bestDate,
 			trueReleaseDatePrecision: bestPrecision,
-			trueTrackNumber: bestTrackNumber,
+			trueTrackNumber: getTrueTrackNumber(track, bestTrackNumber),
 			trueDiscNumber: bestDiscNumber,
 			trueAlbumName: bestAlbumName,
 			trueAlbumId: bestAlbumId,
@@ -865,12 +879,6 @@ export function createReleaseDates({
 				track.trackId || (track.uri ? track.uri.split(':')[2] : null)
 			let cached = trackId ? cachedMap.get(trackId) : null
 			if (cached && typeof cached === 'object' && cached.date !== undefined) {
-				const finalTrackNum =
-					track.trackNumber > 0
-						? track.trackNumber
-						: cached.trackNumber !== undefined
-							? cached.trackNumber
-							: 0
 				const finalDiscNum =
 					cached.discNumber !== undefined
 						? cached.discNumber
@@ -880,7 +888,7 @@ export function createReleaseDates({
 					trueReleaseDate: cached.date,
 					trueReleaseDatePrecision:
 						cached.precision || inferDatePrecision(cached.date),
-					trueTrackNumber: finalTrackNum,
+					trueTrackNumber: getTrueTrackNumber(track, cached.trackNumber),
 					trueDiscNumber: finalDiscNum,
 					trueAlbumName:
 						cached.albumName !== undefined
@@ -918,11 +926,7 @@ export function createReleaseDates({
 					)
 					.map((b) => b.track.uri)
 
-				let fetchedMetaMap = new Map()
-				let fetchedPlaysMap = new Map()
-				let playCountBatchOk = false
-
-				const [metaRes, playsRes] = await Promise.all([
+				const [fetchedMetaMap, fetchedPlaysMap] = await Promise.all([
 					fetchCoreMetadataBatch(urisToFetch).catch((e) => {
 						console.warn(
 							'[BoxsMix] Batch core meta fetch failed in true dates',
@@ -931,17 +935,12 @@ export function createReleaseDates({
 						return new Map()
 					}),
 					playCountUrisToFetch.length > 0
-						? fetchPlayCountsBatchNew(playCountUrisToFetch)
-								.then((m) => {
-									playCountBatchOk = true
-									return m
-								})
-								.catch(() => new Map())
+						? fetchPlayCountsBatchNew(playCountUrisToFetch).catch(
+								() => new Map()
+							)
 						: Promise.resolve(new Map()),
 				])
 				if (isCancelled()) return results
-				fetchedMetaMap = metaRes
-				fetchedPlaysMap = playsRes
 
 				const CONCURRENCY_LIMIT = 10
 				const queue = [...batch]
@@ -971,7 +970,7 @@ export function createReleaseDates({
 									track.albumType = meta.albumType
 							}
 							if (
-								playCountBatchOk &&
+								fetchedPlaysMap.has(track.uri) &&
 								!track._playCountChecked &&
 								!(
 									track.playCount &&
