@@ -13,10 +13,19 @@ const ignorePatterns = [
 	'**/.vite/**',
 ]
 
-const legacyLibrarySources = [
-	'src/library/legacy/runtime.ts',
+const libraryCompatibilitySources = [
 	'src/library/chat/panel.ts',
 	'src/library/custom-filter/modal.ts',
+	'src/library/genre-filter/controller.ts',
+	'src/library/genre-filter/settings.ts',
+	'src/library/playlist-actions/reports.ts',
+	'src/library/playlist-picker/library.ts',
+	'src/library/playlist-picker/modal.ts',
+	'src/library/runtime.ts',
+	'src/library/ui/dialogs.ts',
+	'src/library/ui/keywords.ts',
+	'src/library/ui/track-preview.ts',
+	'src/library/vibe-filter/controller.ts',
 ]
 const extensionEntry = 'src/extension.ts'
 const backendUrl = process.env.BOXSMIX_API_URL
@@ -107,7 +116,7 @@ export default defineConfig({
 		},
 		ignorePatterns: [
 			...ignorePatterns,
-			...legacyLibrarySources,
+			...libraryCompatibilitySources,
 			'src/library/dedicated-playlists/discovery.ts',
 			extensionEntry,
 		],
@@ -218,7 +227,7 @@ export default defineConfig({
 		},
 	},
 	fmt: {
-		ignorePatterns: [...ignorePatterns, ...legacyLibrarySources],
+		ignorePatterns: [...ignorePatterns, ...libraryCompatibilitySources],
 		endOfLine: 'lf',
 		semi: false,
 		singleQuote: true,

@@ -5,8 +5,17 @@
 		"src/library/chat/panel.ts",
 		"src/library/custom-filter/modal.ts",
 		"src/library/dedicated-playlists/discovery.ts",
-		"src/library/legacy/runtime.ts",
-		"src/library/legacy/runtime-globals.d.ts"
+		"src/library/genre-filter/controller.ts",
+		"src/library/genre-filter/settings.ts",
+		"src/library/playlist-actions/reports.ts",
+		"src/library/playlist-picker/library.ts",
+		"src/library/playlist-picker/modal.ts",
+		"src/library/runtime.ts",
+		"src/library/runtime-globals.d.ts",
+		"src/library/ui/dialogs.ts",
+		"src/library/ui/keywords.ts",
+		"src/library/ui/track-preview.ts",
+		"src/library/vibe-filter/controller.ts"
 	],
 	"compilerOptions": {
 		"target": "esnext",
