@@ -3,7 +3,10 @@ import type {
 	HostEvents,
 } from '../../spotify/playlist-contents.ts'
 import type { PlayerAPI } from '../../spotify/spicetify.ts'
-import type { MetadataQuery, MetadataResponse } from '../models.ts'
+import type {
+	MetadataQuery,
+	MetadataResponse,
+} from '../../spotify/metadata/types.ts'
 import type { BoxsmixStore, createBoxsmixCache } from '../cache.ts'
 import type { ExtraColumnsStorage } from './settings.ts'
 
