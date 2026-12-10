@@ -1,26 +1,10 @@
 import { infoIconSvg, settingsSvg } from '../icons.ts'
+import type { PairedInputDialogOptions } from '../ui/dialog-options.ts'
 import type { DiscographyPreferences } from './settings.ts'
 
-type DropdownOption = { value: string; label: string }
-export type ShowDiscographySortOptions = (options: {
-	title: string
-	descriptionHtml: string
-	inputLabel: string
-	inputValue: string
-	dropdownOptions: Array<DropdownOption>
-	secondaryInputLabel: string
-	secondaryInputValue: string
-	secondaryDropdownOptions: Array<DropdownOption>
-	onPrimaryChange: (
-		value: string,
-		secondarySelect: HTMLSelectElement | null
-	) => void
-	onSave: (
-		values: { primary: string; secondary: string },
-		button: HTMLButtonElement,
-		close: () => void
-	) => void
-}) => void
+export type ShowDiscographySortOptions = (
+	options: PairedInputDialogOptions
+) => void
 
 export function renderDiscographyMenuSetting(
 	preferences: DiscographyPreferences
@@ -140,6 +124,7 @@ export function bindDiscographySettings(
 		sortButton.addEventListener('click', () => {
 			if (sortButton.disabled) return
 			showOptions({
+				mode: 'paired',
 				title: 'Discography Sort Options',
 				descriptionHtml:
 					'Choose the default sort order and direction for discographies created via the artist menu.',

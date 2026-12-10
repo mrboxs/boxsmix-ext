@@ -1160,20 +1160,11 @@ export function createGenreCatalog(
 			return mappedSingleGenreCache.get(lowerName)
 		}
 
-		const GENRE_CLEANUP_KEYWORDS = [
-			'spotify',
-			'deezer',
-			'my top',
-			'favorite',
-			'fave',
-			'playlist',
-			'library',
-			'seen live',
-			'radio',
-			'stream',
-		]
-
-		if (GENRE_CLEANUP_KEYWORDS.some((keyword) => lowerName.includes(keyword))) {
+		if (
+			GENRE_FILTER_CLEANUP_KEYWORDS.some((keyword) =>
+				lowerName.includes(keyword)
+			)
+		) {
 			mappedSingleGenreCache.set(lowerName, [])
 			return []
 		}

@@ -264,130 +264,126 @@ export function createAlbumMetadata({
 			}
 		}
 
-		if (!inFlightAlbumRequests[albumId]) {
-			inFlightAlbumRequests[albumId] = new Promise<ClientData>(
-				async (resolve, reject) => {
-					const { Locale, GraphQL } = Spicetify
+		const request = (inFlightAlbumRequests[albumId] ??= (async () => {
+			const { Locale, GraphQL } = Spicetify
 
-					for (let attempt = 1; attempt <= retries; attempt++) {
-						if (isCancelled()) {
-							resolve({ playCounts: [], releaseDate: null })
-							return
+			for (let attempt = 1; attempt <= retries; attempt++) {
+				if (isCancelled()) {
+					return { playCounts: [], releaseDate: null }
+				}
+				try {
+					const promise = GraphQL.Request(GraphQL.Definitions.getAlbum, {
+						uri: `spotify:album:${albumId}`,
+						locale: Locale.getLocale(),
+						offset: 0,
+						limit: 500,
+					})
+					const res = await Promise.race([
+						promise,
+						new Promise((_, reject) =>
+							setTimeout(() => reject(new Error('Timeout')), 10000)
+						),
+					])
+
+					if (isCancelled()) {
+						return { playCounts: [], releaseDate: null }
+					}
+
+					if (!res?.data?.albumUnion) {
+						if (
+							res?.data &&
+							(!Array.isArray(res.errors) || res.errors.length === 0)
+						) {
+							albumDataCache[albumId] = []
+							albumReleaseDateCache[albumId] = null
+							return { playCounts: [], releaseDate: null }
 						}
-						try {
-							const promise = GraphQL.Request(GraphQL.Definitions.getAlbum, {
-								uri: `spotify:album:${albumId}`,
-								locale: Locale.getLocale(),
-								offset: 0,
-								limit: 500,
-							})
-							const res = await Promise.race([
-								promise,
-								new Promise((_, reject) =>
-									setTimeout(() => reject(new Error('Timeout')), 10000)
-								),
-							])
+						throw new Error(
+							`No albumUnion in response for album ID: ${albumId}`
+						)
+					}
 
-							if (isCancelled()) {
-								resolve({ playCounts: [], releaseDate: null })
-								return
-							}
+					const u = res.data.albumUnion
 
-							if (!res?.data?.albumUnion) {
-								if (
-									res?.data &&
-									(!Array.isArray(res.errors) || res.errors.length === 0)
-								) {
-									albumDataCache[albumId] = []
-									albumReleaseDateCache[albumId] = null
-									resolve({ playCounts: [], releaseDate: null })
-									return
-								}
-								throw new Error(
-									`No albumUnion in response for album ID: ${albumId}`
-								)
-							}
-
-							const u = res.data.albumUnion
-
-							let releaseDate = null
-							if (u.date) {
-								if (u.date.isoString) {
-									const ts = new Date(u.date.isoString).getTime()
-									if (Number.isFinite(ts)) releaseDate = ts
-								} else if (u.date.year) {
-									const ts = new Date(u.date.year.toString()).getTime()
-									if (Number.isFinite(ts)) releaseDate = ts
-								}
-							}
-							albumReleaseDateCache[albumId] = releaseDate
-
-							const tracks = u.tracksV2?.items || u.tracks?.items || []
-							const albumTracks = []
-							const entriesToSave = []
-
-							tracks.forEach((item) => {
-								const track = item.track
-								if (!track) return
-								const tNum =
-									parseInt(track.trackNumber || track.track_number, 10) || 0
-								const dNum =
-									parseInt(track.discNumber || track.disc_number, 10) || 1
-								const pCount = parseInt(track.playcount, 10) || 0
-								const tId = track.uri.split(':')[2]
-
-								if (releaseDate !== null) {
-									entriesToSave.push({
-										key: tId,
-										val: {
-											date: releaseDate,
-											trackNumber: tNum,
-											discNumber: dNum,
-										},
-									})
-									setExtraColMem('releaseDates', tId, releaseDate)
-								}
-
-								albumTracks.push({
-									uri: track.uri,
-									name: track.name,
-									trackNumber: tNum,
-									discNumber: dNum,
-									playcount: pCount,
-									releaseDate: releaseDate,
-								})
-							})
-
-							if (idb.setMany && entriesToSave.length > 0) {
-								idb.setMany('releaseDates', entriesToSave).catch(() => {})
-							}
-
-							albumDataCache[albumId] = albumTracks
-							albumTracksDataCache[albumId] = albumTracks
-
-							resolve({ playCounts: albumTracks, releaseDate })
-							return
-						} catch (error) {
-							if (attempt < retries && !isCancelled()) {
-								await wait(retryDelay)
-								retryDelay *= 2
-							} else {
-								reject(error)
-								return
-							}
+					let releaseDate = null
+					if (u.date) {
+						if (u.date.isoString) {
+							const ts = new Date(u.date.isoString).getTime()
+							if (Number.isFinite(ts)) releaseDate = ts
+						} else if (u.date.year) {
+							const ts = new Date(u.date.year.toString()).getTime()
+							if (Number.isFinite(ts)) releaseDate = ts
 						}
 					}
+					albumReleaseDateCache[albumId] = releaseDate
+
+					const tracks = u.tracksV2?.items || u.tracks?.items || []
+					const albumTracks = []
+					const entriesToSave = []
+
+					tracks.forEach((item) => {
+						const track = item.track
+						if (!track) return
+						const tNum =
+							parseInt(track.trackNumber || track.track_number, 10) || 0
+						const dNum =
+							parseInt(track.discNumber || track.disc_number, 10) || 1
+						const pCount = parseInt(track.playcount, 10) || 0
+						const tId = track.uri.split(':')[2]
+
+						if (releaseDate !== null) {
+							entriesToSave.push({
+								key: tId,
+								val: {
+									date: releaseDate,
+									trackNumber: tNum,
+									discNumber: dNum,
+								},
+							})
+							setExtraColMem('releaseDates', tId, releaseDate)
+						}
+
+						albumTracks.push({
+							uri: track.uri,
+							name: track.name,
+							trackNumber: tNum,
+							discNumber: dNum,
+							playcount: pCount,
+							releaseDate: releaseDate,
+						})
+					})
+
+					if (idb.setMany && entriesToSave.length > 0) {
+						idb.setMany('releaseDates', entriesToSave).catch(() => {})
+					}
+
+					albumDataCache[albumId] = albumTracks
+					albumTracksDataCache[albumId] = albumTracks
+
+					return { playCounts: albumTracks, releaseDate }
+				} catch (error) {
+					if (attempt < retries && !isCancelled()) {
+						await wait(retryDelay)
+						retryDelay *= 2
+					} else {
+						throw error
+					}
 				}
-			)
-		}
+			}
+			return { playCounts: [], releaseDate: null }
+		})())
 
 		try {
-			return await inFlightAlbumRequests[albumId]
+			return await request
 		} catch (error) {
 			console.error(`Final failure for unified album ID ${albumId}:`, error)
 			return { playCounts: [], releaseDate: null }
 		} finally {
-			setTimeout(() => delete inFlightAlbumRequests[albumId], 500)
+			setTimeout(() => {
+				if (inFlightAlbumRequests[albumId] === request) {
+					delete inFlightAlbumRequests[albumId]
+				}
+			}, 500)
 		}
 	}
 

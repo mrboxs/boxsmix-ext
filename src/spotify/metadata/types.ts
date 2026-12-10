@@ -5,14 +5,16 @@ export type MetadataQuery = {
 	}>
 }
 
+export type MetadataEntityExtension = {
+	header?: { statusCode?: number; isEmpty?: boolean }
+	entityUri?: string
+	extensionData?: { value?: unknown }
+}
+
 export type MetadataResponse = {
 	extension?: Array<{
 		extensionKind: number
-		entityExtension?: Array<{
-			header?: { statusCode?: number; isEmpty?: boolean }
-			entityUri?: string
-			extensionData?: { value?: unknown }
-		}>
+		entityExtension?: Array<MetadataEntityExtension>
 	}>
 }
 

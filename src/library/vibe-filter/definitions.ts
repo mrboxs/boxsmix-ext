@@ -98,4 +98,6 @@ export const VIBE_DEFS = [
 		long_desc:
 			'Very high energy and highly danceable. Build-up hype tracks with massive drops and driving beats designed to bring pure joy, excitement, and festival-level energy.',
 	},
-]
+] as const
+
+export type VibeId = (typeof VIBE_DEFS)[number]['id']

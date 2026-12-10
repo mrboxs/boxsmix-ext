@@ -1,93 +1,171 @@
 import type { BoxsmixHost } from '../../spotify/host.ts'
 import type { ConfirmationOptions, ModalChoice } from '../models.ts'
+import type { SimpleInputDialogOptions } from './dialog-options.ts'
 
-export function addHoverEffect(element: HTMLElement | null, defaultColor: string, hoverColor: string) {
-      if (!element) return;
-      element.addEventListener("mouseenter", () => { element.style.backgroundColor = hoverColor; });
-      element.addEventListener("mouseleave", () => { element.style.backgroundColor = defaultColor; });
-  }
+export function addHoverEffect(
+	element: HTMLElement | null,
+	defaultColor: string,
+	hoverColor: string
+) {
+	if (!element) return
+	element.addEventListener('mouseenter', () => {
+		element.style.backgroundColor = hoverColor
+	})
+	element.addEventListener('mouseleave', () => {
+		element.style.backgroundColor = defaultColor
+	})
+}
 
 export function createLibraryDialogs(
-  Spicetify: Pick<BoxsmixHost, 'PopupModal'>,
-  escapeHtml: (value: unknown, fallback?: string) => string,
+	Spicetify: Pick<BoxsmixHost, 'PopupModal'>,
+	escapeHtml: (value: unknown, fallback?: string) => string
 ) {
-  function preventDragCloseModal(signal: AbortSignal) {
-    let mouseDownInsideModal = false;
-    let dragStarted = false;
+	function preventDragCloseModal(signal: AbortSignal) {
+		let mouseDownInsideModal = false
+		let dragStarted = false
 
-    const modal = document.querySelector<HTMLElement>('.GenericModal');
-    const modalOverlay = document.querySelector<HTMLElement>('.GenericModal__overlay');
+		const modal = document.querySelector<HTMLElement>('.GenericModal')
+		const modalOverlay = document.querySelector<HTMLElement>(
+			'.GenericModal__overlay'
+		)
 
-    if (!modal || !modalOverlay) return;
+		if (!modal || !modalOverlay) return
 
-    document.addEventListener('mousedown', (e) => {
-      if (e.composedPath().includes(modal)) {
-        mouseDownInsideModal = true;
-      } else {
-        mouseDownInsideModal = false;
-      }
-    }, { capture: true, signal });
+		document.addEventListener(
+			'mousedown',
+			(e) => {
+				if (e.composedPath().includes(modal)) {
+					mouseDownInsideModal = true
+				} else {
+					mouseDownInsideModal = false
+				}
+			},
+			{ capture: true, signal }
+		)
 
-    document.addEventListener('mousemove', (e) => {
-      if (mouseDownInsideModal) {
-        dragStarted = true;
-      }
-    }, { capture: true, signal });
+		document.addEventListener(
+			'mousemove',
+			(e) => {
+				if (mouseDownInsideModal) {
+					dragStarted = true
+				}
+			},
+			{ capture: true, signal }
+		)
 
-    modalOverlay.addEventListener('mouseup', (e) => {
-      if (mouseDownInsideModal || dragStarted) {
-        e.stopImmediatePropagation();
-        e.preventDefault();
-        setTimeout(() => { dragStarted = false; }, 10);
-        return false;
-      }
-    }, { capture: true, signal });
+		modalOverlay.addEventListener(
+			'mouseup',
+			(e) => {
+				if (mouseDownInsideModal || dragStarted) {
+					e.stopImmediatePropagation()
+					e.preventDefault()
+					setTimeout(() => {
+						dragStarted = false
+					}, 10)
+					return false
+				}
+			},
+			{ capture: true, signal }
+		)
 
-    modalOverlay.addEventListener('click', (e) => {
-      if (e.target === modalOverlay && (mouseDownInsideModal || dragStarted)) {
-        e.stopImmediatePropagation();
-        e.preventDefault();
-        return false;
-      }
-      if (e.target === modalOverlay && !mouseDownInsideModal && !dragStarted) {
-        Spicetify.PopupModal.hide();
-      }
-    }, { capture: true, signal });
+		modalOverlay.addEventListener(
+			'click',
+			(e) => {
+				if (
+					e.target === modalOverlay &&
+					(mouseDownInsideModal || dragStarted)
+				) {
+					e.stopImmediatePropagation()
+					e.preventDefault()
+					return false
+				}
+				if (
+					e.target === modalOverlay &&
+					!mouseDownInsideModal &&
+					!dragStarted
+				) {
+					Spicetify.PopupModal.hide()
+				}
+			},
+			{ capture: true, signal }
+		)
 
-    document.addEventListener('mouseup', (e) => {
-      setTimeout(() => {
-        mouseDownInsideModal = false;
-        setTimeout(() => { dragStarted = false; }, 10);
-      }, 0);
-    }, { capture: true, signal });
+		document.addEventListener(
+			'mouseup',
+			(e) => {
+				setTimeout(() => {
+					mouseDownInsideModal = false
+					setTimeout(() => {
+						dragStarted = false
+					}, 10)
+				}, 0)
+			},
+			{ capture: true, signal }
+		)
 
-    const closeButton = modal.querySelector<HTMLElement>('button[aria-label="Close"], .main-trackCreditsModal-closeBtn, .GenericModal__closeBtn');
-    if (closeButton) {
-      closeButton.addEventListener('click', () => {
-        Spicetify.PopupModal.hide();
-      }, { signal });
-    }
-  }
+		const closeButton = modal.querySelector<HTMLElement>(
+			'button[aria-label="Close"], .main-trackCreditsModal-closeBtn, .GenericModal__closeBtn'
+		)
+		if (closeButton) {
+			closeButton.addEventListener(
+				'click',
+				() => {
+					Spicetify.PopupModal.hide()
+				},
+				{ signal }
+			)
+		}
+	}
 
-  function showSimpleInputModal({ title, descriptionHtml = "", inputLabel = "", inputType = "text", inputValue = "", inputPlaceholder = "", subtextHtml = "", saveButtonText = "Save", dropdownOptions = null, secondaryDropdownOptions = null, secondaryInputLabel = "", secondaryInputValue = "", secondaryInputPlaceholder = "", secondaryInputType = "text", toggleOptions = null, numberOption = null, onSave, onCancel = null, onPrimaryChange = null }) {
-    const existingSimple = document.getElementById("boxsmix-simple-input-overlay");
-    if (existingSimple) {
-        existingSimple._cleanup?.();
-        existingSimple.remove();
-    }
-    const overlay = document.createElement("div");
-    overlay.id = "boxsmix-simple-input-overlay";
-    overlay.className = "boxsmix-font-scope";
-    overlay.style.cssText = `
+	function showSimpleInputModal(options: SimpleInputDialogOptions) {
+		const {
+			title,
+			descriptionHtml = '',
+			subtextHtml = '',
+			saveButtonText = 'Save',
+			onCancel = null,
+		} = options
+		const hasToggles =
+			options.mode === 'toggles' || options.mode === 'togglesAndNumber'
+		const {
+			inputLabel = '',
+			inputType = 'text',
+			inputValue = '',
+			inputPlaceholder = '',
+			dropdownOptions = null,
+		} = hasToggles ? {} : options
+		const {
+			secondaryDropdownOptions = null,
+			secondaryInputLabel = '',
+			secondaryInputValue = '',
+			secondaryInputPlaceholder = '',
+			secondaryInputType = 'text',
+			onPrimaryChange = null,
+		} = options.mode === 'paired' ? options : {}
+		const toggleOptions = hasToggles ? options.toggleOptions : null
+		const numberOption =
+			options.mode === 'togglesAndNumber' ? options.numberOption : null
+		const existingSimple = document.getElementById(
+			'boxsmix-simple-input-overlay'
+		)
+		if (existingSimple) {
+			existingSimple._cleanup?.()
+			existingSimple.remove()
+		}
+		const overlay = document.createElement('div')
+		overlay.id = 'boxsmix-simple-input-overlay'
+		overlay.className = 'boxsmix-font-scope'
+		overlay.style.cssText = `
         position: fixed; top: 0; left: 0; width: 100%; height: 100%;
         background-color: rgba(0, 0, 0, 0.7); z-index: 99999;
         display: flex; justify-content: center; align-items: center;
         backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
-    `;
+    `
 
-    const modalContainer = document.createElement("div");
-    modalContainer.className = "boxsmix-simple-input-modal boxsmix-modal-container boxsmix-font-scope";
-    modalContainer.style.cssText = `
+		const modalContainer = document.createElement('div')
+		modalContainer.className =
+			'boxsmix-simple-input-modal boxsmix-modal-container boxsmix-font-scope'
+		modalContainer.style.cssText = `
         box-sizing: border-box !important;
         position: relative !important;
         width: min(420px, 92vw) !important;
@@ -104,13 +182,13 @@ export function createLibraryDialogs(
         display: flex;
         flex-direction: column;
         box-shadow: 0 10px 40px rgba(0,0,0,0.5);
-    `;
+    `
 
-    const shadowRoot = modalContainer.attachShadow({ mode: 'open' });
-    modalContainer.querySelector = (sel) => shadowRoot.querySelector(sel);
-    modalContainer.querySelectorAll = (sel) => shadowRoot.querySelectorAll(sel);
+		const shadowRoot = modalContainer.attachShadow({ mode: 'open' })
+		modalContainer.querySelector = (sel) => shadowRoot.querySelector(sel)
+		modalContainer.querySelectorAll = (sel) => shadowRoot.querySelectorAll(sel)
 
-    const baseCss = `
+		const baseCss = `
       <style>
         :host { font-family: 'SpotifyMixUI', sans-serif !important; color: #fff; display: flex; flex-direction: column; width: 100%; }
         *, *::before, *::after { box-sizing: border-box; font-family: 'SpotifyMixUI', sans-serif !important; }
@@ -125,11 +203,13 @@ export function createLibraryDialogs(
         .sp-simple-switch input:checked + .sp-simple-slider:before { transform: translateX(16px); }
         .sp-simple-toggle-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; }
       </style>
-    `;
+    `
 
-    let inputHtml = '';
-    if (toggleOptions) {
-        inputHtml = toggleOptions.map(opt => `
+		let inputHtml = ''
+		if (toggleOptions) {
+			inputHtml = toggleOptions
+				.map(
+					(opt) => `
             <div class="sp-simple-toggle-row" style="padding: 8px 0; align-items: center;">
                 <div style="display: flex; flex-direction: column; flex: 1; padding-right: 15px;">
                     <label style="color: #e5e5e5; font-size: 16px;">${opt.label}</label>
@@ -140,9 +220,11 @@ export function createLibraryDialogs(
                     <span class="sp-simple-slider"></span>
                 </label>
             </div>
-        `).join('');
-        if (numberOption) {
-            inputHtml += `
+        `
+				)
+				.join('')
+			if (numberOption) {
+				inputHtml += `
                 <div id="sp-simple-number-row" style="display: flex; justify-content: space-between; align-items: center; gap: 15px; border-top: 1px solid rgba(255,255,255,0.08); margin-top: 8px; padding-top: 14px; transition: opacity 0.2s;">
                     <div style="display: flex; flex-direction: column; flex: 1;">
                         <label for="sp-number-${numberOption.id}" style="color: #e5e5e5; font-size: 16px;">${numberOption.label}</label>
@@ -150,43 +232,43 @@ export function createLibraryDialogs(
                     </div>
                     <input type="number" id="sp-number-${numberOption.id}" min="${numberOption.min ?? 0}" step="${numberOption.step ?? 50}" value="${numberOption.value ?? 0}" placeholder="${numberOption.placeholder ?? '0'}" style="width: 84px; padding: 7px 10px; border-radius: 8px; border: 1px solid #3a3a3a; background: #282828; color: #fff; font-size: 14px; font-weight: 600; text-align: center; outline: none; flex-shrink: 0;">
                 </div>
-            `;
-        }
-    } else if (dropdownOptions) {
-        inputHtml = `
+            `
+			}
+		} else if (dropdownOptions) {
+			inputHtml = `
             ${inputLabel ? `<label style="color: #c1c1c1; font-size: 14px;">${inputLabel}</label>` : ''}
             <select id="sp-simple-input" style="width: 100%; padding: 8px; border-radius: 4px; border: 1px solid #282828; background: #282828; color: white; font-family: inherit; cursor: pointer; outline: none;">
-                ${dropdownOptions.map(opt => `<option value="${opt.value}" ${opt.value === inputValue ? 'selected' : ''}>${opt.label}</option>`).join('')}
+                ${dropdownOptions.map((opt) => `<option value="${opt.value}" ${opt.value === inputValue ? 'selected' : ''}>${opt.label}</option>`).join('')}
             </select>
-        `;
-        if (secondaryDropdownOptions) {
-            inputHtml += `
+        `
+			if (secondaryDropdownOptions) {
+				inputHtml += `
                 <div id="sp-simple-secondary-wrapper" style="margin-top: 15px; display: flex; flex-direction: column; gap: 5px;">
                     ${secondaryInputLabel ? `<label style="color: #c1c1c1; font-size: 14px;">${secondaryInputLabel}</label>` : ''}
                     <select id="sp-simple-secondary-input" style="width: 100%; padding: 8px; border-radius: 4px; border: 1px solid #282828; background: #282828; color: white; font-family: inherit; cursor: pointer; outline: none;">
-                        ${secondaryDropdownOptions.map(opt => `<option value="${opt.value}" ${opt.value === secondaryInputValue ? 'selected' : ''}>${opt.label}</option>`).join('')}
+                        ${secondaryDropdownOptions.map((opt) => `<option value="${opt.value}" ${opt.value === secondaryInputValue ? 'selected' : ''}>${opt.label}</option>`).join('')}
                     </select>
                 </div>
-            `;
-        }
-    } else {
-        inputHtml = `
-            ${inputLabel ? `<label style="color: #c1c1c1; font-size: 14px;">${escapeHtml(inputLabel, "")}</label>` : ''}
-            <input type="${inputType}" id="sp-simple-input" value="${escapeHtml(inputValue, "")}" placeholder="${escapeHtml(inputPlaceholder, "")}"
+            `
+			}
+		} else {
+			inputHtml = `
+            ${inputLabel ? `<label style="color: #c1c1c1; font-size: 14px;">${escapeHtml(inputLabel, '')}</label>` : ''}
+            <input type="${inputType}" id="sp-simple-input" value="${escapeHtml(inputValue, '')}" placeholder="${escapeHtml(inputPlaceholder, '')}"
                    style="width: 100%; padding: 8px; border-radius: 4px; border: 1px solid #282828; background: #282828; color: white; font-family: inherit; outline: none;">
-        `;
-        if (secondaryInputLabel) {
-            inputHtml += `
+        `
+			if (options.mode === 'paired') {
+				inputHtml += `
                 <div id="sp-simple-secondary-wrapper" style="margin-top: 10px; display: flex; flex-direction: column; gap: 5px;">
-                    <label style="color: #c1c1c1; font-size: 14px;">${escapeHtml(secondaryInputLabel, "")}</label>
-                    <input type="${secondaryInputType}" id="sp-simple-secondary-input" value="${escapeHtml(secondaryInputValue, "")}" placeholder="${escapeHtml(secondaryInputPlaceholder, "")}"
+                    <label style="color: #c1c1c1; font-size: 14px;">${escapeHtml(secondaryInputLabel, '')}</label>
+                    <input type="${secondaryInputType}" id="sp-simple-secondary-input" value="${escapeHtml(secondaryInputValue, '')}" placeholder="${escapeHtml(secondaryInputPlaceholder, '')}"
                            style="width: 100%; padding: 8px; border-radius: 4px; border: 1px solid #282828; background: #282828; color: white; font-family: inherit; outline: none;">
                 </div>
-            `;
-        }
-    }
+            `
+			}
+		}
 
-    shadowRoot.innerHTML = `
+		shadowRoot.innerHTML = `
       ${baseCss}
       <div class="sp-simple-header">
           <h1 class="sp-simple-title"><span style='font-size: 25px; color: white;'>${title}</span></h1>
@@ -210,133 +292,195 @@ export function createLibraryDialogs(
             </div>
           </div>
       </div>
-    `;
+    `
 
-    document.body.appendChild(overlay);
-    overlay.appendChild(modalContainer);
+		document.body.appendChild(overlay)
+		overlay.appendChild(modalContainer)
 
-    const inputField = modalContainer.querySelector<HTMLInputElement>("#sp-simple-input");
-    const secondaryInputField = modalContainer.querySelector<HTMLInputElement>("#sp-simple-secondary-input");
-    if (inputField && inputType !== "hidden") inputField.focus();
+		const inputField =
+			modalContainer.querySelector<HTMLInputElement>('#sp-simple-input')
+		const secondaryInputField = modalContainer.querySelector<
+			HTMLInputElement | HTMLSelectElement
+		>('#sp-simple-secondary-input')
+		if (inputField && inputType !== 'hidden') inputField.focus()
 
-    if (inputField && onPrimaryChange) {
-        inputField.addEventListener('change', (e) => {
-            onPrimaryChange((e.target as HTMLInputElement).value, secondaryInputField);
-        });
-        onPrimaryChange(inputField.value, secondaryInputField);
-    }
+		if (inputField && onPrimaryChange) {
+			const secondarySelect = modalContainer.querySelector<HTMLSelectElement>(
+				'select#sp-simple-secondary-input'
+			)
+			inputField.addEventListener('change', (e) => {
+				onPrimaryChange((e.target as HTMLInputElement).value, secondarySelect)
+			})
+			onPrimaryChange(inputField.value, secondarySelect)
+		}
 
-    let isClosing = false;
-    const onSimpleKeyDown = (e) => {
-        if (e.key === "Escape") {
-            if (document.getElementById("boxsmix-confirmation-overlay")) return;
-            e.preventDefault();
-            e.stopPropagation();
-            closeModal();
-            if (onCancel) onCancel();
-        }
-    };
-    document.addEventListener("keydown", onSimpleKeyDown, true);
-    overlay._cleanup = () => {
-        document.removeEventListener("keydown", onSimpleKeyDown, true);
-    };
+		let isClosing = false
+		const onSimpleKeyDown = (e) => {
+			if (e.key === 'Escape') {
+				if (document.getElementById('boxsmix-confirmation-overlay')) return
+				e.preventDefault()
+				e.stopPropagation()
+				closeModal()
+				if (onCancel) onCancel()
+			}
+		}
+		document.addEventListener('keydown', onSimpleKeyDown, true)
+		overlay._cleanup = () => {
+			document.removeEventListener('keydown', onSimpleKeyDown, true)
+		}
 
-    const closeModal = () => {
-        if (isClosing) return;
-        isClosing = true;
-        overlay._cleanup?.();
-        overlay.remove();
-    };
+		const closeModal = () => {
+			if (isClosing) return
+			isClosing = true
+			overlay._cleanup?.()
+			overlay.remove()
+		}
 
-    const saveButton = modalContainer.querySelector<HTMLButtonElement>("#sp-simple-save");
-    const cancelButton = modalContainer.querySelector<HTMLButtonElement>("#sp-simple-cancel");
+		const saveButton =
+			modalContainer.querySelector<HTMLButtonElement>('#sp-simple-save')
+		const cancelButton =
+			modalContainer.querySelector<HTMLButtonElement>('#sp-simple-cancel')
 
-    addHoverEffect(saveButton, "#1ED760", "#3BE377");
-    addHoverEffect(cancelButton, "#333333", "#444444");
+		addHoverEffect(saveButton, '#1ED760', '#3BE377')
+		addHoverEffect(cancelButton, '#333333', '#444444')
 
-    const numberField = (((toggleOptions && numberOption) ? modalContainer.querySelector<HTMLElement>(`#sp-number-${numberOption.id}`) : null) as HTMLInputElement);
-    const numberRow = (toggleOptions && numberOption) ? modalContainer.querySelector<HTMLElement>("#sp-simple-number-row") : null;
-    if (numberField && numberRow && Array.isArray(numberOption.disableWhenAllFalse) && numberOption.disableWhenAllFalse.length > 0) {
-        const syncNumberRowState = () => {
-            const anyActive = numberOption.disableWhenAllFalse.some(id => modalContainer.querySelector<HTMLInputElement>(`#sp-toggle-${id}`)?.checked);
-            numberField.disabled = !anyActive;
-            numberRow.style.opacity = anyActive ? "1" : "0.45";
-        };
-        numberOption.disableWhenAllFalse.forEach(id => {
-            modalContainer.querySelector<HTMLElement>(`#sp-toggle-${id}`)?.addEventListener("change", syncNumberRowState);
-        });
-        syncNumberRowState();
-    }
+		const numberField = (
+			toggleOptions && numberOption
+				? modalContainer.querySelector<HTMLElement>(
+						`#sp-number-${numberOption.id}`
+					)
+				: null
+		) as HTMLInputElement
+		const numberRow =
+			toggleOptions && numberOption
+				? modalContainer.querySelector<HTMLElement>('#sp-simple-number-row')
+				: null
+		if (
+			numberField &&
+			numberRow &&
+			Array.isArray(numberOption.disableWhenAllFalse) &&
+			numberOption.disableWhenAllFalse.length > 0
+		) {
+			const syncNumberRowState = () => {
+				const anyActive = numberOption.disableWhenAllFalse.some(
+					(id) =>
+						modalContainer.querySelector<HTMLInputElement>(`#sp-toggle-${id}`)
+							?.checked
+				)
+				numberField.disabled = !anyActive
+				numberRow.style.opacity = anyActive ? '1' : '0.45'
+			}
+			numberOption.disableWhenAllFalse.forEach((id) => {
+				modalContainer
+					.querySelector<HTMLElement>(`#sp-toggle-${id}`)
+					?.addEventListener('change', syncNumberRowState)
+			})
+			syncNumberRowState()
+		}
 
-    [inputField, secondaryInputField, numberField].filter(Boolean).forEach(inp => {
-        if (inp.tagName === "INPUT") {
-            inp.addEventListener("keydown", (e) => {
-                if (e.key === "Enter") {
-                    e.preventDefault();
-                    saveButton.click();
-                }
-            });
-        }
-    });
+		;[inputField, secondaryInputField, numberField]
+			.filter(Boolean)
+			.forEach((inp) => {
+				if (inp instanceof HTMLInputElement) {
+					inp.addEventListener('keydown', (e) => {
+						if (e.key === 'Enter') {
+							e.preventDefault()
+							saveButton.click()
+						}
+					})
+				}
+			})
 
-    saveButton.addEventListener("click", () => {
-        if (toggleOptions) {
-            const results = {};
-            toggleOptions.forEach(opt => {
-                results[opt.id] = modalContainer.querySelector<HTMLInputElement>(`#sp-toggle-${opt.id}`).checked;
-            });
-            if (numberOption && numberField) {
-                const parsed = parseInt(numberField.value, 10);
-                results[numberOption.id] = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-            }
-            onSave(results, saveButton, closeModal);
-        } else if (modalContainer.querySelector<HTMLElement>("#sp-simple-secondary-input")) {
-            const results = {
-                primary: inputField.value.trim(),
-                secondary: modalContainer.querySelector<HTMLSelectElement>("#sp-simple-secondary-input").value.trim()
-            };
-            onSave(results, saveButton, closeModal);
-        } else {
-            onSave(inputField.value.trim(), saveButton, closeModal);
-        }
-    });
+		saveButton.addEventListener('click', () => {
+			if (options.mode === 'toggles' || options.mode === 'togglesAndNumber') {
+				const results: Record<string, boolean> = {}
+				options.toggleOptions.forEach((opt) => {
+					results[opt.id] = modalContainer.querySelector<HTMLInputElement>(
+						`#sp-toggle-${opt.id}`
+					).checked
+				})
+				if (options.mode === 'togglesAndNumber') {
+					const values: Record<string, boolean | number> = results
+					if (numberField) {
+						const parsed = parseInt(numberField.value, 10)
+						values[options.numberOption.id] =
+							Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+					}
+					options.onSave(values, saveButton, closeModal)
+				} else {
+					options.onSave(results, saveButton, closeModal)
+				}
+			} else if (options.mode === 'paired') {
+				const results = {
+					primary: inputField.value.trim(),
+					secondary: secondaryInputField.value.trim(),
+				}
+				options.onSave(results, saveButton, closeModal)
+			} else {
+				options.onSave(inputField.value.trim(), saveButton, closeModal)
+			}
+		})
 
-    cancelButton.addEventListener("click", () => { closeModal(); if (onCancel) onCancel(); });
-    let overlayMouseDownOnSelf = false;
-    overlay.addEventListener("mousedown", (e) => {
-        overlayMouseDownOnSelf = (e.target === overlay);
-    });
-    overlay.addEventListener("click", (e) => {
-        if (e.target === overlay && overlayMouseDownOnSelf) {
-            const isPrimaryChanged = inputField && inputField.value !== String(inputValue || "");
-            const isSecondaryChanged = secondaryInputField && secondaryInputField.value !== String(secondaryInputValue || "");
-            if (!toggleOptions && !dropdownOptions && (isPrimaryChanged || isSecondaryChanged)) {
-                return;
-            }
-            closeModal();
-            if (onCancel) onCancel();
-        }
-    });
-  }
+		cancelButton.addEventListener('click', () => {
+			closeModal()
+			if (onCancel) onCancel()
+		})
+		let overlayMouseDownOnSelf = false
+		overlay.addEventListener('mousedown', (e) => {
+			overlayMouseDownOnSelf = e.target === overlay
+		})
+		overlay.addEventListener('click', (e) => {
+			if (e.target === overlay && overlayMouseDownOnSelf) {
+				const isPrimaryChanged =
+					inputField && inputField.value !== String(inputValue || '')
+				const isSecondaryChanged =
+					secondaryInputField &&
+					secondaryInputField.value !== String(secondaryInputValue || '')
+				if (
+					!toggleOptions &&
+					!dropdownOptions &&
+					(isPrimaryChanged || isSecondaryChanged)
+				) {
+					return
+				}
+				closeModal()
+				if (onCancel) onCancel()
+			}
+		})
+	}
 
-
-  function showConfirmationModal(options: ConfirmationOptions & { checkboxLabel: string }): Promise<ModalChoice>;
-  function showConfirmationModal(options: ConfirmationOptions & { checkboxLabel?: undefined }): Promise<string>;
-  function showConfirmationModal(options: ConfirmationOptions): Promise<ModalChoice | string>;
-  async function showConfirmationModal({ title, description, confirmText, cancelText, neutralText, checkboxLabel, checkboxChecked = false }: ConfirmationOptions) {
-    return new Promise<ModalChoice | string>((resolve) => {
-      const overlay = document.createElement("div");
-      overlay.id = "boxsmix-confirmation-overlay";
-      overlay.style.cssText = `
+	function showConfirmationModal(
+		options: ConfirmationOptions & { checkboxLabel: string }
+	): Promise<ModalChoice>
+	function showConfirmationModal(
+		options: ConfirmationOptions & { checkboxLabel?: undefined }
+	): Promise<string>
+	function showConfirmationModal(
+		options: ConfirmationOptions
+	): Promise<ModalChoice | string>
+	async function showConfirmationModal({
+		title,
+		description,
+		confirmText,
+		cancelText,
+		neutralText,
+		checkboxLabel,
+		checkboxChecked = false,
+	}: ConfirmationOptions) {
+		return new Promise<ModalChoice | string>((resolve) => {
+			const overlay = document.createElement('div')
+			overlay.id = 'boxsmix-confirmation-overlay'
+			overlay.style.cssText = `
           position: fixed; top: 0; left: 0; width: 100%; height: 100%;
           background-color: rgba(0, 0, 0, 0.7);
           z-index: 10000010;
           display: flex; justify-content: center; align-items: center;
-      `;
+      `
 
-      const modalContainer = document.createElement("div");
-      modalContainer.className = "boxsmix-confirmation-modal boxsmix-modal-container boxsmix-font-scope";
-      modalContainer.style.cssText = `
+			const modalContainer = document.createElement('div')
+			modalContainer.className =
+				'boxsmix-confirmation-modal boxsmix-modal-container boxsmix-font-scope'
+			modalContainer.style.cssText = `
           box-sizing: border-box !important;
           position: relative !important;
           z-index: 2003;
@@ -354,24 +498,25 @@ export function createLibraryDialogs(
           border-radius: 30px;
           overflow: hidden;
           box-shadow: 0 10px 40px rgba(0,0,0,0.5);
-      `;
+      `
 
-      const shadowRoot = modalContainer.attachShadow({ mode: 'open' });
-      modalContainer.querySelector = (sel) => shadowRoot.querySelector(sel);
-      modalContainer.querySelectorAll = (sel) => shadowRoot.querySelectorAll(sel);
+			const shadowRoot = modalContainer.attachShadow({ mode: 'open' })
+			modalContainer.querySelector = (sel) => shadowRoot.querySelector(sel)
+			modalContainer.querySelectorAll = (sel) =>
+				shadowRoot.querySelectorAll(sel)
 
-      const neutralButtonHtml = neutralText
-        ? `<button id="neutralAction" class="sp-confirm-btn sp-confirm-btn-secondary">${neutralText}</button>`
-        : '';
+			const neutralButtonHtml = neutralText
+				? `<button id="neutralAction" class="sp-confirm-btn sp-confirm-btn-secondary">${neutralText}</button>`
+				: ''
 
-      const checkboxHtml = checkboxLabel
-        ? `<label style="color: #b3b3b3; font-size: 13px; display: flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; margin-top: 20px; margin-bottom: 5px;">
+			const checkboxHtml = checkboxLabel
+				? `<label style="color: #b3b3b3; font-size: 13px; display: flex; align-items: center; gap: 10px; cursor: pointer; user-select: none; margin-top: 20px; margin-bottom: 5px;">
              <input type="checkbox" id="confirmCheckbox" ${checkboxChecked ? 'checked' : ''} style="accent-color: #1db954; width: 16px; height: 16px; margin: 0;">
              ${checkboxLabel}
            </label>`
-        : '';
+				: ''
 
-      shadowRoot.innerHTML = `
+			shadowRoot.innerHTML = `
         <style>
           :host { font-family: 'SpotifyMixUI', sans-serif !important; color: #fff; display: flex; flex-direction: column; width: 100%; }
           *, *::before, *::after { box-sizing: border-box; font-family: 'SpotifyMixUI', sans-serif !important; }
@@ -399,51 +544,60 @@ export function createLibraryDialogs(
                 <button id="confirmAction" class="sp-confirm-btn sp-confirm-btn-primary">${confirmText}</button>
             </div>
         </div>
-      `;
+      `
 
-      document.body.appendChild(overlay);
-      overlay.appendChild(modalContainer);
+			document.body.appendChild(overlay)
+			overlay.appendChild(modalContainer)
 
-      let isClosing = false;
-      const onConfirmKeyDown = (e) => {
-          if (e.key === 'Escape') {
-              e.preventDefault();
-              e.stopPropagation();
-              closeModal('cancel');
-          }
-      };
-      document.addEventListener('keydown', onConfirmKeyDown, true);
+			let isClosing = false
+			const onConfirmKeyDown = (e) => {
+				if (e.key === 'Escape') {
+					e.preventDefault()
+					e.stopPropagation()
+					closeModal('cancel')
+				}
+			}
+			document.addEventListener('keydown', onConfirmKeyDown, true)
 
-      const closeModal = (action) => {
-          if (isClosing) return;
-          isClosing = true;
-          document.removeEventListener('keydown', onConfirmKeyDown, true);
-          overlay.style.pointerEvents = "none";
-          overlay.classList.add('sp-closing');
-          setTimeout(() => {
-              overlay.remove();
-              if (checkboxLabel) {
-                  const isChecked = (modalContainer.querySelector<HTMLInputElement>("#confirmCheckbox")?.checked);
-                  resolve({ action, checked: isChecked });
-              } else {
-                  resolve(action);
-              }
-          }, 140);
-      };
+			const closeModal = (action) => {
+				if (isClosing) return
+				isClosing = true
+				document.removeEventListener('keydown', onConfirmKeyDown, true)
+				overlay.style.pointerEvents = 'none'
+				overlay.classList.add('sp-closing')
+				setTimeout(() => {
+					overlay.remove()
+					if (checkboxLabel) {
+						const isChecked =
+							modalContainer.querySelector<HTMLInputElement>(
+								'#confirmCheckbox'
+							)?.checked
+						resolve({ action, checked: isChecked })
+					} else {
+						resolve(action)
+					}
+				}, 140)
+			}
 
-      modalContainer.querySelector<HTMLButtonElement>("#confirmAction").addEventListener("click", () => closeModal('confirm'));
-      modalContainer.querySelector<HTMLButtonElement>("#cancelConfirm").addEventListener("click", () => closeModal('cancel'));
-      if (neutralText) {
-        modalContainer.querySelector<HTMLButtonElement>("#neutralAction").addEventListener("click", () => closeModal('neutral'));
-      }
-      overlay.addEventListener("click", (e) => {
-          if (e.target === overlay) {
-              e.preventDefault();
-              e.stopPropagation();
-          }
-      });
-    });
-  }
+			modalContainer
+				.querySelector<HTMLButtonElement>('#confirmAction')
+				.addEventListener('click', () => closeModal('confirm'))
+			modalContainer
+				.querySelector<HTMLButtonElement>('#cancelConfirm')
+				.addEventListener('click', () => closeModal('cancel'))
+			if (neutralText) {
+				modalContainer
+					.querySelector<HTMLButtonElement>('#neutralAction')
+					.addEventListener('click', () => closeModal('neutral'))
+			}
+			overlay.addEventListener('click', (e) => {
+				if (e.target === overlay) {
+					e.preventDefault()
+					e.stopPropagation()
+				}
+			})
+		})
+	}
 
-  return { preventDragCloseModal, showSimpleInputModal, showConfirmationModal }
+	return { preventDragCloseModal, showSimpleInputModal, showConfirmationModal }
 }

@@ -1,19 +1,27 @@
-import type { ClientData } from '../../spotify/host.ts'
 import { toUint8Array } from '../../spotify/metadata/binary.ts'
 import { fetchMetadataWithTimeout } from '../effects.ts'
-import type { MetadataClient } from '../../spotify/metadata/types.ts'
+import type {
+	MetadataClient,
+	MetadataEntityExtension,
+} from '../../spotify/metadata/types.ts'
+
+type TrackGenreConcept = {
+	name: string
+	score: number
+	categories: Array<number>
+}
 
 export const SPOTIFY_TRACK_GENRE_MIN_SCORE = 0.05
 
 const nativeConceptTextDecoder = new TextDecoder()
 
-export function parseNativeTrackConceptsBuffer(rawBytes) {
+function parseNativeTrackConceptsBuffer(rawBytes: unknown) {
 	if (!rawBytes) return []
 	const bytes = toUint8Array(rawBytes)
 	const len = bytes.byteLength
 	if (len === 0) return []
 	const view = new DataView(bytes.buffer, bytes.byteOffset, len)
-	const results = []
+	const results: Array<TrackGenreConcept> = []
 	let pos = 0
 
 	const readVarint = (limit = len) => {
@@ -159,7 +167,7 @@ export function parseNativeTrackConceptsBuffer(rawBytes) {
 	}
 
 	if (results.length === 0) return []
-	const uniqueMap = new Map()
+	const uniqueMap = new Map<string, TrackGenreConcept>()
 	results.forEach((r) => {
 		const prev = uniqueMap.get(r.name)
 		if (!prev) {
@@ -181,13 +189,33 @@ export function parseNativeTrackConceptsBuffer(rawBytes) {
 	return Array.from(uniqueMap.values()).sort((a, b) => b.score - a.score)
 }
 
+export function readNativeTrackGenres(
+	item: MetadataEntityExtension | undefined
+) {
+	if (!item) return
+	const status = item.header?.statusCode
+	if (status !== undefined && status !== 200 && status !== 404) return
+	if (status === 404 || item.header?.isEmpty) return []
+	const value = item.extensionData?.value
+	if (value) return parseNativeTrackConceptsBuffer(value)
+}
+
 export function createNativeTrackGenres(
 	getMetadataClient: () => MetadataClient | null
 ) {
-	const nativeSpotifyTrackGenreCache = new Map()
-	const pendingNativeTrackGenreFetches = new Map()
+	const nativeSpotifyTrackGenreCache = new Map<
+		string,
+		Array<TrackGenreConcept>
+	>()
+	const pendingNativeTrackGenreFetches = new Map<
+		string,
+		Promise<Array<TrackGenreConcept>>
+	>()
 
-	const setNativeTrackGenreCache = (uri, val) => {
+	const setNativeTrackGenreCache = (
+		uri: string,
+		val: Array<TrackGenreConcept>
+	) => {
 		nativeSpotifyTrackGenreCache.set(uri, val)
 		if (nativeSpotifyTrackGenreCache.size > 5000) {
 			nativeSpotifyTrackGenreCache.delete(
@@ -196,14 +224,12 @@ export function createNativeTrackGenres(
 		}
 	}
 
-	async function fetchNativeSpotifyTrackGenres(trackUri) {
+	async function fetchNativeSpotifyTrackGenres(trackUri: string) {
 		if (!trackUri || !trackUri.startsWith('spotify:track:')) return []
-		if (nativeSpotifyTrackGenreCache.has(trackUri)) {
-			return nativeSpotifyTrackGenreCache.get(trackUri)
-		}
-		if (pendingNativeTrackGenreFetches.has(trackUri)) {
-			return await pendingNativeTrackGenreFetches.get(trackUri)
-		}
+		const cached = nativeSpotifyTrackGenreCache.get(trackUri)
+		if (cached) return cached
+		const pending = pendingNativeTrackGenreFetches.get(trackUri)
+		if (pending) return await pending
 
 		const promise = (async () => {
 			try {
@@ -222,12 +248,8 @@ export function createNativeTrackGenres(
 				const item =
 					ext?.entityExtension?.find((e) => e.entityUri === trackUri) ||
 					ext?.entityExtension?.[0]
-				const status = item?.header?.statusCode
-				if (status !== undefined && status !== 200 && status !== 404) return []
-				const parsed =
-					status === 404 || item?.header?.isEmpty || !item?.extensionData?.value
-						? []
-						: parseNativeTrackConceptsBuffer(item.extensionData.value)
+				const parsed = readNativeTrackGenres(item)
+				if (!parsed) return []
 				setNativeTrackGenreCache(trackUri, parsed)
 				return parsed
 			} catch (e) {
@@ -236,23 +258,26 @@ export function createNativeTrackGenres(
 					e
 				)
 				return []
-			} finally {
-				pendingNativeTrackGenreFetches.delete(trackUri)
 			}
 		})()
 
 		pendingNativeTrackGenreFetches.set(trackUri, promise)
-		return await promise
+		try {
+			return await promise
+		} finally {
+			pendingNativeTrackGenreFetches.delete(trackUri)
+		}
 	}
 
-	async function fetchNativeSpotifyTrackGenresBatch(trackUris) {
-		const finalMap = new Map()
+	async function fetchNativeSpotifyTrackGenresBatch(
+		trackUris: ReadonlyArray<string>
+	) {
+		const finalMap = new Map<string, Array<TrackGenreConcept>>()
 		if (!trackUris || trackUris.length === 0) return finalMap
-		trackUris.forEach((uri) => finalMap.set(uri, []))
 
 		try {
 			const validUris = [
-				...new Set<ClientData>(
+				...new Set(
 					trackUris.filter((uri) => uri && uri.startsWith('spotify:track:'))
 				),
 			]
@@ -260,8 +285,9 @@ export function createNativeTrackGenres(
 
 			const missingUris = []
 			for (const uri of validUris) {
-				if (nativeSpotifyTrackGenreCache.has(uri)) {
-					finalMap.set(uri, nativeSpotifyTrackGenreCache.get(uri))
+				const cached = nativeSpotifyTrackGenreCache.get(uri)
+				if (cached) {
+					finalMap.set(uri, cached)
 				} else {
 					missingUris.push(uri)
 				}
@@ -286,15 +312,8 @@ export function createNativeTrackGenres(
 					if (ext?.entityExtension) {
 						ext.entityExtension.forEach((item) => {
 							if (!item?.entityUri) return
-							const status = item?.header?.statusCode
-							if (status !== undefined && status !== 200 && status !== 404)
-								return
-							const parsed =
-								status === 404 ||
-								item?.header?.isEmpty ||
-								!item?.extensionData?.value
-									? []
-									: parseNativeTrackConceptsBuffer(item.extensionData.value)
+							const parsed = readNativeTrackGenres(item)
+							if (!parsed) return
 							finalMap.set(item.entityUri, parsed)
 							setNativeTrackGenreCache(item.entityUri, parsed)
 						})

@@ -202,10 +202,8 @@ export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
 			const token = await getSpotifyAccessToken(attempt > 0)
 			if (!token) return null
 
-			const headers = {
-				...(options.headers || {}),
-				Authorization: `Bearer ${token}`,
-			}
+			const headers = new Headers(options.headers)
+			headers.set('Authorization', `Bearer ${token}`)
 			const timeoutSig =
 				typeof AbortSignal?.timeout === 'function'
 					? AbortSignal.timeout(timeoutMs)

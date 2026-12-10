@@ -67,7 +67,7 @@ import { createPlaylistReports } from './playlist-actions/reports.ts';
 import { parsePlayCount } from '../spotify/metadata/binary.ts';
 import { createGenreCatalog } from './genres/catalog.ts';
 import { CACHE_EXPIRE_EVERYNOISE, CACHE_EXPIRE_GENRES, createGenreProviders } from './genres/providers.ts';
-import { createNativeTrackGenres, parseNativeTrackConceptsBuffer, SPOTIFY_TRACK_GENRE_MIN_SCORE } from './genres/native-track.ts';
+import { createNativeTrackGenres, readNativeTrackGenres, SPOTIFY_TRACK_GENRE_MIN_SCORE } from './genres/native-track.ts';
 import { createTrackGenres } from './genres/track-genres.ts';
 import { createQueueGenrePrefetch } from './genres/queue-prefetch.ts';
 import { extractCoreMetadataFromExtKind10 } from '../spotify/metadata/entities.ts';
@@ -1396,8 +1396,11 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       warningIcon,
       selectExclusionSources: () => new Promise((resolve, reject) => {
         showChangeSourceModal(
-          "Select Playlists to Exclude", fetchUserLibrary(), sources => resolve(sources || []), true,
-          "Tracks in the selected playlists will be removed from your current list.", () => resolve([])
+          "Select Playlists to Exclude", fetchUserLibrary(), sources => resolve(sources || []), {
+            isMultiSelect: true,
+            descriptionText: "Tracks in the selected playlists will be removed from your current list.",
+            onCancel: () => resolve([]),
+          }
         ).catch(reject);
       }),
       showFilterReport: showFilterReportModal,
@@ -1461,6 +1464,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     getMenuTextColor: getNativeMenuTextColor,
     parseMenuIcon: svg => parseAndResizeIcon(svg),
     openLocationSettings: (toggleOptions, save) => showSimpleInputModal({
+      mode: 'toggles',
       title: "Like Button Locations",
       toggleOptions,
       onSave: (result, _saveButton, closeModal) => {
@@ -5333,11 +5337,8 @@ ${genreTagStyles}
                       if (ext6?.entityExtension) {
                           for (const item of ext6.entityExtension) {
                               if (!item?.entityUri) continue;
-                              const status = item?.header?.statusCode;
-                              if (status !== undefined && status !== 200 && status !== 404) continue;
-                              const parsed = (status === 404 || item?.header?.isEmpty || !item?.extensionData?.value)
-                                  ? []
-                                  : parseNativeTrackConceptsBuffer(item.extensionData.value);
+                              const parsed = readNativeTrackGenres(item);
+                              if (!parsed) continue;
                               nativeGenres.set(item.entityUri, parsed);
                               setNativeTrackGenreCache(item.entityUri, parsed);
                           }
@@ -6989,6 +6990,101 @@ ${genreTagStyles}
     return { trajectory, isFlatline, numCycles, targetChillPerCycle, eMedian, vMedian };
   }
 
+  function isChillProfile(profile) {
+    return profile.archetype === 'softAcoustic' || profile.archetype === 'sadInstrumental';
+  }
+
+  function createArtistTransitionPenalty(getArtistPenaltyWeight) {
+    return (cp, pp, primaryPen, secondaryPen) => {
+      let maxPen = 0;
+      if (cp.artistKey !== "unknown" && cp.artistKey === pp.artistKey) {
+        maxPen = primaryPen * getArtistPenaltyWeight(cp.artistKey);
+      }
+      if (cp.artistKeys && pp.artistKeys && (cp.artistKeys.length > 1 || pp.artistKeys.length > 1)) {
+        for (let i = 0; i < cp.artistKeys.length; i++) {
+          const ak = cp.artistKeys[i];
+          if (pp.artistKeys.includes(ak)) {
+            const pen = (ak === cp.artistKey && ak === pp.artistKey ? primaryPen : secondaryPen) * getArtistPenaltyWeight(ak);
+            if (pen > maxPen) maxPen = pen;
+          }
+        }
+      }
+      return maxPen;
+    };
+  }
+
+  function createWaveTransitionScorer({ isFlatline, targetChillPerCycle, albumPenaltyScale, getSharedArtistPenalty, loopProfile }) {
+    return (cand, prev, prev2, step, remLen, chillCountInCycle) => {
+      const cp = cand.profile;
+      const pp = prev.profile;
+
+      let score = 0;
+      if (!isFlatline) {
+        const eDiff = Math.abs(cp.energy - step.targetEnergy);
+        const vDiff = Math.abs(cp.valence - step.targetValence);
+        score += 100 * Math.exp(-2.2 * (eDiff + 0.6 * vDiff));
+      } else {
+        score += 80;
+      }
+
+      const harmonic = getHarmonicCompatibilityScore(pp.camelotKey, cp.camelotKey, Math.min(pp.tonalityWeight, cp.tonalityWeight));
+      score += harmonic * 0.75;
+
+      score += getTempoScoreWithOctave(pp.tempo, cp.tempo, pp.loudness, cp.loudness);
+
+      if (step.locomotionBasin) {
+        const tempoDist = Math.min(Math.abs(cp.tempo - 120), Math.abs(cp.tempo * 2 - 120));
+        score += 25 * Math.exp(-Math.pow(tempoDist, 2) / 1152) * cp.danceDrive;
+      }
+
+      const isChill = isChillProfile(cp);
+      if (step.isPalateSlot && isChill) score += 35;
+      if (isChill && targetChillPerCycle > 0 && chillCountInCycle >= targetChillPerCycle) {
+        score -= 35 * (chillCountInCycle - targetChillPerCycle + 1);
+      }
+
+      const eDelta = Math.abs(cp.energy - pp.energy);
+      if (eDelta < 0.15) score += 20;
+      else if (eDelta < 0.30) score += 8;
+      else score -= 25;
+
+      const dDelta = Math.abs(cp.danceDrive - pp.danceDrive);
+      if (dDelta < 0.20) score += 12;
+      else score -= 10;
+
+      if (cp.cleanTitle && cp.cleanTitle === pp.cleanTitle) score -= 1000;
+
+      const relaxFactor = remLen <= 5 ? Math.max(0, remLen / 5) : 1.0;
+      if (relaxFactor > 0.05) {
+        if (prev2) {
+          const p2 = prev2.profile;
+          if (pp.energy < 0.35 && p2.energy < 0.35 && cp.energy < 0.35) score -= 90 * relaxFactor;
+          if (pp.acousticness > 0.70 && p2.acousticness > 0.70 && cp.acousticness > 0.70) score -= 80 * relaxFactor;
+        }
+
+        const step1Pen = getSharedArtistPenalty(cp, pp, 140, 95);
+        if (step1Pen > 0) {
+          score -= step1Pen * relaxFactor;
+        } else if (prev2) {
+          const step2Pen = getSharedArtistPenalty(cp, prev2.profile, 55, 45);
+          if (step2Pen > 0) score -= step2Pen * relaxFactor;
+        }
+
+        if (albumPenaltyScale > 0 && cp.albumKey !== "unknown" && cp.albumKey === pp.albumKey) {
+          score -= 80 * relaxFactor * albumPenaltyScale;
+        }
+      }
+
+      if (loopProfile && remLen <= 3) {
+        const loopHarmonic = getHarmonicCompatibilityScore(cp.camelotKey, loopProfile.camelotKey, Math.min(cp.tonalityWeight, loopProfile.tonalityWeight));
+        const loopTempo = getTempoScoreWithOctave(cp.tempo, loopProfile.tempo, cp.loudness, loopProfile.loudness);
+        score += (loopHarmonic * 0.35 + loopTempo * 0.25) * (4 - remLen) * 0.33;
+      }
+
+      return score;
+    };
+  }
+
   async function energyWaveSort(tracks, persona = 'wave', options: { reverse?: boolean; previousTrack?: SortTrack; nextTrack?: SortTrack; anchorUris?: ReadonlySet<string>; chaos?: number } = {}) {
     if (!tracks || tracks.length < 3) {
       return options.reverse ? [...(tracks || [])].reverse() : (tracks || []);
@@ -7060,22 +7156,7 @@ ${genreTagStyles}
     if (prevBoundaryProfile && !prevBoundaryProfile.tempo) prevBoundaryProfile.tempo = avgTempo;
     const initialTarget = trajectory[0] || { targetEnergy: eMedian, targetValence: vMedian };
 
-    const getSharedArtistPenalty = (cp, pp, primaryPen, secondaryPen) => {
-      let maxPen = 0;
-      if (cp.artistKey !== "unknown" && cp.artistKey === pp.artistKey) {
-        maxPen = primaryPen * getArtistPenaltyWeight(cp.artistKey);
-      }
-      if (cp.artistKeys && pp.artistKeys && (cp.artistKeys.length > 1 || pp.artistKeys.length > 1)) {
-        for (let i = 0; i < cp.artistKeys.length; i++) {
-          const ak = cp.artistKeys[i];
-          if (pp.artistKeys.includes(ak)) {
-            const pen = (ak === cp.artistKey && ak === pp.artistKey ? primaryPen : secondaryPen) * getArtistPenaltyWeight(ak);
-            if (pen > maxPen) maxPen = pen;
-          }
-        }
-      }
-      return maxPen;
-    };
+    const getSharedArtistPenalty = createArtistTransitionPenalty(getArtistPenaltyWeight);
 
     const scoreOpenerCandidate = (p) => {
       const dist = Math.abs(p.profile.energy - initialTarget.targetEnergy) + Math.abs(p.profile.valence - initialTarget.targetValence) * 0.7;
@@ -7124,78 +7205,12 @@ ${genreTagStyles}
     const sorted = [opener];
     let last = opener;
     let currentCycle = 0;
-    const isChillProfile = (prof) => prof.archetype === 'softAcoustic' || prof.archetype === 'sadInstrumental';
     let chillInCurrentCycle = isChillProfile(opener.profile) ? 1 : 0;
 
-    const calcStepScore = (cand, prev, prev2, step, remLen, chillCountInCycle) => {
-      const cp = cand.profile;
-      const pp = prev.profile;
-
-      let score = 0;
-      if (!isFlatline) {
-        const eDiff = Math.abs(cp.energy - step.targetEnergy);
-        const vDiff = Math.abs(cp.valence - step.targetValence);
-        score += 100 * Math.exp(-2.2 * (eDiff + 0.6 * vDiff));
-      } else {
-        score += 80;
-      }
-
-      const harmonic = getHarmonicCompatibilityScore(pp.camelotKey, cp.camelotKey, Math.min(pp.tonalityWeight, cp.tonalityWeight));
-      score += harmonic * 0.75;
-
-      score += getTempoScoreWithOctave(pp.tempo, cp.tempo, pp.loudness, cp.loudness);
-
-      if (step.locomotionBasin) {
-        const tempoDist = Math.min(Math.abs(cp.tempo - 120), Math.abs(cp.tempo * 2 - 120));
-        score += 25 * Math.exp(-Math.pow(tempoDist, 2) / 1152) * cp.danceDrive;
-      }
-
-      const isChill = isChillProfile(cp);
-      if (step.isPalateSlot && isChill) score += 35;
-      if (isChill && targetChillPerCycle > 0 && chillCountInCycle >= targetChillPerCycle) {
-        score -= 35 * (chillCountInCycle - targetChillPerCycle + 1);
-      }
-
-      const eDelta = Math.abs(cp.energy - pp.energy);
-      if (eDelta < 0.15) score += 20;
-      else if (eDelta < 0.30) score += 8;
-      else score -= 25;
-
-      const dDelta = Math.abs(cp.danceDrive - pp.danceDrive);
-      if (dDelta < 0.20) score += 12;
-      else score -= 10;
-
-      if (cp.cleanTitle && cp.cleanTitle === pp.cleanTitle) score -= 1000;
-
-      const relaxFactor = remLen <= 5 ? Math.max(0, remLen / 5) : 1.0;
-      if (relaxFactor > 0.05) {
-        if (prev2) {
-          const p2 = prev2.profile;
-          if (pp.energy < 0.35 && p2.energy < 0.35 && cp.energy < 0.35) score -= 90 * relaxFactor;
-          if (pp.acousticness > 0.70 && p2.acousticness > 0.70 && cp.acousticness > 0.70) score -= 80 * relaxFactor;
-        }
-
-        const step1Pen = getSharedArtistPenalty(cp, pp, 140, 95);
-        if (step1Pen > 0) {
-          score -= step1Pen * relaxFactor;
-        } else if (prev2) {
-          const step2Pen = getSharedArtistPenalty(cp, prev2.profile, 55, 45);
-          if (step2Pen > 0) score -= step2Pen * relaxFactor;
-        }
-
-        if (albumPenaltyScale > 0 && cp.albumKey !== "unknown" && cp.albumKey === pp.albumKey) {
-          score -= 80 * relaxFactor * albumPenaltyScale;
-        }
-      }
-
-      if (!prevBoundaryProfile && remLen <= 3) {
-        const loopHarmonic = getHarmonicCompatibilityScore(cp.camelotKey, opener.profile.camelotKey, Math.min(cp.tonalityWeight, opener.profile.tonalityWeight));
-        const loopTempo = getTempoScoreWithOctave(cp.tempo, opener.profile.tempo, cp.loudness, opener.profile.loudness);
-        score += (loopHarmonic * 0.35 + loopTempo * 0.25) * (4 - remLen) * 0.33;
-      }
-
-      return score;
-    };
+    const calcStepScore = createWaveTransitionScorer({
+      isFlatline, targetChillPerCycle, albumPenaltyScale, getSharedArtistPenalty,
+      loopProfile: prevBoundaryProfile ? null : opener.profile,
+    });
 
     const TOP_K = 6;
     const topItems = new Array(TOP_K);
@@ -7348,95 +7363,14 @@ ${genreTagStyles}
     const sorted = [opener];
     let last = opener;
     let currentCycle = 0;
-    const isChillProfile = (prof) => prof.archetype === 'softAcoustic' || prof.archetype === 'sadInstrumental';
     let chillInCurrentCycle = isChillProfile(opener.profile) ? 1 : 0;
 
-    const getSharedArtistPenalty = (cp, pp, primaryPen, secondaryPen) => {
-      let maxPen = 0;
-      if (cp.artistKey !== "unknown" && cp.artistKey === pp.artistKey) {
-        maxPen = primaryPen * getArtistPenaltyWeight(cp.artistKey);
-      }
-      if (cp.artistKeys && pp.artistKeys && (cp.artistKeys.length > 1 || pp.artistKeys.length > 1)) {
-        for (let i = 0; i < cp.artistKeys.length; i++) {
-          const ak = cp.artistKeys[i];
-          if (pp.artistKeys.includes(ak)) {
-            const pen = (ak === cp.artistKey && ak === pp.artistKey ? primaryPen : secondaryPen) * getArtistPenaltyWeight(ak);
-            if (pen > maxPen) maxPen = pen;
-          }
-        }
-      }
-      return maxPen;
-    };
+    const getSharedArtistPenalty = createArtistTransitionPenalty(getArtistPenaltyWeight);
 
-    const calcStepScore = (cand, prev, prev2, step, remLen, chillCountInCycle) => {
-      const cp = cand.profile;
-      const pp = prev.profile;
-
-      let score = 0;
-      if (!isFlatline) {
-        const eDiff = Math.abs(cp.energy - step.targetEnergy);
-        const vDiff = Math.abs(cp.valence - step.targetValence);
-        score += 100 * Math.exp(-2.2 * (eDiff + 0.6 * vDiff));
-      } else {
-        score += 80;
-      }
-
-      const harmonic = getHarmonicCompatibilityScore(pp.camelotKey, cp.camelotKey, Math.min(pp.tonalityWeight, cp.tonalityWeight));
-      score += harmonic * 0.75;
-
-      score += getTempoScoreWithOctave(pp.tempo, cp.tempo, pp.loudness, cp.loudness);
-
-      if (step.locomotionBasin) {
-        const tempoDist = Math.min(Math.abs(cp.tempo - 120), Math.abs(cp.tempo * 2 - 120));
-        score += 25 * Math.exp(-Math.pow(tempoDist, 2) / 1152) * cp.danceDrive;
-      }
-
-      const isChill = isChillProfile(cp);
-      if (step.isPalateSlot && isChill) score += 35;
-      if (isChill && targetChillPerCycle > 0 && chillCountInCycle >= targetChillPerCycle) {
-        score -= 35 * (chillCountInCycle - targetChillPerCycle + 1);
-      }
-
-      const eDelta = Math.abs(cp.energy - pp.energy);
-      if (eDelta < 0.15) score += 20;
-      else if (eDelta < 0.30) score += 8;
-      else score -= 25;
-
-      const dDelta = Math.abs(cp.danceDrive - pp.danceDrive);
-      if (dDelta < 0.20) score += 12;
-      else score -= 10;
-
-      if (cp.cleanTitle && cp.cleanTitle === pp.cleanTitle) score -= 1000;
-
-      const relaxFactor = remLen <= 5 ? Math.max(0, remLen / 5) : 1.0;
-      if (relaxFactor > 0.05) {
-        if (prev2) {
-          const p2 = prev2.profile;
-          if (pp.energy < 0.35 && p2.energy < 0.35 && cp.energy < 0.35) score -= 90 * relaxFactor;
-          if (pp.acousticness > 0.70 && p2.acousticness > 0.70 && cp.acousticness > 0.70) score -= 80 * relaxFactor;
-        }
-
-        const step1Pen = getSharedArtistPenalty(cp, pp, 140, 95);
-        if (step1Pen > 0) {
-          score -= step1Pen * relaxFactor;
-        } else if (prev2) {
-          const step2Pen = getSharedArtistPenalty(cp, prev2.profile, 55, 45);
-          if (step2Pen > 0) score -= step2Pen * relaxFactor;
-        }
-
-        if (albumPenaltyScale > 0 && cp.albumKey !== "unknown" && cp.albumKey === pp.albumKey) {
-          score -= 80 * relaxFactor * albumPenaltyScale;
-        }
-      }
-
-      if (remLen <= 3) {
-        const loopHarmonic = getHarmonicCompatibilityScore(cp.camelotKey, opener.profile.camelotKey, Math.min(cp.tonalityWeight, opener.profile.tonalityWeight));
-        const loopTempo = getTempoScoreWithOctave(cp.tempo, opener.profile.tempo, cp.loudness, opener.profile.loudness);
-        score += (loopHarmonic * 0.35 + loopTempo * 0.25) * (4 - remLen) * 0.33;
-      }
-
-      return score;
-    };
+    const calcStepScore = createWaveTransitionScorer({
+      isFlatline, targetChillPerCycle, albumPenaltyScale, getSharedArtistPenalty,
+      loopProfile: opener.profile,
+    });
 
     const maxPoolCap = Math.max(1, Math.floor(3 + chaos * 3));
     const topItems = new Array(maxPoolCap);

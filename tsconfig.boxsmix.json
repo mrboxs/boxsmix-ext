@@ -37,7 +37,8 @@
 		"src/library/ui/track-preview.ts",
 		"src/library/vibe-filter/controller.ts",
 		"src/spotify/metadata/client.ts",
-		"src/spotify/metadata/entities.ts"
+		"src/spotify/metadata/entities.ts",
+		"tests/library/metadata-and-genres.test.ts"
 	],
 	"exclude": []
 }

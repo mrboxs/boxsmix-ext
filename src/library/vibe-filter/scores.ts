@@ -1,5 +1,9 @@
 /* oxlint-disable typescript/prefer-nullish-coalescing -- Preserve the audio defaults for falsy values such as zero BPM and NaN. */
 
+import { VIBE_DEFS } from './definitions.ts'
+import type { VibeId } from './definitions.ts'
+import type { VibeScores } from './types.ts'
+
 type VibeFeatures = Partial<
 	Record<
 		| 'energy'
@@ -12,8 +16,6 @@ type VibeFeatures = Partial<
 		number | null
 	>
 >
-
-type VibeScores = Partial<Record<string, number>>
 
 export function calculateTrackVibeScores(
 	trackOrFeatures: VibeFeatures & { features?: VibeFeatures }
@@ -89,10 +91,11 @@ export function calculateTrackVibeScores(
 				getMatch(nT, 0.7, 0.15) +
 				getMatch(nA, 0.0, 0.05)) *
 			(nE > 0.65 && nD > 0.45 && nA < 0.25 ? 1 : 0.1),
-	}
+	} satisfies Record<VibeId, number>
 
 	const validScores: VibeScores = {}
-	for (const [vibe, score] of Object.entries(scores)) {
+	for (const { id: vibe } of VIBE_DEFS) {
+		const score = scores[vibe]
 		if (score >= 0.4) {
 			validScores[vibe] = score
 		}
@@ -102,7 +105,7 @@ export function calculateTrackVibeScores(
 
 export function evaluateTrackVibeMatch(
 	track: { vibeScores: VibeScores },
-	activeVibesMap: Record<string, number>,
+	activeVibesMap: Partial<Record<VibeId, number>>,
 	strictness: number
 ) {
 	const keys = Object.keys(activeVibesMap)
@@ -110,7 +113,8 @@ export function evaluateTrackVibeMatch(
 
 	let maxWeightedScore = 0
 
-	for (const [vibe, weight] of Object.entries(activeVibesMap)) {
+	for (const { id: vibe } of VIBE_DEFS) {
+		const weight = activeVibesMap[vibe] ?? 0
 		if (weight <= 0) continue
 
 		const score = track.vibeScores[vibe] || 0

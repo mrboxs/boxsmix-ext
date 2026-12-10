@@ -42,6 +42,7 @@ const libraryCompatibilitySources = [
 	'src/library/vibe-filter/controller.ts',
 	'src/spotify/metadata/client.ts',
 	'src/spotify/metadata/entities.ts',
+	'tests/library/metadata-and-genres.test.ts',
 ]
 const extensionEntry = 'src/extension.ts'
 const backendUrl = process.env.BOXSMIX_API_URL
@@ -243,7 +244,12 @@ export default defineConfig({
 		},
 	},
 	fmt: {
-		ignorePatterns: [...ignorePatterns, ...libraryCompatibilitySources],
+		ignorePatterns: [
+			...ignorePatterns,
+			'src/library/chat/panel.ts',
+			'src/library/custom-filter/modal.ts',
+			'src/library/runtime.ts',
+		],
 		endOfLine: 'lf',
 		semi: false,
 		singleQuote: true,

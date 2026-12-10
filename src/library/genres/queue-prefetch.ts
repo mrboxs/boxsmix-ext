@@ -32,7 +32,7 @@ export function createQueueGenrePrefetch({
 		syncReadFromTurso,
 		tursoPrefetchedTrackCache,
 	} = providers
-	const tursoQueueWarmedUris = new Set<ClientData>()
+	let tursoQueueWarmedUris = new Set<string>()
 
 	async function prefetchQueueTursoCache(
 		upcomingTracks,
@@ -48,7 +48,7 @@ export function createQueueGenrePrefetch({
 			Spicetify.URI.isLocal(headTrack.uri)
 		)
 			return
-		if (tursoQueueWarmedUris.has(headTrack.uri)) return
+		const warmedUris = tursoQueueWarmedUris
 
 		const confSources: GenreSources = shouldPrefetchBlacklist
 			? getBlacklistSources()
@@ -78,7 +78,7 @@ export function createQueueGenrePrefetch({
 					t?.uri &&
 					t.uri.startsWith('spotify:track:') &&
 					!Spicetify.URI.isLocal(t.uri) &&
-					!tursoQueueWarmedUris.has(t.uri)
+					!warmedUris.has(t.uri)
 			)
 		if (batchTracks.length === 0) return
 
@@ -172,16 +172,15 @@ export function createQueueGenrePrefetch({
 		const trackByUri = new Map()
 		if (wantDz) {
 			parsedTracks.forEach((t) => {
-				const needDz = Boolean(
-					wantDz && t.isrc && !Array.isArray(cachedDzMap.get(t.isrc))
-				)
-				if (!needDz) return
 				if (t.isrc) {
-					if (!tursoPrefetchedTrackCache.has(t.isrc)) {
+					if (
+						!Array.isArray(cachedDzMap.get(t.isrc)) &&
+						!tursoPrefetchedTrackCache.has(t.isrc)
+					) {
 						isrcsToQuery.push(t.isrc)
 						trackByIsrc.set(t.isrc, t)
 					}
-				} else if (!tursoPrefetchedTrackCache.has(t.uri)) {
+				} else if (t.trackId && !tursoPrefetchedTrackCache.has(t.uri)) {
 					trackIdsToQuery.push(t.trackId)
 					trackByUri.set(t.uri, t)
 				}
@@ -272,13 +271,11 @@ export function createQueueGenrePrefetch({
 			])
 		}
 
-		if (artistQueryOk && trackQueryOk) {
+		if (artistQueryOk && trackQueryOk && warmedUris === tursoQueueWarmedUris) {
 			batchTracks.forEach((t) => {
-				tursoQueueWarmedUris.add(t.uri)
-				if (tursoQueueWarmedUris.size > 300) {
-					tursoQueueWarmedUris.delete(
-						tursoQueueWarmedUris.values().next().value
-					)
+				warmedUris.add(t.uri)
+				if (warmedUris.size > 300) {
+					warmedUris.delete(warmedUris.values().next().value)
 				}
 			})
 		}
@@ -286,6 +283,8 @@ export function createQueueGenrePrefetch({
 
 	return {
 		prefetchQueueTursoCache,
-		clearQueueGenrePrefetch: () => tursoQueueWarmedUris.clear(),
+		clearQueueGenrePrefetch: () => {
+			tursoQueueWarmedUris = new Set()
+		},
 	}
 }

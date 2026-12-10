@@ -458,7 +458,8 @@ export function createTrackGenres({
 						await fetchNativeSpotifyTrackGenresBatch(batch)
 
 					batch.forEach((uri) => {
-						const nativeGenres = nativeGenresMap.get(uri) || []
+						const nativeGenres = nativeGenresMap.get(uri)
+						if (!nativeGenres) return
 						const validNative = nativeGenres.filter((g) => {
 							const name = g.name.toLowerCase()
 							return (
@@ -842,30 +843,33 @@ export function createTrackGenres({
 											await wait(250)
 										} catch (error) {
 											const msg = error.message || ''
-											if (
+											const shouldBackOff =
 												msg.includes('Rate Limit') ||
 												msg.includes('Quota') ||
 												msg.includes('429') ||
 												msg.includes('HTTP 5')
+											if (
+												!shouldBackOff &&
+												!msg.includes('Gateway') &&
+												!msg.includes('Network')
 											) {
-												sharedQueue.push(item)
+												fetchedCount++
+												continue
+											}
+
+											gateway.failures++
+											sharedQueue.push(item)
+											if (gateway.failures >= 10) {
+												gateway.active = false
+												break
+											}
+											if (shouldBackOff) {
 												const newLimit =
 													Date.now() + 5000 + Math.random() * 3000
 												if (newLimit > gateway.rateLimitedUntil)
 													gateway.rateLimitedUntil = newLimit
-											} else if (
-												msg.includes('Gateway') ||
-												msg.includes('Network')
-											) {
-												gateway.failures++
-												sharedQueue.push(item)
-												if (gateway.failures >= 10) {
-													gateway.active = false
-													break
-												}
-												await wait(1000)
 											} else {
-												fetchedCount++
+												await wait(1000)
 											}
 										}
 									}
