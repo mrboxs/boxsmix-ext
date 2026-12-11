@@ -1,3 +1,12 @@
+/*
+ * Adapted from Spicetify (Spicetify contributors), licensed under LGPL-2.1.
+ * Upstream: https://github.com/spicetify/cli/blob/307f67ee78aeb8f6ee7e89be5230da7d57553229/globals.d.ts
+ * 2026-12-11: Boxsmix adapted the global declarations into a type module,
+ * reformatted them, and added concrete types for host APIs and libraries.
+ * 2026-12-11: Boxsmix corrected player data and listener types, color presets,
+ * the duplicate collection URI factory, and ReactDOM client availability.
+ * See THIRD_PARTY_LICENSES for the LGPL-2.1 text.
+ */
 /* oxlint-disable typescript/no-explicit-any, typescript/no-redundant-type-constituents -- Preserve the upstream declarations for Spotify internals. */
 /// <reference types="spotify-api" />
 
@@ -369,6 +378,22 @@ declare namespace Spicetify {
 		targetBitrateAvailable: boolean
 		hifiStatus: number
 	}
+	type PlayerEventData = {
+		songchange: PlayerState | null
+		onplaypause: PlayerState | null
+		onprogress: number
+		appchange: {
+			/** App href path */
+			path: string
+			/** App container */
+			container: HTMLElement
+		}
+	}
+	type PlayerEventCallback<Type extends string> = (
+		event?: Type extends keyof PlayerEventData
+			? Event & { data: PlayerEventData[Type] }
+			: Event
+	) => void
 	namespace Player {
 		/**
 		 *
@@ -385,47 +410,18 @@ declare namespace Spicetify {
 		 *  - `onprogress` type when track progress changes.
 		 *  - `appchange` type when user changes page.
 		 */
-		function addEventListener(
-			type: string,
-			callback: (event?: Event) => void
-		): void
-		function addEventListener(
-			type: 'songchange',
-			callback: (event?: Event & { data: PlayerState }) => void
-		): void
-		function addEventListener(
-			type: 'onplaypause',
-			callback: (event?: Event & { data: PlayerState }) => void
-		): void
-		function addEventListener(
-			type: 'onprogress',
-			callback: (event?: Event & { data: number }) => void
-		): void
-		function addEventListener(
-			type: 'appchange',
-			callback: (
-				event?: Event & {
-					data: {
-						/**
-						 * App href path
-						 */
-						path: string
-						/**
-						 * App container
-						 */
-						container: HTMLElement
-					}
-				}
-			) => void
+		function addEventListener<Type extends string>(
+			type: Type,
+			callback: PlayerEventCallback<Type>
 		): void
 		/**
 		 * Skip to previous track.
 		 */
 		function back(): void
 		/**
-		 * An object contains all information about current track and player.
+		 * Current track and player information, or null when there is no current item.
 		 */
-		const data: PlayerState
+		const data: PlayerState | null
 		/**
 		 * Decrease a small amount of volume.
 		 */
@@ -510,9 +506,9 @@ declare namespace Spicetify {
 		 * @param type
 		 * @param callback
 		 */
-		function removeEventListener(
-			type: string,
-			callback: (event?: Event) => void
+		function removeEventListener<Type extends string>(
+			type: Type,
+			callback: PlayerEventCallback<Type>
 		): void
 		/**
 		 * Seek track to position.
@@ -661,13 +657,13 @@ declare namespace Spicetify {
 	 * @param uri Any type of URI that has artwork (playlist, track, album, artist, show, ...)
 	 */
 	function colorExtractor(uri: string): Promise<{
-		DARK_VIBRANT: string
-		DESATURATED: string
-		LIGHT_VIBRANT: string
-		PROMINENT: string
-		VIBRANT: string
-		VIBRANT_NON_ALARMING: string
-	}>
+		DARK_VIBRANT?: string
+		DESATURATED?: string
+		LIGHT_VIBRANT?: string
+		PROMINENT?: string
+		VIBRANT?: string
+		VIBRANT_NON_ALARMING?: string
+	} | null>
 	/**
 	 * @deprecated
 	 */
@@ -1188,15 +1184,6 @@ declare namespace Spicetify {
 		static collectionAlbumURI(username: string, id: string): URI
 
 		/**
-		 * Creates a new 'collection-artist' type URI.
-		 *
-		 * @param username The non-canonical username of the rootlist owner.
-		 * @param id The id of the artist.
-		 * @return The collection artist URI.
-		 */
-		static collectionAlbumURI(username: string, id: string): URI
-
-		/**
 		 * Creates a new 'concert' type URI.
 		 *
 		 * @param id The id of the concert.
@@ -1475,7 +1462,7 @@ declare namespace Spicetify {
 	}
 
 	const React: typeof ReactTypes
-	const ReactDOM: typeof ReactDOMTypes & typeof ReactDOMClientTypes
+	const ReactDOM: typeof ReactDOMTypes & Partial<typeof ReactDOMClientTypes>
 	const ReactDOMServer: Pick<
 		typeof ReactDOMServerTypes,
 		| 'version'
