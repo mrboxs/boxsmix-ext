@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { recommended } from '@effect/tsgo/oxlint-presets'
 import { defineConfig } from 'vite-plus'
 import type { Plugin } from 'vite-plus'
@@ -45,6 +46,10 @@ const libraryCompatibilitySources = [
 	'tests/library/metadata-and-genres.test.ts',
 ]
 const extensionEntry = 'src/extension.ts'
+const extensionJsxSource = 'spicetify-jsx'
+const extensionJsxRuntime = fileURLToPath(
+	new URL('./src/spotify/jsx-runtime.ts', import.meta.url)
+)
 const extensionStylesheet = 'boxsmix.css'
 const backendUrl = process.env.BOXSMIX_API_URL
 	? new URL(process.env.BOXSMIX_API_URL)
@@ -143,9 +148,16 @@ export default defineConfig({
 		{
 			...packDefaults,
 			entry: { boxsmix: extensionEntry },
+			alias: {
+				[`${extensionJsxSource}/jsx-runtime`]: extensionJsxRuntime,
+				[extensionJsxSource]: extensionJsxRuntime,
+			},
 			css: { fileName: extensionStylesheet, splitting: false },
 			define: { __BOXSMIX_API_URL__: JSON.stringify(backendUrl?.origin ?? '') },
-			inputOptions: { moduleTypes: { '.jpg': 'dataurl' } },
+			inputOptions: {
+				moduleTypes: { '.jpg': 'dataurl' },
+				transform: { jsx: { importSource: extensionJsxSource } },
+			},
 			outputOptions: { entryFileNames: 'boxsmix.js', codeSplitting: false },
 			plugins: [extensionBundle],
 		},
