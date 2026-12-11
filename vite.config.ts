@@ -152,7 +152,13 @@ export default defineConfig({
 				[`${extensionJsxSource}/jsx-runtime`]: extensionJsxRuntime,
 				[extensionJsxSource]: extensionJsxRuntime,
 			},
-			css: { fileName: extensionStylesheet, splitting: false },
+			css: {
+				fileName: extensionStylesheet,
+				splitting: false,
+				lightningcss: {
+					projectRoot: fileURLToPath(new URL('.', import.meta.url)),
+				},
+			},
 			define: { __BOXSMIX_API_URL__: JSON.stringify(backendUrl?.origin ?? '') },
 			inputOptions: {
 				moduleTypes: { '.jpg': 'dataurl' },
