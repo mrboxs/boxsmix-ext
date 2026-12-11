@@ -6,7 +6,8 @@ import { isRecord, readJSON, saveJSON } from './storage.ts'
 type AudioMetadata = { bpm?: number; key?: string; camelot?: string }
 type TrackMetadata = AudioMetadata & { genres: Array<string> }
 type CacheEntry = { expiresAt: number; metadata: TrackMetadata | null }
-type MetadataClient = Pick<Spicetify, 'Platform' | 'getAudioData'> & {
+type MetadataClient = Pick<Spicetify, 'Platform'> & {
+	getAudioData?(uri: string): Promise<unknown>
 	LocalStorage: LocalStorageAPI
 }
 

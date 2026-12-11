@@ -3,7 +3,7 @@ import {
 	decodeAudioFeaturesResponse,
 	encodeAudioFeaturesRequest,
 } from '../../src/spotify/extended-metadata.ts'
-import { tempoForComparison } from '../../src/playback/dj-view.ts'
+import { tempoForComparison } from '../../src/playback/dj-view.tsx'
 import { createTrackMetadata } from '../../src/spotify/track-metadata.ts'
 
 test('encodes the Spotify audio features request with repeated tracks', () => {

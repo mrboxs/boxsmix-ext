@@ -1,3 +1,5 @@
+import type { Spicetify as SpicetifyAPI } from '../types/spicetify.d.ts'
+
 export interface Track {
 	uri: string
 	uid?: string
@@ -228,7 +230,7 @@ interface ProductStateAPI {
 	productStateApi?: Pick<ProductStateAPI, 'getValues'>
 }
 
-interface Platform {
+export interface Platform {
 	PlayerAPI?: PlayerAPI
 	PlaylistAPI?: PlaylistAPI
 	PlaylistMixingAPI?: MixingAPI
@@ -252,21 +254,40 @@ export interface LocalStorageAPI {
 	remove(key: string): void
 }
 
-export interface Spicetify {
+export interface Spicetify extends Partial<
+	Pick<
+		typeof SpicetifyAPI,
+		| 'CosmosAsync'
+		| 'getAudioData'
+		| 'GraphQL'
+		| 'Mousetrap'
+		| 'Playbar'
+		| 'Queue'
+		| 'React'
+		| 'ReactComponent'
+		| 'ReactDOM'
+		| 'ReactDOMServer'
+		| 'ReactJSX'
+		| 'ReactQuery'
+		| 'Tippy'
+		| 'TippyProps'
+		| 'Topbar'
+	>
+> {
 	Platform?: Platform
 	LocalStorage?: LocalStorageAPI
 	Locale?: { get(key: string, count: number): string | undefined }
-	Player?: { getVolume?(): number; setVolume?(volume: number): unknown }
-	getAudioData?(uri: string): Promise<unknown>
+	Player?: {
+		origin?: PlayerAPI
+		getVolume?(): number
+		setVolume?(volume: number): unknown
+	}
 	PopupModal?: {
 		display(options: {
 			title: string
 			content: HTMLElement
 			isLarge: boolean
 		}): void
-	}
-	Mousetrap?: {
-		bind?(keys: string, listener: (event?: KeyboardEvent) => void): void
 	}
 	Keyboard?: {
 		registerShortcut?(
