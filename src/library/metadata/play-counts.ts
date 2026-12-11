@@ -2,7 +2,6 @@ import type { BoxsmixHost, ClientData } from '../../spotify/host.ts'
 import { parsePlayCount } from '../../spotify/metadata/binary.ts'
 import { fetchMetadataWithTimeout, wait } from '../effects.ts'
 import type { MetadataClient } from '../../spotify/metadata/types.ts'
-import type { createAlbumMetadata } from './album.ts'
 import { CACHE_EXPIRE_PLAYCOUNTS } from './cache.ts'
 import type { LibraryMetadataCache, SetColumnMetadata } from './cache.ts'
 
@@ -11,9 +10,17 @@ type PlayCountDependencies = {
 	idb: LibraryMetadataCache
 	setExtraColMem: SetColumnMetadata
 	getMetadataClient: () => MetadataClient | null
-	getPlayCountsForAlbum: ReturnType<
-		typeof createAlbumMetadata
-	>['getPlayCountsForAlbum']
+	getPlayCountsForAlbum: (
+		albumId: string,
+		isCancelled?: () => boolean
+	) => Promise<
+		ReadonlyArray<{
+			uri: string
+			playcount: number | 'N/A'
+			trackNumber?: number
+			discNumber?: number
+		}>
+	>
 }
 
 export function createPlayCounts({

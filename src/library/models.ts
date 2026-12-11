@@ -4,7 +4,7 @@ import type { NotificationHistoryEntry } from './settings-backup/notification-hi
 import type { ClientData } from '../spotify/host.ts'
 
 type ReleaseDate = {
-	date: string | null
+	date: string | number | null
 	precision?: string
 	albumName?: string
 	trackNumber?: number

@@ -23,7 +23,6 @@ const libraryCompatibilitySources = [
 	'src/library/genres/providers.ts',
 	'src/library/genres/queue-prefetch.ts',
 	'src/library/genres/track-genres.ts',
-	'src/library/metadata/album.ts',
 	'src/library/metadata/artist-listeners.ts',
 	'src/library/metadata/audio-stats.ts',
 	'src/library/metadata/colors.ts',

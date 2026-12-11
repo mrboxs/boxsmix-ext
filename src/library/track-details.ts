@@ -7,7 +7,7 @@ type Album = {
 	uri?: string | null
 	name?: string
 	album_type?: string
-	release_date?: string | null
+	release_date?: string | number | null
 	images?: Array<{ url?: string | null }>
 }
 type Playability = {
