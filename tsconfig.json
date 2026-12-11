@@ -35,22 +35,30 @@
 		"tests/library/metadata-and-genres.test.ts"
 	],
 	"compilerOptions": {
-		"target": "esnext",
-		"lib": ["es2023", "dom", "dom.iterable"],
+		"target": "ES2022",
+		"jsx": "react-jsx",
+		"module": "ESNext",
+		"lib": ["ES2023", "DOM", "DOM.Iterable"],
 		"moduleDetection": "force",
-		"module": "nodenext",
-		"moduleResolution": "nodenext",
 		"resolveJsonModule": true,
-		"types": ["node"],
+		"types": ["node", "vite/client"],
+		"moduleResolution": "bundler",
+		"allowImportingTsExtensions": true,
+		"verbatimModuleSyntax": true,
+		"noEmit": true,
 		"strict": true,
 		"noUnusedLocals": true,
 		"declaration": true,
-		"noEmit": true,
-		"allowImportingTsExtensions": true,
 		"esModuleInterop": true,
 		"isolatedModules": true,
-		"verbatimModuleSyntax": true,
 		"skipLibCheck": true,
+		"forceConsistentCasingInFileNames": true,
+		"noUnusedParameters": true,
+		"noFallthroughCasesInSwitch": true,
+		"noUncheckedSideEffectImports": true,
+		"paths": {
+			"@/*": ["./src/*"]
+		},
 		"plugins": [
 			{
 				"name": "@effect/language-service",

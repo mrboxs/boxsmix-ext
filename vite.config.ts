@@ -45,6 +45,7 @@ const libraryCompatibilitySources = [
 	'tests/library/metadata-and-genres.test.ts',
 ]
 const extensionEntry = 'src/extension.ts'
+const extensionStylesheet = 'boxsmix.css'
 const backendUrl = process.env.BOXSMIX_API_URL
 	? new URL(process.env.BOXSMIX_API_URL)
 	: null
@@ -63,16 +64,40 @@ if (
 	)
 }
 
-const buildId: Plugin = {
-	name: 'boxsmix-build-id',
-	generateBundle(_options, bundle) {
-		const chunk = Object.values(bundle).find(
-			({ fileName }) => fileName === 'boxsmix.js'
-		)
-		if (chunk?.type === 'chunk') {
+const extensionBundle: Plugin = {
+	name: 'boxsmix-extension-bundle',
+	generateBundle: {
+		order: 'post',
+		handler(_options, bundle) {
+			const files = Object.values(bundle)
+			const chunk = files.find(({ fileName }) => fileName === 'boxsmix.js')
+			if (chunk?.type !== 'chunk') return
+
+			const stylesheet = files.find(
+				({ fileName }) => fileName === extensionStylesheet
+			)
+			if (stylesheet?.type === 'asset') {
+				const css =
+					typeof stylesheet.source === 'string'
+						? stylesheet.source
+						: new TextDecoder().decode(stylesheet.source)
+				const injectStyles = `(() => {
+  const id = 'boxsmix-bundle-styles'
+  let style = document.getElementById(id)
+  if (!style) {
+    style = document.createElement('style')
+    style.id = id
+    document.head.append(style)
+  }
+  style.textContent = ${JSON.stringify(css)}
+})();`
+				chunk.code = `${injectStyles}\n${chunk.code}`
+				delete bundle[extensionStylesheet]
+			}
+
 			const hash = createHash('sha256').update(chunk.code).digest('hex')
 			chunk.code = `/*! Boxsmix-Build: ${hash} */\n${chunk.code}`
-		}
+		},
 	},
 }
 
@@ -118,10 +143,11 @@ export default defineConfig({
 		{
 			...packDefaults,
 			entry: { boxsmix: extensionEntry },
+			css: { fileName: extensionStylesheet, splitting: false },
 			define: { __BOXSMIX_API_URL__: JSON.stringify(backendUrl?.origin ?? '') },
 			inputOptions: { moduleTypes: { '.jpg': 'dataurl' } },
 			outputOptions: { entryFileNames: 'boxsmix.js', codeSplitting: false },
-			plugins: [buildId],
+			plugins: [extensionBundle],
 		},
 	],
 	lint: {
