@@ -48,7 +48,7 @@ export type ColumnTrack = {
 		uri?: string | null
 		name?: string
 		album_type?: string
-		release_date?: string | null
+		release_date?: ColumnDate
 	} | null
 	albumId?: string | null
 	albumName?: string
@@ -141,7 +141,10 @@ export type ExtraColumnMetadataServices = {
 		preferIncomingAlbumType: boolean
 	) => ColumnTrack
 	setCachedPlayCount: (id: string, count: number) => Promise<void>
-	setCachedReleaseDate: (id: string, date: string) => Promise<void>
+	setCachedReleaseDate: (
+		id: string,
+		date: NonNullable<ColumnDate>
+	) => Promise<void>
 	isTrackItemPlayable: (track: object) => boolean
 	normalizeArtistNames: (artists: NonNullable<ColumnTrack['artists']>) => string
 }

@@ -1,51 +1,109 @@
-import type { ClientData } from '../../spotify/host.ts'
+import type { ColumnDate } from '../extra-columns/dependencies.ts'
+import { hasUnavailablePlayback } from '../track-details.ts'
+import type { DisplayTrack } from '../track-details.ts'
+import { firstNonempty } from '../track-format.ts'
 
-function formatTrackCacheData(trackData, albumType: string) {
+type TrackArtist = {
+	id?: string | null
+	name?: string | null
+	uri?: string | null
+}
+type TrackAlbum = {
+	id?: string | null
+	uri?: string | null
+	name?: string | null
+	label?: string | null
+	album_type?: string | null
+	release_date?: ColumnDate
+	release_date_precision?: string | null
+	images?: Array<{
+		url?: string | null
+		width?: number
+		height?: number
+	}> | null
+}
+type ExternalIds = Record<string, unknown> & { isrc?: string | null }
+type TrackCacheData = {
+	id?: string | null
+	uri?: string | null
+	name?: string | null
+	album?: TrackAlbum | null
+	artists?: Array<TrackArtist> | null
+	albumType?: string | null
+	hasExplicitAlbumType?: boolean | null
+	releaseDate?: ColumnDate
+	datePrecision?: string | null
+	duration_ms?: number | null
+	popularity?: number | null
+	trackNumber?: number | null
+	track_number?: number | null
+	discNumber?: number | null
+	disc_number?: number | null
+	explicit?: boolean | null
+	external_ids?: ExternalIds | null
+}
+
+function getTrackArtists(track: TrackCacheData) {
+	if (track.artists) return track.artists
+	return []
+}
+
+function getTrackExternalIds(track: TrackCacheData): ExternalIds {
+	if (track.external_ids) return track.external_ids
+	return {}
+}
+
+function formatTrackCacheData(trackData: TrackCacheData, albumType: string) {
+	const { album } = trackData
 	return {
 		name: trackData.name,
 		album: {
-			name: trackData.album?.name,
-			id: trackData.album?.id,
+			name: album?.name,
+			id: album?.id,
 			uri:
-				trackData.album?.uri ||
-				(trackData.album?.id ? `spotify:album:${trackData.album.id}` : null),
-			release_date:
-				trackData.album?.release_date ?? trackData.releaseDate ?? null,
+				(album?.uri ?? '') || (album?.id ? `spotify:album:${album.id}` : null),
+			release_date: album?.release_date ?? trackData.releaseDate ?? null,
 			release_date_precision:
-				trackData.album?.release_date_precision ||
-				trackData.datePrecision ||
+				firstNonempty(album?.release_date_precision, trackData.datePrecision) ??
 				null,
 			album_type: albumType,
-			...(trackData.album?.label ? { label: trackData.album.label } : {}),
-			...(Array.isArray(trackData.album?.images)
-				? { images: trackData.album.images }
-				: {}),
+			...(album?.label ? { label: album.label } : {}),
+			...(Array.isArray(album?.images) ? { images: album.images } : {}),
 		},
-		artists: (trackData.artists || []).map((a) => ({
-			id: a.id,
-			name: a.name,
-			uri: a.uri || (a.id ? `spotify:artist:${a.id}` : null),
+		artists: getTrackArtists(trackData).map((artist) => ({
+			id: artist.id,
+			name: artist.name,
+			uri:
+				(artist.uri ?? '') ||
+				(artist.id ? `spotify:artist:${artist.id}` : null),
 		})),
 		duration_ms: trackData.duration_ms,
 		popularity: trackData.popularity,
-		trackNumber: trackData.trackNumber || trackData.track_number || 0,
-		discNumber: trackData.discNumber || trackData.disc_number || 1,
+		trackNumber:
+			firstNonempty(trackData.trackNumber, trackData.track_number) ?? 0,
+		discNumber: firstNonempty(trackData.discNumber, trackData.disc_number) ?? 1,
 		explicit: trackData.explicit,
-		external_ids: trackData.external_ids || {},
+		external_ids: getTrackExternalIds(trackData),
 		id: trackData.id,
-		uri: trackData.uri || `spotify:track:${trackData.id}`,
+		uri: (trackData.uri ?? '') || `spotify:track:${trackData.id}`,
 		albumType,
 	}
 }
 
 export function mergeTrackCacheData(
-	existing,
-	incomingRaw,
+	existing: TrackCacheData | null | undefined,
+	incomingRaw: TrackCacheData,
 	preferIncomingAlbumType = true
 ) {
-	const albumType = incomingRaw.album?.album_type || incomingRaw.albumType
-	const incoming = formatTrackCacheData(incomingRaw, albumType || 'album')
-	const existingType = existing?.albumType || existing?.album?.album_type
+	const albumType = firstNonempty(
+		incomingRaw.album?.album_type,
+		incomingRaw.albumType
+	)
+	const incoming = formatTrackCacheData(incomingRaw, albumType ?? 'album')
+	const existingType = firstNonempty(
+		existing?.albumType,
+		existing?.album?.album_type
+	)
 	const existingHasExplicitType =
 		existing?.hasExplicitAlbumType ??
 		Boolean(existingType && existingType !== 'album')
@@ -53,55 +111,53 @@ export function mergeTrackCacheData(
 		Boolean(albumType) &&
 		incomingRaw.hasExplicitAlbumType !== false &&
 		(preferIncomingAlbumType || !existingHasExplicitType)
-	if (!existing)
+	if (!existing) {
 		return { ...incoming, hasExplicitAlbumType: incomingHasExplicitType }
+	}
 
-	const exAlb = existing.album || {}
-	const inAlb: Partial<ReturnType<typeof formatTrackCacheData>['album']> =
-		incoming.album || {}
-	const mergedAlbum = { ...exAlb }
+	const inAlb = incoming.album
+	const mergedAlbum: TrackAlbum = { ...existing.album }
 	const finalAlbumType = incomingHasExplicitType
 		? incoming.albumType
-		: existingType || incoming.albumType
+		: (existingType ?? incoming.albumType)
 	if (inAlb.id) mergedAlbum.id = inAlb.id
 	if (inAlb.uri) mergedAlbum.uri = inAlb.uri
 	if (inAlb.name) mergedAlbum.name = inAlb.name
 	if (inAlb.label) mergedAlbum.label = inAlb.label
 	if (inAlb.release_date) mergedAlbum.release_date = inAlb.release_date
-	if (inAlb.release_date_precision)
+	if (inAlb.release_date_precision) {
 		mergedAlbum.release_date_precision = inAlb.release_date_precision
+	}
 	mergedAlbum.album_type = finalAlbumType
-	if (Array.isArray(inAlb.images) && inAlb.images.length > 0)
+	if (
+		Array.isArray(inAlb.images) &&
+		(inAlb.images.length > 0 || !Array.isArray(mergedAlbum.images))
+	) {
 		mergedAlbum.images = inAlb.images
-	else if (Array.isArray(exAlb.images)) mergedAlbum.images = exAlb.images
-	else if (Array.isArray(inAlb.images)) mergedAlbum.images = inAlb.images
+	}
 
-	const mergedExtIds = { ...(existing.external_ids || {}) }
-	if (incoming.external_ids) {
-		for (const [k, v] of Object.entries<ClientData>(incoming.external_ids)) {
-			if (v !== undefined && v !== null && v !== '') mergedExtIds[k] = v
-		}
+	const mergedExtIds: ExternalIds = { ...getTrackExternalIds(existing) }
+	for (const [k, v] of Object.entries(incoming.external_ids)) {
+		if (v != null && v !== '') mergedExtIds[k] = v
 	}
 
 	return {
 		...existing,
-		id: incoming.id || existing.id,
-		uri: incoming.uri || existing.uri,
-		name: incoming.name || existing.name,
-		artists: incoming.artists?.length
-			? incoming.artists
-			: existing.artists || [],
+		id: (incoming.id ?? '') || existing.id,
+		uri: incoming.uri,
+		name: (incoming.name ?? '') || existing.name,
+		artists:
+			incoming.artists.length > 0
+				? incoming.artists
+				: getTrackArtists(existing),
 		duration_ms: incoming.duration_ms ?? existing.duration_ms,
-		popularity:
-			incoming.popularity !== undefined && incoming.popularity !== null
-				? incoming.popularity
-				: existing.popularity,
+		popularity: incoming.popularity ?? existing.popularity,
 		trackNumber:
 			incoming.trackNumber > 0
 				? incoming.trackNumber
-				: existing.trackNumber || 0,
-		discNumber: incoming.discNumber || existing.discNumber || 1,
-		explicit: incoming.explicit || Boolean(existing.explicit),
+				: (existing.trackNumber ?? 0) || 0,
+		discNumber: incoming.discNumber,
+		explicit: (incoming.explicit ?? false) || Boolean(existing.explicit),
 		album: mergedAlbum,
 		albumType: finalAlbumType,
 		hasExplicitAlbumType: incomingHasExplicitType || existingHasExplicitType,
@@ -109,28 +165,35 @@ export function mergeTrackCacheData(
 	}
 }
 
-export function getPrimaryArtistName(track) {
+export function getPrimaryArtistName(track: {
+	artistName?: string | null
+	artists?: ReadonlyArray<TrackArtist | null> | null
+	allArtists?: string | null
+}) {
 	let artistName = track.artistName
-	if (!artistName && track.artists && track.artists.length > 0) {
+	if (!artistName && track.artists?.length) {
 		artistName = track.artists[0]?.name
 	}
 	if (!artistName && track.allArtists) {
 		artistName = track.allArtists.split(',')[0].trim()
 	}
-	if (artistName && artistName.includes(';')) {
+	if (!artistName) return null
+	if (artistName.includes(';')) {
 		artistName = artistName.split(';')[0].trim()
 	}
 	return artistName ? artistName.trim() : null
 }
 
-export function normalizeArtistNames(artists) {
-	if (!artists || artists.length === 0) return 'Unknown Artist'
+export function normalizeArtistNames(
+	artists: ReadonlyArray<TrackArtist> | null | undefined
+) {
+	if (!artists?.length) return 'Unknown Artist'
 
-	const firstArtistName = artists[0].name || ''
+	const firstArtistName = firstNonempty(artists[0].name) ?? ''
 
 	if (firstArtistName.includes(';')) {
 		const uniqueArtists = [
-			...new Set<ClientData>(firstArtistName.split(';').map((a) => a.trim())),
+			...new Set(firstArtistName.split(';').map((name) => name.trim())),
 		]
 		return uniqueArtists.join(', ')
 	}
@@ -138,62 +201,59 @@ export function normalizeArtistNames(artists) {
 	return artists.map((artist) => artist.name).join(', ')
 }
 
-export function isTrackItemPlayable(track) {
-	if (!track) return true
-	if (
-		track.isPlayable === false ||
-		track.is_playable === false ||
-		track.playable === false ||
-		track.playability?.playable === false
+type PlaybackMetadata = Pick<
+	DisplayTrack,
+	'isPlayable' | 'is_playable' | 'playability'
+> & {
+	playable?: boolean
+}
+
+export function isTrackItemPlayable(
+	track: (PlaybackMetadata & { track?: PlaybackMetadata }) | null | undefined
+) {
+	return (
+		!track ||
+		(track.playable !== false &&
+			track.track?.playable !== false &&
+			!hasUnavailablePlayback(track))
 	)
-		return false
-	const inner = track.track
-	if (
-		inner &&
-		(inner.isPlayable === false ||
-			inner.is_playable === false ||
-			inner.playable === false ||
-			inner.playability?.playable === false)
-	)
-		return false
-	return true
 }
 
 export const VARIOUS_ARTISTS_URI = 'spotify:artist:0LyfQWJT6nXafLPZqxe9Of'
 
-export function extractTrackArtistUris(track) {
-	const rawUris = []
-	if (Array.isArray(track?.artistUris)) rawUris.push(...track.artistUris)
-	if (Array.isArray(track?.artists)) {
-		for (const a of track.artists) {
-			if (a?.uri) rawUris.push(a.uri)
-			else if (a?.id) rawUris.push(`spotify:artist:${a.id}`)
-		}
-	}
-	if (Array.isArray(track?.track?.artists)) {
-		for (const a of track.track.artists) {
-			if (a?.uri) rawUris.push(a.uri)
-			else if (a?.id) rawUris.push(`spotify:artist:${a.id}`)
-		}
-	}
-	const seen = new Set<ClientData>()
-	const valid = []
-	for (const u of rawUris) {
-		if (
-			typeof u === 'string' &&
-			u.startsWith('spotify:artist:') &&
-			u.split(':')[2] &&
-			!seen.has(u)
-		) {
-			seen.add(u)
-			valid.push(u)
-		}
-	}
-	return valid
+type ArtistUriMetadata = {
+	artistUris?: ReadonlyArray<unknown> | null
+	artists?: Array<TrackArtist | null> | null
+	track?: { artists?: Array<TrackArtist | null> | null } | null
 }
 
-export function inferDatePrecision(dateStr) {
-	if (!dateStr || typeof dateStr !== 'string') return null
+export function extractTrackArtistUris(
+	track: ArtistUriMetadata | null | undefined
+) {
+	const rawUris = Array.isArray(track?.artistUris)
+		? Array.from<unknown>(track.artistUris)
+		: []
+	for (const artists of [track?.artists, track?.track?.artists]) {
+		if (!Array.isArray(artists)) continue
+		for (const artist of artists) {
+			if (artist?.uri) rawUris.push(artist.uri)
+			else if (artist?.id) rawUris.push(`spotify:artist:${artist.id}`)
+		}
+	}
+	return [
+		...new Set(
+			rawUris.filter(
+				(uri): uri is string =>
+					typeof uri === 'string' &&
+					uri.startsWith('spotify:artist:') &&
+					Boolean(uri.split(':')[2])
+			)
+		),
+	]
+}
+
+export function inferDatePrecision(dateStr: unknown) {
+	if (typeof dateStr !== 'string') return null
 	const trimmed = dateStr.trim()
 	if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return 'day'
 	if (/^\d{4}-\d{2}$/.test(trimmed)) return 'month'
@@ -201,25 +261,39 @@ export function inferDatePrecision(dateStr) {
 	return null
 }
 
+const datePrecisionRank = new Map<string, number>([
+	['year', 1],
+	['month', 2],
+	['day', 3],
+])
+
 export function isStrictlyEarlierDate(
-	candDate,
-	candPrecision,
-	bestDate,
-	bestPrecision
+	candDate: ColumnDate | undefined,
+	candPrecision: string | null | undefined,
+	bestDate: ColumnDate | undefined,
+	bestPrecision: string | null | undefined
 ) {
 	if (!candDate) return false
 	const candTime = new Date(candDate).getTime()
-	if (isNaN(candTime)) return false
+	if (Number.isNaN(candTime)) return false
 	if (!bestDate) return true
 	const bestTime = new Date(bestDate).getTime()
-	if (isNaN(bestTime)) return true
+	if (Number.isNaN(bestTime)) return true
 	if (candTime >= bestTime) return false
-	const rank = { year: 1, month: 2, day: 3 }
-	const cPrec = candPrecision || inferDatePrecision(candDate) || 'day'
-	const bPrec = bestPrecision || inferDatePrecision(bestDate) || 'day'
-	if (rank[cPrec] < rank[bPrec]) {
-		const cMatch = String(candDate).match(/^(\d{4})(?:-(\d{2}))?/)
-		const bMatch = String(bestDate).match(/^(\d{4})(?:-(\d{2}))?/)
+	const cPrec =
+		firstNonempty(candPrecision) ?? inferDatePrecision(candDate) ?? 'day'
+	const bPrec =
+		firstNonempty(bestPrecision) ?? inferDatePrecision(bestDate) ?? 'day'
+	const candidateRank = datePrecisionRank.get(cPrec)
+	const bestRank = datePrecisionRank.get(bPrec)
+	if (
+		candidateRank !== undefined &&
+		bestRank !== undefined &&
+		candidateRank < bestRank
+	) {
+		const datePrefix = /^(\d{4})(?:-(\d{2}))?/
+		const cMatch = datePrefix.exec(String(candDate))
+		const bMatch = datePrefix.exec(String(bestDate))
 		if (cMatch && bMatch) {
 			if (cPrec === 'year' && cMatch[1] === bMatch[1]) return false
 			if (
@@ -227,8 +301,9 @@ export function isStrictlyEarlierDate(
 				cMatch[1] === bMatch[1] &&
 				cMatch[2] &&
 				cMatch[2] === bMatch[2]
-			)
+			) {
 				return false
+			}
 		}
 	}
 	return true

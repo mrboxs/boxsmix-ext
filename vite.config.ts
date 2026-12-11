@@ -30,7 +30,6 @@ const libraryCompatibilitySources = [
 	'src/library/metadata/play-counts.ts',
 	'src/library/metadata/release-dates.ts',
 	'src/library/metadata/track-details.ts',
-	'src/library/metadata/track-utils.ts',
 	'src/library/playlist-actions/reports.ts',
 	'src/library/playlist-picker/library.ts',
 	'src/library/playlist-picker/modal.ts',
