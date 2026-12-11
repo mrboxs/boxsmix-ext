@@ -1,29 +1,170 @@
 import { request, wait } from '../../library/effects.ts'
+import type { Spicetify as SpicetifyAPI } from '../../types/spicetify.d.ts'
 import type { MetadataClient } from './types.ts'
-import type { BoxsmixHost, ClientData } from '../host.ts'
 import { hexToBase62, spotifyHex } from './binary.ts'
 
-export const getWebpackService = (id: string) => {
+type WebpackRequire = ((id: string) => unknown) & {
+	m?: Record<string, unknown>
+}
+type WebpackChunk = {
+	push(
+		entry: [
+			Array<symbol>,
+			Record<string, never>,
+			(require: WebpackRequire) => WebpackRequire,
+		]
+	): unknown
+}
+type ChunkGlobals = Partial<
+	Record<
+		'rspackChunk' | 'webpackChunkclient_web' | 'rspackChunkclient_web',
+		WebpackChunk
+	>
+>
+type WebpackServices = {
+	'spotify.mdata_esperanto.proto.MetadataService': MetadataClient
+	'spotify.playlist_esperanto.proto.PlaylistService': {
+		modify(request: unknown): Promise<unknown>
+	}
+}
+
+type AuthToken = {
+	accessToken?: unknown
+	accessTokenExpirationTimestampMs?: number | null
+}
+type AuthState = { token?: AuthToken | null } | null | undefined
+type MetadataExtensions = {
+	_metadataServiceClient?: MetadataClient | false | null
+}
+type MetadataServiceOwner = {
+	_metadataExtensionsAPI?: MetadataExtensions | null
+}
+type MetadataHost = {
+	Platform?: {
+		PlaylistAPI?: MetadataServiceOwner
+		RecentsAPI?: { metadataExtensionsAPI?: MetadataExtensions | null }
+		CurationAPI?: MetadataServiceOwner
+		ShowAPI?: MetadataServiceOwner
+		SmartShuffleEligibilityAPI?: MetadataServiceOwner
+		PlaylistMixingAPI?: MetadataServiceOwner
+		ProductStateAPI?: { productStateApi?: { transport?: unknown } }
+		Transport?: { getLastToken?(): unknown }
+		PlayerAPI?: { _queue?: { _client?: { _transport?: unknown } } }
+		AuthorizationAPI?: {
+			getState?(): AuthState | PromiseLike<AuthState>
+			_state?: AuthState
+			_tokenProvider?: {
+				getToken?(): PromiseLike<AuthToken | null | undefined>
+			}
+		}
+		Session?: { accessToken?: unknown }
+	}
+	CosmosAsync?: Pick<typeof SpicetifyAPI.CosmosAsync, 'get'>
+	GraphQL: {
+		Definitions: Record<string, unknown>
+		Request<TData>(
+			definition: unknown,
+			variables: Record<string, unknown>
+		): Promise<SpicetifyAPI.GraphQL.Response<TData>>
+	}
+}
+
+type NamedEntity = { gid?: string | null; name?: string }
+type TrackMetadataBody = {
+	name?: string
+	popularity?: number | null
+	duration?: number
+	number?: number | null
+	track_number?: number | null
+	disc_number?: number | null
+	explicit?: boolean
+	album?:
+		| (NamedEntity & {
+				type?: string | number | null
+				date?: { year: number; month?: number; day?: number } | null
+				cover_group?: {
+					image?: ReadonlyArray<{ file_id: string }> | null
+				} | null
+		  })
+		| null
+	artist?: ReadonlyArray<NamedEntity> | null
+	external_id?: ReadonlyArray<{ type: string; id: string }> | null
+}
+
+type SearchTrack = {
+	uri: string
+	name: string
+	artists: {
+		items: ReadonlyArray<{ uri?: string | null; profile: { name: string } }>
+	}
+	albumOfTrack: {
+		name: string
+		uri?: string | null
+		coverArt?: { sources?: ReadonlyArray<{ url: string }> | null } | null
+	}
+	duration: { totalMilliseconds: number }
+	explicit?: boolean
+	trackNumber?: string | number
+	discNumber?: string | number
+	playability?: { playable?: boolean } | null
+}
+type SearchTracksData = {
+	searchV2?: {
+		tracksV2?: {
+			items?: ReadonlyArray<{ item: { data: SearchTrack } }> | null
+		} | null
+	} | null
+}
+type ArtistOverviewData = {
+	artistUnion?: {
+		visuals?: {
+			avatarImage?: {
+				sources?: ReadonlyArray<{ width: number; url: string }> | null
+			} | null
+		} | null
+	} | null
+}
+
+function readMetadataServiceClient(
+	extensions: MetadataExtensions | null | undefined
+) {
+	const client = extensions?._metadataServiceClient
+	if (client) return client
+}
+
+function getMetadataTransport(platform: MetadataHost['Platform']) {
+	const productTransport = platform?.ProductStateAPI?.productStateApi?.transport
+	if (productTransport) return productTransport
+	const transport = platform?.Transport
+	if (transport) return transport
+	return platform?.PlayerAPI?._queue?._client?._transport
+}
+
+export function getWebpackService<Id extends keyof WebpackServices>(id: Id) {
+	const globals = window as Window & ChunkGlobals
 	const chunk =
-		window.rspackChunk ??
-		window.webpackChunkclient_web ??
-		window.rspackChunkclient_web
+		globals.rspackChunk ??
+		globals.webpackChunkclient_web ??
+		globals.rspackChunkclient_web
 	if (!chunk) return null
 
-	let req = null
+	const runtime: { require?: WebpackRequire } = {}
 	try {
 		const ret = chunk.push([
 			[Symbol()],
 			{},
-			(r) => {
-				req = r
-				return r
+			(require) => {
+				runtime.require = require
+				return require
 			},
 		])
-		if (!req && typeof ret === 'function') req = ret
+		if (!runtime.require && typeof ret === 'function') {
+			runtime.require = ret as WebpackRequire
+		}
 	} catch {
 		return null
 	}
+	const req = runtime.require
 	if (!req?.m) return null
 
 	for (const k of Object.keys(req.m)) {
@@ -31,8 +172,14 @@ export const getWebpackService = (id: string) => {
 		try {
 			const mod = req(k)
 			if (!mod || typeof mod !== 'object') continue
-			const svc = Object.values<ClientData>(mod).find(
-				(c) => c?.SERVICE_ID === id
+			const exports: Array<unknown> = Object.values(mod)
+			const svc = exports.find(
+				(
+					candidate
+				): candidate is new (transport: unknown) => WebpackServices[Id] =>
+					typeof candidate === 'function' &&
+					'SERVICE_ID' in candidate &&
+					candidate.SERVICE_ID === id
 			)
 			if (svc) return svc
 		} catch {}
@@ -40,13 +187,24 @@ export const getWebpackService = (id: string) => {
 	return null
 }
 
-export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
+async function withTokenTimeout<T>(value: T | PromiseLike<T>, ms: number) {
+	let timer: ReturnType<typeof setTimeout> | undefined
+	try {
+		return await Promise.race([
+			value,
+			new Promise<never>((_resolve, reject) => {
+				timer = setTimeout(() => reject(new Error('Token fetch timeout')), ms)
+			}),
+		])
+	} finally {
+		clearTimeout(timer)
+	}
+}
+
+export function createSpotifyMetadataClient(Spicetify: MetadataHost) {
 	const { GraphQL } = Spicetify
-	let internalTokenRefreshPromise = null
-
-	let cachedSpotifyAccessToken = null
-
-	let cachedSpotifyAccessTokenExp = 0
+	let internalTokenRefreshPromise: Promise<string | null> | null = null
+	let cachedToken: { value: string; expiresAt: number } | null = null
 
 	let metadataServiceClient: MetadataClient | null = null
 
@@ -55,13 +213,16 @@ export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
 		try {
 			const plat = Spicetify.Platform
 			const existing =
-				plat?.PlaylistAPI?._metadataExtensionsAPI?._metadataServiceClient ||
-				plat?.RecentsAPI?.metadataExtensionsAPI?._metadataServiceClient ||
-				plat?.CurationAPI?._metadataExtensionsAPI?._metadataServiceClient ||
-				plat?.ShowAPI?._metadataExtensionsAPI?._metadataServiceClient ||
-				plat?.SmartShuffleEligibilityAPI?._metadataExtensionsAPI
-					?._metadataServiceClient ||
-				plat?.PlaylistMixingAPI?._metadataExtensionsAPI?._metadataServiceClient
+				readMetadataServiceClient(plat?.PlaylistAPI?._metadataExtensionsAPI) ??
+				readMetadataServiceClient(plat?.RecentsAPI?.metadataExtensionsAPI) ??
+				readMetadataServiceClient(plat?.CurationAPI?._metadataExtensionsAPI) ??
+				readMetadataServiceClient(plat?.ShowAPI?._metadataExtensionsAPI) ??
+				readMetadataServiceClient(
+					plat?.SmartShuffleEligibilityAPI?._metadataExtensionsAPI
+				) ??
+				readMetadataServiceClient(
+					plat?.PlaylistMixingAPI?._metadataExtensionsAPI
+				)
 			if (existing && typeof existing.fetch === 'function') {
 				metadataServiceClient = existing
 				return metadataServiceClient
@@ -72,10 +233,7 @@ export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
 			)
 			if (!MetadataService) return null
 
-			const transport =
-				plat?.ProductStateAPI?.productStateApi?.transport ||
-				plat?.Transport ||
-				plat?.PlayerAPI?._queue?._client?._transport
+			const transport = getMetadataTransport(plat)
 			if (!transport) return null
 			metadataServiceClient = new MetadataService(transport)
 		} catch (e) {
@@ -86,12 +244,8 @@ export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
 
 	async function getSpotifyAccessToken(forceRefresh = false) {
 		const now = Date.now()
-		if (
-			!forceRefresh &&
-			cachedSpotifyAccessToken &&
-			now < cachedSpotifyAccessTokenExp - 30000
-		) {
-			return cachedSpotifyAccessToken
+		if (!forceRefresh && cachedToken && now < cachedToken.expiresAt - 30000) {
+			return cachedToken.value
 		}
 		if (internalTokenRefreshPromise) {
 			try {
@@ -101,20 +255,15 @@ export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
 		}
 
 		internalTokenRefreshPromise = (async () => {
-			const withTimeout = (promise, ms) =>
-				Promise.race([
-					promise,
-					new Promise((_, rej) =>
-						setTimeout(() => rej(new Error('Token fetch timeout')), ms)
-					),
-				])
-			const storeToken = (token, expMs) => {
-				if (!token || typeof token !== 'string') return null
-				cachedSpotifyAccessToken = token
-				cachedSpotifyAccessTokenExp =
-					typeof expMs === 'number' && expMs > Date.now()
-						? expMs
-						: Date.now() + 5 * 60 * 1000
+			const storeToken = (token: unknown, expMs: unknown) => {
+				if (typeof token !== 'string' || !token) return null
+				cachedToken = {
+					value: token,
+					expiresAt:
+						typeof expMs === 'number' && expMs > Date.now()
+							? expMs
+							: Date.now() + 5 * 60 * 1000,
+				}
 				return token
 			}
 
@@ -123,7 +272,7 @@ export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
 				if (!auth) return null
 				try {
 					const st = auth.getState
-						? await withTimeout(auth.getState(), 4000)
+						? await withTokenTimeout(auth.getState(), 4000)
 						: auth._state
 					const t = st?.token
 					if (
@@ -136,12 +285,16 @@ export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
 				} catch {}
 				try {
 					if (auth._tokenProvider?.getToken) {
-						const t = await withTimeout(auth._tokenProvider.getToken(), 4000)
-						if (t?.accessToken)
+						const t = await withTokenTimeout(
+							auth._tokenProvider.getToken(),
+							4000
+						)
+						if (t?.accessToken) {
 							return storeToken(
 								t.accessToken,
 								t.accessTokenExpirationTimestampMs
 							)
+						}
 					}
 				} catch {}
 				return null
@@ -149,8 +302,14 @@ export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
 
 			const tryCosmosAuth = async () => {
 				try {
-					const tokenData = await withTimeout(
-						Spicetify.CosmosAsync.get('sp://auth/v2/token'),
+					const cosmos = Spicetify.CosmosAsync
+					if (!cosmos) return null
+					const tokenData = await withTokenTimeout(
+						cosmos.get<
+							| { accessToken?: unknown; expiresAtTime?: unknown }
+							| null
+							| undefined
+						>('sp://auth/v2/token'),
 						5000
 					)
 					if (tokenData?.accessToken) {
@@ -162,8 +321,7 @@ export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
 
 			try {
 				if (forceRefresh) {
-					cachedSpotifyAccessToken = null
-					cachedSpotifyAccessTokenExp = 0
+					cachedToken = null
 					const cosmosTok = await tryCosmosAuth()
 					if (cosmosTok) return cosmosTok
 					const authTok = await tryAuthApi()
@@ -205,19 +363,18 @@ export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
 			const headers = new Headers(options.headers)
 			headers.set('Authorization', `Bearer ${token}`)
 			const timeoutSig =
-				typeof AbortSignal?.timeout === 'function'
+				typeof AbortSignal.timeout === 'function'
 					? AbortSignal.timeout(timeoutMs)
 					: undefined
 			const signal =
-				options.signal && timeoutSig && typeof AbortSignal?.any === 'function'
+				options.signal && timeoutSig && typeof AbortSignal.any === 'function'
 					? AbortSignal.any([options.signal, timeoutSig])
-					: options.signal || timeoutSig
+					: (options.signal ?? timeoutSig)
 
 			const res = await request(url, { ...options, headers, signal })
 			lastRes = res
 			if (res.status === 401 && attempt < maxRetries) {
-				cachedSpotifyAccessToken = null
-				cachedSpotifyAccessTokenExp = 0
+				cachedToken = null
 				await wait(200)
 				continue
 			}
@@ -228,7 +385,7 @@ export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
 
 	async function fetchInternalTrackMetadataHttp(
 		trackId: string,
-		statusOut: { status?: number } = null
+		statusOut: { status?: number } | null = null
 	) {
 		try {
 			const hexId = spotifyHex(trackId)
@@ -239,9 +396,15 @@ export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
 				10000
 			)
 			if (statusOut) statusOut.status = response?.status ?? 0
-			if (!response || !response.ok) return null
-			const body = await response.json()
+			if (!response?.ok) return null
+			const body = (await response.json()) as TrackMetadataBody | null
 			if (!body) return null
+
+			const album = body.album
+			const albumId = album?.gid ? hexToBase62(album.gid) : null
+			const date = album?.date
+			const month = date?.month ? String(date.month).padStart(2, '0') : '01'
+			const day = date?.day ? String(date.day).padStart(2, '0') : '01'
 
 			return {
 				name: body.name,
@@ -249,32 +412,28 @@ export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
 				uri: `spotify:track:${trackId}`,
 				popularity: body.popularity,
 				duration_ms: body.duration,
-				trackNumber: body.number || body.track_number || 0,
-				discNumber: body.disc_number || 1,
+				trackNumber: (body.number ?? 0) || (body.track_number ?? 0) || 0,
+				discNumber: (body.disc_number ?? 0) || 1,
 				explicit: body.explicit,
 				album: {
-					name: body.album?.name,
-					id: body.album?.gid ? hexToBase62(body.album.gid) : null,
-					uri: body.album?.gid
-						? `spotify:album:${hexToBase62(body.album.gid)}`
-						: null,
-					album_type: body.album?.type
-						? String(body.album.type).toLowerCase()
+					name: album?.name,
+					id: albumId,
+					uri: albumId ? `spotify:album:${albumId}` : null,
+					album_type: album?.type
+						? String(album.type).toLowerCase()
 						: undefined,
-					release_date: body.album?.date
-						? `${body.album.date.year}-${String(body.album.date.month || 1).padStart(2, '0')}-${String(body.album.date.day || 1).padStart(2, '0')}`
-						: null,
-					release_date_precision: body.album?.date
-						? body.album.date.day
+					release_date: date ? `${date.year}-${month}-${day}` : null,
+					release_date_precision: date
+						? date.day
 							? 'day'
-							: body.album.date.month
+							: date.month
 								? 'month'
 								: 'year'
 						: null,
 					images:
-						body.album?.cover_group?.image?.map((img) => ({
+						album?.cover_group?.image?.map((img) => ({
 							url: `https://i.scdn.co/image/${img.file_id}`,
-						})) || [],
+						})) ?? [],
 				},
 				artists:
 					body.artist?.map((a) => {
@@ -284,7 +443,7 @@ export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
 							id: artistId,
 							uri: artistId ? `spotify:artist:${artistId}` : null,
 						}
-					}) || [],
+					}) ?? [],
 				external_ids: body.external_id
 					? { isrc: body.external_id.find((i) => i.type === 'isrc')?.id }
 					: {},
@@ -296,7 +455,7 @@ export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
 	}
 
 	async function searchTracks(query: string, limit = 5) {
-		const res = await Spicetify.GraphQL.Request(
+		const res = await Spicetify.GraphQL.Request<SearchTracksData>(
 			GraphQL.Definitions.searchTracks,
 			{
 				searchTerm: query,
@@ -307,11 +466,11 @@ export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
 			}
 		)
 
-		if (res.errors && res.errors.length > 0) {
+		if (res.errors?.length) {
 			throw new Error(res.errors[0].message || 'GraphQL search error')
 		}
 
-		const rawItems = res.data?.searchV2?.tracksV2?.items || []
+		const rawItems = res.data?.searchV2?.tracksV2?.items ?? []
 
 		return {
 			tracks: {
@@ -333,12 +492,12 @@ export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
 							images:
 								t.albumOfTrack.coverArt?.sources?.map((s) => ({
 									url: s.url,
-								})) || [],
+								})) ?? [],
 						},
 						duration_ms: t.duration.totalMilliseconds,
 						explicit: t.explicit,
-						trackNumber: parseInt(t.trackNumber, 10) || 0,
-						discNumber: parseInt(t.discNumber, 10) || 1,
+						trackNumber: parseInt(String(t.trackNumber), 10) || 0,
+						discNumber: parseInt(String(t.discNumber), 10) || 1,
 						is_playable: t.playability?.playable,
 					}
 				}),
@@ -347,8 +506,8 @@ export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
 	}
 
 	async function getArtistImageUrl(artistId: string) {
-		const fetchGQL = async () => {
-			const res = await Spicetify.GraphQL.Request(
+		try {
+			const res = await Spicetify.GraphQL.Request<ArtistOverviewData>(
 				Spicetify.GraphQL.Definitions.queryArtistOverview,
 				{
 					uri: `spotify:artist:${artistId}`,
@@ -357,18 +516,14 @@ export function createSpotifyMetadataClient(Spicetify: BoxsmixHost) {
 				}
 			)
 
-			const sources = res.data.artistUnion.visuals.avatarImage?.sources
-			if (!sources || sources.length === 0) return null
+			const sources = res.data?.artistUnion?.visuals?.avatarImage?.sources
+			if (!sources?.length) return null
 
 			const bestSource = sources.reduce((prev, curr) =>
 				prev.width > curr.width ? prev : curr
 			)
 			return bestSource.url
-		}
-
-		try {
-			return await fetchGQL()
-		} catch (e) {
+		} catch {
 			return null
 		}
 	}

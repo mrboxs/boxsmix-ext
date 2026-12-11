@@ -919,21 +919,27 @@ test.each([2, 0])(
 			id: secondId,
 			uri: secondUri,
 			name: 'Song',
-			artists: track.artists,
+			artists: track.artists.map((artist) => ({
+				...artist,
+				id: null,
+				uri: null,
+			})),
+			album: { id: null, uri: null, name: '', images: [] },
+			duration_ms: 0,
+			explicit: false,
+			trackNumber: 0,
+			discNumber: 1,
+			is_playable: true,
 		}
 		const foundItem = {
+			...oldItem,
 			id: thirdId,
 			uri: thirdUri,
-			name: 'Song',
-			artists: track.artists,
 		}
 		const fetchInternalTrackMetadataHttp = vi.fn(async () => ({
 			...oldItem,
 			trackNumber: originalPosition,
-			discNumber: 1,
-			duration_ms: 0,
 			popularity: 0,
-			explicit: false,
 			external_ids: { isrc },
 			album: {
 				id: 'original',

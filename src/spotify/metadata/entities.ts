@@ -5,42 +5,39 @@ import {
 	toUint8Array,
 } from './binary.ts'
 
-function parseDateProtobuf(rawBytes) {
-	const bytes = toUint8Array(rawBytes)
+const ALBUM_TYPES: Partial<
+	Record<number, 'album' | 'single' | 'compilation' | 'ep'>
+> = {
+	1: 'album',
+	2: 'single',
+	3: 'compilation',
+	4: 'ep',
+}
+
+function parseDateProtobuf(bytes: Uint8Array) {
+	const reader = createEntityReader(bytes)
 	let year = null,
 		month = null,
 		day = null
-	let i = 0
-	const len = bytes.length
-	const readVarint = () => {
-		let val = 0n,
-			shift = 0n
-		while (i < len) {
-			const b = bytes[i++]
-			val |= BigInt(b & 0x7f) << shift
-			if (!(b & 0x80)) return val
-			shift += 7n
-			if (shift > 63n) return null
-		}
-		return null
-	}
-	while (i < len) {
-		const tagBig = readVarint()
+	while (reader.position < bytes.length) {
+		const tagBig = reader.readVarint()
 		if (tagBig === null) break
 		const tag = Number(tagBig)
 		const field = tag >>> 3
 		const wire = tag & 7
 		if (wire !== 0) break
-		const vBig = readVarint()
+		const vBig = reader.readVarint()
 		if (vBig === null) break
-		const decoded = Number((vBig >> 1n) ^ -(vBig & 1n))
+		const decoded = decodeSint(vBig)
 		if (field === 1) year = decoded
 		else if (field === 2) month = decoded
 		else if (field === 3) day = decoded
 	}
 	if (year) {
+		const monthPart = month ? String(month).padStart(2, '0') : '01'
+		const dayPart = day ? String(day).padStart(2, '0') : '01'
 		return {
-			date: `${year}-${String(month || 1).padStart(2, '0')}-${String(day || 1).padStart(2, '0')}`,
+			date: `${year}-${monthPart}-${dayPart}`,
 			precision: day ? 'day' : month ? 'month' : 'year',
 		}
 	}
@@ -51,7 +48,7 @@ function createEntityReader(bytes: Uint8Array) {
 	const len = bytes.length
 	const reader = {
 		position: 0,
-		readVarint(limit = len) {
+		readVarint(this: void, limit = len) {
 			let val = 0n,
 				shift = 0n
 			while (reader.position < limit) {
@@ -63,7 +60,7 @@ function createEntityReader(bytes: Uint8Array) {
 			}
 			return null
 		},
-		skipWire(wire: number, limit = len) {
+		skipWire(this: void, wire: number, limit = len) {
 			if (wire === 0) {
 				if (reader.readVarint(limit) === null) return false
 			} else if (wire === 1) {
@@ -73,8 +70,9 @@ function createEntityReader(bytes: Uint8Array) {
 				const lBig = reader.readVarint(limit)
 				if (lBig === null) return false
 				const l = Number(lBig)
-				if (!Number.isFinite(l) || l < 0 || reader.position + l > limit)
+				if (!Number.isFinite(l) || l < 0 || reader.position + l > limit) {
 					return false
+				}
 				reader.position += l
 			} else if (wire === 5) {
 				if (reader.position + 4 > limit) return false
@@ -138,12 +136,13 @@ function parseImageGroup(
 				}
 			}
 			reader.position = imgEnd
-			if (fileHex)
+			if (fileHex) {
 				images.push({
 					url: `https://i.scdn.co/image/${fileHex}`,
 					width,
 					height,
 				})
+			}
 		} else if (!skipWire(gWire, groupEnd)) {
 			break
 		}
@@ -153,8 +152,8 @@ function parseImageGroup(
 }
 
 export function extractCoreMetadataFromExtKind10(
-	rawBytes,
-	fallbackTrackId = null
+	rawBytes: unknown,
+	fallbackTrackId: string | null = null
 ) {
 	const bytes = toUint8Array(rawBytes)
 	const len = bytes.length
@@ -170,7 +169,7 @@ export function extractCoreMetadataFromExtKind10(
 	let albumId = null
 	let albumName = null
 	let albumLabel = null
-	let albumImages = []
+	let albumImages: ReturnType<typeof parseImageGroup> = []
 	let trackNumber = 0
 	let discNumber = 1
 	let durationMs = null
@@ -190,25 +189,41 @@ export function extractCoreMetadataFromExtKind10(
 
 			if (field === 1 && wire === 2) {
 				const fLen = Number(readVarint(len))
-				if (!Number.isFinite(fLen) || fLen < 0 || reader.position + fLen > len)
+				if (
+					!Number.isFinite(fLen) ||
+					fLen < 0 ||
+					reader.position + fLen > len
+				) {
 					break
-				if (fLen === 16)
+				}
+				if (fLen === 16) {
 					id = hexToBase62(
 						bytesToHex(bytes.subarray(reader.position, reader.position + fLen))
 					)
+				}
 				reader.position += fLen
 			} else if (field === 2 && wire === 2) {
 				const fLen = Number(readVarint(len))
-				if (!Number.isFinite(fLen) || fLen < 0 || reader.position + fLen > len)
+				if (
+					!Number.isFinite(fLen) ||
+					fLen < 0 ||
+					reader.position + fLen > len
+				) {
 					break
+				}
 				name = protoTextDecoder.decode(
 					bytes.subarray(reader.position, reader.position + fLen)
 				)
 				reader.position += fLen
 			} else if (field === 3 && wire === 2) {
 				const aLen = Number(readVarint(len))
-				if (!Number.isFinite(aLen) || aLen < 0 || reader.position + aLen > len)
+				if (
+					!Number.isFinite(aLen) ||
+					aLen < 0 ||
+					reader.position + aLen > len
+				) {
 					break
+				}
 				const albumEnd = reader.position + aLen
 				while (reader.position < albumEnd) {
 					const aTagBig = readVarint(albumEnd)
@@ -223,14 +238,16 @@ export function extractCoreMetadataFromExtKind10(
 							!Number.isFinite(gLen) ||
 							gLen < 0 ||
 							reader.position + gLen > albumEnd
-						)
+						) {
 							break
-						if (gLen === 16)
+						}
+						if (gLen === 16) {
 							albumId = hexToBase62(
 								bytesToHex(
 									bytes.subarray(reader.position, reader.position + gLen)
 								)
 							)
+						}
 						reader.position += gLen
 					} else if (aField === 2 && aWire === 2) {
 						const nLen = Number(readVarint(albumEnd))
@@ -238,8 +255,9 @@ export function extractCoreMetadataFromExtKind10(
 							!Number.isFinite(nLen) ||
 							nLen < 0 ||
 							reader.position + nLen > albumEnd
-						)
+						) {
 							break
+						}
 						albumName = protoTextDecoder.decode(
 							bytes.subarray(reader.position, reader.position + nLen)
 						)
@@ -254,8 +272,9 @@ export function extractCoreMetadataFromExtKind10(
 							!Number.isFinite(lLen) ||
 							lLen < 0 ||
 							reader.position + lLen > albumEnd
-						)
+						) {
 							break
+						}
 						albumLabel = protoTextDecoder.decode(
 							bytes.subarray(reader.position, reader.position + lLen)
 						)
@@ -266,8 +285,9 @@ export function extractCoreMetadataFromExtKind10(
 							!Number.isFinite(dLen) ||
 							dLen < 0 ||
 							reader.position + dLen > albumEnd
-						)
+						) {
 							break
+						}
 						const dBytes = bytes.subarray(
 							reader.position,
 							reader.position + dLen
@@ -289,13 +309,11 @@ export function extractCoreMetadataFromExtKind10(
 							!Number.isFinite(cLen) ||
 							cLen < 0 ||
 							reader.position + cLen > albumEnd
-						)
+						) {
 							break
-						albumImages = parseImageGroup(
-							bytes,
-							reader,
-							reader.position + cLen
-						).sort((a, b) => (b.width || 0) - (a.width || 0))
+						}
+						albumImages = parseImageGroup(bytes, reader, reader.position + cLen)
+						albumImages.sort((a, b) => b.width - a.width)
 					} else if (!skipWire(aWire, albumEnd)) {
 						break
 					}
@@ -307,8 +325,9 @@ export function extractCoreMetadataFromExtKind10(
 					!Number.isFinite(arLen) ||
 					arLen < 0 ||
 					reader.position + arLen > len
-				)
+				) {
 					break
+				}
 				const arEnd = reader.position + arLen
 				let arId = null,
 					arName = null
@@ -324,14 +343,16 @@ export function extractCoreMetadataFromExtKind10(
 							!Number.isFinite(gLen) ||
 							gLen < 0 ||
 							reader.position + gLen > arEnd
-						)
+						) {
 							break
-						if (gLen === 16)
+						}
+						if (gLen === 16) {
 							arId = hexToBase62(
 								bytesToHex(
 									bytes.subarray(reader.position, reader.position + gLen)
 								)
 							)
+						}
 						reader.position += gLen
 					} else if (arField === 2 && arWire === 2) {
 						const nLen = Number(readVarint(arEnd))
@@ -339,8 +360,9 @@ export function extractCoreMetadataFromExtKind10(
 							!Number.isFinite(nLen) ||
 							nLen < 0 ||
 							reader.position + nLen > arEnd
-						)
+						) {
 							break
+						}
 						arName = protoTextDecoder.decode(
 							bytes.subarray(reader.position, reader.position + nLen)
 						)
@@ -380,8 +402,13 @@ export function extractCoreMetadataFromExtKind10(
 				explicit = vBig !== 0n
 			} else if (field === 10 && wire === 2) {
 				const eLen = Number(readVarint(len))
-				if (!Number.isFinite(eLen) || eLen < 0 || reader.position + eLen > len)
+				if (
+					!Number.isFinite(eLen) ||
+					eLen < 0 ||
+					reader.position + eLen > len
+				) {
 					break
+				}
 				const extEnd = reader.position + eLen
 				let extType = null,
 					extVal = null
@@ -397,8 +424,9 @@ export function extractCoreMetadataFromExtKind10(
 							!Number.isFinite(sLen) ||
 							sLen < 0 ||
 							reader.position + sLen > extEnd
-						)
+						) {
 							break
+						}
 						const s = protoTextDecoder.decode(
 							bytes.subarray(reader.position, reader.position + sLen)
 						)
@@ -421,17 +449,12 @@ export function extractCoreMetadataFromExtKind10(
 		}
 	} catch {}
 
-	const ALBUM_TYPE_MAP = { 1: 'album', 2: 'single', 3: 'compilation', 4: 'ep' }
 	const explicitAlbumType =
-		albumTypeEnum === null ? undefined : ALBUM_TYPE_MAP[albumTypeEnum]
-	const albumType = explicitAlbumType || 'album'
-	const finalId = id || fallbackTrackId
+		albumTypeEnum === null ? undefined : ALBUM_TYPES[albumTypeEnum]
+	const albumType = explicitAlbumType ?? 'album'
+	const finalId = id ?? fallbackTrackId
 	const finalPopularity =
-		popularity !== null
-			? popularity
-			: reader.position >= len && (id || name)
-				? 0
-				: null
+		popularity ?? (reader.position >= len && (id || name) ? 0 : null)
 
 	return {
 		id: finalId,
@@ -464,8 +487,8 @@ export function extractCoreMetadataFromExtKind10(
 }
 
 export function extractAlbumMetadataFromExtKind9(
-	rawBytes,
-	fallbackAlbumId = null
+	rawBytes: unknown,
+	fallbackAlbumId: string | null = null
 ) {
 	const bytes = toUint8Array(rawBytes)
 	const len = bytes.length
@@ -491,17 +514,28 @@ export function extractAlbumMetadataFromExtKind9(
 
 			if (field === 1 && wire === 2) {
 				const fLen = Number(readVarint(len))
-				if (!Number.isFinite(fLen) || fLen < 0 || reader.position + fLen > len)
+				if (
+					!Number.isFinite(fLen) ||
+					fLen < 0 ||
+					reader.position + fLen > len
+				) {
 					break
-				if (fLen === 16)
+				}
+				if (fLen === 16) {
 					id = hexToBase62(
 						bytesToHex(bytes.subarray(reader.position, reader.position + fLen))
 					)
+				}
 				reader.position += fLen
 			} else if (field === 2 && wire === 2) {
 				const fLen = Number(readVarint(len))
-				if (!Number.isFinite(fLen) || fLen < 0 || reader.position + fLen > len)
+				if (
+					!Number.isFinite(fLen) ||
+					fLen < 0 ||
+					reader.position + fLen > len
+				) {
 					break
+				}
 				name = protoTextDecoder.decode(
 					bytes.subarray(reader.position, reader.position + fLen)
 				)
@@ -512,8 +546,13 @@ export function extractAlbumMetadataFromExtKind9(
 				albumTypeEnum = Number(vBig)
 			} else if (field === 6 && wire === 2) {
 				const dLen = Number(readVarint(len))
-				if (!Number.isFinite(dLen) || dLen < 0 || reader.position + dLen > len)
+				if (
+					!Number.isFinite(dLen) ||
+					dLen < 0 ||
+					reader.position + dLen > len
+				) {
 					break
+				}
 				const parsed = parseDateProtobuf(
 					bytes.subarray(reader.position, reader.position + dLen)
 				)
@@ -529,8 +568,13 @@ export function extractAlbumMetadataFromExtKind9(
 				if (Number.isFinite(p) && p >= 0 && p <= 100) popularity = p
 			} else if (field === 11 && wire === 2) {
 				const dLen = Number(readVarint(len))
-				if (!Number.isFinite(dLen) || dLen < 0 || reader.position + dLen > len)
+				if (
+					!Number.isFinite(dLen) ||
+					dLen < 0 ||
+					reader.position + dLen > len
+				) {
 					break
+				}
 				const discEnd = reader.position + dLen
 				while (reader.position < discEnd) {
 					const dTagBig = readVarint(discEnd)
@@ -544,8 +588,9 @@ export function extractAlbumMetadataFromExtKind9(
 							!Number.isFinite(tLen) ||
 							tLen < 0 ||
 							reader.position + tLen > discEnd
-						)
+						) {
 							break
+						}
 						const trkEnd = reader.position + tLen
 						while (reader.position < trkEnd) {
 							const tTagBig = readVarint(trkEnd)
@@ -559,12 +604,14 @@ export function extractAlbumMetadataFromExtKind9(
 									!Number.isFinite(gLen) ||
 									gLen < 0 ||
 									reader.position + gLen > trkEnd
-								)
+								) {
 									break
-								if (gLen === 16)
+								}
+								if (gLen === 16) {
 									trackUris.push(
 										`spotify:track:${hexToBase62(bytesToHex(bytes.subarray(reader.position, reader.position + gLen)))}`
 									)
+								}
 								reader.position += gLen
 							} else if (!skipWire(tWire, trkEnd)) {
 								break
@@ -578,8 +625,13 @@ export function extractAlbumMetadataFromExtKind9(
 				reader.position = discEnd
 			} else if (field === 17 && wire === 2) {
 				const cLen = Number(readVarint(len))
-				if (!Number.isFinite(cLen) || cLen < 0 || reader.position + cLen > len)
+				if (
+					!Number.isFinite(cLen) ||
+					cLen < 0 ||
+					reader.position + cLen > len
+				) {
 					break
+				}
 				for (const image of parseImageGroup(
 					bytes,
 					reader,
@@ -593,12 +645,11 @@ export function extractAlbumMetadataFromExtKind9(
 		}
 	} catch {}
 
-	images.sort((a, b) => (b.width || 0) - (a.width || 0))
-	const ALBUM_TYPE_MAP = { 1: 'album', 2: 'single', 3: 'compilation', 4: 'ep' }
+	images.sort((a, b) => b.width - a.width)
 	return {
-		id: id || fallbackAlbumId,
+		id: id ?? fallbackAlbumId,
 		name,
-		albumType: ALBUM_TYPE_MAP[albumTypeEnum] || 'album',
+		albumType: ALBUM_TYPES[albumTypeEnum] ?? 'album',
 		releaseDate,
 		datePrecision,
 		popularity,

@@ -20,7 +20,6 @@ const libraryCompatibilitySources = [
 	'src/library/genre-filter/controller.ts',
 	'src/library/genre-filter/settings.ts',
 	'src/library/genres/catalog.ts',
-	'src/library/genres/native-track.ts',
 	'src/library/genres/providers.ts',
 	'src/library/genres/queue-prefetch.ts',
 	'src/library/genres/track-genres.ts',
@@ -41,8 +40,6 @@ const libraryCompatibilitySources = [
 	'src/library/ui/keywords.ts',
 	'src/library/ui/track-preview.ts',
 	'src/library/vibe-filter/controller.ts',
-	'src/spotify/metadata/client.ts',
-	'src/spotify/metadata/entities.ts',
 	'tests/library/metadata-and-genres.test.ts',
 ]
 const extensionEntry = 'src/extension.ts'
