@@ -83,7 +83,7 @@ export type CustomFilterDependencies = FilterActionDependencies & {
 			autocompleteOptions?: Array<string>
 		) => void
 		setupDatePicker: (
-			root: HTMLElement,
+			root: ParentNode,
 			inputId: string,
 			pickerId: string,
 			buttonId: string
@@ -98,8 +98,8 @@ export type CustomFilterDependencies = FilterActionDependencies & {
 		escapeRegExp: (text: string) => string
 		duration: (ms: number | undefined) => string
 		key: (
-			key: number,
-			mode: number | undefined,
+			key: number | null,
+			mode: number | null | undefined,
 			format: string,
 			rawCamelot?: string
 		) => string

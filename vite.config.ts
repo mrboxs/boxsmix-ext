@@ -16,7 +16,6 @@ const ignorePatterns = [
 
 const libraryCompatibilitySources = [
 	'src/library/chat/panel.ts',
-	'src/library/custom-filter/modal.ts',
 	'src/library/runtime.ts',
 	'src/library/vibe-filter/controller.ts',
 	'tests/library/metadata-and-genres.test.ts',

@@ -10,7 +10,6 @@
 	},
 	"include": [
 		"src/library/chat/panel.ts",
-		"src/library/custom-filter/modal.ts",
 		"src/library/dedicated-playlists/discovery.ts",
 		"src/library/runtime-globals.d.ts",
 		"src/library/runtime.ts",

@@ -1,10 +1,11 @@
-import type { ClientData } from '../../spotify/host.ts';
+import { isRecord } from '../../spotify/storage.ts';
 import { calendarIconSvg, infoIconSvg, removeIconSVG } from '../icons.ts';
-import { formatReleaseDate } from '../track-format.ts';
+import { firstNonempty, formatReleaseDate } from '../track-format.ts';
 import { applyFilterAction, canModifyFilterSource } from './actions.ts';
 import type { FilterAction } from './actions.ts';
 import { showColumnManagementModal } from './column-modal.ts';
 import { loadColumnLayout, STORAGE_KEY_COLUMN_LAYOUT } from './columns.ts';
+import type { FilterColumn } from './columns.ts';
 import { createFilterUpdates } from './filter-updates.ts';
 import { compactIconSvg, normalIconSvg, restoreIconSVG } from './icons.ts';
 import type { CustomFilterDependencies } from './modal-dependencies.ts';
@@ -15,7 +16,7 @@ import {
     STORAGE_KEY_FILTER_TITLE, STORAGE_KEY_MATCH_WHOLE_WORD,
 } from './settings.ts';
 import { applyFilterRowSelection, markExcludedFilterRows } from './tracks.ts';
-import type { FilterTrackRow } from './tracks.ts';
+import type { FilterTrack, FilterTrackRow } from './tracks.ts';
 
 export { CUSTOM_FILTER_OVERLAY_ID };
 
@@ -33,6 +34,77 @@ type ModalTrack = FilterTrackRow & {
     trueTrackNumber?: number;
 };
 
+type FilterOverlay = HTMLElement & { _cleanup?: () => void };
+type FilterMode = 'all' | 'require' | 'exclude';
+type SortDirection = 'none' | 'ascending' | 'descending';
+type PageDirection = 'up' | 'down';
+type RangeLimits = { min: number; max: number };
+type RangeSlider = {
+    updateGradient: (min: number | null, max: number | null) => void;
+    valToPos: (value: number) => number;
+};
+
+function requireControl<T extends HTMLElement>(root: ParentNode, selector: string) {
+    const element = root.querySelector<T>(selector);
+    if (!element) throw new Error(`Missing custom filter control ${selector}`);
+    return element;
+}
+
+function readSavedMap(readJson: () => string | null | undefined): Record<string, unknown> {
+    try {
+        const json = readJson();
+        if (!json) return {};
+        const value: unknown = JSON.parse(json);
+        if (isRecord(value)) return value;
+    } catch {
+        return {};
+    }
+    return {};
+}
+
+function getFeature(track: FilterTrack, key: string) {
+    const features: Record<string, number | string | null | undefined> | undefined = track.features;
+    return features?.[key];
+}
+
+function getSortValue(track: ModalTrack, key: string) {
+    const fields: Record<string, unknown> = track;
+    const value = key.startsWith('features.') ? getFeature(track, key.slice('features.'.length)) : fields[key];
+    return typeof value === 'string' || typeof value === 'number' ? value : undefined;
+}
+
+function getRangeValue(track: FilterTrack, type: string) {
+    if (type === 'releaseDate' || type === 'addedAt') {
+        const value = track[type];
+        if (!value) return NaN;
+        const date = new Date(value);
+        return type === 'releaseDate'
+            ? Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
+            : Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+    }
+    if (type === 'durationMs') return Number(firstNonempty(track.durationMs) ?? 0);
+    if (type === 'playCount') return parseInt(String(track.playCount), 10) || 0;
+    if (type === 'popularity') return Number(firstNonempty(track.popularity) ?? 0);
+    const feature = type.startsWith('features.') ? getFeature(track, type.slice('features.'.length)) : undefined;
+    return Number(feature ?? 0);
+}
+
+function getBestTracksPerArtist(tracks: ReadonlyArray<FilterTrack>) {
+    const bestByArtist = new Map<string, FilterTrack>();
+    const score = (track: FilterTrack) =>
+        track.playCount != null && track.playCount !== 'N/A'
+            ? Number(track.playCount)
+            : (firstNonempty(track.popularity) ?? 0);
+
+    for (const track of tracks) {
+        const artist = firstNonempty(track.artists?.[0]?.name, track.artistName) ?? 'Unknown Artist';
+        const key = artist.toLowerCase().trim();
+        const best = bestByArtist.get(key);
+        if (!best || score(track) > score(best)) bestByArtist.set(key, track);
+    }
+    return Array.from(bestByArtist.values());
+}
+
 export async function showCustomFilterModal(
     tracks: Array<ModalTrack>,
     currentUri: string,
@@ -44,17 +116,19 @@ export async function showCustomFilterModal(
         metadata, playlists, playback, ui, format, isEnergyWaveShuffleEnabled,
         setProgress, showNotification,
     } = dependencies;
-    const existing = document.getElementById(CUSTOM_FILTER_OVERLAY_ID);
+    const existing: FilterOverlay | null = document.getElementById(CUSTOM_FILTER_OVERLAY_ID);
     if (existing) {
         existing._cleanup?.();
         existing.remove();
     }
 
     const abortController = new AbortController();
+    const { signal } = abortController;
+    const isClosed = () => signal.aborted;
 
     const { sourceName } = await playlists.fetchSourceNameAndArtist(currentUri);
 
-    const overlay = document.createElement("div");
+    const overlay: FilterOverlay = document.createElement("div");
     overlay.id = CUSTOM_FILTER_OVERLAY_ID;
     overlay.className = "boxsmix-font-scope";
     overlay.style.cssText = `
@@ -91,44 +165,43 @@ export async function showCustomFilterModal(
     `;
 
     const shadowRoot = modalContainer.attachShadow({ mode: 'open' });
-    modalContainer.querySelector = (sel) => shadowRoot.querySelector(sel);
-    modalContainer.querySelectorAll = (sel) => shadowRoot.querySelectorAll(sel);
+    const control = <T extends HTMLElement>(selector: string) => requireControl<T>(shadowRoot, selector);
 
     tracks.forEach((t, i) => t.originalIndex = i);
     const originalTracks = [...tracks];
-    let displayedTracks = [];
+    let displayedTracks: Array<ModalTrack> = [];
     let startIndex = 0;
-    let pageSize;
+    let pageSize: number;
     const paginationThreshold = 20;
     let isFirstLoad = true;
     let isLastLoad = false;
     let matchWholeWord = false;
     let isCompactMode = localStorage.getItem(STORAGE_KEY_CUSTOM_FILTER_COMPACT_MODE) === "true";
 
-    let activeRanges = {};
+    const activeRanges = new Map<string, RangeLimits>();
+    const rangeSliders = new Map<HTMLElement, RangeSlider>();
     let activeNeedsDeferredPop = false;
 
 
     let followedDataLoaded = false;
-    let followedArtistIds = new Set<ClientData>();
+    let followedArtistIds = new Set<string>();
 
     const likedInit = await metadata.getLikedSongs();
-    let likedSongUris = new Set<ClientData>(likedInit.map(t => t.uri));
-    let likedIsrcSet = await metadata.getLikedIsrcsSet(likedInit);
+    const likedSongUris = new Set(likedInit.map(t => t.uri));
+    const likedIsrcSet = await metadata.getLikedIsrcsSet(likedInit);
 
-    let trashSongsMap = {};
-    let trashArtistsMap = {};
-    try {
-        trashSongsMap = JSON.parse(readSpotifyStorage("TrashSongList") || localStorage.getItem("TrashSongList") || "{}");
-        trashArtistsMap = JSON.parse(readSpotifyStorage("TrashArtistList") || localStorage.getItem("TrashArtistList") || "{}");
-    } catch(e) {}
+    const readTrashMap = (key: string) => readSavedMap(
+        () => firstNonempty(readSpotifyStorage(key)) ?? localStorage.getItem(key)
+    );
+    const trashSongsMap = readTrashMap('TrashSongList');
+    const trashArtistsMap = readTrashMap('TrashArtistList');
 
     tracks.forEach(track => {
         track.isRemovedByRange = false;
         track.isRemovedByKeyword = false;
         track.isRemoved = false;
 
-        const typeRaw = (track.albumType || track.album_type || track.track?.album?.album_type || 'album').toLowerCase();
+        const typeRaw = (firstNonempty(track.albumType, track.album_type, track.track?.album?.album_type) ?? 'album').toLowerCase();
         track.albumTypeFormatted = typeRaw === 'ep' ? 'EP' : typeRaw.charAt(0).toUpperCase() + typeRaw.slice(1);
 
         let isLiked = likedSongUris.has(track.uri);
@@ -140,7 +213,7 @@ export async function showCustomFilterModal(
 
         let isTrashed = false;
         if (trashSongsMap[track.uri]) isTrashed = true;
-        if (!isTrashed && track.artistUris && track.artistUris.some(uri => trashArtistsMap[uri])) isTrashed = true;
+        if (!isTrashed && track.artistUris?.some(uri => trashArtistsMap[uri])) isTrashed = true;
         track.isTrashed = isTrashed;
         track.trashedStr = isTrashed ? 'Yes' : 'No';
 
@@ -149,16 +222,18 @@ export async function showCustomFilterModal(
 
     let currentColumnLayout = loadColumnLayout(localStorage);
 
-    function getHeadersHtml(layout) {
+    function getHeadersHtml(layout: ReadonlyArray<FilterColumn>) {
         return layout.filter(col => col.visible).map(col => {
             if (col.id === "popularity" && !fetchPop) return '';
 
 
             if (col.id === "index") return `<th class="sticky-col index-col" data-sort-key="index">#</th>`;
-            if (col.id === "titleArtist") return `
+            if (col.id === "titleArtist") {
+                return `
                 <th class="sticky-col title-col" data-sort-key="songTitle">Title</th>
                 <th class="sticky-col artist-col" data-sort-key="allArtists">Artist</th>
             `;
+            }
             if (col.id === "actions") return `<th class="sticky-col actions-col">Filter</th>`;
             if (col.id === "albumTypeFormatted") return `<th data-sort-key="${col.id}">Type</th>`;
 
@@ -167,25 +242,25 @@ export async function showCustomFilterModal(
         }).join('');
     }
 
-    let tableHeaders = getHeadersHtml(currentColumnLayout);
+    const tableHeaders = getHeadersHtml(currentColumnLayout);
 
-    let miniPlayer = null;
+    let miniPlayer: ReturnType<CustomFilterDependencies['playback']['createMiniPlayerController']> | null = null;
     let currentPlayingUri = playback.getCurrentTrackUri();
-    let observer = null;
-    let titleAlbumKeywords = new Set<ClientData>();
-    let artistKeywords = new Set<ClientData>();
+    let observer: IntersectionObserver | null = null;
+    let titleAlbumKeywords = new Set<string>();
+    let artistKeywords = new Set<string>();
     let keepMatchingMode = false;
-    let cfLikedMode = 'all';
-    let cfExplicitMode = 'all';
-    let cfFollowedMode = 'all';
+    let cfLikedMode: FilterMode = 'all';
+    let cfExplicitMode: FilterMode = 'all';
+    let cfFollowedMode: FilterMode = 'all';
 
-    let cfLiveMode = 'all';
-    let cfRemixMode = 'all';
-    let cfAcousticMode = 'all';
-    let cfInstrumentalMode = 'all';
+    let cfLiveMode: FilterMode = 'all';
+    let cfRemixMode: FilterMode = 'all';
+    let cfAcousticMode: FilterMode = 'all';
+    let cfInstrumentalMode: FilterMode = 'all';
     let cfReleaseTypes = new Set(['album', 'ep', 'single', 'compilation']);
-    let cfSelectedKeys = new Set<ClientData>();
-    let cfPrimaryKeys = new Set<ClientData>();
+    const cfSelectedKeys = new Set<string>();
+    const cfPrimaryKeys = new Set<string>();
     let cfHarmonicMode = false;
     let cfRemoveDuplicates = false;
     let cfOnePerArtist = false;
@@ -193,17 +268,9 @@ export async function showCustomFilterModal(
     let calculationTimeout: ReturnType<typeof setTimeout> | undefined;
     let observerRefreshTimeout: ReturnType<typeof setTimeout>;
     const albumArtRetryTimers = new Set<ReturnType<typeof setTimeout>>();
+    const requestedAlbumArt = new WeakSet<HTMLImageElement>();
     // Row edits made after a filter change take precedence over its pending calculation.
     const manuallyEditedRows = new Set<FilterTrackRow>();
-    let filterModeRadios;
-    let titleToggle;
-    let albumToggle;
-    let artistToggle;
-    let matchWholeWordToggle;
-    let maxRowsSelect;
-    let rangeFilterToggle;
-    let keywordFilterToggle;
-    let settingsLeftWrapper;
 
     const filterUpdates = createFilterUpdates(async () => {
         try {
@@ -211,39 +278,34 @@ export async function showCustomFilterModal(
         } finally {
             clearTimeout(calculationTimeout);
         }
-    }, abortController.signal);
+    }, signal);
 
-    function calculateTotalDuration(trackList) {
+    function calculateTotalDuration(trackList: ReadonlyArray<FilterTrack>) {
         let totalDurationMs = 0;
         trackList.forEach(track => {
-            totalDurationMs += (track.durationMs || 0);
+            totalDurationMs += firstNonempty(track.durationMs) ?? 0;
         });
         return totalDurationMs;
     }
 
-    function formatTotalDuration(totalMs) {
+    function formatTotalDuration(totalMs: number) {
         const totalSeconds = Math.floor(totalMs / 1000);
         const hours = Math.floor(totalSeconds / 3600);
         const minutes = Math.floor((totalSeconds % 3600) / 60);
         const seconds = totalSeconds % 60;
 
-        if(hours > 0)
-            return `${hours}h ${minutes}m`;
-        else
-            return `${minutes}m ${seconds}s`;
-
+        if (hours > 0) return `${hours}h ${minutes}m`;
+        return `${minutes}m ${seconds}s`;
     }
 
     function updatePlaylistStats(isCalculating = false) {
-        if (!modalContainer) return;
-
         const totalTracks = tracks.length;
         const displayedTracksCount = tracks.filter(track => !track.isRemoved).length;
         const totalDuration = calculateTotalDuration(tracks);
         const displayedDuration = calculateTotalDuration(tracks.filter(track => !track.isRemoved));
         const hasDeferred = ((activeNeedsDeferredPop));
 
-        const statsContainer = modalContainer.querySelector<HTMLElement>(".playlist-stats-container");
+        const statsContainer = shadowRoot.querySelector<HTMLElement>(".playlist-stats-container");
         if (statsContainer) {
             const countDisplay = isCalculating ? `<div class="sp-spinner-loader" style="width: 16px; height: 16px; border-width: 2px; display: inline-block;"></div>` : displayedTracksCount;
             const durationDisplay = isCalculating ? `<div class="sp-spinner-loader" style="width: 14px; height: 14px; border-width: 2px; display: inline-block;"></div>` : formatTotalDuration(displayedDuration);
@@ -263,8 +325,8 @@ export async function showCustomFilterModal(
         }
     }
 
-    function loadAlbumArt(track, imgElement, maxRetries = 3, baseDelay = 200) {
-        if (abortController.signal.aborted || imgElement.style.opacity === '1') {
+    function loadAlbumArt(track: FilterTrack, imgElement: HTMLImageElement, maxRetries = 3, baseDelay = 200) {
+        if (isClosed() || imgElement.style.opacity === '1') {
             return;
         }
 
@@ -275,9 +337,11 @@ export async function showCustomFilterModal(
             return;
         }
 
+        if (requestedAlbumArt.has(imgElement)) return;
+        requestedAlbumArt.add(imgElement);
         let attempt = 0;
         const scheduleRetry = (delay: number) => {
-            if (abortController.signal.aborted) return;
+            if (isClosed()) return;
             const timer = setTimeout(() => {
                 albumArtRetryTimers.delete(timer);
                 void attemptLoad();
@@ -286,20 +350,22 @@ export async function showCustomFilterModal(
         };
 
         const attemptLoad = async () => {
-            if (abortController.signal.aborted) return;
+            if (isClosed()) return;
             try {
                 const { status, sources } = await metadata.fetchCoverArt(track.uri);
-                if (abortController.signal.aborted) return;
+                if (isClosed()) return;
                 if (status === 429) {
                     attempt++;
-                    const waitTime = baseDelay * Math.pow(2, attempt - 1);
-                    console.warn(`Rate limit hit for track ${track.uri}, retrying in ${waitTime}ms (attempt ${attempt}/${maxRetries})`);
-                    scheduleRetry(waitTime);
+                    if (attempt <= maxRetries) {
+                        const waitTime = baseDelay * Math.pow(2, attempt - 1);
+                        console.warn(`Rate limit hit for track ${track.uri}, retrying in ${waitTime}ms (attempt ${attempt}/${maxRetries})`);
+                        scheduleRetry(waitTime);
+                    }
                     return;
                 }
 
-                if (sources?.length > 0) {
-                    let bestSource = null;
+                if (sources?.length) {
+                    let bestSource: (typeof sources)[number] | undefined;
                     for (const source of sources) {
                         if (source.width >= 40 && source.height >= 40) {
                             if (!bestSource || source.width < bestSource.width) {
@@ -307,14 +373,13 @@ export async function showCustomFilterModal(
                             }
                         }
                     }
-                    const albumArtSrc = bestSource ? bestSource.url : sources[sources.length - 1].url;
-                    if (albumArtSrc) {
-                        metadata.cacheSpotifyImage(track.uri, albumArtSrc);
-                    }
+                    const albumArtSrc = (bestSource ?? sources[sources.length - 1]).url;
+                    if (!albumArtSrc) return;
 
                     const tempImage = new Image();
                     tempImage.onload = () => {
-                        if (abortController.signal.aborted) return;
+                        if (isClosed()) return;
+                        metadata.cacheSpotifyImage(track.uri, albumArtSrc);
                         imgElement.src = albumArtSrc;
                         imgElement.style.opacity = '1';
                     };
@@ -330,7 +395,7 @@ export async function showCustomFilterModal(
                 } else {
                     console.warn(`No image sources found for track ${track.uri}`);
                 }
-            } catch (error) {
+            } catch {
                 attempt++;
                 if (attempt <= maxRetries) {
                     const waitTime = baseDelay * Math.pow(2, attempt - 1);
@@ -339,10 +404,10 @@ export async function showCustomFilterModal(
             }
         };
 
-        attemptLoad();
+        void attemptLoad();
     }
 
-    function generateTableRows(tracksToDisplay) {
+    function generateTableRows(tracksToDisplay: ReadonlyArray<ModalTrack>) {
         return tracksToDisplay.map((track, index) => {
             const displayedIndex = startIndex + index;
             const originalIndex = track.originalIndex ?? originalTracks.findIndex(t => t.uri === track.uri);
@@ -357,6 +422,7 @@ export async function showCustomFilterModal(
                 if (col.id === "index") {
                     row += `<td class="sticky-col index-col">${displayedIndex + 1}</td>`;
                 } else if (col.id === "titleArtist") {
+                    const title = firstNonempty(track.songTitle) ?? track.name;
                     row += `
                     <td class="sticky-col title-col">
                         <div class="song-info">
@@ -364,7 +430,7 @@ export async function showCustomFilterModal(
                                 <img aria-hidden="false" draggable="false" loading="eager" src="/api/placeholder/40/40" alt="" class="main-image-image2 main-trackList-rowImage" width="40" height="40" style="border-radius: 4px; opacity: 0;" data-track-uri="${track.uri}" />
                             </div>
                             <div class="song-title-artist-wrapper">
-                                <span class="song-title text-overflow" title="${format.escapeHtml(track.songTitle || track.name)}">${format.escapeHtml(track.songTitle || track.name)}</span>
+                                <span class="song-title text-overflow" title="${format.escapeHtml(title)}">${format.escapeHtml(title)}</span>
                                 <span class="track-item-artist-sub text-overflow" title="${format.escapeHtml(track.allArtists)}">${format.escapeHtml(track.allArtists)}</span>
                             </div>
                         </div>
@@ -384,7 +450,7 @@ export async function showCustomFilterModal(
                     const pcVal = metadata.getPlayCountSortValue(track);
                     row += `<td class="center-text" data-col="playCount">${pcVal === null ? "N/A" : (pcVal === 0 ? "&lt;1,000" : Number(pcVal).toLocaleString())}</td>`;
                 } else if (col.id === "popularity") {
-                    row += `<td class="center-text" data-col="popularity">${track.popularity !== null ? track.popularity : "N/A"}</td>`;
+                    row += `<td class="center-text" data-col="popularity">${track.popularity ?? "N/A"}</td>`;
                 } else if (col.id === "likedStr") {
                     row += `<td class="center-text" data-col="likedStr">${track.likedStr}</td>`;
                 } else if (col.id === "trashedStr") {
@@ -397,16 +463,15 @@ export async function showCustomFilterModal(
                     row += `<td class="center-text" data-col="${col.id}">${track.features?.tempo ? Math.round(track.features.tempo) : "N/A"}</td>`;
                 } else if (col.id === "features.key") {
                     let keyStr = "N/A";
-                    if (track.features && track.features.key_raw !== undefined && track.features.key_raw !== -1) {
+                    if (track.features?.key_raw !== undefined && track.features.key_raw !== -1) {
                         keyStr = format.key(track.features.key_raw, track.features.mode, columnFormats.key, track.features.camelot);
                     }
                     row += `<td class="center-text" data-col="${col.id}">${format.escapeHtml(keyStr)}</td>`;
                 } else if (col.id === "features.loudness") {
-                    let loud = track.features?.loudness;
+                    const loud = track.features?.loudness;
                     row += `<td class="center-text" data-col="${col.id}">${loud !== null && loud !== undefined ? loud.toFixed(1) + " dB" : "N/A"}</td>`;
                 } else if (col.id.startsWith("features.")) {
-                    const feat = col.id.split(".")[1];
-                    const val = track.features?.[feat];
+                    const val = getFeature(track, col.id.slice('features.'.length));
                     row += `<td class="center-text" data-col="${col.id}">${val !== null && val !== undefined ? val + "%" : "N/A"}</td>`;
                 } else if (col.id === "actions") {
                     row += `
@@ -423,7 +488,7 @@ export async function showCustomFilterModal(
         }).join('');
     }
 
-    function loadMore(direction) {
+    function loadMore(direction: PageDirection) {
         if (direction === 'down' && !isLastLoad) {
             startIndex += pageSize;
             if (startIndex + pageSize >= tracks.length) {
@@ -448,17 +513,17 @@ export async function showCustomFilterModal(
 
         updateTable(displayedTracks);
 
-        const playlistWrapper = modalContainer.querySelector<HTMLElement>(".playlist-wrapper");
+        const playlistWrapper = shadowRoot.querySelector<HTMLElement>(".playlist-wrapper");
         if (playlistWrapper) {
             if (direction === 'down') {
                 playlistWrapper.scrollTop = 0;
-            } else if (direction === 'up') {
+            } else {
                 playlistWrapper.scrollTop = playlistWrapper.scrollHeight;
             }
         }
     }
 
-    function generateLoadMoreRow(direction) {
+    function generateLoadMoreRow(direction: PageDirection) {
         const row = document.createElement("tr");
         row.className = `load-more-row load-more-row-${direction}`;
         row.innerHTML = `<td colspan="100%" class="load-more-cell">. . . Load More . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .  . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .  . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . Load More . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .  . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .  . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . Load More . . .</td>`;
@@ -472,23 +537,24 @@ export async function showCustomFilterModal(
         return row;
     }
 
-    function sortTracks(tracksToSort, sortKey, direction) {
-        let sortedTracks = [...tracksToSort];
+    function sortTracks(tracksToSort: ReadonlyArray<ModalTrack>, sortKey: string | null, direction: SortDirection) {
+        const sortedTracks = [...tracksToSort];
         if (!sortKey || direction === 'none') return sortedTracks;
 
         if (sortKey === 'index') {
-            return sortedTracks.sort((a, b) => direction === 'ascending' ? a.originalIndex - b.originalIndex : b.originalIndex - a.originalIndex);
+            sortedTracks.sort((a, b) => {
+                const difference = (a.originalIndex ?? 0) - (b.originalIndex ?? 0);
+                return direction === 'ascending' ? difference : -difference;
+            });
+            return sortedTracks;
         }
 
         const isStringField = ['songTitle', 'allArtists', 'albumName', 'albumTypeFormatted', 'likedStr', 'trashedStr', 'explicitStr', 'features.key'].includes(sortKey);
 
         sortedTracks.sort((a, b) => {
-            let valueA = sortKey.includes('.') ? sortKey.split('.').reduce((o, k) => (o || {})[k], a) : a[sortKey];
-            let valueB = sortKey.includes('.') ? sortKey.split('.').reduce((o, k) => (o || {})[k], b) : b[sortKey];
-
             if (sortKey === 'releaseDate' || sortKey === 'trueReleaseDate' || sortKey === 'addedAt') {
-                const dateA = valueA ? new Date(valueA).getTime() : (direction === 'ascending' ? Infinity : -Infinity);
-                const dateB = valueB ? new Date(valueB).getTime() : (direction === 'ascending' ? Infinity : -Infinity);
+                const dateA = a[sortKey] ? new Date(a[sortKey]).getTime() : (direction === 'ascending' ? Infinity : -Infinity);
+                const dateB = b[sortKey] ? new Date(b[sortKey]).getTime() : (direction === 'ascending' ? Infinity : -Infinity);
 
                 if (dateA !== dateB) {
                     return direction === 'ascending' ? dateA - dateB : dateB - dateA;
@@ -496,32 +562,35 @@ export async function showCustomFilterModal(
 
                 if (sortKey === 'addedAt') return 0;
 
-                const albumA = (sortKey === 'trueReleaseDate' ? (a.trueAlbumName || a.albumName || "") : (a.albumName || "")).toLowerCase();
-                const albumB = (sortKey === 'trueReleaseDate' ? (b.trueAlbumName || b.albumName || "") : (b.albumName || "")).toLowerCase();
+                const useTrueDate = sortKey === 'trueReleaseDate';
+                const albumA = (firstNonempty(useTrueDate ? a.trueAlbumName : undefined, a.albumName) ?? '').toLowerCase();
+                const albumB = (firstNonempty(useTrueDate ? b.trueAlbumName : undefined, b.albumName) ?? '').toLowerCase();
                 const albumCompare = albumA.localeCompare(albumB);
                 if (albumCompare !== 0) return direction === 'ascending' ? albumCompare : -albumCompare;
 
-                const discNumA = sortKey === 'trueReleaseDate' ? (a.trueDiscNumber || a.discNumber || 1) : (a.discNumber || 1);
-                const discNumB = sortKey === 'trueReleaseDate' ? (b.trueDiscNumber || b.discNumber || 1) : (b.discNumber || 1);
+                const discNumA = firstNonempty(useTrueDate ? a.trueDiscNumber : undefined, a.discNumber) ?? 1;
+                const discNumB = firstNonempty(useTrueDate ? b.trueDiscNumber : undefined, b.discNumber) ?? 1;
                 if (discNumA !== discNumB) return direction === 'ascending' ? discNumA - discNumB : discNumB - discNumA;
 
-                const trackNumA = sortKey === 'trueReleaseDate' ? (a.trueTrackNumber !== undefined ? a.trueTrackNumber : (a.trackNumber || 0)) : (a.trackNumber || 0);
-                const trackNumB = sortKey === 'trueReleaseDate' ? (b.trueTrackNumber !== undefined ? b.trueTrackNumber : (b.trackNumber || 0)) : (b.trackNumber || 0);
+                const trackNumA = (useTrueDate ? a.trueTrackNumber : undefined) ?? firstNonempty(a.trackNumber) ?? 0;
+                const trackNumB = (useTrueDate ? b.trueTrackNumber : undefined) ?? firstNonempty(b.trackNumber) ?? 0;
                 return direction === 'ascending' ? trackNumA - trackNumB : trackNumB - trackNumA;
-            }
-
-            if (isStringField) {
-                valueA = (valueA === null || valueA === undefined) ? "" : String(valueA);
-                valueB = (valueB === null || valueB === undefined) ? "" : String(valueB);
-                return direction === 'ascending' ? valueA.localeCompare(valueB) : valueB.localeCompare(valueA);
             }
 
             if (sortKey === 'playCount') {
                 return format.compareNullableNumeric(metadata.getPlayCountSortValue(a), metadata.getPlayCountSortValue(b), direction === 'ascending');
             }
 
-            const parseSortNum = (val) => {
-                if (val === "N/A" || val === null || val === undefined) return null;
+            const valueA = getSortValue(a, sortKey);
+            const valueB = getSortValue(b, sortKey);
+            if (isStringField) {
+                const textA = String(valueA ?? '');
+                const textB = String(valueB ?? '');
+                return direction === 'ascending' ? textA.localeCompare(textB) : textB.localeCompare(textA);
+            }
+
+            const parseSortNum = (val: ReturnType<typeof getSortValue>) => {
+                if (val === "N/A" || val === undefined) return null;
                 const n = Number(val);
                 if (!Number.isFinite(n)) return null;
 
@@ -533,19 +602,17 @@ export async function showCustomFilterModal(
         return sortedTracks;
     }
 
-    let tableBody;
-
     function setupIntersectionObserver() {
-        if (abortController.signal.aborted) return;
+        if (isClosed()) return;
         if (observer) {
             observer.disconnect();
         }
 
-        const observerCallback = (entries) => {
+        const observerCallback: IntersectionObserverCallback = (entries) => {
             entries.forEach(entry => {
                 if (entry.isIntersecting) {
                     const row = entry.target;
-                    const img = row.querySelector('img[data-track-uri]');
+                    const img = row.querySelector<HTMLImageElement>('img[data-track-uri]');
                     if (!img) return;
 
                     const trackUri = img.dataset.trackUri;
@@ -558,49 +625,28 @@ export async function showCustomFilterModal(
         };
 
         observer = new IntersectionObserver(observerCallback, {
-            root: modalContainer.querySelector<HTMLElement>('.playlist-wrapper'),
+            root: shadowRoot.querySelector<HTMLElement>('.playlist-wrapper'),
             rootMargin: '1200px 0px',
             threshold: 0.1
         });
 
-        if(tableBody) {
-            const allRows = tableBody.querySelectorAll('tr[data-track-uri]');
-            allRows.forEach(row => {
-                observer.observe(row);
-            });
+        const rows = tableBody.querySelectorAll('tr[data-track-uri]');
+        for (const row of rows) observer.observe(row);
 
-            const visibleImages = tableBody.querySelectorAll('img[data-track-uri][style="opacity: 0;"]');
-            visibleImages.forEach(img => {
-                const trackUri = img.dataset.trackUri;
-                const track = originalTracks.find(t => t.uri === trackUri);
-                if (track) {
-                    loadAlbumArt(track, img);
-                }
-            });
-        }
+        const visibleImages = tableBody.querySelectorAll<HTMLImageElement>('img[data-track-uri][style="opacity: 0;"]');
+        visibleImages.forEach(img => {
+            const trackUri = img.dataset.trackUri;
+            const track = originalTracks.find(t => t.uri === trackUri);
+            if (track) loadAlbumArt(track, img);
+        });
     }
 
-    function updateTable(updatedTracks) {
-        if(!tableBody) return;
+    function updateTable(updatedTracks: ReadonlyArray<ModalTrack>) {
         tableBody.innerHTML = generateTableRows(updatedTracks);
         setupIntersectionObserver();
 
-        const existingTopRow = modalContainer.querySelector<HTMLElement>(".load-more-row-up");
-        const existingBottomRow = modalContainer.querySelector<HTMLElement>(".load-more-row-down");
-        if (existingTopRow) existingTopRow.remove();
-        if (existingBottomRow) existingBottomRow.remove();
-
-        const styleElement = modalContainer.querySelector<HTMLElement>(".custom-filter-load-more-style") || document.createElement("style");
-        styleElement.className = "custom-filter-load-more-style";
-
         if (!isFirstLoad) {
-            const topLoadMoreRow = generateLoadMoreRow("up");
-            const firstRow = tableBody.firstChild;
-            if (firstRow) {
-                tableBody.insertBefore(topLoadMoreRow, firstRow);
-            } else {
-                tableBody.appendChild(topLoadMoreRow);
-            }
+            tableBody.prepend(generateLoadMoreRow("up"));
         }
 
         if (!isLastLoad) {
@@ -610,63 +656,34 @@ export async function showCustomFilterModal(
       updatePlaylistStats();
     }
 
-    function calculateMinMax(tracks, filterType) {
+    function calculateMinMax(sourceTracks: ReadonlyArray<FilterTrack>, filterType: string) {
         if (filterType === 'popularity' && !fetchPop) return { min: 0, max: 100, visualMin: 0, visualMax: 100, isLog: false };
 
-        if (tracks.length === 0) return { min: 0, max: 0, visualMin: 0, visualMax: 0, isLog: false };
-
-        let values = [];
-
-        if (filterType === 'releaseDate' || filterType === 'addedAt') {
-            for (const track of tracks) {
-                if (track[filterType]) {
-                    const d = new Date(track[filterType]);
-                    let ts;
-                    if (filterType === 'releaseDate') {
-                        ts = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
-                    } else {
-                        ts = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
-                    }
-                    if (!isNaN(ts)) values.push(ts);
-                }
-            }
-            if (values.length === 0) {
-                const now = new Date();
-                const min = Date.UTC(now.getFullYear() - 5, 0, 1);
-                const max = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-                return { min, max, visualMin: min, visualMax: max, isLog: false };
-            }
-        } else if (filterType === 'durationMs') {
-            for (const track of tracks) {
-                values.push(track.durationMs || 0);
-            }
-        } else {
-            for (const track of tracks) {
-                let val = 0;
-                if (filterType === 'playCount') val = (parseInt(track.playCount) || 0);
-                else if (filterType === 'popularity') val = (track.popularity || 0);
-                else if (filterType.startsWith('features.')) {
-                    const feat = filterType.split('.')[1];
-                    val = track.features?.[feat] ?? 0;
-                }
-                values.push(val);
-            }
+        if (sourceTracks.length === 0) return { min: 0, max: 0, visualMin: 0, visualMax: 0, isLog: false };
+        const isDate = filterType === 'releaseDate' || filterType === 'addedAt';
+        const isLog = filterType === 'playCount';
+        const values: Array<number> = [];
+        for (const track of sourceTracks) {
+            const value = isLog ? parseInt(String(track.playCount)) || 0 : getRangeValue(track, filterType);
+            if (!isDate || !Number.isNaN(value)) values.push(value);
+        }
+        if (values.length === 0) {
+            const now = new Date();
+            const min = Date.UTC(now.getFullYear() - 5, 0, 1);
+            const max = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+            return { min, max, visualMin: min, visualMax: max, isLog: false };
         }
 
-        if (values.length === 0) return { min: 0, max: 0, visualMin: 0, visualMax: 0, isLog: false };
-
-        let min = Math.min(...values);
-        let max = Math.max(...values);
+        const min = Math.min(...values);
+        const max = Math.max(...values);
         let visualMin = min;
         let visualMax = max;
 
-        const isLog = ['playCount',  ].includes(filterType);
-
-        if (!isLog && ['durationMs', 'releaseDate', 'addedAt'].includes(filterType) && values.length > 10) {
+        if ((isDate || filterType === 'durationMs') && values.length > 10) {
             values.sort((a, b) => a - b);
-            let p02 = values[Math.floor(values.length * 0.02)];
-            let p98 = values[Math.floor(values.length * 0.98)];
-            let range = max - min;
+            const p02 = values[Math.floor(values.length * 0.02)];
+            const p98 = values[Math.floor(values.length * 0.98)];
+            const range = max - min;
             if (range > 0) {
                 if (p02 - min > range * 0.15) visualMin = p02;
                 if (max - p98 > range * 0.15) visualMax = p98;
@@ -676,8 +693,8 @@ export async function showCustomFilterModal(
         return { min, max, visualMin, visualMax, isLog };
     }
 
-    function formatNumber(number, isMin, filterType) {
-        if (isNaN(number)) return "";
+    function formatNumber(number: number, isMin: boolean, filterType: string) {
+        if (Number.isNaN(number)) return "";
         if (filterType === 'releaseDate' || filterType === 'addedAt') {
             const date = new Date(number);
             const month = (date.getUTCMonth() + 1).toString().padStart(2, '0');
@@ -686,7 +703,7 @@ export async function showCustomFilterModal(
             return `${year}-${month}-${day}`;
         } else if (filterType === 'durationMs') {
             return format.duration(number);
-        } else if (((filterType === 'playCount'))) {
+        } else if (filterType === 'playCount') {
             if (number >= 1000000000) {
                 return (isMin ? Math.floor(number / 10000000) / 100 : Math.ceil(number / 10000000) / 100) + "B";
             } else if (number >= 1000000) {
@@ -699,7 +716,7 @@ export async function showCustomFilterModal(
         return Math.round(number).toString();
     }
 
-    function parseFormattedNumber(formattedNumber) {
+    function parseFormattedNumber(formattedNumber: string) {
         if (!formattedNumber) return 0;
         formattedNumber = formattedNumber.trim();
 
@@ -708,14 +725,14 @@ export async function showCustomFilterModal(
             if (!isNaN(ts)) return ts;
         }
 
-        const durationMatch = formattedNumber.match(/^(\d+):(\d+)$/);
+        const durationMatch = /^(\d+):(\d+)$/.exec(formattedNumber);
         if (durationMatch) {
             const minutes = parseInt(durationMatch[1]);
             const seconds = parseInt(durationMatch[2]);
             return minutes * 60000 + seconds * 1000;
         }
 
-        const match = formattedNumber.match(/^([0-9.]+)([BMK])?$/i);
+        const match = /^([0-9.]+)([BMK])?$/i.exec(formattedNumber);
         if (!match) return 0;
 
         const numberPart = parseFloat(match[1]);
@@ -731,18 +748,18 @@ export async function showCustomFilterModal(
         }
     }
 
-    const setSegmentedValue = (id, val) => {
-        const control = modalContainer.querySelector<HTMLElement>(`#${id}`);
-        if (!control) return;
-        control.querySelectorAll<HTMLElement>('.segment-btn').forEach(b => b.classList.remove('active'));
-        const target = control.querySelector<HTMLElement>(`.segment-btn[data-value="${val}"]`);
+    const setSegmentedValue = (id: string, val: FilterMode) => {
+        const group = shadowRoot.querySelector<HTMLElement>(`#${id}`);
+        if (!group) return;
+        group.querySelectorAll<HTMLElement>('.segment-btn').forEach(b => b.classList.remove('active'));
+        const target = group.querySelector<HTMLElement>(`.segment-btn[data-value="${val}"]`);
         if (target) target.classList.add('active');
     };
 
     function updateSummary() {
-        const summaryWrapper = modalContainer.querySelector<HTMLElement>('#filter-summary-content');
+        const summaryWrapper = shadowRoot.querySelector<HTMLElement>('#filter-summary-content');
         if (!summaryWrapper) return;
-        const badges = [];
+        const badges: Array<{ text: string; clear: () => void }> = [];
 
         if (cfLikedMode === 'require') badges.push({ text: 'Only Liked', clear: () => { cfLikedMode = 'all'; setSegmentedValue('cf-liked-control', 'all'); debouncedUpdateTrackFilters(); } });
         else if (cfLikedMode === 'exclude') badges.push({ text: 'Exclude Liked', clear: () => { cfLikedMode = 'all'; setSegmentedValue('cf-liked-control', 'all'); debouncedUpdateTrackFilters(); } });
@@ -772,7 +789,7 @@ export async function showCustomFilterModal(
                 text: `Release Type: ${types}`,
                 clear: () => {
                     cfReleaseTypes = new Set(['album', 'ep', 'single', 'compilation']);
-                    modalContainer.querySelectorAll<HTMLElement>('#cf-release-types .pill-btn').forEach(b => b.classList.add('active'));
+                    shadowRoot.querySelectorAll<HTMLElement>('#cf-release-types .pill-btn').forEach(b => b.classList.add('active'));
                     debouncedUpdateTrackFilters();
                 }
             });
@@ -784,63 +801,64 @@ export async function showCustomFilterModal(
                 clear: () => {
                     cfSelectedKeys.clear();
                     cfPrimaryKeys.clear();
-                    modalContainer.querySelectorAll<HTMLElement>('.key-pill-btn').forEach(b => b.classList.remove('active', 'harmonic-active'));
+                    shadowRoot.querySelectorAll<HTMLElement>('.key-pill-btn').forEach(b => b.classList.remove('active', 'harmonic-active'));
                     debouncedUpdateTrackFilters();
                 }
             });
         }
 
-        if (cfRemoveDuplicates) badges.push({ text: 'Remove Duplicates', clear: () => { cfRemoveDuplicates = false; modalContainer.querySelector<HTMLInputElement>('#cf-remove-duplicates').checked = false; debouncedUpdateTrackFilters(); } });
-        if (cfOnePerArtist) badges.push({ text: 'One per Artist', clear: () => { cfOnePerArtist = false; modalContainer.querySelector<HTMLInputElement>('#cf-one-per-artist').checked = false; debouncedUpdateTrackFilters(); } });
-        if (cfRemoveTrashed) badges.push({ text: 'Remove Trashed', clear: () => { cfRemoveTrashed = false; modalContainer.querySelector<HTMLInputElement>('#cf-remove-trashed').checked = false; debouncedUpdateTrackFilters(); } });
+        if (cfRemoveDuplicates) badges.push({ text: 'Remove Duplicates', clear: () => { cfRemoveDuplicates = false; control<HTMLInputElement>('#cf-remove-duplicates').checked = false; debouncedUpdateTrackFilters(); } });
+        if (cfOnePerArtist) badges.push({ text: 'One per Artist', clear: () => { cfOnePerArtist = false; control<HTMLInputElement>('#cf-one-per-artist').checked = false; debouncedUpdateTrackFilters(); } });
+        if (cfRemoveTrashed) badges.push({ text: 'Remove Trashed', clear: () => { cfRemoveTrashed = false; control<HTMLInputElement>('#cf-remove-trashed').checked = false; debouncedUpdateTrackFilters(); } });
 
-        if (rangeFilterToggle && rangeFilterToggle.checked) {
-            modalContainer.querySelectorAll<HTMLElement>('.range-filter-block').forEach(block => {
+        if (rangeFilterToggle.checked) {
+            shadowRoot.querySelectorAll<HTMLElement>('.range-filter-block').forEach(block => {
                 if (block.dataset.disabled === "true") return;
 
                 const type = block.dataset.filterType;
+                if (!type) return;
                 const isDeferred = block.dataset.deferred === 'true';
+                const inputMin = requireControl<HTMLInputElement>(block, '.min-val');
+                const inputMax = requireControl<HTMLInputElement>(block, '.max-val');
 
                 if (isDeferred) {
-                    const minStr = block.querySelector<HTMLSelectElement>('.min-val').value.trim();
-                    const maxStr = block.querySelector<HTMLSelectElement>('.max-val').value.trim();
+                    const minStr = inputMin.value.trim();
+                    const maxStr = inputMax.value.trim();
 
                     if (minStr || maxStr) {
-                        const label = block.querySelector<HTMLElement>('.range-filter-title').textContent;
+                        const label = requireControl(block, '.range-filter-title').textContent;
                         badges.push({
                             text: `${label}: ${minStr || '0'} - ${maxStr || 'Max'}`,
                             clear: () => {
-                                block.querySelector<HTMLSelectElement>('.min-val').value = '';
-                                block.querySelector<HTMLSelectElement>('.max-val').value = '';
+                                inputMin.value = '';
+                                inputMax.value = '';
                                 debouncedUpdateTrackFilters();
                             }
                         });
                     }
                 } else {
-                    const sMin = block.querySelector<HTMLInputElement>('.slider-min');
-                    const sMax = block.querySelector<HTMLInputElement>('.slider-max');
+                    const sMin = requireControl<HTMLInputElement>(block, '.slider-min');
+                    const sMax = requireControl<HTMLInputElement>(block, '.slider-max');
 
-                    const rawMin = parseFloat(block.dataset.rawMin);
-                    const rawMax = parseFloat(block.dataset.rawMax);
-                    const currentMin = parseFloat(sMin.dataset.realValue);
-                    const currentMax = parseFloat(sMax.dataset.realValue);
+                    const rawMin = parseFloat(block.dataset.rawMin ?? '');
+                    const rawMax = parseFloat(block.dataset.rawMax ?? '');
+                    const currentMin = parseFloat(sMin.dataset.realValue ?? '');
+                    const currentMax = parseFloat(sMax.dataset.realValue ?? '');
 
                     if (currentMin > rawMin || currentMax < rawMax) {
-                        const label = block.querySelector<HTMLElement>('.range-filter-title').textContent;
-                        const minStr = block.querySelector<HTMLSelectElement>('.min-val').value;
-                        const maxStr = block.querySelector<HTMLSelectElement>('.max-val').value;
+                        const label = requireControl(block, '.range-filter-title').textContent;
 
                         badges.push({
-                            text: `${label}: ${minStr} - ${maxStr}`,
+                            text: `${label}: ${inputMin.value} - ${inputMax.value}`,
                             clear: () => {
                                 sMin.value = String(0);
                                 sMax.value = String(1000);
                                 sMin.dataset.realValue = String(rawMin);
                                 sMax.dataset.realValue = String(rawMax);
-                                block.querySelector<HTMLSelectElement>('.min-val').value = formatNumber(rawMin, true, type);
-                                block.querySelector<HTMLSelectElement>('.max-val').value = formatNumber(rawMax, false, type);
+                                inputMin.value = formatNumber(rawMin, true, type);
+                                inputMax.value = formatNumber(rawMax, false, type);
 
-                                if (block.updateGradient) block.updateGradient(null, null);
+                                rangeSliders.get(block)?.updateGradient(null, null);
 
                                 debouncedUpdateTrackFilters();
                             }
@@ -850,7 +868,7 @@ export async function showCustomFilterModal(
             });
         }
 
-        if (keywordFilterToggle && keywordFilterToggle.checked) {
+        if (keywordFilterToggle.checked) {
             const mode = keepMatchingMode ? 'Keep' : 'Exclude';
 
             if (titleAlbumKeywords.size > 0) {
@@ -866,7 +884,7 @@ export async function showCustomFilterModal(
                         text: `${mode} ${titleAlbumKeywords.size} ${target} keyword(s)`,
                         clear: () => {
                             titleAlbumKeywords.clear();
-                            modalContainer.querySelector<HTMLElement>("#titleAlbumKeywords .keyword-tags-container").innerHTML = "";
+                            control("#titleAlbumKeywords .keyword-tags-container").innerHTML = "";
                             persistKeywords();
                             debouncedUpdateTrackFilters();
                         }
@@ -879,7 +897,7 @@ export async function showCustomFilterModal(
                     text: `${mode} ${artistKeywords.size} Artist keyword(s)`,
                     clear: () => {
                         artistKeywords.clear();
-                        modalContainer.querySelector<HTMLElement>("#artistKeywords .keyword-tags-container").innerHTML = "";
+                        control("#artistKeywords .keyword-tags-container").innerHTML = "";
                         persistKeywords();
                         debouncedUpdateTrackFilters();
                     }
@@ -888,7 +906,7 @@ export async function showCustomFilterModal(
         }
 
         summaryWrapper.innerHTML = '';
-        const resetAllBtn = modalContainer.querySelector<HTMLButtonElement>('#resetAllFiltersBtn');
+        const resetAllBtn = shadowRoot.querySelector<HTMLButtonElement>('#resetAllFiltersBtn');
         if (badges.length === 0) {
             summaryWrapper.innerHTML = `<div style="color: #888; font-style: italic; font-size: 13px; height: 26px; display: flex; align-items: center; margin: 0;">No active filters.</div>`;
             if (resetAllBtn) resetAllBtn.style.display = 'none';
@@ -898,7 +916,7 @@ export async function showCustomFilterModal(
                 const badge = document.createElement("span");
                 badge.className = "summary-badge";
                 badge.innerHTML = `${b.text} <span class="badge-remove" style="margin-left: 6px; cursor: pointer; opacity: 0.7;" title="Remove Filter">&times;</span>`;
-                const removeBtn = badge.querySelector<HTMLElement>('.badge-remove');
+                const removeBtn = requireControl(badge, '.badge-remove');
                 removeBtn.addEventListener('click', () => { b.clear(); });
                 removeBtn.addEventListener('mouseenter', function() { this.style.opacity = '1'; });
                 removeBtn.addEventListener('mouseleave', function() { this.style.opacity = '0.7'; });
@@ -908,7 +926,7 @@ export async function showCustomFilterModal(
     }
 
     function persistKeywords() {
-        if (abortController.signal.aborted) return;
+        if (isClosed()) return;
         saveKeywords(localStorage, titleAlbumKeywords, artistKeywords);
     }
 
@@ -927,7 +945,7 @@ export async function showCustomFilterModal(
     }
 
     async function recomputeTrackFilters() {
-        if (abortController.signal.aborted) return;
+        if (isClosed()) return;
         const keywordFilterEnabled = keywordFilterToggle.checked;
         const keepMatching = keepMatchingMode;
         const filterTitle = titleToggle.checked;
@@ -941,50 +959,49 @@ export async function showCustomFilterModal(
 
         if (cfFollowedMode !== 'all' && !followedDataLoaded) {
             const followed = await metadata.getAllFollowedArtists();
-            if (abortController.signal.aborted) return;
-            followedArtistIds = new Set<ClientData>(followed.map(a => a.id));
+            if (isClosed()) return;
+            followedArtistIds = new Set(followed.map(a => a.id));
             followedDataLoaded = true;
         }
 
-        activeRanges = {};
+        activeRanges.clear();
         if (rangeFilterEnabled) {
-            modalContainer.querySelectorAll<HTMLElement>('.range-filter-block').forEach(block => {
+            shadowRoot.querySelectorAll<HTMLElement>('.range-filter-block').forEach(block => {
                 const type = block.dataset.filterType;
+                if (!type || block.dataset.disabled === 'true') return;
                 const isDeferred = block.dataset.deferred === 'true';
 
                 if (isDeferred) {
-                    const inputMin = block.querySelector<HTMLInputElement>('.min-val');
-                    const inputMax = block.querySelector<HTMLInputElement>('.max-val');
+                    const inputMin = requireControl<HTMLInputElement>(block, '.min-val');
+                    const inputMax = requireControl<HTMLInputElement>(block, '.max-val');
                     const minStr = inputMin.value.trim();
                     const maxStr = inputMax.value.trim();
 
                     if (minStr !== "" || maxStr !== "") {
-                        activeRanges[type] = {
+                        activeRanges.set(type, {
                             min: minStr !== "" ? parseFormattedNumber(minStr) : 0,
                             max: maxStr !== "" ? parseFormattedNumber(maxStr) : Infinity
-                        };
+                        });
                     }
                 } else {
-                    if (block.style.opacity === '0.5') return;
-                    const sMin = block.querySelector<HTMLElement>('.slider-min');
-                    const sMax = block.querySelector<HTMLElement>('.slider-max');
+                    const sMin = requireControl<HTMLInputElement>(block, '.slider-min');
+                    const sMax = requireControl<HTMLInputElement>(block, '.slider-max');
 
-                    const rawMin = parseFloat(block.dataset.rawMin);
-                    const rawMax = parseFloat(block.dataset.rawMax);
-                    const currentMin = parseFloat(sMin.dataset.realValue);
-                    const currentMax = parseFloat(sMax.dataset.realValue);
+                    const rawMin = parseFloat(block.dataset.rawMin ?? '');
+                    const rawMax = parseFloat(block.dataset.rawMax ?? '');
+                    const currentMin = parseFloat(sMin.dataset.realValue ?? '');
+                    const currentMax = parseFloat(sMax.dataset.realValue ?? '');
 
                     if (currentMin > rawMin || currentMax < rawMax) {
-                        activeRanges[type] = {
+                        activeRanges.set(type, {
                             min: currentMin,
                             max: currentMax
-                        };
+                        });
                     }
                 }
             });
         }
 
-        const nowMs = Date.now();
         let needsDeferredPop = false;
 
 
@@ -994,40 +1011,15 @@ export async function showCustomFilterModal(
             track.isRemovedByStatus = false;
 
             if (rangeFilterEnabled) {
-                for (const [type, limits] of Object.entries<ClientData>(activeRanges)) {
+                for (const [type, limits] of activeRanges) {
                     if (type === 'popularity' && !fetchPop) {
                         needsDeferredPop = true;
                         continue;
                     }
 
 
-                    let trackValue = 0;
-                    let hasValue = true;
-
-                    if (type === 'releaseDate' || type === 'addedAt') {
-                        if (!track[type]) {
-                            hasValue = false;
-                        } else {
-                            const trackDate = new Date(track[type]);
-                            if (type === 'releaseDate') {
-                                trackValue = Date.UTC(trackDate.getUTCFullYear(), trackDate.getUTCMonth(), trackDate.getUTCDate());
-                            } else {
-                                trackValue = Date.UTC(trackDate.getFullYear(), trackDate.getMonth(), trackDate.getDate());
-                            }
-                            if (isNaN(trackValue)) hasValue = false;
-                        }
-                    } else if (type === 'durationMs') {
-                        trackValue = track.durationMs || 0;
-                    } else if (type === 'playCount') {
-                        trackValue = parseInt(String(track.playCount), 10) || 0;
-                    } else if (type === 'popularity') {
-                        trackValue = track.popularity || 0;
-                    } else if (type.startsWith("features.")) {
-                        const feat = type.split('.')[1];
-                        trackValue = track.features?.[feat] ?? 0;
-                    }
-
-                    if (!hasValue || isNaN(trackValue) || trackValue < limits.min || trackValue > limits.max) {
+                    const trackValue = getRangeValue(track, type);
+                    if (Number.isNaN(trackValue) || trackValue < limits.min || trackValue > limits.max) {
                         track.isRemovedByRange = true;
                         break;
                     }
@@ -1046,8 +1038,8 @@ export async function showCustomFilterModal(
                                     ? new RegExp(`\\b${format.escapeRegExp(keyword)}\\b`, "i")
                                     : new RegExp(format.escapeRegExp(keyword), "i");
                                 return (
-                                    (filterTitle && regex.test(track.songTitle || track.name || "")) ||
-                                    (filterAlbum && regex.test(track.albumName || track.track?.album?.name || ""))
+                                    (filterTitle && regex.test(firstNonempty(track.songTitle, track.name) ?? '')) ||
+                                    (filterAlbum && regex.test(firstNonempty(track.albumName, track.track?.album?.name) ?? ''))
                                 );
                             });
 
@@ -1058,7 +1050,9 @@ export async function showCustomFilterModal(
                                 const regex = matchWholeWord
                                     ? new RegExp(`\\b${format.escapeRegExp(keyword)}\\b`, "i")
                                     : new RegExp(format.escapeRegExp(keyword), "i");
-                                return filterArtist && regex.test(track.allArtists || track.artistName || track.artists?.map(a => a.name).join(", ") || "");
+                                return filterArtist && regex.test(
+                                    firstNonempty(track.allArtists, track.artistName) ?? track.artists?.map(a => a.name).join(', ') ?? ''
+                                );
                             });
 
                     if (keepMatching) {
@@ -1074,7 +1068,7 @@ export async function showCustomFilterModal(
             }
 
             if (!track.isRemovedByRange && !track.isRemovedByKeyword) {
-                const rawTrackName = track.songTitle || track.name || "";
+                const rawTrackName = firstNonempty(track.songTitle, track.name) ?? '';
                 const isLive = metadata.versionPatterns.live.test(rawTrackName);
                 const isRemix = metadata.versionPatterns.remix.test(rawTrackName);
                 const isAcoustic = metadata.versionPatterns.acoustic.test(rawTrackName);
@@ -1098,9 +1092,9 @@ export async function showCustomFilterModal(
                 }
 
                 if (!track.isRemovedByStatus && cfReleaseTypes.size > 0 && cfReleaseTypes.size < 4) {
-                    const type = (track.albumType || track.album_type || track.track?.album?.album_type || 'album').toLowerCase();
-                    const albumName = (track.albumName || track.track?.album?.name || '').toLowerCase();
-                    const artist = (track.artistName || track.artists?.[0]?.name || '').toLowerCase();
+                    const type = (firstNonempty(track.albumType, track.album_type, track.track?.album?.album_type) ?? 'album').toLowerCase();
+                    const albumName = (firstNonempty(track.albumName, track.track?.album?.name) ?? '').toLowerCase();
+                    const artist = (firstNonempty(track.artistName, track.artists?.[0]?.name) ?? '').toLowerCase();
                     const isCompilation = type === 'compilation' || artist.includes('various artists');
                     const hasEPInName = /\bep\b/i.test(albumName);
 
@@ -1137,51 +1131,37 @@ export async function showCustomFilterModal(
                 }
 
                 if (!track.isRemovedByStatus && cfFollowedMode !== 'all') {
-                    let trackArtistIds = [];
-                    if (track.artistUris) trackArtistIds = track.artistUris.map(u => u.split(':')[2]);
-                    else if (track.artists) trackArtistIds = track.artists.map(a => a.id || (a.uri ? a.uri.split(':')[2] : null)).filter(Boolean);
+                    const trackArtistIds = track.artistUris?.map(uri => uri.split(':')[2])
+                        ?? track.artists?.map(artist => firstNonempty(artist.id, artist.uri?.split(':')[2]))
+                        ?? [];
 
-                    const isAnyFollowed = trackArtistIds.some(id => followedArtistIds.has(id));
+                    const isAnyFollowed = trackArtistIds.some(id => id !== undefined && followedArtistIds.has(id));
                     if (cfFollowedMode === 'require' && !isAnyFollowed) track.isRemovedByStatus = true;
                     if (cfFollowedMode === 'exclude' && isAnyFollowed) track.isRemovedByStatus = true;
                 }
 
                 if (!track.isRemovedByStatus && cfRemoveTrashed) {
                     if (trashSongsMap[track.uri]) track.isRemovedByStatus = true;
-                    if (!track.isRemovedByStatus && track.artistUris && track.artistUris.some(uri => trashArtistsMap[uri])) track.isRemovedByStatus = true;
+                    if (!track.isRemovedByStatus && track.artistUris?.some(uri => trashArtistsMap[uri])) track.isRemovedByStatus = true;
                 }
             }
         });
 
-        let survivingTracks = tracks.filter(t => !t.isRemovedByRange && !t.isRemovedByKeyword && !t.isRemovedByStatus);
+        let survivingTracks: Array<FilterTrack> = tracks.filter(t => !t.isRemovedByRange && !t.isRemovedByKeyword && !t.isRemovedByStatus);
 
         if ((cfRemoveDuplicates || cfOnePerArtist) && survivingTracks.length > 0) {
             if (!fetchPop) {
                 needsDeferredPop = true;
             } else {
                 const { unique } = await metadata.deduplicate(survivingTracks, cfOnePerArtist);
-                if (abortController.signal.aborted) return;
+                if (isClosed()) return;
                 markExcludedFilterRows(tracks, new Set(unique));
                 survivingTracks = unique;
             }
         }
 
         if (cfOnePerArtist && survivingTracks.length > 0) {
-            const artistBestTrack = new Map();
-            survivingTracks.forEach(track => {
-                const rawArtist = track.artists?.[0]?.name || track.artistName || "Unknown Artist";
-                const artistKey = rawArtist.toLowerCase().trim();
-                const currentBest = artistBestTrack.get(artistKey);
-                const getScore = (t) => {
-                    if (t.playCount !== "N/A" && t.playCount != null) return Number(t.playCount);
-                    return t.popularity || 0;
-                };
-                if (!currentBest || getScore(track) > getScore(currentBest)) {
-                    artistBestTrack.set(artistKey, track);
-                }
-            });
-            const bestSet = new Set(artistBestTrack.values());
-            markExcludedFilterRows(tracks, bestSet);
+            markExcludedFilterRows(tracks, new Set(getBestTracksPerArtist(survivingTracks)));
         }
 
         activeNeedsDeferredPop = needsDeferredPop;
@@ -1191,54 +1171,27 @@ export async function showCustomFilterModal(
 
         const finalSurvivingTracks = tracks.filter(t => !t.isRemoved);
 
-        modalContainer.querySelectorAll<HTMLElement>('.range-filter-block').forEach(block => {
+        shadowRoot.querySelectorAll<HTMLElement>('.range-filter-block').forEach(block => {
             const type = block.dataset.filterType;
-            if (!block.updateGradient || block.dataset.deferred === 'true' || block.dataset.disabled === 'true') return;
-
-            if (finalSurvivingTracks.length === 0) {
-                let p1 = (parseInt(block.querySelector<HTMLSelectElement>('.slider-min').value) / 1000) * 100;
-                block.updateGradient(p1, p1);
-                return;
-            }
+            const slider = rangeSliders.get(block);
+            if (!type || !slider || block.dataset.disabled === 'true') return;
 
             let minVal = Infinity;
             let maxVal = -Infinity;
 
-            for (const t of finalSurvivingTracks) {
-                let trackValue = NaN;
-                if (type === 'releaseDate' || type === 'addedAt') {
-                    if (t[type]) {
-                        const d = new Date(t[type]);
-                        if (type === 'releaseDate') {
-                            trackValue = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
-                        } else {
-                            trackValue = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
-                        }
-                    }
-                } else if (type === 'durationMs') {
-                    trackValue = t.durationMs || 0;
-                } else if (type === 'playCount') {
-                    trackValue = parseInt(String(t.playCount), 10) || 0;
-                } else if (type === 'popularity') {
-                    trackValue = t.popularity || 0;
-                } else if (type.startsWith("features.")) {
-                    const feat = type.split('.')[1];
-                    trackValue = t.features?.[feat] ?? 0;
-                }
-
-                if (!isNaN(trackValue)) {
+            for (const track of finalSurvivingTracks) {
+                const trackValue = getRangeValue(track, type);
+                if (!Number.isNaN(trackValue)) {
                     if (trackValue < minVal) minVal = trackValue;
                     if (trackValue > maxVal) maxVal = trackValue;
                 }
             }
 
             if (minVal === Infinity || maxVal === -Infinity) {
-                let p1 = (parseInt(block.querySelector<HTMLSelectElement>('.slider-min').value) / 1000) * 100;
-                block.updateGradient(p1, p1);
+                const p1 = Number(requireControl<HTMLInputElement>(block, '.slider-min').value);
+                slider.updateGradient(p1, p1);
             } else {
-                let sPosMin = block.valToPos(minVal);
-                let sPosMax = block.valToPos(maxVal);
-                block.updateGradient(sPosMin, sPosMax);
+                slider.updateGradient(slider.valToPos(minVal), slider.valToPos(maxVal));
             }
         });
 
@@ -1252,10 +1205,11 @@ export async function showCustomFilterModal(
         updateSummary();
     }
 
-    function initializeRangeFilters(signal) {
-        const blocks = modalContainer.querySelectorAll<HTMLElement>('.range-filter-block');
+    function initializeRangeFilters() {
+        const blocks = shadowRoot.querySelectorAll<HTMLElement>('.range-filter-block');
         blocks.forEach(block => {
             const type = block.dataset.filterType;
+            if (!type) return;
             const isDeferred = block.dataset.deferred === 'true';
 
             const scaleParams = calculateMinMax(tracks, type);
@@ -1263,11 +1217,7 @@ export async function showCustomFilterModal(
             block.dataset.rawMin = String(scaleParams.min);
             block.dataset.rawMax = String(scaleParams.max);
 
-            const isZeroRange = (scaleParams.min === scaleParams.max && type !== 'durationMs');
-
-            const shouldDisable = (isZeroRange);
-
-            if (shouldDisable) {
+            if (scaleParams.min === scaleParams.max && type !== 'durationMs') {
                 block.dataset.disabled = "true";
                 const titleEl = block.querySelector<HTMLElement>('.range-filter-title');
                 const inputsEl = block.querySelector<HTMLElement>('.range-filter-inputs');
@@ -1291,28 +1241,27 @@ export async function showCustomFilterModal(
                 if (trackEl) trackEl.style.pointerEvents = 'none';
             }
 
-            const inputMin = block.querySelector<HTMLInputElement>('.min-val');
-            const inputMax = block.querySelector<HTMLInputElement>('.max-val');
+            const inputMin = requireControl<HTMLInputElement>(block, '.min-val');
+            const inputMax = requireControl<HTMLInputElement>(block, '.max-val');
 
-            const attachWheelPrevent = (input, handler, minB, maxB) => {
+            const attachWheelPrevent = (input: HTMLInputElement, handler: () => void, minB: number, maxB: number) => {
                 if (input.type === 'number') {
-                    input.min = minB;
-                    input.max = maxB;
+                    input.min = String(minB);
+                    input.max = String(maxB);
                     input.addEventListener('wheel', (e) => {
-                        if (document.activeElement === input) {
-                            e.preventDefault();
-                            const stepAttr = input.getAttribute('step');
-                            const step = (stepAttr && stepAttr !== 'any') ? parseFloat(stepAttr) : 1;
-                            let val = parseFloat(input.value) || 0;
-                            val = e.deltaY < 0 ? val + step : val - step;
+                        if (e.deltaY === 0 || shadowRoot.activeElement !== input) return;
+                        e.preventDefault();
+                        const stepAttr = input.getAttribute('step');
+                        const step = (stepAttr && stepAttr !== 'any') ? parseFloat(stepAttr) : 1;
+                        let val = parseFloat(input.value) || 0;
+                        val = e.deltaY < 0 ? val + step : val - step;
 
-                            if (val < minB) val = minB;
-                            if (val > maxB) val = maxB;
+                        if (val < minB) val = minB;
+                        if (val > maxB) val = maxB;
 
-                            input.value = val;
-                            handler();
-                        }
-                    }, { passive: false });
+                        input.value = String(val);
+                        handler();
+                    }, { passive: false, signal });
                 }
             };
 
@@ -1327,20 +1276,20 @@ export async function showCustomFilterModal(
                 return;
             }
 
-            let minGap = type === 'durationMs' ? 1000 : (type.startsWith('features.') ? 1 : 0);
+            const minGap = type === 'durationMs' ? 1000 : (type.startsWith('features.') ? 1 : 0);
 
-            const sliderMin = block.querySelector<HTMLInputElement>('.slider-min');
-            const sliderMax = block.querySelector<HTMLInputElement>('.slider-max');
-            const trackEl = block.querySelector<HTMLElement>('.slider-track');
+            const sliderMin = requireControl<HTMLInputElement>(block, '.slider-min');
+            const sliderMax = requireControl<HTMLInputElement>(block, '.slider-max');
+            const trackEl = requireControl(block, '.slider-track');
 
-            const posToVal = (pos) => {
+            const posToVal = (pos: number) => {
                 if (pos <= 0) return scaleParams.min;
                 if (pos >= 1000) return scaleParams.max;
-                let mappedPos = pos / 1000;
+                const mappedPos = pos / 1000;
                 let val;
                 if (scaleParams.isLog) {
-                    let minL = Math.log(scaleParams.min + 1);
-                    let maxL = Math.log(scaleParams.max + 1);
+                    const minL = Math.log(scaleParams.min + 1);
+                    const maxL = Math.log(scaleParams.max + 1);
                     val = Math.exp(minL + mappedPos * (maxL - minL)) - 1;
 
                     if (val >= 100) {
@@ -1355,21 +1304,20 @@ export async function showCustomFilterModal(
                 return Math.round(val);
             };
 
-            const valToPos = (val) => {
+            const valToPos = (val: number) => {
                 if (val <= scaleParams.min) return 0;
                 if (val >= scaleParams.max) return 1000;
                 if (scaleParams.isLog) {
-                    let minL = Math.log(scaleParams.min + 1);
-                    let maxL = Math.log(scaleParams.max + 1);
+                    const minL = Math.log(scaleParams.min + 1);
+                    const maxL = Math.log(scaleParams.max + 1);
                     if (maxL === minL) return 0;
-                    let valL = Math.log(val + 1);
+                    const valL = Math.log(val + 1);
                     return Math.round(((valL - minL) / (maxL - minL)) * 1000);
-                } else {
-                    if (val <= scaleParams.visualMin) return 1;
-                    if (val >= scaleParams.visualMax) return 999;
-                    if (scaleParams.visualMax === scaleParams.visualMin) return 0;
-                    return Math.round(((val - scaleParams.visualMin) / (scaleParams.visualMax - scaleParams.visualMin)) * 1000);
                 }
+                if (val <= scaleParams.visualMin) return 1;
+                if (val >= scaleParams.visualMax) return 999;
+                if (scaleParams.visualMax === scaleParams.visualMin) return 0;
+                return Math.round(((val - scaleParams.visualMin) / (scaleParams.visualMax - scaleParams.visualMin)) * 1000);
             };
 
             sliderMin.min = String(0); sliderMin.max = String(1000); sliderMin.value = String(0);
@@ -1382,14 +1330,18 @@ export async function showCustomFilterModal(
             inputMax.value = formatNumber(scaleParams.max, false, type);
 
             let isTrackDragging = false;
-            let trueSurvivingMinPos = null;
-            let trueSurvivingMaxPos = null;
+            let trueSurvivingMinPos: number | null = null;
+            let trueSurvivingMaxPos: number | null = null;
             let syncedP1 = 0;
             let syncedP2 = 1000;
 
-            const fillColor = (newTrueMin = trueSurvivingMinPos, newTrueMax = trueSurvivingMaxPos, isFromFilterUpdate = false) => {
-                let currentP1 = parseInt(sliderMin.value);
-                let currentP2 = parseInt(sliderMax.value);
+            const fillColor = (
+                newTrueMin: number | null = trueSurvivingMinPos,
+                newTrueMax: number | null = trueSurvivingMaxPos,
+                isFromFilterUpdate = false
+            ) => {
+                const currentP1 = parseInt(sliderMin.value);
+                const currentP2 = parseInt(sliderMax.value);
 
                 if (isFromFilterUpdate) {
                     trueSurvivingMinPos = newTrueMin;
@@ -1410,31 +1362,33 @@ export async function showCustomFilterModal(
                     }
                 }
 
-                let p1 = (currentP1 / 1000) * 100;
-                let p2 = (currentP2 / 1000) * 100;
+                const p1 = (currentP1 / 1000) * 100;
+                const p2 = (currentP2 / 1000) * 100;
 
                 if (visualMin === null || visualMax === null) {
                     trackEl.style.background = `linear-gradient(to right, #4d4d4d 0%, #4d4d4d ${p1}%, #1ed760 ${p1}%, #1ed760 ${p2}%, #4d4d4d ${p2}%, #4d4d4d 100%)`;
                     return;
                 }
 
-                let s1 = (visualMin / 1000) * 100;
-                let s2 = (visualMax / 1000) * 100;
+                const s1 = (visualMin / 1000) * 100;
+                const s2 = (visualMax / 1000) * 100;
 
-                let dzLeftEnd = Math.max(p1, Math.min(s1, p2));
-                let dzRightStart = Math.min(p2, Math.max(s2, p1));
+                const dzLeftEnd = Math.max(p1, Math.min(s1, p2));
+                const dzRightStart = Math.min(p2, Math.max(s2, p1));
 
                 trackEl.style.background = `linear-gradient(to right, #4d4d4d 0%, #4d4d4d ${p1}%, #5a1919 ${p1}%, #5a1919 ${dzLeftEnd}%, #1ed760 ${dzLeftEnd}%, #1ed760 ${dzRightStart}%, #5a1919 ${dzRightStart}%, #5a1919 ${p2}%, #4d4d4d ${p2}%, #4d4d4d 100%)`;
             };
 
-            block.updateGradient = (min, max) => fillColor(min, max, true);
-            block.valToPos = valToPos;
+            rangeSliders.set(block, {
+                updateGradient: (min, max) => fillColor(min, max, true),
+                valToPos,
+            });
 
             const slideOne = () => {
                 sliderMin.style.zIndex = '10';
                 sliderMax.style.zIndex = '9';
 
-                let pos = parseInt(sliderMin.value);
+                const pos = parseInt(sliderMin.value);
                 let v = posToVal(pos);
 
                 if (type === 'releaseDate') {
@@ -1452,7 +1406,7 @@ export async function showCustomFilterModal(
                     }
                 }
 
-                let maxV = parseFloat(sliderMax.dataset.realValue);
+                const maxV = parseFloat(sliderMax.dataset.realValue ?? '');
                 if (maxV - v < minGap) {
                     v = Math.max(scaleParams.min, maxV - minGap);
                     sliderMin.value = String(valToPos(v));
@@ -1468,7 +1422,7 @@ export async function showCustomFilterModal(
                 sliderMax.style.zIndex = '10';
                 sliderMin.style.zIndex = '9';
 
-                let pos = parseInt(sliderMax.value);
+                const pos = parseInt(sliderMax.value);
                 let v = posToVal(pos);
 
                 if (type === 'releaseDate') {
@@ -1482,7 +1436,7 @@ export async function showCustomFilterModal(
                     }
                 }
 
-                let minV = parseFloat(sliderMin.dataset.realValue);
+                const minV = parseFloat(sliderMin.dataset.realValue ?? '');
                 if (v - minV < minGap) {
                     v = Math.min(scaleParams.max, minV + minGap);
                     sliderMax.value = String(valToPos(v));
@@ -1500,14 +1454,14 @@ export async function showCustomFilterModal(
                     v1 = format.parseDateFilterString(inputMin.value, false);
                     v2 = format.parseDateFilterString(inputMax.value, true);
 
-                    if (isNaN(v1)) v1 = parseFloat(sliderMin.dataset.realValue);
-                    if (isNaN(v2)) v2 = parseFloat(sliderMax.dataset.realValue);
+                    if (isNaN(v1)) v1 = parseFloat(sliderMin.dataset.realValue ?? '');
+                    if (isNaN(v2)) v2 = parseFloat(sliderMax.dataset.realValue ?? '');
                 } else {
                     v1 = parseFormattedNumber(inputMin.value);
                     v2 = parseFormattedNumber(inputMax.value);
 
-                    if (v1 === 0 && inputMin.value !== "0" && !inputMin.value.includes("0")) v1 = parseFloat(sliderMin.dataset.realValue);
-                    if (v2 === 0 && inputMax.value !== "0" && !inputMax.value.includes("0")) v2 = parseFloat(sliderMax.dataset.realValue);
+                    if (v1 === 0 && !inputMin.value.includes("0")) v1 = parseFloat(sliderMin.dataset.realValue ?? '');
+                    if (v2 === 0 && !inputMax.value.includes("0")) v2 = parseFloat(sliderMax.dataset.realValue ?? '');
                 }
 
                 v1 = Math.max(scaleParams.min, Math.min(v1, scaleParams.max));
@@ -1521,8 +1475,8 @@ export async function showCustomFilterModal(
                 inputMin.value = formatNumber(v1, true, type);
                 inputMax.value = formatNumber(v2, false, type);
 
-                sliderMin.dataset.realValue = v1;
-                sliderMax.dataset.realValue = v2;
+                sliderMin.dataset.realValue = String(v1);
+                sliderMax.dataset.realValue = String(v2);
 
                 sliderMin.value = String(valToPos(v1));
                 sliderMax.value = String(valToPos(v2));
@@ -1536,11 +1490,11 @@ export async function showCustomFilterModal(
                 debouncedUpdateTrackFilters();
             };
 
-            const handleTrackClick = (e) => {
+            const handleTrackClick = (e: MouseEvent) => {
                 const rect = trackEl.getBoundingClientRect();
                 let p = (e.clientX - rect.left) / rect.width;
                 p = Math.max(0, Math.min(1, p));
-                let pos = Math.round(p * 1000);
+                const pos = Math.round(p * 1000);
 
                 const d1 = Math.abs(pos - parseInt(sliderMin.value));
                 const d2 = Math.abs(pos - parseInt(sliderMax.value));
@@ -1549,8 +1503,8 @@ export async function showCustomFilterModal(
             };
 
             const snapHandles = () => {
-                sliderMin.value = String(valToPos(parseFloat(sliderMin.dataset.realValue)));
-                sliderMax.value = String(valToPos(parseFloat(sliderMax.dataset.realValue)));
+                sliderMin.value = String(valToPos(parseFloat(sliderMin.dataset.realValue ?? '')));
+                sliderMax.value = String(valToPos(parseFloat(sliderMax.dataset.realValue ?? '')));
                 fillColor();
             };
 
@@ -1586,7 +1540,7 @@ export async function showCustomFilterModal(
     function debouncedUpdateTrackFilters() {
         manuallyEditedRows.clear();
         filterUpdates.schedule(() => {
-            if (abortController.signal.aborted) return;
+            if (isClosed()) return;
             clearTimeout(observerRefreshTimeout);
             observerRefreshTimeout = setTimeout(setupIntersectionObserver, 100);
         }, reportFilterUpdateError);
@@ -1608,19 +1562,18 @@ export async function showCustomFilterModal(
         { group: 'Audio Features', id: 'features.speechiness', label: 'Speechiness', type: 'number' }
     ];
 
-    const availableCamelotKeys = new Set<ClientData>();
+    const availableCamelotKeys = new Set<string>();
     tracks.forEach(t => {
         const camelot = metadata.getCamelotKey(t.features);
         if (camelot) availableCamelotKeys.add(camelot);
     });
 
-    const camelotFilterEntries = [];
+    const camelotFilterEntries: Array<{ camelot: string; standard: string }> = [];
     for (let k = 0; k < 12; k++) {
         for (let m = 0; m <= 1; m++) {
             const camelot = format.key(k, m, 'camelot');
             const standard = format.key(k, m, 'standard');
-            const order = parseInt(camelot, 10) * 2 + (camelot.slice(-1) === 'B' ? 1 : 0);
-            camelotFilterEntries.push({ camelot, standard, order });
+            camelotFilterEntries.push({ camelot, standard });
         }
     }
     camelotFilterEntries.sort((a, b) => {
@@ -1633,8 +1586,8 @@ export async function showCustomFilterModal(
 
         const numA = parseInt(a.camelot, 10);
         const numB = parseInt(b.camelot, 10);
-        const isMajorA = a.camelot.slice(-1) === 'B';
-        const isMajorB = b.camelot.slice(-1) === 'B';
+        const isMajorA = a.camelot.endsWith('B');
+        const isMajorB = b.camelot.endsWith('B');
         const groupA = numA <= 6 ? 1 : 2;
         const groupB = numB <= 6 ? 1 : 2;
         if (groupA !== groupB) return groupA - groupB;
@@ -1736,16 +1689,16 @@ export async function showCustomFilterModal(
     overlay.appendChild(modalContainer);
 
     requestAnimationFrame(() => {
-        overlay.style.opacity = "1";
+        if (!isClosed()) overlay.style.opacity = "1";
     });
 
     updatePlaylistStats();
 
-    const controlsEl = modalContainer.querySelector<HTMLElement>('.top-right-controls');
-    const headerEl = modalContainer.querySelector<HTMLElement>('.sp-cf-header');
+    const controlsEl = shadowRoot.querySelector<HTMLElement>('.top-right-controls');
+    const headerEl = shadowRoot.querySelector<HTMLElement>('.sp-cf-header');
 
     const updatePosition = () => {
-        if (!controlsEl || !overlay.isConnected) return;
+        if (isClosed() || !controlsEl || !overlay.isConnected) return;
         const modalTop = modalContainer.getBoundingClientRect().top;
         const unshiftedTop = modalTop + 20;
 
@@ -1758,7 +1711,7 @@ export async function showCustomFilterModal(
         }
     };
 
-    const onKeyDown = (e) => {
+    const onKeyDown = (e: KeyboardEvent) => {
         if (e.key === 'Escape') {
             const hasVisibleAutocomplete = Array.from(shadowRoot.querySelectorAll<HTMLElement>('.keyword-autocomplete-dropdown')).some(el => el.style.display !== 'none' && el.offsetParent !== null);
             if (document.getElementById('boxsmix-confirmation-overlay') || hasVisibleAutocomplete || shadowRoot.querySelector<HTMLElement>('.load-keywords-dropdown, .sp-col-selector-dropdown') || document.querySelector<HTMLElement>('.load-keywords-dropdown, .sp-col-selector-dropdown')) return;
@@ -1770,22 +1723,15 @@ export async function showCustomFilterModal(
         }
     };
 
-    let isCleanedUp = false;
     const cleanup = () => {
-        if (isCleanedUp) return;
-        isCleanedUp = true;
+        if (isClosed()) return;
+        abortController.abort();
         clearTimeout(calculationTimeout);
         clearTimeout(observerRefreshTimeout);
         albumArtRetryTimers.forEach(timer => clearTimeout(timer));
         albumArtRetryTimers.clear();
-        if (observer) {
-            observer.disconnect();
-        }
+        observer?.disconnect();
         miniPlayer?.destroy();
-        window.removeEventListener('resize', updatePosition);
-        document.removeEventListener('keydown', onKeyDown);
-
-        abortController.abort();
 
         overlay.style.pointerEvents = "none";
         overlay.style.opacity = "0";
@@ -1793,28 +1739,36 @@ export async function showCustomFilterModal(
     };
     overlay._cleanup = cleanup;
 
-    window.addEventListener('resize', updatePosition);
-    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', updatePosition, { signal });
+    document.addEventListener('keydown', onKeyDown, { signal });
 
     requestAnimationFrame(updatePosition);
 
-    const closeBtn = modalContainer.querySelector<HTMLButtonElement>("#closeCustomFilterModalBtn");
+    const closeBtn = shadowRoot.querySelector<HTMLButtonElement>("#closeCustomFilterModalBtn");
     if (closeBtn) {
         closeBtn.addEventListener("click", (e) => {
             e.stopPropagation();
             cleanup();
-        });
+        }, { signal });
     }
 
-    tableBody = modalContainer.querySelector(".tracklist-table tbody");
-    setupTableEventListeners(tableBody, originalTracks, abortController.signal);
+    const tableBody = control<HTMLTableSectionElement>(".tracklist-table tbody");
+    const settingsLeftWrapper = control('.keyword-wrapper');
+    const keywordFilterToggle = control<HTMLInputElement>("#keywordFilterToggle");
+    const rangeFilterToggle = control<HTMLInputElement>("#rangeFilterToggle");
+    const titleToggle = control<HTMLInputElement>("#titleToggle");
+    const albumToggle = control<HTMLInputElement>("#albumToggle");
+    const artistToggle = control<HTMLInputElement>("#artistToggle");
+    const matchWholeWordToggle = control<HTMLInputElement>("#matchWholeWordToggle");
+    const maxRowsSelect = control<HTMLSelectElement>(".max-rows-select");
+    const filterModeRadios = shadowRoot.querySelectorAll<HTMLInputElement>('input[name="filterMode"]');
 
-    settingsLeftWrapper = modalContainer.querySelector('.keyword-wrapper');
-    keywordFilterToggle = modalContainer.querySelector("#keywordFilterToggle");
+    bindTableEvents();
 
-    modalContainer.querySelectorAll<HTMLElement>('.pill-btn').forEach(btn => {
+    shadowRoot.querySelectorAll<HTMLElement>('.pill-btn').forEach(btn => {
         btn.addEventListener('click', () => {
             const type = btn.dataset.type;
+            if (!type) return;
             if (btn.classList.contains('active')) {
                 if (cfReleaseTypes.size > 1) {
                     btn.classList.remove('active');
@@ -1836,18 +1790,19 @@ export async function showCustomFilterModal(
         });
     });
 
-    const harmonicGroup = (camelot) => {
+    const harmonicGroup = (camelot: string) => {
         const num = parseInt(camelot, 10);
         const letter = camelot.slice(-1);
         if (isNaN(num) || (letter !== 'A' && letter !== 'B')) return [camelot];
-        const wrap = (n) => ((n - 1 + 12) % 12) + 1;
+        const wrap = (n: number) => ((n - 1 + 12) % 12) + 1;
         const relative = letter === 'A' ? 'B' : 'A';
         return [`${num}${letter}`, `${wrap(num + 1)}${letter}`, `${wrap(num - 1)}${letter}`, `${num}${relative}`];
     };
 
     const updateKeyPillUI = () => {
-        modalContainer.querySelectorAll<HTMLElement>('.key-pill-btn').forEach(b => {
+        shadowRoot.querySelectorAll<HTMLElement>('.key-pill-btn').forEach(b => {
             const cam = b.dataset.camelot;
+            if (!cam) return;
             b.classList.remove('active', 'harmonic-active');
             if (cfPrimaryKeys.has(cam)) {
                 b.classList.add('active');
@@ -1868,9 +1823,10 @@ export async function showCustomFilterModal(
         updateKeyPillUI();
     };
 
-    modalContainer.querySelectorAll<HTMLElement>('.key-pill-btn').forEach(btn => {
+    shadowRoot.querySelectorAll<HTMLElement>('.key-pill-btn').forEach(btn => {
         btn.addEventListener('click', () => {
             const cam = btn.dataset.camelot;
+            if (!cam) return;
             if (cfPrimaryKeys.has(cam)) {
                 cfPrimaryKeys.delete(cam);
             } else {
@@ -1881,8 +1837,8 @@ export async function showCustomFilterModal(
         });
     });
 
-    const keyFilterHeaderBtn = modalContainer.querySelector<HTMLElement>('#keyFilterHeaderBtn');
-    const keyFilterBlock = modalContainer.querySelector<HTMLElement>('#keyFilterBlock');
+    const keyFilterHeaderBtn = shadowRoot.querySelector<HTMLElement>('#keyFilterHeaderBtn');
+    const keyFilterBlock = shadowRoot.querySelector<HTMLElement>('#keyFilterBlock');
     if (keyFilterHeaderBtn && keyFilterBlock) {
         keyFilterHeaderBtn.addEventListener('click', (e) => {
             if ((e.target as HTMLElement).closest<HTMLElement>('button:not(.caret-btn)') || (e.target as HTMLElement).closest<HTMLElement>('.tooltip-container')) return;
@@ -1897,7 +1853,7 @@ export async function showCustomFilterModal(
         });
     }
 
-    const cfHarmonicToggleBtn = modalContainer.querySelector<HTMLButtonElement>('#cfHarmonicToggleBtn');
+    const cfHarmonicToggleBtn = shadowRoot.querySelector<HTMLButtonElement>('#cfHarmonicToggleBtn');
     if (cfHarmonicToggleBtn) {
         cfHarmonicToggleBtn.addEventListener('click', (e) => {
             e.preventDefault();
@@ -1909,7 +1865,7 @@ export async function showCustomFilterModal(
         });
     }
 
-    const resetKeyFilterBtn = modalContainer.querySelector<HTMLButtonElement>('#resetKeyFilterBtn');
+    const resetKeyFilterBtn = shadowRoot.querySelector<HTMLButtonElement>('#resetKeyFilterBtn');
     if (resetKeyFilterBtn) {
         resetKeyFilterBtn.addEventListener('click', (e) => {
             e.preventDefault();
@@ -1921,14 +1877,17 @@ export async function showCustomFilterModal(
         });
     }
 
-    const setSegmented = (id, callback) => {
-        const control = modalContainer.querySelector<HTMLElement>(`#${id}`);
-        if (!control) return;
-        control.querySelectorAll<HTMLElement>('.segment-btn').forEach(btn => {
+    const setSegmented = (id: string, callback: (mode: FilterMode) => void) => {
+        const group = shadowRoot.querySelector<HTMLElement>(`#${id}`);
+        if (!group) return;
+        const buttons = group.querySelectorAll<HTMLElement>('.segment-btn');
+        buttons.forEach(btn => {
             btn.addEventListener('click', () => {
-                control.querySelectorAll<HTMLElement>('.segment-btn').forEach(b => b.classList.remove('active'));
+                const value = btn.dataset.value;
+                if (value !== 'all' && value !== 'require' && value !== 'exclude') return;
+                buttons.forEach(b => b.classList.remove('active'));
                 btn.classList.add('active');
-                callback(btn.dataset.value);
+                callback(value);
                 debouncedUpdateTrackFilters();
             });
         });
@@ -1942,21 +1901,17 @@ export async function showCustomFilterModal(
     setSegmented('cf-acoustic-control', val => cfAcousticMode = val);
     setSegmented('cf-instrumental-control', val => cfInstrumentalMode = val);
 
-    modalContainer.querySelector<HTMLInputElement>('#cf-remove-duplicates').addEventListener('change', e => { cfRemoveDuplicates = (e.target as HTMLInputElement).checked; debouncedUpdateTrackFilters(); });
-    modalContainer.querySelector<HTMLInputElement>('#cf-one-per-artist').addEventListener('change', e => { cfOnePerArtist = (e.target as HTMLInputElement).checked; debouncedUpdateTrackFilters(); });
-    modalContainer.querySelector<HTMLInputElement>('#cf-remove-trashed').addEventListener('change', e => { cfRemoveTrashed = (e.target as HTMLInputElement).checked; debouncedUpdateTrackFilters(); });
-    rangeFilterToggle = modalContainer.querySelector("#rangeFilterToggle");
-    filterModeRadios = modalContainer.querySelectorAll<HTMLInputElement>('input[name="filterMode"]');
-    titleToggle = modalContainer.querySelector("#titleToggle");
-    albumToggle = modalContainer.querySelector("#albumToggle");
-    const titleAlbumContainer = modalContainer.querySelector<HTMLElement>("#titleAlbumKeywords");
-    const artistContainer = modalContainer.querySelector<HTMLElement>("#artistKeywords");
-    matchWholeWordToggle = modalContainer.querySelector("#matchWholeWordToggle");
-    artistToggle = modalContainer.querySelector("#artistToggle");
-    maxRowsSelect = modalContainer.querySelector(".max-rows-select");
+    const duplicateToggle = control<HTMLInputElement>('#cf-remove-duplicates');
+    const onePerArtistToggle = control<HTMLInputElement>('#cf-one-per-artist');
+    const trashToggle = control<HTMLInputElement>('#cf-remove-trashed');
+    duplicateToggle.addEventListener('change', () => { cfRemoveDuplicates = duplicateToggle.checked; debouncedUpdateTrackFilters(); });
+    onePerArtistToggle.addEventListener('change', () => { cfOnePerArtist = onePerArtistToggle.checked; debouncedUpdateTrackFilters(); });
+    trashToggle.addEventListener('change', () => { cfRemoveTrashed = trashToggle.checked; debouncedUpdateTrackFilters(); });
+    const titleAlbumContainer = control("#titleAlbumKeywords");
+    const artistContainer = control("#artistKeywords");
 
-    const compactBtn = modalContainer.querySelector<HTMLButtonElement>('#compactModeToggleBtn');
-    const tracklistTable = modalContainer.querySelector<HTMLElement>('.tracklist-table');
+    const compactBtn = control<HTMLButtonElement>('#compactModeToggleBtn');
+    const tracklistTable = control('.tracklist-table');
 
     compactBtn.addEventListener('click', () => {
         isCompactMode = !isCompactMode;
@@ -1968,13 +1923,13 @@ export async function showCustomFilterModal(
         compactBtn.title = isCompactMode ? 'Switch to Normal View' : 'Switch to Compact View';
     });
 
-    keepMatchingMode = false;
     titleToggle.checked = localStorage.getItem(STORAGE_KEY_FILTER_TITLE) !== "false";
     albumToggle.checked = localStorage.getItem(STORAGE_KEY_FILTER_ALBUM) !== "false";
     artistToggle.checked = localStorage.getItem(STORAGE_KEY_FILTER_ARTIST) !== "false";
     matchWholeWord = localStorage.getItem(STORAGE_KEY_MATCH_WHOLE_WORD) === "true";
     const savedPageSize = localStorage.getItem(STORAGE_KEY_CUSTOM_FILTER_PAGE_SIZE);
-    maxRowsSelect.value = savedPageSize || "100";
+    maxRowsSelect.value = firstNonempty(savedPageSize) ?? "100";
+    if (!maxRowsSelect.value) maxRowsSelect.value = "100";
     matchWholeWordToggle.checked = matchWholeWord;
 
     pageSize = maxRowsSelect.value === "all" ? tracks.length : parseInt(maxRowsSelect.value);
@@ -1996,7 +1951,7 @@ export async function showCustomFilterModal(
         displayedTracks = tracks.slice(startIndex, isLastLoad ? tracks.length : pageSize);
         updateTable(displayedTracks);
 
-        const playlistWrapper = modalContainer.querySelector<HTMLElement>(".playlist-wrapper");
+        const playlistWrapper = shadowRoot.querySelector<HTMLElement>(".playlist-wrapper");
         if (playlistWrapper) {
             playlistWrapper.scrollTop = 0;
         }
@@ -2015,7 +1970,7 @@ export async function showCustomFilterModal(
     titleAlbumKeywords.forEach(keyword => ui.createKeywordTag(keyword, titleAlbumContainer, titleAlbumKeywords, onKeywordsChanged));
     artistKeywords.forEach(keyword => ui.createKeywordTag(keyword, artistContainer, artistKeywords, onKeywordsChanged));
 
-    const uniqueArtistNames = new Set<ClientData>();
+    const uniqueArtistNames = new Set<string>();
     tracks.forEach(t => {
         if (t.artists) t.artists.forEach(a => uniqueArtistNames.add(a.name));
         else if (t.artistName) uniqueArtistNames.add(t.artistName);
@@ -2023,13 +1978,13 @@ export async function showCustomFilterModal(
     });
     const autocompleteArtists = Array.from(uniqueArtistNames).filter(Boolean);
 
-    ui.setupKeywordInput(titleAlbumContainer, titleAlbumKeywords, onKeywordsChanged, abortController.signal, 'general');
-    ui.setupKeywordInput(artistContainer, artistKeywords, onKeywordsChanged, abortController.signal, 'artist', autocompleteArtists);
+    ui.setupKeywordInput(titleAlbumContainer, titleAlbumKeywords, onKeywordsChanged, signal, 'general');
+    ui.setupKeywordInput(artistContainer, artistKeywords, onKeywordsChanged, signal, 'artist', autocompleteArtists);
 
     updateSummary();
 
-    let currentSort = { key: null, direction: 'none' };
-    function updateHeaderText(header, direction) {
+    const currentSort: { key: string | null; direction: SortDirection } = { key: null, direction: 'none' };
+    function updateHeaderText(header: HTMLElement, direction: SortDirection) {
         const baseText = header.textContent.replace(' ▲', '').replace(' ▼', '');
 
         if (direction === 'none') {
@@ -2043,11 +1998,12 @@ export async function showCustomFilterModal(
     }
 
     function attachSortListeners() {
-        modalContainer.querySelectorAll<HTMLElement>(".tracklist-table th[data-sort-key]").forEach(header => {
+        shadowRoot.querySelectorAll<HTMLElement>(".tracklist-table th[data-sort-key]").forEach(header => {
             header.addEventListener('click', () => {
                 const sortKey = header.dataset.sortKey;
+                if (!sortKey) return;
 
-                modalContainer.querySelectorAll<HTMLElement>(".tracklist-table th[data-sort-key]").forEach(h => {
+                shadowRoot.querySelectorAll<HTMLElement>(".tracklist-table th[data-sort-key]").forEach(h => {
                     if (h !== header) {
                         updateHeaderText(h, 'none');
                     }
@@ -2063,13 +2019,9 @@ export async function showCustomFilterModal(
 
                 updateHeaderText(header, currentSort.direction);
 
-                let sortedTracks;
-                if (currentSort.direction === 'none') {
-                    sortedTracks = [...originalTracks];
-                } else {
-                    sortedTracks = sortTracks(tracks, currentSort.key, currentSort.direction);
-                }
-                tracks = sortedTracks;
+                tracks = currentSort.direction === 'none'
+                    ? [...originalTracks]
+                    : sortTracks(tracks, currentSort.key, currentSort.direction);
                 startIndex = 0;
                 isFirstLoad = true;
                 isLastLoad = tracks.length <= pageSize + paginationThreshold;
@@ -2082,28 +2034,27 @@ export async function showCustomFilterModal(
     updateTable(displayedTracks);
     attachSortListeners();
 
-    const viewControls = modalContainer.querySelector<HTMLElement>(".view-controls-container");
+    const viewControls = shadowRoot.querySelector<HTMLElement>(".view-controls-container");
     if (viewControls) viewControls.style.display = "flex";
 
     miniPlayer = playback.createMiniPlayerController({
       root: shadowRoot,
       rightSlotContent: viewControls,
-      signal: abortController.signal,
+      signal: signal,
       onTrackChange: (uri) => {
         currentPlayingUri = uri;
-        if (!tableBody) return;
-        const rows = tableBody.querySelectorAll("tr[data-track-uri]");
+        const rows = tableBody.querySelectorAll<HTMLTableRowElement>("tr[data-track-uri]");
         rows.forEach(r => r.classList.toggle("is-playing", r.dataset.trackUri === uri));
       }
     });
 
-    if (abortController.signal.aborted) return;
+    if (isClosed()) return;
 
-    const playerWrapper = modalContainer.querySelector<HTMLElement>(".playlist-player-wrapper");
+    const playerWrapper = shadowRoot.querySelector<HTMLElement>(".playlist-player-wrapper");
     if (playerWrapper) playerWrapper.appendChild(miniPlayer.element);
 
     const refreshColumns = () => {
-        const thead = modalContainer.querySelector<HTMLElement>(".tracklist-table thead tr");
+        const thead = shadowRoot.querySelector<HTMLElement>(".tracklist-table thead tr");
         if (thead) {
             thead.innerHTML = getHeadersHtml(currentColumnLayout);
             attachSortListeners();
@@ -2115,11 +2066,11 @@ export async function showCustomFilterModal(
         updateTable(displayedTracks);
     };
 
-    modalContainer.querySelector<HTMLButtonElement>("#manageColumnsBtn").addEventListener("click", () => {
+    control<HTMLButtonElement>("#manageColumnsBtn").addEventListener("click", () => {
         showColumnManagementModal(currentColumnLayout, {
             formats: columnFormats,
             saveSettings,
-            signal: abortController.signal,
+            signal: signal,
             onSave: (newLayout) => {
                 currentColumnLayout = newLayout;
                 localStorage.setItem(STORAGE_KEY_COLUMN_LAYOUT, JSON.stringify(currentColumnLayout));
@@ -2129,16 +2080,16 @@ export async function showCustomFilterModal(
         });
     });
 
-    initializeRangeFilters(abortController.signal);
+    initializeRangeFilters();
 
     rangeFiltersConfig.forEach(cfg => {
         if (cfg.type === 'date') {
-            ui.setupDatePicker(modalContainer, `cf-min-val-${cfg.id.replace('.','-')}`, `cf-min-picker-${cfg.id.replace('.','-')}`, `cf-min-btn-${cfg.id.replace('.','-')}`);
-            ui.setupDatePicker(modalContainer, `cf-max-val-${cfg.id.replace('.','-')}`, `cf-max-picker-${cfg.id.replace('.','-')}`, `cf-max-btn-${cfg.id.replace('.','-')}`);
+            ui.setupDatePicker(shadowRoot, `cf-min-val-${cfg.id.replace('.','-')}`, `cf-min-picker-${cfg.id.replace('.','-')}`, `cf-min-btn-${cfg.id.replace('.','-')}`);
+            ui.setupDatePicker(shadowRoot, `cf-max-val-${cfg.id.replace('.','-')}`, `cf-max-picker-${cfg.id.replace('.','-')}`, `cf-max-btn-${cfg.id.replace('.','-')}`);
         }
     });
 
-    modalContainer.querySelector<HTMLButtonElement>('#resetTrackVersionsBtn').addEventListener('click', (e) => {
+    control<HTMLButtonElement>('#resetTrackVersionsBtn').addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
 
@@ -2154,7 +2105,7 @@ export async function showCustomFilterModal(
         debouncedUpdateTrackFilters();
     });
 
-    modalContainer.querySelector<HTMLButtonElement>('#resetTrackStatusBtn').addEventListener('click', (e) => {
+    control<HTMLButtonElement>('#resetTrackStatusBtn').addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
 
@@ -2178,28 +2129,25 @@ export async function showCustomFilterModal(
         setSegmentedValue('cf-instrumental-control', 'all');
 
         cfReleaseTypes = new Set(['album', 'ep', 'single', 'compilation']);
-        modalContainer.querySelectorAll<HTMLElement>('#cf-release-types .pill-btn').forEach(b => b.classList.add('active'));
+        shadowRoot.querySelectorAll<HTMLElement>('#cf-release-types .pill-btn').forEach(b => b.classList.add('active'));
 
         cfSelectedKeys.clear();
         cfPrimaryKeys.clear();
-        modalContainer.querySelectorAll<HTMLElement>('.key-pill-btn').forEach(b => b.classList.remove('active', 'harmonic-active'));
+        shadowRoot.querySelectorAll<HTMLElement>('.key-pill-btn').forEach(b => b.classList.remove('active', 'harmonic-active'));
 
         cfRemoveDuplicates = false;
-        const dupToggle = modalContainer.querySelector<HTMLInputElement>('#cf-remove-duplicates');
-        if (dupToggle) dupToggle.checked = false;
+        duplicateToggle.checked = false;
 
         cfOnePerArtist = false;
-        const artistToggleInput = modalContainer.querySelector<HTMLInputElement>('#cf-one-per-artist');
-        if (artistToggleInput) artistToggleInput.checked = false;
+        onePerArtistToggle.checked = false;
 
         cfRemoveTrashed = false;
-        const trashToggle = modalContainer.querySelector<HTMLInputElement>('#cf-remove-trashed');
-        if (trashToggle) trashToggle.checked = false;
+        trashToggle.checked = false;
 
         debouncedUpdateTrackFilters();
     });
 
-    modalContainer.querySelector<HTMLButtonElement>('#resetAllFiltersBtn').addEventListener('click', (e) => {
+    control<HTMLButtonElement>('#resetAllFiltersBtn').addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
 
@@ -2226,38 +2174,38 @@ export async function showCustomFilterModal(
         setSegmentedValue('cf-instrumental-control', 'all');
 
         cfReleaseTypes = new Set(['album', 'ep', 'single', 'compilation']);
-        modalContainer.querySelectorAll<HTMLElement>('#cf-release-types .pill-btn').forEach(b => b.classList.add('active'));
+        shadowRoot.querySelectorAll<HTMLElement>('#cf-release-types .pill-btn').forEach(b => b.classList.add('active'));
 
         cfSelectedKeys.clear();
         cfPrimaryKeys.clear();
-        modalContainer.querySelectorAll<HTMLElement>('.key-pill-btn').forEach(b => b.classList.remove('active', 'harmonic-active'));
+        shadowRoot.querySelectorAll<HTMLElement>('.key-pill-btn').forEach(b => b.classList.remove('active', 'harmonic-active'));
 
         cfRemoveDuplicates = false;
-        const dupToggle = modalContainer.querySelector<HTMLInputElement>('#cf-remove-duplicates');
-        if (dupToggle) dupToggle.checked = false;
+        duplicateToggle.checked = false;
 
         cfOnePerArtist = false;
-        const artistToggleInput = modalContainer.querySelector<HTMLInputElement>('#cf-one-per-artist');
-        if (artistToggleInput) artistToggleInput.checked = false;
+        onePerArtistToggle.checked = false;
 
         cfRemoveTrashed = false;
-        const trashToggle = modalContainer.querySelector<HTMLInputElement>('#cf-remove-trashed');
-        if (trashToggle) trashToggle.checked = false;
+        trashToggle.checked = false;
 
-        modalContainer.querySelectorAll<HTMLElement>('.range-filter-block').forEach(block => {
+        shadowRoot.querySelectorAll<HTMLElement>('.range-filter-block').forEach(block => {
             if (block.dataset.disabled === "true") return;
 
             const type = block.dataset.filterType;
+            if (!type) return;
             const isDeferred = block.dataset.deferred === 'true';
+            const inputMin = requireControl<HTMLInputElement>(block, '.min-val');
+            const inputMax = requireControl<HTMLInputElement>(block, '.max-val');
 
             if (isDeferred) {
-                block.querySelector<HTMLSelectElement>('.min-val').value = '';
-                block.querySelector<HTMLSelectElement>('.max-val').value = '';
+                inputMin.value = '';
+                inputMax.value = '';
             } else {
-                const rawMin = parseFloat(block.dataset.rawMin);
-                const rawMax = parseFloat(block.dataset.rawMax);
-                const sMin = block.querySelector<HTMLInputElement>('.slider-min');
-                const sMax = block.querySelector<HTMLInputElement>('.slider-max');
+                const rawMin = parseFloat(block.dataset.rawMin ?? '');
+                const rawMax = parseFloat(block.dataset.rawMax ?? '');
+                const sMin = requireControl<HTMLInputElement>(block, '.slider-min');
+                const sMax = requireControl<HTMLInputElement>(block, '.slider-max');
 
                 sMin.value = String(0);
                 sMax.value = String(1000);
@@ -2267,8 +2215,8 @@ export async function showCustomFilterModal(
                 sMin.style.zIndex = '9';
                 sMax.style.zIndex = '10';
 
-                block.querySelector<HTMLSelectElement>('.min-val').value = formatNumber(rawMin, true, type);
-                block.querySelector<HTMLSelectElement>('.max-val').value = formatNumber(rawMax, false, type);
+                inputMin.value = formatNumber(rawMin, true, type);
+                inputMax.value = formatNumber(rawMax, false, type);
 
                 if (type === 'releaseDate' || type === 'addedAt') {
                     const minPicker = block.querySelector<HTMLInputElement>('.date-picker-hidden[id^="cf-min-picker"]');
@@ -2277,14 +2225,13 @@ export async function showCustomFilterModal(
                     if (maxPicker) maxPicker.value = '';
                 }
 
-                if (block.updateGradient) block.updateGradient(null, null);
+                rangeSliders.get(block)?.updateGradient(null, null);
             }
         });
 
-        const kwToggle = modalContainer.querySelector<HTMLInputElement>('#keywordFilterToggle');
-        if (kwToggle && kwToggle.checked) {
-            kwToggle.checked = false;
-            kwToggle.dispatchEvent(new Event('change'));
+        if (keywordFilterToggle.checked) {
+            keywordFilterToggle.checked = false;
+            keywordFilterToggle.dispatchEvent(new Event('change'));
         }
 
         debouncedUpdateTrackFilters();
@@ -2294,18 +2241,18 @@ export async function showCustomFilterModal(
         updateTrackFilters();
     });
 
-    matchWholeWordToggle.addEventListener("change", (e) => {
-        matchWholeWord = e.target.checked;
+    matchWholeWordToggle.addEventListener("change", () => {
+        matchWholeWord = matchWholeWordToggle.checked;
         localStorage.setItem(STORAGE_KEY_MATCH_WHOLE_WORD, String(matchWholeWord));
         updateTrackFilters();
     });
 
     settingsLeftWrapper.classList.toggle('disabled', !keywordFilterToggle.checked);
 
-    keywordFilterToggle.addEventListener("change", (e) => {
-        settingsLeftWrapper.classList.toggle('disabled', !e.target.checked);
+    keywordFilterToggle.addEventListener("change", () => {
+        settingsLeftWrapper.classList.toggle('disabled', !keywordFilterToggle.checked);
 
-        if (!e.target.checked) {
+        if (!keywordFilterToggle.checked) {
             tracks.forEach(track => {
                 track.isRemovedByKeyword = false;
             });
@@ -2320,13 +2267,13 @@ export async function showCustomFilterModal(
     });
 
     filterModeRadios.forEach(radio => {
-        radio.addEventListener("change", (e) => {
-            keepMatchingMode = e.target.value === "keep";
+        radio.addEventListener("change", () => {
+            keepMatchingMode = radio.value === "keep";
             updateTrackFilters();
         });
     });
 
-    const titleAlbumInput = modalContainer.querySelector<HTMLInputElement>("#titleAlbumKeywords .keyword-input");
+    const titleAlbumInput = shadowRoot.querySelector<HTMLInputElement>("#titleAlbumKeywords .keyword-input");
     const updateTitleAlbumPlaceholder = () => {
         if (!titleAlbumInput) return;
         const tOn = titleToggle.checked;
@@ -2354,15 +2301,10 @@ export async function showCustomFilterModal(
 
     updateTitleAlbumPlaceholder();
 
-    const sortTypeSelect = modalContainer.querySelector<HTMLSelectElement>(".sort-type-select");
-    let selectedSortType = "default";
+    const sortTypeSelect = control<HTMLSelectElement>(".sort-type-select");
     let isAscending = false;
 
-    sortTypeSelect.addEventListener("change", () => {
-        selectedSortType = sortTypeSelect.value;
-    });
-
-    const sortDirectionBtn = modalContainer.querySelector<HTMLButtonElement>('#sortDirectionBtn');
+    const sortDirectionBtn = control<HTMLButtonElement>('#sortDirectionBtn');
     const updateSortDirectionIcon = () => {
         sortDirectionBtn.innerHTML = ui.getSortArrowSvg(isAscending).outerHTML;
         const svg = sortDirectionBtn.querySelector('svg');
@@ -2379,40 +2321,40 @@ export async function showCustomFilterModal(
         updateSortDirectionIcon();
     });
 
-    modalContainer.querySelectorAll<HTMLElement>('.sp-tab-btn').forEach(btn => {
+    shadowRoot.querySelectorAll<HTMLElement>('.sp-tab-btn').forEach(btn => {
         btn.addEventListener('click', () => {
-            modalContainer.querySelectorAll<HTMLElement>('.sp-tab-btn').forEach(b => b.classList.remove('active'));
-            modalContainer.querySelectorAll<HTMLElement>('.sp-tab-content').forEach(c => c.classList.remove('active'));
+            const content = shadowRoot.querySelector<HTMLElement>(`#tab-${btn.dataset.tab}`);
+            if (!content) return;
+            shadowRoot.querySelectorAll<HTMLElement>('.sp-tab-btn').forEach(b => b.classList.remove('active'));
+            shadowRoot.querySelectorAll<HTMLElement>('.sp-tab-content').forEach(c => c.classList.remove('active'));
             btn.classList.add('active');
-            modalContainer.querySelector<HTMLElement>(`#tab-${btn.dataset.tab}`).classList.add('active');
+            content.classList.add('active');
         });
     });
 
-    function setupTableEventListeners(tableBody, originalTracks, signal) {
-      if (!tableBody) return;
-
+    function bindTableEvents() {
       let isRemoveDragging = false;
       let dragTargetState = false;
-      let lastProcessedRowIndex = null;
-      let activeRow = null;
+      let lastProcessedRowIndex: string | undefined;
+      let activeRow: HTMLTableRowElement | null = null;
       let statsScheduled = false;
 
       const scheduleStatsUpdate = () => {
         if (statsScheduled) return;
         statsScheduled = true;
         requestAnimationFrame(() => {
-          updatePlaylistStats();
+          if (!isClosed()) updatePlaylistStats();
           statsScheduled = false;
         });
       };
 
-      const getTrackFromRow = (row) => {
-        if (!row || row.classList.contains("load-more-row")) return null;
-        const idx = parseInt(row.dataset.rowIndex, 10);
-        return (!isNaN(idx) && originalTracks[idx]) ? originalTracks[idx] : originalTracks.find(t => t.uri === row.dataset.trackUri);
+      const getTrackFromRow = (row: HTMLTableRowElement) => {
+        const idx = parseInt(row.dataset.rowIndex ?? '', 10);
+        const track = idx >= 0 ? originalTracks.at(idx) : undefined;
+        return track ?? originalTracks.find(t => t.uri === row.dataset.trackUri);
       };
 
-      const applyRowRemovalState = (row, track, targetState) => {
+      const applyRowRemovalState = (row: HTMLTableRowElement, track: ModalTrack, targetState: boolean) => {
         if (track.isRemoved === targetState) return false;
         track.isRemoved = targetState;
         manuallyEditedRows.add(track);
@@ -2423,10 +2365,11 @@ export async function showCustomFilterModal(
       };
 
       tableBody.addEventListener("mousedown", (event) => {
-        if (event.button !== 0) return;
+        if (event.button !== 0 || !(event.target instanceof Element)) return;
         const actionsCell = event.target.closest(".actions-col");
         if (!actionsCell) return;
         const row = actionsCell.closest("tr");
+        if (!row) return;
         const track = getTrackFromRow(row);
         if (!track) return;
         event.preventDefault();
@@ -2436,14 +2379,15 @@ export async function showCustomFilterModal(
         if (applyRowRemovalState(row, track, dragTargetState)) {
           scheduleStatsUpdate();
         }
-      });
+      }, { signal });
 
       tableBody.addEventListener("mouseover", (event) => {
-        if (!isRemoveDragging) return;
+        if (!isRemoveDragging || !(event.target instanceof Element)) return;
         const actionsCell = event.target.closest(".actions-col");
         if (!actionsCell) return;
         const row = actionsCell.closest("tr");
-        const rowId = row?.dataset.rowIndex ?? row?.dataset.trackUri;
+        if (!row) return;
+        const rowId = row.dataset.rowIndex ?? row.dataset.trackUri;
         if (!rowId || rowId === lastProcessedRowIndex) return;
         lastProcessedRowIndex = rowId;
         const track = getTrackFromRow(row);
@@ -2451,12 +2395,12 @@ export async function showCustomFilterModal(
         if (applyRowRemovalState(row, track, dragTargetState)) {
           scheduleStatsUpdate();
         }
-      });
+      }, { signal });
 
       const stopDragging = () => {
         if (isRemoveDragging) {
           isRemoveDragging = false;
-          lastProcessedRowIndex = null;
+          lastProcessedRowIndex = undefined;
           updatePlaylistStats();
         }
       };
@@ -2465,6 +2409,7 @@ export async function showCustomFilterModal(
       window.addEventListener("blur", stopDragging, { signal });
 
       tableBody.addEventListener("click", (event) => {
+        if (!(event.target instanceof Element)) return;
         const actionsCell = event.target.closest(".actions-col");
         if (actionsCell) {
           if (event.detail > 0) {
@@ -2473,6 +2418,7 @@ export async function showCustomFilterModal(
             return;
           }
           const row = actionsCell.closest("tr");
+          if (!row) return;
           const track = getTrackFromRow(row);
           if (track) {
             applyRowRemovalState(row, track, !track.isRemoved);
@@ -2486,9 +2432,10 @@ export async function showCustomFilterModal(
         if (activeRow) activeRow.classList.remove("active");
         row.classList.add("active");
         activeRow = row;
-      });
+      }, { signal });
 
       tableBody.addEventListener("dblclick", (event) => {
+        if (!(event.target instanceof Element)) return;
         if (event.target.closest(".actions-col")) return;
         const row = event.target.closest("tr");
         if (!row || row.classList.contains("load-more-row")) return;
@@ -2498,19 +2445,19 @@ export async function showCustomFilterModal(
           row.classList.add("active");
           activeRow = row;
           const track = getTrackFromRow(row);
-          miniPlayer?.playTrack(trackUri, track);
+          miniPlayer?.playTrack(trackUri, track ?? { uri: trackUri });
         }
-      });
+      }, { signal });
     }
 
     let isSubmitting = false;
     const executeAction = async (actionType: FilterAction) => {
-        if (isSubmitting || abortController.signal.aborted) return;
+        if (isSubmitting || isClosed()) return;
         isSubmitting = true;
         let processing = false;
         try {
             await filterUpdates.flush();
-            if (abortController.signal.aborted) return;
+            if (isClosed()) return;
 
             if (actionType === 'modify' && tracks.some(track => !track.isRemoved)) {
                 const userChoice = await ui.confirmModify({
@@ -2525,7 +2472,7 @@ export async function showCustomFilterModal(
                 if (userChoice === 'neutral') actionType = 'create';
 
                 await filterUpdates.flush();
-                if (abortController.signal.aborted) return;
+                if (isClosed()) return;
             }
 
             let filteredTracks = tracks.filter(track => !track.isRemoved);
@@ -2539,7 +2486,7 @@ export async function showCustomFilterModal(
             ui.setButtonProcessing(true);
             setProgress("0%");
 
-            selectedSortType = sortTypeSelect.value;
+            const selectedSortType = sortTypeSelect.value;
 
             const needsPop = (!fetchPop) && (
                 activeNeedsDeferredPop ||
@@ -2561,16 +2508,11 @@ export async function showCustomFilterModal(
             }
 
             if (activeNeedsDeferredPop) {
-                if (rangeFilterToggle.checked) {
-                    filteredTracks = filteredTracks.filter(t => {
-                        for (const [type, limits] of Object.entries<ClientData>(activeRanges)) {
-                            let trackValue = 0;
-                            if (type === 'popularity') trackValue = t.popularity || 0;
-                            else continue;
-
-                            if (trackValue < limits.min || trackValue > limits.max) return false;
-                        }
-                        return true;
+                const popularityLimits = rangeFilterToggle.checked ? activeRanges.get('popularity') : undefined;
+                if (popularityLimits) {
+                    filteredTracks = filteredTracks.filter(track => {
+                        const popularity = firstNonempty(track.popularity) ?? 0;
+                        return !(popularity < popularityLimits.min || popularity > popularityLimits.max);
                     });
                 }
 
@@ -2581,40 +2523,30 @@ export async function showCustomFilterModal(
                 }
 
                 if (cfOnePerArtist) {
-                    const artistBestTrack = new Map();
-                    filteredTracks.forEach(track => {
-                        const rawArtist = track.artists?.[0]?.name || track.artistName || "Unknown Artist";
-                        const artistKey = rawArtist.toLowerCase().trim();
-                        const currentBest = artistBestTrack.get(artistKey);
-                        const getScore = (t) => {
-                            if (t.playCount !== "N/A" && t.playCount != null) return Number(t.playCount);
-                            return t.popularity || 0;
-                        };
-                        if (!currentBest || getScore(track) > getScore(currentBest)) {
-                            artistBestTrack.set(artistKey, track);
-                        }
-                    });
-                    filteredTracks = Array.from(artistBestTrack.values());
+                    filteredTracks = getBestTracksPerArtist(filteredTracks);
                 }
             }
 
-            let sortedTracksForPlaylist;
+            let sortedTracksForPlaylist: Array<FilterTrack>;
 
             if (selectedSortType === "default") {
-                sortedTracksForPlaylist = [...filteredTracks].sort((a, b) => a.originalIndex - b.originalIndex);
+                sortedTracksForPlaylist = sortTracks(filteredTracks, 'index', 'ascending');
             } else if (selectedSortType === "current") {
                 sortedTracksForPlaylist = [...filteredTracks];
             } else if (selectedSortType === "shuffle") {
                 if (isEnergyWaveShuffleEnabled()) {
                     setProgress("Audio...");
-                    const trackIds = filteredTracks.map(t => URI.isLocal(t.uri) ? null : (t.trackId || (t.uri ? t.uri.split(':')[2] : null))).filter(Boolean);
+                    const getAudioTrackId = (track: FilterTrack) => URI.isLocal(track.uri)
+                        ? undefined
+                        : firstNonempty(track.trackId, track.uri.split(':')[2]);
+                    const trackIds = filteredTracks.map(getAudioTrackId).filter(id => id !== undefined);
                     const allStats = await metadata.getBatchTrackStats(trackIds, (p) => { setProgress(`Audio ${Math.floor(p)}%`); });
-                    const tracksWithFeatures = filteredTracks.map(t => {
-                        const id = URI.isLocal(t.uri) ? null : (t.trackId || (t.uri ? t.uri.split(':')[2] : null));
-                        return { ...t, features: id ? allStats[id] : null };
+                    const tracksWithFeatures = filteredTracks.map(track => {
+                        const id = getAudioTrackId(track);
+                        return { ...track, features: id ? allStats[id] : undefined };
                     });
-                    const withData = tracksWithFeatures.filter(t => t.features && t.features.energy != null);
-                    const withoutData = tracksWithFeatures.filter(t => !t.features || t.features.energy == null);
+                    const withData = tracksWithFeatures.filter(t => t.features?.energy != null);
+                    const withoutData = tracksWithFeatures.filter(t => t.features?.energy == null);
                     if (withData.length >= 3) {
                         setProgress("Vibe...");
                         const waveSorted = await playback.randomizedEnergyWaveSort(withData);
@@ -2647,9 +2579,9 @@ export async function showCustomFilterModal(
         }
     };
 
-    modalContainer.querySelector<HTMLButtonElement>("#btnQueue")?.addEventListener("click", () => executeAction('queue'));
-    modalContainer.querySelector<HTMLButtonElement>("#btnModify")?.addEventListener("click", () => executeAction('modify'));
-    modalContainer.querySelector<HTMLButtonElement>("#btnCreate")?.addEventListener("click", () => executeAction('create'));
+    control<HTMLButtonElement>("#btnQueue").addEventListener("click", () => { void executeAction('queue'); }, { signal });
+    shadowRoot.querySelector<HTMLButtonElement>("#btnModify")?.addEventListener("click", () => { void executeAction('modify'); }, { signal });
+    control<HTMLButtonElement>("#btnCreate").addEventListener("click", () => { void executeAction('create'); }, { signal });
 
     ui.closeMenus();
 }
