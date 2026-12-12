@@ -17,8 +17,6 @@ const ignorePatterns = [
 const libraryCompatibilitySources = [
 	'src/library/chat/panel.ts',
 	'src/library/custom-filter/modal.ts',
-	'src/library/genre-filter/controller.ts',
-	'src/library/genre-filter/settings.ts',
 	'src/library/playlist-actions/reports.ts',
 	'src/library/playlist-picker/library.ts',
 	'src/library/playlist-picker/modal.ts',

@@ -998,6 +998,12 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     }),
   });
   const pushPlaylistPath = (path: string) => Platform.History.push(path);
+  const refreshCurrentPlaylist = async () => {
+    const path = Platform.History.location.pathname;
+    Platform.History.push("/library");
+    await wait(500);
+    Platform.History.push(path);
+  };
   const playlistActions = createPlaylistWrites({
     api: PlaylistAPI,
     contents: {
@@ -1863,7 +1869,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   });
 
   const handleGenreFilter = createGenreFilter({
-    Spicetify, artistDiscography, convertLocalTracksToSpotify, storage: localStorage, preferences, settings: genreFilterSettings,
+    uri: URI, artistDiscography, convertLocalTracksToSpotify, storage: localStorage, preferences, settings: genreFilterSettings,
     sources: {
       getCurrentUri, getPlaylistTracks, getLikedSongs, getLocalFilesTracks, getAlbumTracks, isLikedSongsPage, isLocalFilesPage,
     },
@@ -1874,10 +1880,17 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     },
     metadata: {
       enrichTracksWithPlayCounts, fetchPopularityForMultipleTracks, enrichTracksWithArtistMonthlyListeners,
-      processTrueReleaseDatesConcurrently, getTrackDetailsWithReleaseDate, processReleaseDatesConcurrently, fetchCleanSourceNameAndArtist,
+      getReleaseDates: (tracks, progress) => processReleaseDatesConcurrently(tracks, progress),
+      getTrueReleaseDates: processTrueReleaseDatesConcurrently, fetchCleanSourceNameAndArtist,
     },
     sorting: { deduplicateTracks, applyStandardSort, getSortTypeInfo },
-    playlists: { addPlaylistToLibrary, addTracksToPlaylist, createPlaylist, replacePlaylistTracks, navigateToPlaylist },
+    playlists: {
+      addPlaylistToLibrary, addTracksToPlaylist, createPlaylist, replacePlaylistTracks, navigateToPlaylist,
+      setAttributes: playlistActions.setAttributes,
+      getMetadata: uri => PlaylistAPI.getMetadata(uri),
+      getUser: () => Platform.UserAPI.getUser(),
+      refreshCurrentPlaylist,
+    },
     setQueueFromTracks,
     ui: {
       showConfirmationModal, preventDragCloseModal, escapeHtml, resetButtons, saveSettings, selectAllIconSvg,
@@ -2291,12 +2304,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                 setQueueFromTracks,
                 setAttributes: (uri, attributes) => PlaylistAPI.setAttributes(uri, attributes),
                 replacePlaylistTracks,
-                refreshCurrentPlaylist: async () => {
-                    const path = Platform.History.location.pathname;
-                    Platform.History.push("/library");
-                    await wait(500);
-                    Platform.History.push(path);
-                },
+                refreshCurrentPlaylist,
                 createPlaylist,
                 addTracksToPlaylist: (id, uris) => addTracksToPlaylist(id, uris, { knownEmpty: true }),
                 addPlaylistToLibrary,
