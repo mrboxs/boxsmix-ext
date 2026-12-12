@@ -1,21 +1,88 @@
 import type { BoxsmixHost } from '../../spotify/host.ts'
+import { isTrackUri } from '../../spotify/track-metadata.ts'
+import type { Spicetify as SpicetifyAPI } from '../../types/spicetify.d.ts'
 import type { createArtistDiscography } from '../artist-discography/controller.ts'
+import type { ArtistTrack } from '../artist-discography/tracks.ts'
+import type { AudioStats } from '../dynamic-playlists/types.ts'
 import { closeIconSmall2Svg } from '../icons.ts'
 import type { PlaylistSources } from '../playlist-actions/dependencies.ts'
 import type { createLocalTrackActions } from '../playlist-actions/local-tracks.ts'
+import { PLAYLIST_LIMIT } from '../playlist-actions/playlists.ts'
 import type { createPlaylistWrites } from '../playlist-actions/playlists.ts'
 import type { createPlaylistQueue } from '../playlist-actions/queue.ts'
-import type { Notify, SetProgress } from '../playlist-actions/types.ts'
+import type {
+	ActionTrack,
+	Notify,
+	SetProgress,
+} from '../playlist-actions/types.ts'
 import type { LibraryPreferences } from '../settings-backup/preferences.ts'
 import type { SettingsStorage } from '../settings-backup/storage.ts'
+import { firstNonempty } from '../track-format.ts'
 import { VIBE_DEFS } from './definitions.ts'
 import type { VibeId } from './definitions.ts'
 import { calculateTrackVibeScores, evaluateTrackVibeMatch } from './scores.ts'
 import type { VibeSource, VibeTrack } from './types.ts'
-import type { AudioStats } from '../dynamic-playlists/types.ts'
+
+type ImageSources = ReadonlyArray<{ url?: string | null } | null>
+type AlbumCoverData = {
+	albumUnion?: { coverArt?: { sources?: ImageSources | null } | null } | null
+}
+type VibeFilterHost = {
+	URI: Pick<
+		BoxsmixHost['URI'],
+		'isPlaylistV1OrV2' | 'isAlbum' | 'isArtist' | 'isLocal'
+	>
+	Platform: {
+		PlaylistAPI: {
+			getMetadata(
+				uri: string
+			): Promise<{ images?: ImageSources | null } | null | undefined>
+		}
+	}
+	GraphQL: {
+		Definitions: Record<string, unknown>
+		Request(
+			definition: unknown,
+			variables: { uri: string; locale: string; offset: number; limit: number }
+		): Promise<SpicetifyAPI.GraphQL.Response<AlbumCoverData> | null | undefined>
+	}
+}
+type PlayableVibeTrack = VibeTrack & { uri: string }
+type VibeOverlay = HTMLElement & { _cleanup?: () => void }
+type VibeView = 'grid' | 'mixer'
+
+const vibeDefinitions = new Map<string, (typeof VIBE_DEFS)[number]>(
+	VIBE_DEFS.map((definition) => [definition.id, definition])
+)
+const strictnessLevels = [0.4, 0.6, 0.8] as const
+
+function hasPlayableUri<Track extends { uri?: string | null }>(
+	track: Track
+): track is Track & { uri: string } {
+	const { uri } = track
+	if (typeof uri !== 'string' || uri.trim() !== uri) return false
+	if (uri.startsWith('spotify:local:')) {
+		return uri.length > 'spotify:local:'.length
+	}
+	return uri.startsWith('spotify:track:') && isTrackUri(uri)
+}
+
+function readStrictness(raw: string | null | undefined) {
+	const value = Number(raw)
+	return strictnessLevels.find((level) => level === value)
+}
+
+function readLimitCount(raw: string | null) {
+	const value = Number(raw)
+	return Number.isSafeInteger(value) && value > 0 ? value : undefined
+}
+
+function vibeScore(track: VibeTrack, id: VibeId) {
+	return firstNonempty(track.vibeScores[id]) ?? 0
+}
 
 type VibeFilterDependencies = {
-	Spicetify: BoxsmixHost
+	Spicetify: VibeFilterHost
 	sources: Omit<PlaylistSources, 'uri' | 'getTracksFromFolder'>
 	artistDiscography: Pick<
 		ReturnType<typeof createArtistDiscography>,
@@ -55,14 +122,14 @@ type VibeFilterDependencies = {
 	}
 	sorting: {
 		energyWaveSort: (
-			tracks: Array<VibeTrack>,
+			tracks: Array<PlayableVibeTrack>,
 			persona?: string
-		) => Promise<Array<VibeTrack>>
+		) => Promise<Array<PlayableVibeTrack>>
 		randomizedEnergyWaveSort: (
-			tracks: Array<VibeTrack>,
+			tracks: Array<PlayableVibeTrack>,
 			options: { persona: string }
-		) => Promise<Array<VibeTrack>>
-		shuffleArray: (tracks: Array<VibeTrack>) => Array<VibeTrack>
+		) => Promise<Array<PlayableVibeTrack>>
+		shuffleArray: (tracks: Array<PlayableVibeTrack>) => Array<PlayableVibeTrack>
 	}
 	ui: {
 		escapeHtml: (value: unknown, fallback?: string) => string
@@ -119,24 +186,41 @@ export function createVibeFilter({
 		setProgress,
 		startProcessing,
 	} = ui
+	let latestModalRequest = 0
+	let latestMenuRequest = 0
 
-	async function showVibeFilterModal(
+	function showVibeFilterModal(
 		tracksWithVibes: Array<VibeTrack>,
 		currentUri: string | null,
 		sourceDetailsOverride: VibeSource | null = null
 	) {
-		let viewMode = 'grid'
+		return openVibeFilterModal(
+			++latestModalRequest,
+			tracksWithVibes,
+			currentUri,
+			sourceDetailsOverride
+		)
+	}
+
+	async function openVibeFilterModal(
+		request: number,
+		tracksWithVibes: Array<VibeTrack>,
+		currentUri: string | null,
+		sourceDetailsOverride: VibeSource | null = null
+	) {
+		const playableTracks = tracksWithVibes.filter(hasPlayableUri)
+		let viewMode: VibeView = 'grid'
 		let strictness =
-			parseFloat(localStorage.getItem('boxsmix-vibe-strictness')) || 0.4
+			readStrictness(localStorage.getItem('boxsmix-vibe-strictness')) ?? 0.4
 		const appendNameChecked =
 			localStorage.getItem('boxsmix-vibe-append-name') !== 'false'
 		let limitEnabled =
 			localStorage.getItem('boxsmix-vibe-limit-enabled') === 'true'
 		let limitCount =
-			parseInt(localStorage.getItem('boxsmix-vibe-limit-count'), 10) || 100
-		const activeVibesMap: Partial<Record<VibeId, number>> = {}
+			readLimitCount(localStorage.getItem('boxsmix-vibe-limit-count')) ?? 100
+		const activeVibes = new Map<VibeId, number>()
 		let sourceName = 'Current View'
-		let sourceCoverUrl = null
+		let sourceCoverUrl: string | null = null
 
 		if (sourceDetailsOverride) {
 			if (
@@ -145,30 +229,30 @@ export function createVibeFilter({
 			) {
 				sourceName = sourceDetailsOverride.name
 			}
-			if (sourceDetailsOverride.coverImage) {
-				sourceCoverUrl = sourceDetailsOverride.coverImage
-			}
+			sourceCoverUrl = sourceDetailsOverride.coverImage
 			sourceName = stripSortSuffixes(sourceName)
-		} else {
+		} else if (currentUri) {
 			try {
 				const { sourceName: fetchedName } =
 					await fetchSourceNameAndArtist(currentUri)
+				if (request !== latestModalRequest) return
 				if (fetchedName && fetchedName !== 'Source') sourceName = fetchedName
 				sourceName = stripSortSuffixes(sourceName)
 
 				if (URI.isPlaylistV1OrV2(currentUri)) {
 					const meta =
 						await Spicetify.Platform.PlaylistAPI.getMetadata(currentUri)
-					if (meta.images?.[0]?.url) sourceCoverUrl = meta.images[0].url
+					sourceCoverUrl = meta?.images?.[0]?.url ?? null
 				} else if (URI.isAlbum(currentUri)) {
 					const res = await Spicetify.GraphQL.Request(
 						Spicetify.GraphQL.Definitions.getAlbum,
 						{ uri: currentUri, locale: 'en', offset: 0, limit: 1 }
 					)
-					if (res.data.albumUnion?.coverArt?.sources?.[0]?.url)
-						sourceCoverUrl = res.data.albumUnion.coverArt.sources[0].url
+					sourceCoverUrl =
+						res?.data?.albumUnion?.coverArt?.sources?.[0]?.url ?? null
 				} else if (URI.isArtist(currentUri)) {
-					sourceCoverUrl = await getArtistImageUrl(currentUri.split(':')[2])
+					const artistId = currentUri.split(':').at(2)
+					if (artistId) sourceCoverUrl = await getArtistImageUrl(artistId)
 				}
 			} catch (e) {
 				console.warn(
@@ -177,8 +261,9 @@ export function createVibeFilter({
 				)
 			}
 		}
+		if (request !== latestModalRequest) return
 
-		const existingOverlay = document.getElementById(
+		const existingOverlay: VibeOverlay | null = document.getElementById(
 			'boxsmix-vibe-filter-overlay'
 		)
 		if (existingOverlay) {
@@ -186,7 +271,9 @@ export function createVibeFilter({
 			existingOverlay.remove()
 		}
 
-		const overlay = document.createElement('div')
+		const lifecycle = new AbortController()
+		const { signal } = lifecycle
+		const overlay: VibeOverlay = document.createElement('div')
 		overlay.id = 'boxsmix-vibe-filter-overlay'
 		overlay.className = 'boxsmix-font-scope'
 		overlay.style.cssText = `
@@ -222,8 +309,11 @@ export function createVibeFilter({
       `
 
 		const shadowRoot = modalContainer.attachShadow({ mode: 'open' })
-		modalContainer.querySelector = (sel) => shadowRoot.querySelector(sel)
-		modalContainer.querySelectorAll = (sel) => shadowRoot.querySelectorAll(sel)
+		const control = <Element extends HTMLElement>(selector: string) => {
+			const element = shadowRoot.querySelector<Element>(selector)
+			if (!element) throw new Error(`Missing Vibe Filter control ${selector}`)
+			return element
+		}
 
 		shadowRoot.innerHTML = `
         <style>
@@ -317,7 +407,7 @@ export function createVibeFilter({
                         <div style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: #b3b3b3; margin-top: 6px;">
                             <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 250px;" title="${escapeHtml(sourceName)}">${escapeHtml(sourceName)}</span>
                             <span style="font-size: 9px; color: rgba(255,255,255,0.3);">●</span>
-                            <span style="white-space: nowrap; color: rgba(255,255,255,0.6); font-variant-numeric: tabular-nums;">${tracksWithVibes.length} Tracks</span>
+                            <span style="white-space: nowrap; color: rgba(255,255,255,0.6); font-variant-numeric: tabular-nums;">${playableTracks.length} Tracks</span>
                         </div>
                     </div>
                     <div class="sp-vibe-tab-container" style="flex-shrink: 0;">
@@ -384,151 +474,124 @@ export function createVibeFilter({
       </div>
       `
 
-		document.body.appendChild(overlay)
-		overlay.appendChild(modalContainer)
-
-		requestAnimationFrame(() => {
-			overlay.style.opacity = '1'
-		})
-
-		const bodyArea =
-			modalContainer.querySelector<HTMLElement>('#sp-vibe-body-area')
-		const countHeader =
-			modalContainer.querySelector<HTMLElement>('#vibe-total-count')
-		const countLabel =
-			modalContainer.querySelector<HTMLElement>('#vibe-total-label')
-		const playBtn =
-			modalContainer.querySelector<HTMLButtonElement>('#sp-vibe-play-btn')
-		const createBtn = modalContainer.querySelector<HTMLButtonElement>(
-			'#sp-vibe-create-btn'
-		)
-		const appendNameCheckbox = modalContainer.querySelector<HTMLInputElement>(
-			'#sp-vibe-append-name'
-		)
-		const settingsContainer = modalContainer.querySelector<HTMLElement>(
-			'#sp-vibe-settings-container'
-		)
-		const settingsExpander = modalContainer.querySelector<HTMLButtonElement>(
+		const bodyArea = control('#sp-vibe-body-area')
+		const countHeader = control('#vibe-total-count')
+		const countLabel = control('#vibe-total-label')
+		const playBtn = control<HTMLButtonElement>('#sp-vibe-play-btn')
+		const createBtn = control<HTMLButtonElement>('#sp-vibe-create-btn')
+		const closeBtn = control<HTMLButtonElement>('#sp-vibe-close-x')
+		const appendNameCheckbox = control<HTMLInputElement>('#sp-vibe-append-name')
+		const settingsContainer = control('#sp-vibe-settings-container')
+		const settingsExpander = control<HTMLButtonElement>(
 			'#sp-vibe-settings-expander'
 		)
-		const limitCheckbox = modalContainer.querySelector<HTMLInputElement>(
-			'#sp-vibe-limit-checkbox'
-		)
-		const limitInput = modalContainer.querySelector<HTMLInputElement>(
-			'#sp-vibe-limit-input'
-		)
+		const limitCheckbox = control<HTMLInputElement>('#sp-vibe-limit-checkbox')
+		const limitInput = control<HTMLInputElement>('#sp-vibe-limit-input')
 
-		settingsExpander.addEventListener('click', () => {
-			settingsContainer.classList.toggle('expanded')
-		})
-
-		appendNameCheckbox.addEventListener('change', (e) => {
-			localStorage.setItem(
-				'boxsmix-vibe-append-name',
-				(e.target as HTMLInputElement).checked
-			)
-		})
-
-		limitCheckbox.addEventListener('change', (e) => {
-			limitEnabled = (e.target as HTMLInputElement).checked
-			localStorage.setItem('boxsmix-vibe-limit-enabled', limitEnabled)
-		})
-
-		limitInput.addEventListener('input', (e) => {
-			const val = parseInt((e.target as HTMLInputElement).value, 10)
-			if (!isNaN(val) && val > 0) {
-				limitCount = val
-				localStorage.setItem('boxsmix-vibe-limit-count', limitCount)
-			}
-		})
-
-		const infoDefault = modalContainer.querySelector<HTMLElement>(
-			'#sp-vibe-info-default'
-		)
-		const infoDynamic = modalContainer.querySelector<HTMLElement>(
-			'#sp-vibe-info-dynamic'
-		)
-		const infoDynIcon = modalContainer.querySelector<HTMLElement>(
-			'#sp-info-dynamic-icon'
-		)
-		const infoDynTitle = modalContainer.querySelector<HTMLElement>(
-			'#sp-info-dynamic-title'
-		)
-		const infoDynDesc = modalContainer.querySelector<HTMLElement>(
-			'#sp-info-dynamic-desc'
+		settingsExpander.addEventListener(
+			'click',
+			() => settingsContainer.classList.toggle('expanded'),
+			{ signal }
 		)
 
-		let infoResetTimeout = null
+		appendNameCheckbox.addEventListener(
+			'change',
+			() =>
+				localStorage.setItem(
+					'boxsmix-vibe-append-name',
+					appendNameCheckbox.checked
+				),
+			{ signal }
+		)
 
-		const setInfo = (title, desc, iconHtml, color) => {
-			if (infoResetTimeout) {
-				clearTimeout(infoResetTimeout)
-				infoResetTimeout = null
-			}
+		limitCheckbox.addEventListener(
+			'change',
+			() => {
+				limitEnabled = limitCheckbox.checked
+				localStorage.setItem('boxsmix-vibe-limit-enabled', limitEnabled)
+			},
+			{ signal }
+		)
+
+		limitInput.addEventListener(
+			'input',
+			() => {
+				const value = readLimitCount(limitInput.value)
+				if (value !== undefined) {
+					limitCount = value
+					localStorage.setItem('boxsmix-vibe-limit-count', limitCount)
+				}
+			},
+			{ signal }
+		)
+
+		const infoDefault = control('#sp-vibe-info-default')
+		const infoDynamic = control('#sp-vibe-info-dynamic')
+		const infoDynIcon = control('#sp-info-dynamic-icon')
+		const infoDynTitle = control('#sp-info-dynamic-title')
+		const infoDynDesc = control('#sp-info-dynamic-desc')
+
+		let infoResetTimeout: ReturnType<typeof setTimeout> | undefined
+
+		const setInfo = (
+			title: string,
+			description: string,
+			iconHtml: string | null,
+			color: string
+		) => {
+			if (signal.aborted) return
+			clearTimeout(infoResetTimeout)
+			infoResetTimeout = undefined
 
 			infoDynTitle.textContent = title
-			infoDynTitle.style.color = color || '#fff'
-			infoDynDesc.textContent = desc
-			infoDynIcon.innerHTML = iconHtml || ''
-			infoDynIcon.style.color = color || '#fff'
-			if (!iconHtml) infoDynIcon.style.display = 'none'
-			else infoDynIcon.style.display = 'flex'
+			infoDynTitle.style.color = color
+			infoDynDesc.textContent = description
+			infoDynIcon.innerHTML = iconHtml ?? ''
+			infoDynIcon.style.color = color
+			infoDynIcon.style.display = iconHtml ? 'flex' : 'none'
 
 			infoDefault.classList.add('hidden')
 			infoDynamic.classList.remove('hidden')
 		}
 
 		const resetInfo = () => {
-			if (infoResetTimeout) clearTimeout(infoResetTimeout)
+			if (signal.aborted) return
+			clearTimeout(infoResetTimeout)
 			infoResetTimeout = setTimeout(() => {
 				infoDynamic.classList.add('hidden')
 				infoDefault.classList.remove('hidden')
-				infoResetTimeout = null
+				infoResetTimeout = undefined
 			}, 300)
 		}
 
-		const getIndividualVibeCount = (vibeId) => {
-			return tracksWithVibes.filter(
-				(t) => (t.vibeScores[vibeId] || 0) >= strictness
+		const getIndividualVibeCount = (vibeId: VibeId) => {
+			return playableTracks.filter(
+				(track) => vibeScore(track, vibeId) >= strictness
 			).length
 		}
 
 		const getFilteredTracks = () => {
 			if (viewMode === 'grid') {
-				return tracksWithVibes.filter((t) =>
-					evaluateTrackVibeMatch(t, activeVibesMap, strictness)
+				const weights = Object.fromEntries(activeVibes)
+				return playableTracks.filter((track) =>
+					evaluateTrackVibeMatch(track, weights, strictness)
 				)
-			} else {
-				const activeKeys = Object.keys(activeVibesMap).filter(
-					(k) => activeVibesMap[k] > 0
-				)
-				if (activeKeys.length === 0) return []
-
-				const combinedTracksMap = new Map<VibeTrack['uri'], VibeTrack>()
-
-				activeKeys.forEach((vibe) => {
-					const passingTracks = tracksWithVibes.filter(
-						(t) => (t.vibeScores[vibe] || 0) >= strictness
-					)
-
-					passingTracks.sort(
-						(a, b) => (b.vibeScores[vibe] || 0) - (a.vibeScores[vibe] || 0)
-					)
-
-					const sliderWeight = activeVibesMap[vibe]
-					const targetCount = Math.round(passingTracks.length * sliderWeight)
-
-					const selectedTracks = passingTracks.slice(0, targetCount)
-
-					selectedTracks.forEach((t) => {
-						if (!combinedTracksMap.has(t.uri)) {
-							combinedTracksMap.set(t.uri, t)
-						}
-					})
-				})
-
-				return Array.from(combinedTracksMap.values())
 			}
+
+			const combinedTracks = new Map<string, PlayableVibeTrack>()
+			for (const [vibe, weight] of activeVibes) {
+				const passingTracks = playableTracks.filter(
+					(track) => vibeScore(track, vibe) >= strictness
+				)
+				passingTracks.sort((a, b) => vibeScore(b, vibe) - vibeScore(a, vibe))
+				const targetCount = Math.round(passingTracks.length * weight)
+				for (const track of passingTracks.slice(0, targetCount)) {
+					if (!combinedTracks.has(track.uri)) {
+						combinedTracks.set(track.uri, track)
+					}
+				}
+			}
+			return Array.from(combinedTracks.values())
 		}
 
 		const updateGlobalState = () => {
@@ -555,7 +618,7 @@ export function createVibeFilter({
 
 			let html = `<div class="sp-vibe-grid">`
 			cards.forEach((c) => {
-				const isSelected = !!activeVibesMap[c.id]
+				const isSelected = activeVibes.has(c.id)
 				const disabledClass = c.count === 0 ? 'disabled' : ''
 				const selectedClass = isSelected ? 'selected' : ''
 
@@ -573,21 +636,26 @@ export function createVibeFilter({
 			bodyArea
 				.querySelectorAll<HTMLElement>('.sp-vibe-card')
 				.forEach((card) => {
+					const definition = vibeDefinitions.get(card.dataset.id ?? '')
+					if (!definition) return
 					card.addEventListener('mouseenter', () => {
-						const def = VIBE_DEFS.find((d) => d.id === card.dataset.id)
-						if (def)
-							setInfo(def.label, def.long_desc || def.desc, def.icon, def.color)
+						setInfo(
+							definition.label,
+							definition.long_desc,
+							definition.icon,
+							definition.color
+						)
 					})
 					card.addEventListener('mouseleave', resetInfo)
 
 					if (!card.classList.contains('disabled')) {
 						card.addEventListener('click', () => {
-							const vId = card.dataset.id
-							if (activeVibesMap[vId]) {
-								delete activeVibesMap[vId]
+							if (signal.aborted) return
+							if (activeVibes.has(definition.id)) {
+								activeVibes.delete(definition.id)
 								card.classList.remove('selected')
 							} else {
-								activeVibesMap[vId] = 1.0
+								activeVibes.set(definition.id, 1)
 								card.classList.add('selected')
 							}
 							updateGlobalState()
@@ -600,11 +668,8 @@ export function createVibeFilter({
 			let html = ``
 			VIBE_DEFS.forEach((c) => {
 				const count = getIndividualVibeCount(c.id)
-				const weight = count === 0 ? 0 : activeVibesMap[c.id] || 0
-
-				if (count === 0 && activeVibesMap[c.id]) {
-					delete activeVibesMap[c.id]
-				}
+				if (count === 0) activeVibes.delete(c.id)
+				const weight = activeVibes.get(c.id) ?? 0
 
 				const pct = Math.round(weight * 100)
 				const isDisabled = count === 0
@@ -629,29 +694,35 @@ export function createVibeFilter({
 			bodyArea
 				.querySelectorAll<HTMLElement>('.sp-vibe-mixer-row')
 				.forEach((row) => {
+					const definition = vibeDefinitions.get(row.dataset.id ?? '')
+					if (!definition) return
 					row.addEventListener('mouseenter', () => {
-						const def = VIBE_DEFS.find((d) => d.id === row.dataset.id)
-						if (def)
-							setInfo(def.label, def.long_desc || def.desc, def.icon, def.color)
+						setInfo(
+							definition.label,
+							definition.long_desc,
+							definition.icon,
+							definition.color
+						)
 					})
 					row.addEventListener('mouseleave', resetInfo)
 				})
 
 			bodyArea
-				.querySelectorAll<HTMLElement>('.sp-mixer-slider:not([disabled])')
+				.querySelectorAll<HTMLInputElement>('.sp-mixer-slider:not([disabled])')
 				.forEach((slider) => {
-					slider.addEventListener('input', (e) => {
-						const val = parseInt((e.target as HTMLInputElement).value, 10)
-						const vId = (e.target as HTMLElement).dataset.id
-						;(e.target as HTMLElement).style.background =
-							`linear-gradient(to right, #1ed760 ${val}%, rgba(255,255,255,0.1) ${val}%)`
-						bodyArea.querySelector<HTMLElement>(`#pct-${vId}`).innerText =
-							`${val}%`
+					const definition = vibeDefinitions.get(slider.dataset.id ?? '')
+					if (!definition) return
+					const percent = control(`#pct-${definition.id}`)
+					slider.addEventListener('input', () => {
+						if (signal.aborted) return
+						const val = slider.valueAsNumber
+						slider.style.background = `linear-gradient(to right, #1ed760 ${val}%, rgba(255,255,255,0.1) ${val}%)`
+						percent.innerText = `${val}%`
 
 						if (val === 0) {
-							delete activeVibesMap[vId]
+							activeVibes.delete(definition.id)
 						} else {
-							activeVibesMap[vId] = val / 100
+							activeVibes.set(definition.id, val / 100)
 						}
 						updateGlobalState()
 					})
@@ -664,30 +735,34 @@ export function createVibeFilter({
 			updateGlobalState()
 		}
 
-		modalContainer
-			.querySelectorAll<HTMLElement>('.sp-vibe-tab')
-			.forEach((btn) => {
-				btn.addEventListener('click', () => {
+		const viewTabs =
+			shadowRoot.querySelectorAll<HTMLButtonElement>('.sp-vibe-tab')
+		viewTabs.forEach((btn) => {
+			btn.addEventListener(
+				'click',
+				() => {
 					if (btn.classList.contains('active')) return
-					modalContainer
-						.querySelectorAll<HTMLElement>('.sp-vibe-tab')
-						.forEach((b) => b.classList.remove('active'))
+					const nextView = btn.dataset.view
+					if (nextView !== 'grid' && nextView !== 'mixer') return
+					viewTabs.forEach((tab) => tab.classList.remove('active'))
 					btn.classList.add('active')
-					viewMode = btn.dataset.view
+					viewMode = nextView
 
 					if (viewMode === 'grid') {
-						Object.keys(activeVibesMap).forEach(
-							(k) => (activeVibesMap[k] = 1.0)
-						)
+						for (const id of activeVibes.keys()) activeVibes.set(id, 1)
 					}
 					refreshView()
-				})
-			})
+				},
+				{ signal }
+			)
+		})
 
-		modalContainer
-			.querySelectorAll<HTMLElement>('.sp-strictness-btn')
-			.forEach((btn) => {
-				btn.addEventListener('mouseenter', () => {
+		const strictnessButtons =
+			shadowRoot.querySelectorAll<HTMLButtonElement>('.sp-strictness-btn')
+		strictnessButtons.forEach((btn) => {
+			btn.addEventListener(
+				'mouseenter',
+				() => {
 					const level = btn.dataset.strict
 					let title = 'Broad Match'
 					let desc =
@@ -702,43 +777,49 @@ export function createVibeFilter({
 							'A highly rigorous filter. Only tracks that perfectly embody the selected vibe are included. Yields a smaller, focused playlist.'
 					}
 					setInfo(title, desc, null, '#1ed760')
-				})
-				btn.addEventListener('mouseleave', resetInfo)
+				},
+				{ signal }
+			)
+			btn.addEventListener('mouseleave', resetInfo, { signal })
 
-				btn.addEventListener('click', () => {
+			btn.addEventListener(
+				'click',
+				() => {
 					if (btn.classList.contains('active')) return
-					modalContainer
-						.querySelectorAll<HTMLElement>('.sp-strictness-btn')
-						.forEach((b) => b.classList.remove('active'))
+					const value = readStrictness(btn.dataset.strict)
+					if (value === undefined) return
+					strictnessButtons.forEach((button) =>
+						button.classList.remove('active')
+					)
 					btn.classList.add('active')
-					strictness = parseFloat(btn.dataset.strict)
+					strictness = value
 					localStorage.setItem('boxsmix-vibe-strictness', strictness)
 					refreshView()
-				})
-			})
+				},
+				{ signal }
+			)
+		})
 
 		refreshView()
 
 		const getVibeLabels = () => {
-			const activeKeys = Object.keys(activeVibesMap)
-			if (activeKeys.length === 0)
+			if (activeVibes.size === 0) {
 				return { shortName: 'Vibe Blend', longDesc: 'Vibe Blend' }
+			}
 
-			const vibeDetails = activeKeys.map((k) => {
-				const def = VIBE_DEFS.find((d) => d.id === k)
-				const name = def ? def.label.split('/')[0].trim() : k
-				const weight = activeVibesMap[k]
+			const vibeDetails = Array.from(activeVibes, ([id, weight]) => {
+				const name = vibeDefinitions.get(id)?.label.split('/')[0].trim() ?? id
 				return { name, weight }
 			})
 
 			let shortName = 'Vibe Blend'
-			if (activeKeys.length === 1) {
+			if (activeVibes.size === 1) {
 				shortName = vibeDetails[0].name
-			} else if (activeKeys.length === 2) {
+			} else if (activeVibes.size === 2) {
 				shortName = `${vibeDetails[0].name} & ${vibeDetails[1].name}`
 			}
 
-			let longDescParts = vibeDetails.map((v) => {
+			const longDescParts = vibeDetails.map((v) => {
 				if (viewMode === 'mixer') {
 					return `${v.name} (${Math.round(v.weight * 100)}%)`
 				}
@@ -758,44 +839,55 @@ export function createVibeFilter({
 			return { shortName, longDesc }
 		}
 
-		let isClosing = false
-		const onKeyDown = (e) => {
-			if (e.key === 'Escape') {
-				e.preventDefault()
-				e.stopPropagation()
-				close()
+		const getDominantVibe = () => {
+			let dominant: VibeId | 'wave' = 'wave'
+			let strongestWeight = 0
+			for (const [vibe, weight] of activeVibes) {
+				if (weight > strongestWeight) {
+					dominant = vibe
+					strongestWeight = weight
+				}
 			}
+			return dominant
 		}
-		document.addEventListener('keydown', onKeyDown, true)
+
 		const cleanup = () => {
-			document.removeEventListener('keydown', onKeyDown, true)
-			if (infoResetTimeout) {
-				clearTimeout(infoResetTimeout)
-				infoResetTimeout = null
-			}
+			lifecycle.abort()
+			clearTimeout(infoResetTimeout)
 		}
 		overlay._cleanup = cleanup
 
 		const close = () => {
-			if (isClosing) return
-			isClosing = true
+			if (signal.aborted) return
 			cleanup()
 			overlay.style.pointerEvents = 'none'
 			overlay.style.opacity = '0'
 			setTimeout(() => overlay.remove(), 200)
 		}
 
-		modalContainer
-			.querySelector<HTMLButtonElement>('#sp-vibe-close-x')
-			.addEventListener('click', close)
-		overlay.addEventListener('click', (e) => {
-			if (e.target === overlay) {
-				e.preventDefault()
-				e.stopPropagation()
-			}
-		})
+		document.addEventListener(
+			'keydown',
+			(event) => {
+				if (event.key !== 'Escape') return
+				event.preventDefault()
+				event.stopPropagation()
+				close()
+			},
+			{ capture: true, signal }
+		)
+		closeBtn.addEventListener('click', close, { signal })
+		overlay.addEventListener(
+			'click',
+			(e) => {
+				if (e.target === overlay) {
+					e.preventDefault()
+					e.stopPropagation()
+				}
+			},
+			{ signal }
+		)
 
-		playBtn.addEventListener('click', async () => {
+		const playSelection = async () => {
 			const finalTracks = getFilteredTracks()
 			if (finalTracks.length === 0) return
 
@@ -806,14 +898,14 @@ export function createVibeFilter({
 				const queueLimit =
 					preferences.energyWaveShuffleLimit === 'all'
 						? Infinity
-						: parseInt(preferences.energyWaveShuffleLimit, 10) || Infinity
+						: Number.parseInt(preferences.energyWaveShuffleLimit, 10) ||
+							Infinity
 
 				if (preferences.useEnergyWaveShuffle) {
 					if (queueLimit < tracksToPlay.length) {
 						tracksToPlay = shuffleArray(tracksToPlay).slice(0, queueLimit)
 					}
-					const activeKeys = Object.keys(activeVibesMap)
-					const isSingleVibe = activeKeys.length === 1
+					const isSingleVibe = activeVibes.size === 1
 
 					showNotification(
 						isSingleVibe
@@ -822,26 +914,20 @@ export function createVibeFilter({
 					)
 
 					const tracksWithData = tracksToPlay.filter(
-						(track) => track.features && track.features.energy != null
+						(track) => track.features.energy != null
 					)
 					const tracksWithoutData = tracksToPlay.filter(
-						(track) => !track.features || track.features.energy == null
+						(track) => track.features.energy == null
 					)
 
 					if (tracksWithData.length < 3) {
 						tracksToPlay = shuffleArray(tracksToPlay)
 					} else {
-						const dominantVibe = activeKeys.reduce(
-							(best, k) =>
-								(activeVibesMap[k] || 0) > (activeVibesMap[best] || 0)
-									? k
-									: best,
-							activeKeys[0] || 'wave'
-						)
+						const persona = getDominantVibe()
 						const waveSorted = isSingleVibe
-							? await energyWaveSort(tracksWithData, activeKeys[0])
+							? await energyWaveSort(tracksWithData, persona)
 							: await randomizedEnergyWaveSort(tracksWithData, {
-									persona: dominantVibe,
+									persona,
 								})
 						tracksToPlay = [...waveSorted, ...shuffleArray(tracksWithoutData)]
 					}
@@ -857,26 +943,28 @@ export function createVibeFilter({
 					tracksToPlay = tracksToPlay.slice(0, limitCount)
 				}
 
-				let contextUri = currentUri
-				if (isLikedSongsPage(currentUri) || isLocalFilesPage(currentUri)) {
-					contextUri = null
-				}
+				const contextUri =
+					currentUri &&
+					!isLikedSongsPage(currentUri) &&
+					!isLocalFilesPage(currentUri)
+						? currentUri
+						: null
 
 				await setQueueFromTracks(tracksToPlay, contextUri, 'shuffle')
 			} catch (err) {
 				console.error('[BoxsMix] Error setting queue for Vibe Filter:', err)
 				showNotification('Failed to set queue.', true)
 			}
-		})
+		}
 
-		createBtn.addEventListener('click', async () => {
+		const createSelection = async () => {
 			const finalTracks = getFilteredTracks()
 			if (finalTracks.length === 0) return
 
 			close()
-			startProcessing('Creating...')
 
 			try {
+				startProcessing('Creating...')
 				const vibeLabels = getVibeLabels()
 				const playlistName = appendNameCheckbox.checked
 					? `${sourceName} (${vibeLabels.shortName})`
@@ -889,28 +977,22 @@ export function createVibeFilter({
 				const playlistDesc = `Filtered for ${vibeLabels.longDesc} (${strictnessLabel} Match). Created by BoxsMix.`
 
 				let tracksToSave = finalTracks
-				const activeKeys = Object.keys(activeVibesMap)
-
 				const tracksWithData = finalTracks.filter(
-					(track) => track.features && track.features.energy != null
+					(track) => track.features.energy != null
 				)
 				const tracksWithoutData = finalTracks.filter(
-					(track) => !track.features || track.features.energy == null
+					(track) => track.features.energy == null
 				)
 
 				if (tracksWithData.length >= 3) {
 					setProgress('Sorting...')
-					const dominantVibe = activeKeys.reduce(
-						(best, k) =>
-							(activeVibesMap[k] || 0) > (activeVibesMap[best] || 0) ? k : best,
-						activeKeys[0] || 'wave'
-					)
-					if (activeKeys.length === 1) {
-						const sorted = await energyWaveSort(tracksWithData, activeKeys[0])
+					const persona = getDominantVibe()
+					if (activeVibes.size === 1) {
+						const sorted = await energyWaveSort(tracksWithData, persona)
 						tracksToSave = [...sorted, ...tracksWithoutData]
 					} else {
 						const sorted = await randomizedEnergyWaveSort(tracksWithData, {
-							persona: dominantVibe,
+							persona,
 						})
 						tracksToSave = [...sorted, ...shuffleArray(tracksWithoutData)]
 					}
@@ -929,15 +1011,10 @@ export function createVibeFilter({
 
 				const newPlaylist = await createPlaylist(playlistName, playlistDesc)
 
-				const PLAYLIST_LIMIT = 10000
-				const totalParts = Math.ceil(trackUris.length / PLAYLIST_LIMIT)
-
-				for (let i = 0; i < totalParts; i++) {
-					const start = i * PLAYLIST_LIMIT
-					const end = start + PLAYLIST_LIMIT
-					const batchUris = trackUris.slice(start, end)
+				for (let start = 0; start < trackUris.length; start += PLAYLIST_LIMIT) {
+					const batchUris = trackUris.slice(start, start + PLAYLIST_LIMIT)
 					await addTracksToPlaylist(newPlaylist.id, batchUris, {
-						knownEmpty: i === 0,
+						knownEmpty: start === 0,
 					})
 				}
 
@@ -945,12 +1022,10 @@ export function createVibeFilter({
 
 				if (sourceCoverUrl && !isDefaultMosaicCover(sourceCoverUrl)) {
 					try {
-						let b64Image
-						if (URI.isArtist(currentUri)) {
-							b64Image = await toBase64(sourceCoverUrl)
-						} else {
-							b64Image = await imageUrlToBase64(sourceCoverUrl)
-						}
+						const b64Image =
+							currentUri && URI.isArtist(currentUri)
+								? await toBase64(sourceCoverUrl)
+								: await imageUrlToBase64(sourceCoverUrl)
 						await setPlaylistImage(newPlaylist.id, b64Image)
 					} catch (e) {
 						console.warn(
@@ -968,32 +1043,66 @@ export function createVibeFilter({
 			} finally {
 				resetButtons()
 			}
+		}
+
+		playBtn.addEventListener(
+			'click',
+			() => {
+				void playSelection()
+			},
+			{ signal }
+		)
+		createBtn.addEventListener(
+			'click',
+			() => {
+				void createSelection()
+			},
+			{ signal }
+		)
+
+		overlay.appendChild(modalContainer)
+		document.body.appendChild(overlay)
+		requestAnimationFrame(() => {
+			if (!signal.aborted) overlay.style.opacity = '1'
 		})
 	}
 
 	async function handleVibeFilter() {
-		startProcessing()
+		const request = ++latestModalRequest
+		latestMenuRequest = request
+		const isSuperseded = () => request !== latestModalRequest
+		const loadOptions = { isCancelled: isSuperseded }
+		const reportProgress: SetProgress = (label) => {
+			if (!isSuperseded()) setProgress(label)
+		}
 
 		try {
+			startProcessing()
 			const currentUri = getCurrentUri()
 			if (!currentUri) {
-				resetButtons()
 				showNotification('Please select a playlist or artist first')
 				return
 			}
 
-			let tracks
-			let isArtistPage = false
+			let tracks: Array<ActionTrack | ArtistTrack>
 
 			if (URI.isPlaylistV1OrV2(currentUri)) {
-				tracks = await getPlaylistTracks(currentUri.split(':')[2])
+				tracks = await getPlaylistTracks(currentUri.split(':')[2], loadOptions)
 			} else if (URI.isArtist(currentUri)) {
-				tracks = await artistDiscography.getTracks(currentUri)
-				isArtistPage = true
+				const artistTracks = (
+					await artistDiscography.getTracks(currentUri, {
+						progress: reportProgress,
+					})
+				).filter(hasPlayableUri)
+				if (isSuperseded()) return
+				if (artistTracks.length === 0) throw new Error('No tracks found')
+				tracks = await artistDiscography.prepareTracks(artistTracks, {
+					progress: reportProgress,
+				})
 			} else if (isLikedSongsPage(currentUri)) {
-				tracks = await getLikedSongs()
+				tracks = await getLikedSongs(false, loadOptions)
 			} else if (isLocalFilesPage(currentUri)) {
-				tracks = await getLocalFilesTracks()
+				tracks = await getLocalFilesTracks(loadOptions)
 			} else if (URI.isAlbum(currentUri)) {
 				const albumId = currentUri.split(':')[2]
 				tracks = await getAlbumTracks(albumId)
@@ -1001,22 +1110,19 @@ export function createVibeFilter({
 				throw new Error('Invalid playlist or artist page')
 			}
 
-			if (!tracks || tracks.length === 0) {
+			if (isSuperseded()) return
+			const sourceTracks = tracks.filter(hasPlayableUri)
+			if (sourceTracks.length === 0) {
 				throw new Error('No tracks found')
-			}
-
-			if (isArtistPage) {
-				tracks = await artistDiscography.prepareTracks(tracks)
 			}
 
 			const { convertedTracks, unconvertedCount } =
 				await convertLocalTracksToSpotify(
-					tracks,
-					(progress) => {
-						setProgress(progress)
-					},
+					sourceTracks,
+					reportProgress,
 					'strict_remove'
 				)
+			if (isSuperseded()) return
 
 			if (unconvertedCount > 0) {
 				const plural = unconvertedCount === 1 ? 'track' : 'tracks'
@@ -1026,35 +1132,36 @@ export function createVibeFilter({
 				)
 			}
 
-			if (convertedTracks.length === 0) {
+			const playableTracks = convertedTracks.filter(hasPlayableUri)
+			if (playableTracks.length === 0) {
 				throw new Error('No tracks found')
 			}
-			tracks = convertedTracks
-
 			setProgress('Analyzing...')
-			const trackIds = tracks
-				.map((t) => (Spicetify.URI.isLocal(t.uri) ? null : t.uri.split(':')[2]))
-				.filter(Boolean)
+			const audioTrackId = (uri: string) =>
+				URI.isLocal(uri) ? undefined : uri.split(':').at(2)
+			const trackIds = playableTracks
+				.map(({ uri }) => audioTrackId(uri))
+				.filter((id): id is string => !!id)
 			const allStats = await getBatchTrackStats(trackIds)
+			if (isSuperseded()) return
 
-			const tracksWithVibes: Array<VibeTrack> = convertedTracks.map((track) => {
-				const trackId = Spicetify.URI.isLocal(track.uri)
-					? null
-					: track.uri.split(':')[2]
-				const features = trackId ? allStats[trackId] || {} : {}
+			const tracksWithVibes: Array<VibeTrack> = playableTracks.map((track) => {
+				const trackId = audioTrackId(track.uri)
+				const features = (trackId ? allStats[trackId] : undefined) ?? {}
 				const vibeScores = calculateTrackVibeScores(features)
-				return { ...track, uri: track.uri, features, vibeScores }
+				return { ...track, features, vibeScores }
 			})
 
-			await showVibeFilterModal(tracksWithVibes, currentUri)
+			await openVibeFilterModal(request, tracksWithVibes, currentUri)
 		} catch (error) {
+			if (isSuperseded()) return
 			console.error('Error in vibe filter:', error)
 			showNotification(
 				'An error occurred while preparing the vibe filter.',
 				true
 			)
 		} finally {
-			resetButtons()
+			if (request === latestMenuRequest) resetButtons()
 		}
 	}
 

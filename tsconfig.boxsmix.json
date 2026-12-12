@@ -13,7 +13,6 @@
 		"src/library/dedicated-playlists/discovery.ts",
 		"src/library/runtime-globals.d.ts",
 		"src/library/runtime.ts",
-		"src/library/vibe-filter/controller.ts",
 		"tests/library/metadata-and-genres.test.ts"
 	],
 	"exclude": []

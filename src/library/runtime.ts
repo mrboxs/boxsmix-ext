@@ -34,7 +34,7 @@ import { customCoverKey } from './dedicated-playlists/cover-backup.ts';
 import { generateSpotifyRecommendations } from './dedicated-playlists/discovery.ts';
 import type { ArtistCatalogMetadata } from './artist-discography/catalog.ts';
 import { createSortAction } from './playlist-actions/controller.ts';
-import type { PlaylistSources, SortMetadata, TrackSorting } from './playlist-actions/dependencies.ts';
+import type { PlaylistSources, SortMetadata, SourceLoadOptions, TrackSorting } from './playlist-actions/dependencies.ts';
 import { createLocalTrackActions } from './playlist-actions/local-tracks.ts';
 import { createPlaylistWrites } from './playlist-actions/playlists.ts';
 import { createPlaylistQueue } from './playlist-actions/queue.ts';
@@ -217,7 +217,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   let cachedNativeMenuStyles = null;
   let cachedLikedSongs = null;
   let cachedLikedSongsTimestamp = 0;
-  let activeLikedSongsPromise = null;
+  let activeLikedSongsRequest = null;
   let likedSongsAccount: string | null = null;
   let likedSongsRevision = 0;
   let likedSongsIndexRevision = -1;
@@ -2603,21 +2603,24 @@ ${genreTagStyles}
     return null;
   }
 
-  async function getLikedSongs(forceRefresh = false) {
-    return (await readLikedSongs(forceRefresh)) ?? [];
+  async function getLikedSongs(forceRefresh = false, options?: SourceLoadOptions) {
+    return (await readLikedSongs(forceRefresh, options)) ?? [];
   }
 
-  async function readLikedSongs(forceRefresh = false) {
+  async function readLikedSongs(forceRefresh = false, options?: SourceLoadOptions) {
     syncLikedSongsAccount();
     if (!forceRefresh && cachedLikedSongs && (Date.now() - cachedLikedSongsTimestamp < CACHE_EXPIRE_LIKED_SONGS)) {
       return cachedLikedSongs;
     }
 
-    if (activeLikedSongsPromise) {
-      return await activeLikedSongsPromise;
+    if (activeLikedSongsRequest) {
+      activeLikedSongsRequest.callers.push(options);
+      return await activeLikedSongsRequest.promise;
     }
 
-    const request = (async () => {
+    const callers = [options];
+    let failure: { error: unknown } | undefined;
+    const promise = (async () => {
       try {
         let rawItems = null;
 
@@ -2690,23 +2693,27 @@ ${genreTagStyles}
 
         return likedTracks;
       } catch (error) {
-        console.error("Error fetching liked songs:", error);
-        showNotification("Failed to fetch liked songs.", true);
+        failure = { error };
         return null;
       }
     })();
 
-    activeLikedSongsPromise = request;
+    const request = { callers, promise };
+    activeLikedSongsRequest = request;
     try {
-      const tracks = await request;
+      const tracks = await promise;
       syncLikedSongsAccount();
-      if (tracks && activeLikedSongsPromise === request) {
+      if (tracks && activeLikedSongsRequest === request) {
         cachedLikedSongs = tracks;
         cachedLikedSongsTimestamp = Date.now();
       }
       return tracks;
     } finally {
-      if (activeLikedSongsPromise === request) activeLikedSongsPromise = null;
+      if (activeLikedSongsRequest === request) activeLikedSongsRequest = null;
+      if (failure && callers.some(caller => !caller?.isCancelled())) {
+        console.error("Error fetching liked songs:", failure.error);
+        showNotification("Failed to fetch liked songs.", true);
+      }
     }
   }
 
@@ -2714,7 +2721,7 @@ ${genreTagStyles}
     likedSongsRevision++;
     cachedLikedSongs = null;
     cachedLikedSongsTimestamp = 0;
-    activeLikedSongsPromise = null;
+    activeLikedSongsRequest = null;
   }
 
   function syncLikedSongsAccount() {
@@ -2782,9 +2789,10 @@ ${genreTagStyles}
     }
   }
 
-  async function getLocalFilesTracks() {
+  async function getLocalFilesTracks(options?: SourceLoadOptions) {
     try {
         const localTracksData = await Spicetify.Platform.LocalFilesAPI.getTracks();
+        if (options?.isCancelled()) return [];
         if (!localTracksData) {
             throw new Error("Failed to fetch local files data.");
         }
@@ -2821,6 +2829,7 @@ ${genreTagStyles}
             }
         }));
     } catch (error) {
+        if (options?.isCancelled()) return [];
         console.error("Error fetching local files:", error);
         showNotification("Failed to fetch local files.", true);
         return [];
