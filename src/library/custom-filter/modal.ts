@@ -2097,6 +2097,8 @@ export async function showCustomFilterModal(
       }
     });
 
+    if (abortController.signal.aborted) return;
+
     const playerWrapper = modalContainer.querySelector<HTMLElement>(".playlist-player-wrapper");
     if (playerWrapper) playerWrapper.appendChild(miniPlayer.element);
 

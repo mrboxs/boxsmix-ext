@@ -170,6 +170,11 @@ export function showDuplicateAuditModal(
 			},
 		})
 
+		if (signal.aborted) {
+			unsubscribe()
+			return
+		}
+
 		const miniPlayerSlot = requireElement(shadowRoot, '#miniPlayerSlot')
 		miniPlayerSlot.appendChild(miniPlayer.element)
 
