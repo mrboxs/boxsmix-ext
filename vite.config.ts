@@ -26,7 +26,6 @@ const libraryCompatibilitySources = [
 	'src/library/metadata/artist-listeners.ts',
 	'src/library/metadata/audio-stats.ts',
 	'src/library/metadata/colors.ts',
-	'src/library/metadata/core.ts',
 	'src/library/metadata/play-counts.ts',
 	'src/library/metadata/release-dates.ts',
 	'src/library/metadata/track-details.ts',

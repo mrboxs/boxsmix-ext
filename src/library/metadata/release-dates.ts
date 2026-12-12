@@ -3,7 +3,7 @@ import type { createSpotifyMetadataClient } from '../../spotify/metadata/client.
 import type { createAlbumMetadata } from './album.ts'
 import { CACHE_EXPIRE_RELEASE_DATE } from './cache.ts'
 import type { LibraryMetadataCache, SetColumnMetadata } from './cache.ts'
-import type { createCoreMetadata } from './core.ts'
+import type { CoreTrackMetadata, createCoreMetadata } from './core.ts'
 import type { createPlayCounts } from './play-counts.ts'
 import {
 	getPrimaryArtistName,
@@ -11,19 +11,31 @@ import {
 	isStrictlyEarlierDate,
 } from './track-utils.ts'
 
+type ReleaseDateMetadata = Partial<
+	Pick<
+		CoreTrackMetadata,
+		| 'releaseDate'
+		| 'datePrecision'
+		| 'albumType'
+		| 'isrc'
+		| 'trackNumber'
+		| 'discNumber'
+	>
+>
+
 type ReleaseDateDependencies = {
 	Spicetify: Pick<BoxsmixHost, 'URI' | 'GraphQL'>
 	idb: LibraryMetadataCache
 	setExtraColMem: SetColumnMetadata
 	getCleanTitle: (title: string) => string
+	fetchCoreMetadataBatch: (
+		uris: ReadonlyArray<string>
+	) => Promise<ReadonlyMap<string, ReleaseDateMetadata>>
 } & Pick<
 	ReturnType<typeof createAlbumMetadata>,
 	'getReleaseDatesForAlbum' | 'getCachedAlbumTrack'
 > &
-	Pick<
-		ReturnType<typeof createCoreMetadata>,
-		'fetchCoreMetadataBatch' | 'fetchInternalTrackMetadata'
-	> &
+	Pick<ReturnType<typeof createCoreMetadata>, 'fetchInternalTrackMetadata'> &
 	Pick<
 		ReturnType<typeof createSpotifyMetadataClient>,
 		'fetchInternalTrackMetadataHttp' | 'searchTracks'
@@ -453,7 +465,7 @@ export function createReleaseDates({
 					const coreData = fetchedCoreMeta.get(item.uri)
 					if (
 						!coreData?.releaseDate ||
-						Number.isNaN(Date.parse(coreData.releaseDate))
+						Number.isNaN(Date.parse(String(coreData.releaseDate)))
 					) {
 						return
 					}

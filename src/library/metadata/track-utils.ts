@@ -23,7 +23,7 @@ type TrackAlbum = {
 	}> | null
 }
 type ExternalIds = Record<string, unknown> & { isrc?: string | null }
-type TrackCacheData = {
+export type TrackCacheData = {
 	id?: string | null
 	uri?: string | null
 	name?: string | null
@@ -43,12 +43,12 @@ type TrackCacheData = {
 	external_ids?: ExternalIds | null
 }
 
-function getTrackArtists(track: TrackCacheData) {
+export function getTrackArtists(track: TrackCacheData) {
 	if (track.artists) return track.artists
 	return []
 }
 
-function getTrackExternalIds(track: TrackCacheData): ExternalIds {
+export function getTrackExternalIds(track: TrackCacheData): ExternalIds {
 	if (track.external_ids) return track.external_ids
 	return {}
 }
