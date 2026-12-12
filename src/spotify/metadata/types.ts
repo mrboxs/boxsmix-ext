@@ -1,3 +1,13 @@
+import type { Spicetify } from '../../types/spicetify.d.ts'
+
+export type MetadataGraphQL = {
+	Definitions: Record<string, unknown>
+	Request<Data>(
+		definition: unknown,
+		variables: Record<string, unknown>
+	): Promise<Spicetify.GraphQL.Response<Data> | null | undefined>
+}
+
 export type MetadataQuery = {
 	extensionQuery: ReadonlyArray<{
 		extensionKind: number

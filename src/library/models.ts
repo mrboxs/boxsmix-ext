@@ -4,8 +4,8 @@ import type { NotificationHistoryEntry } from './settings-backup/notification-hi
 import type { ClientData } from '../spotify/host.ts'
 
 type ReleaseDate = {
-	date: string | number | null
-	precision?: string
+	date: string | number | Date | null
+	precision?: string | null
 	albumName?: string
 	trackNumber?: number
 	discNumber?: number
@@ -14,8 +14,10 @@ type ReleaseDate = {
 
 type KnownStoreValues = {
 	playCounts: number | 'N/A'
-	releaseDates: ReleaseDate
-	trueReleaseDates: ReleaseDate
+	releaseDates: ReleaseDate | NonNullable<ReleaseDate['date']>
+	trueReleaseDates: Omit<ReleaseDate, 'date'> & {
+		date: ReleaseDate['date'] | undefined
+	}
 	artistMonthlyListeners: number
 	generatedCovers: string
 	jobHistory: Array<string>
@@ -54,7 +56,7 @@ export type SortTrack = {
 	popularity?: number | null
 	playCount?: number | string
 	playcount?: number
-	releaseDate?: string | null
+	releaseDate?: ReleaseDate['date']
 	trackNumber?: number
 	discNumber?: number
 	addedAt?: string | null

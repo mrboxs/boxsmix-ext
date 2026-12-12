@@ -17,10 +17,7 @@ type Playability = {
 }
 export type TrackIsrcMetadata = { external_ids?: { isrc?: string | null } }
 
-export type DisplayTrack = Omit<
-	SortTrack,
-	'track' | 'releaseDate' | 'playcount'
-> &
+export type DisplayTrack = Omit<SortTrack, 'track' | 'playcount'> &
 	Playability &
 	TrackIsrcMetadata & {
 		albumUri?: string | null
@@ -29,7 +26,6 @@ export type DisplayTrack = Omit<
 		durationMilis?: number
 		isrc?: string | null
 		playcount?: number | string | null
-		releaseDate?: string | number | null
 		track?: Playability &
 			TrackIsrcMetadata & {
 				album?: Album

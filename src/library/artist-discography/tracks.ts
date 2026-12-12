@@ -1,13 +1,9 @@
 import type { SortTrack } from '../models.ts'
 import { firstNonempty } from '../track-format.ts'
 
-export type ArtistTrack = Omit<
-	SortTrack,
-	'track' | 'releaseDate' | 'artistUris'
-> & {
+export type ArtistTrack = Omit<SortTrack, 'track' | 'artistUris'> & {
 	artistUris?: Array<string | null | undefined>
 	durationMilis?: number
-	releaseDate?: string | number | null
 	trueAlbumName?: string
 	_isAppearsOn?: boolean
 	track?: {

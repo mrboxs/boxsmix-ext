@@ -92,10 +92,9 @@ export type AudioStats = Partial<
 	Record<AudioSortField | 'key_raw' | 'mode', number | null>
 > & { camelot?: string | null }
 
-export type DynamicTrack = Omit<SortTrack, 'track' | 'releaseDate'> &
+export type DynamicTrack = Omit<SortTrack, 'track'> &
 	AudioStats & {
 		durationMilis?: number
-		releaseDate?: string | number | null
 		artists?: Array<Artist>
 		track?: { duration_ms?: number; external_ids?: { isrc?: string } }
 		_isUnmatchedLocal?: boolean

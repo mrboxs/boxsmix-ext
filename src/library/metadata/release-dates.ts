@@ -1,15 +1,82 @@
-import type { BoxsmixHost, ClientData } from '../../spotify/host.ts'
+import type { BoxsmixHost } from '../../spotify/host.ts'
 import type { createSpotifyMetadataClient } from '../../spotify/metadata/client.ts'
+import type { MetadataGraphQL } from '../../spotify/metadata/types.ts'
+import type { ProgressCallback } from '../batch.ts'
+import type { ColumnDate } from '../extra-columns/dependencies.ts'
+import type { BoxsmixStoreValues } from '../models.ts'
+import { firstNonempty } from '../track-format.ts'
 import type { createAlbumMetadata } from './album.ts'
 import { CACHE_EXPIRE_RELEASE_DATE } from './cache.ts'
 import type { LibraryMetadataCache, SetColumnMetadata } from './cache.ts'
 import type { CoreTrackMetadata, createCoreMetadata } from './core.ts'
+import { requestTrackPlayCount } from './play-counts.ts'
 import type { createPlayCounts } from './play-counts.ts'
 import {
 	getPrimaryArtistName,
 	inferDatePrecision,
 	isStrictlyEarlierDate,
 } from './track-utils.ts'
+import type { TrackCacheData } from './track-utils.ts'
+
+type ReleaseTrack = Pick<
+	TrackCacheData,
+	| 'name'
+	| 'artists'
+	| 'album'
+	| 'albumType'
+	| 'releaseDate'
+	| 'external_ids'
+	| 'duration_ms'
+	| 'trackNumber'
+	| 'track_number'
+	| 'discNumber'
+	| 'disc_number'
+> & {
+	uri?: string | null
+	trackId?: string | null
+	track?: unknown
+	albumId?: string | null
+	albumUri?: string | null
+	albumName?: string | null
+	album_type?: string | null
+	songTitle?: string | null
+	artistName?: string | null
+	allArtists?: string | null
+	durationMs?: number | null
+	durationMilis?: number | null
+	releaseDatePrecision?: string | null
+	playCount?: number | string | null
+	_playCountChecked?: boolean
+}
+type ReleaseCandidate = Pick<
+	TrackCacheData,
+	| 'name'
+	| 'duration_ms'
+	| 'artists'
+	| 'external_ids'
+	| 'trackNumber'
+	| 'albumType'
+> & {
+	id: string
+	album?: (NonNullable<TrackCacheData['album']> & { albumType?: string }) | null
+	discNumber?: number
+}
+type DatedTrack<Track> = Omit<
+	Track,
+	'releaseDate' | 'trackNumber' | 'discNumber'
+> &
+	Pick<ReleaseTrack, 'releaseDate' | 'trackNumber' | 'discNumber'>
+type OriginalReleaseTrack<Track> = Track & {
+	trueReleaseDate: ColumnDate | undefined
+	trueReleaseDatePrecision?: string | null
+	trueTrackNumber?: number
+	trueDiscNumber?: number
+	trueAlbumName?: string
+	trueAlbumId?: string
+	_exactAlbumIdFound?: boolean
+}
+type CachedReleaseDate = BoxsmixStoreValues['releaseDates']
+type ReleaseDateEntry = { key: string; val: CachedReleaseDate }
 
 type ReleaseDateMetadata = Partial<
 	Pick<
@@ -24,32 +91,58 @@ type ReleaseDateMetadata = Partial<
 >
 
 type ReleaseDateDependencies = {
-	Spicetify: Pick<BoxsmixHost, 'URI' | 'GraphQL'>
-	idb: LibraryMetadataCache
+	Spicetify: Pick<BoxsmixHost, 'URI'> & { GraphQL: MetadataGraphQL }
+	idb: Pick<LibraryMetadataCache, 'get' | 'getMany' | 'set'> &
+		Partial<Pick<LibraryMetadataCache, 'setMany'>>
 	setExtraColMem: SetColumnMetadata
 	getCleanTitle: (title: string) => string
 	fetchCoreMetadataBatch: (
 		uris: ReadonlyArray<string>
 	) => Promise<ReadonlyMap<string, ReleaseDateMetadata>>
+	fetchInternalTrackMetadataHttp: (
+		id: string
+	) => Promise<ReleaseCandidate | null>
 } & Pick<
 	ReturnType<typeof createAlbumMetadata>,
 	'getReleaseDatesForAlbum' | 'getCachedAlbumTrack'
 > &
 	Pick<ReturnType<typeof createCoreMetadata>, 'fetchInternalTrackMetadata'> &
-	Pick<
-		ReturnType<typeof createSpotifyMetadataClient>,
-		'fetchInternalTrackMetadataHttp' | 'searchTracks'
-	> &
+	Pick<ReturnType<typeof createSpotifyMetadataClient>, 'searchTracks'> &
 	Pick<ReturnType<typeof createPlayCounts>, 'fetchPlayCountsBatchNew'>
 
-function getTrueTrackNumber(track, releaseTrackNumber?: number) {
+function positiveTrackNumber(number: number | null | undefined) {
+	return number != null && number > 0 ? number : undefined
+}
+
+function getTrueTrackNumber(track: ReleaseTrack, releaseTrackNumber?: number) {
+	const nested = track.track as TrackCacheData | null | undefined
 	return (
 		[
 			releaseTrackNumber,
 			track.trackNumber,
 			track.track_number,
-			track.track?.track_number,
-		].find((number) => number > 0) ?? 0
+			nested?.track_number,
+		].find((number) => number != null && number > 0) ?? 0
+	)
+}
+
+function isReleaseDateRecord(
+	cached: CachedReleaseDate | null | undefined
+): cached is Exclude<CachedReleaseDate, ColumnDate> {
+	return Boolean(
+		cached && typeof cached === 'object' && !(cached instanceof Date)
+	)
+}
+
+function releaseTrackId(track: ReleaseTrack) {
+	return (
+		firstNonempty(track.trackId) ?? (track.uri ? track.uri.split(':')[2] : null)
+	)
+}
+
+function getArtistNames(artists: TrackCacheData['artists']) {
+	return (artists ?? []).flatMap(({ name }) =>
+		typeof name === 'string' ? [name.toLowerCase().trim()] : []
 	)
 }
 
@@ -67,8 +160,8 @@ export function createReleaseDates({
 	fetchPlayCountsBatchNew,
 }: ReleaseDateDependencies) {
 	async function setCachedReleaseDate(
-		trackId,
-		rawReleaseDate,
+		trackId: string,
+		rawReleaseDate: ColumnDate,
 		trackNumber = 0,
 		discNumber = 1
 	) {
@@ -80,30 +173,33 @@ export function createReleaseDates({
 		setExtraColMem('releaseDates', trackId, rawReleaseDate)
 	}
 
-	async function getTrackDetailsWithReleaseDate(track) {
+	async function getTrackDetailsWithReleaseDate<Track extends ReleaseTrack>(
+		track: Track
+	): Promise<Track | DatedTrack<Track>> {
+		if (!track.uri) return track
 		if (Spicetify.URI.isLocal(track.uri)) {
 			return {
 				...track,
 				releaseDate: null,
-				trackNumber: track.trackNumber || 0,
+				trackNumber: firstNonempty(track.trackNumber) ?? 0,
 			}
 		}
 		const trackId = track.uri.split(':')[2]
 
-		const cached = await idb.get(
+		const cachedValue = await idb.get(
 			'releaseDates',
 			trackId,
 			CACHE_EXPIRE_RELEASE_DATE
 		)
+		const isDateRecord = isReleaseDateRecord(cachedValue)
+		const cached = isDateRecord ? cachedValue : undefined
+		const cachedDate = isDateRecord ? cachedValue.date : cachedValue
 
-		if (
-			cached &&
-			typeof cached === 'object' &&
-			cached.trackNumber !== undefined
-		) {
+		if (cached?.trackNumber !== undefined) {
 			const finalTrackNum =
-				track.trackNumber > 0 ? track.trackNumber : cached.trackNumber
-			const finalDiscNum = track.discNumber || cached.discNumber || 1
+				positiveTrackNumber(track.trackNumber) ?? cached.trackNumber
+			const finalDiscNum =
+				firstNonempty(track.discNumber, cached.discNumber) ?? 1
 			return {
 				...track,
 				releaseDate: cached.date,
@@ -115,10 +211,13 @@ export function createReleaseDates({
 		try {
 			const fetchedMetaMap = await fetchCoreMetadataBatch([track.uri])
 			const meta = fetchedMetaMap.get(track.uri)
-			if (meta && meta.releaseDate) {
+			if (meta?.releaseDate) {
 				const finalTrackNum =
-					track.trackNumber > 0 ? track.trackNumber : meta.trackNumber || 0
-				const finalDiscNum = track.discNumber || meta.discNumber || 1
+					positiveTrackNumber(track.trackNumber) ??
+					firstNonempty(meta.trackNumber) ??
+					0
+				const finalDiscNum =
+					firstNonempty(track.discNumber, meta.discNumber) ?? 1
 				await setCachedReleaseDate(
 					trackId,
 					meta.releaseDate,
@@ -146,12 +245,10 @@ export function createReleaseDates({
 			albumId = track.albumUri.split(':')[2]
 		} else {
 			console.warn(`Could not determine album ID for track ${track.name}`)
-			const finalTrackNum =
-				track.trackNumber > 0 ? track.trackNumber : cached?.trackNumber || 0
 			return {
 				...track,
-				releaseDate: cached?.date || cached || null,
-				trackNumber: finalTrackNum,
+				releaseDate: firstNonempty(cachedDate) ?? null,
+				trackNumber: positiveTrackNumber(track.trackNumber) ?? 0,
 			}
 		}
 
@@ -159,16 +256,15 @@ export function createReleaseDates({
 			const cachedTrackData = getCachedAlbumTrack(albumId, track.uri)
 			if (cachedTrackData?.releaseDate) {
 				const finalTrackNum =
-					track.trackNumber > 0
-						? track.trackNumber
-						: cachedTrackData.trackNumber
-				const finalDiscNum = cachedTrackData.discNumber || track.discNumber || 1
-				setCachedReleaseDate(
+					positiveTrackNumber(track.trackNumber) ?? cachedTrackData.trackNumber
+				const finalDiscNum =
+					firstNonempty(cachedTrackData.discNumber, track.discNumber) ?? 1
+				void setCachedReleaseDate(
 					trackId,
 					cachedTrackData.releaseDate,
 					finalTrackNum,
 					finalDiscNum
-				).catch(() => {})
+				).catch(() => undefined)
 				return {
 					...track,
 					releaseDate: cachedTrackData.releaseDate,
@@ -179,16 +275,16 @@ export function createReleaseDates({
 
 			const releaseDate = await getReleaseDatesForAlbum(albumId)
 
-			let trackNumber = track.trackNumber > 0 ? track.trackNumber : 0
-			let discNumber = track.discNumber || 1
+			let trackNumber = positiveTrackNumber(track.trackNumber) ?? 0
+			let discNumber = firstNonempty(track.discNumber) ?? 1
 			const loadedTrackData = getCachedAlbumTrack(albumId, track.uri)
 			if (loadedTrackData) {
 				if (trackNumber === 0) trackNumber = loadedTrackData.trackNumber
-				discNumber = loadedTrackData.discNumber || discNumber
+				discNumber = firstNonempty(loadedTrackData.discNumber) ?? discNumber
 			}
 
 			const finalReleaseDate =
-				releaseDate || track.releaseDate || cached?.date || cached || null
+				firstNonempty(releaseDate, track.releaseDate, cachedDate) ?? null
 			return {
 				...track,
 				releaseDate: finalReleaseDate,
@@ -198,9 +294,10 @@ export function createReleaseDates({
 		} catch (error) {
 			try {
 				const meta = await fetchInternalTrackMetadata(trackId)
-				if (meta && meta.album && meta.album.release_date) {
-					const finalTrackNum = track.trackNumber > 0 ? track.trackNumber : 0
-					const finalDiscNum = meta.discNumber || track.discNumber || 1
+				if (meta?.album.release_date) {
+					const finalTrackNum = positiveTrackNumber(track.trackNumber) ?? 0
+					const finalDiscNum =
+						firstNonempty(meta.discNumber, track.discNumber) ?? 1
 					await setCachedReleaseDate(
 						trackId,
 						meta.album.release_date,
@@ -214,29 +311,28 @@ export function createReleaseDates({
 						discNumber: finalDiscNum,
 					}
 				}
-			} catch (e) {}
+			} catch {}
 			console.error(
 				`Error getting release date for track ${track.name} (album ${albumId}):`,
 				error
 			)
-			const finalTrackNum =
-				track.trackNumber > 0 ? track.trackNumber : cached?.trackNumber || 0
 			return {
 				...track,
-				releaseDate: cached?.date || cached || track.releaseDate || null,
-				trackNumber: finalTrackNum,
+				releaseDate: firstNonempty(cachedDate, track.releaseDate) ?? null,
+				trackNumber: positiveTrackNumber(track.trackNumber) ?? 0,
 			}
 		}
 	}
 
-	async function getTrackDetailsWithTrueReleaseDate(
-		track,
+	async function getTrackDetailsWithTrueReleaseDate<Track extends ReleaseTrack>(
+		track: Track,
 		forceRefetch = false
-	) {
-		if (Spicetify.URI.isLocal(track.uri)) {
+	): Promise<OriginalReleaseTrack<Track>> {
+		if (!track.uri || Spicetify.URI.isLocal(track.uri)) {
 			return { ...track, trueReleaseDate: null }
 		}
 		const trackId = track.uri.split(':')[2]
+		const nested = track.track as TrackCacheData | null | undefined
 
 		if (!forceRefetch) {
 			const cached = await idb.get(
@@ -244,119 +340,124 @@ export function createReleaseDates({
 				trackId,
 				CACHE_EXPIRE_RELEASE_DATE
 			)
-			if (cached && typeof cached === 'object' && cached.date !== undefined) {
-				setExtraColMem('trueReleaseDates', trackId, cached)
+			if (cached?.date !== undefined) {
+				setExtraColMem('trueReleaseDates', trackId, {
+					...cached,
+					date: cached.date,
+				})
 				return {
 					...track,
 					trueReleaseDate: cached.date,
 					trueReleaseDatePrecision:
-						cached.precision || inferDatePrecision(cached.date),
+						firstNonempty(cached.precision) ?? inferDatePrecision(cached.date),
 					trueTrackNumber: getTrueTrackNumber(track, cached.trackNumber),
 					trueDiscNumber:
-						cached.discNumber !== undefined
-							? cached.discNumber
-							: track.discNumber || 1,
+						cached.discNumber ?? firstNonempty(track.discNumber) ?? 1,
 					trueAlbumId:
-						cached.albumId ||
-						track.albumId ||
-						track.album?.id ||
-						track.track?.album?.id ||
-						'',
-					trueAlbumName: cached.albumName || track.albumName || '',
+						firstNonempty(
+							cached.albumId,
+							track.albumId,
+							track.album?.id,
+							nested?.album?.id
+						) ?? '',
+					trueAlbumName: firstNonempty(cached.albumName, track.albumName) ?? '',
 					_exactAlbumIdFound: !!cached.albumId,
 				}
 			}
 		}
 
-		let targetIsrc = track.track?.external_ids?.isrc || track.external_ids?.isrc
+		let targetIsrc =
+			firstNonempty(nested?.external_ids?.isrc) ?? track.external_ids?.isrc
 		let targetDate =
-			track.releaseDate ||
-			track.album?.release_date ||
-			track.track?.album?.release_date
+			firstNonempty(track.releaseDate, track.album?.release_date) ??
+			nested?.album?.release_date
 		let targetPrecision =
-			track.releaseDatePrecision ||
-			track.album?.release_date_precision ||
-			track.track?.album?.release_date_precision ||
-			inferDatePrecision(targetDate)
+			firstNonempty(
+				track.releaseDatePrecision,
+				track.album?.release_date_precision,
+				nested?.album?.release_date_precision
+			) ?? inferDatePrecision(targetDate)
 		let targetPlaycount =
 			track.playCount && track.playCount !== 'N/A' ? Number(track.playCount) : 0
-		let targetDuration =
-			track.durationMs ||
-			track.durationMilis ||
-			track.duration_ms ||
-			track.track?.duration_ms ||
-			0
+		const targetDuration =
+			firstNonempty(
+				track.durationMs,
+				track.durationMilis,
+				track.duration_ms,
+				nested?.duration_ms
+			) ?? 0
 
 		let albumType =
-			track.albumType ||
-			track.album_type ||
-			track.album?.album_type ||
-			track.track?.album?.album_type ||
-			'album'
-		let albumName =
-			track.albumName || track.album?.name || track.track?.album?.name || ''
+			firstNonempty(
+				track.albumType,
+				track.album_type,
+				track.album?.album_type,
+				nested?.album?.album_type
+			) ?? 'album'
+		const albumName =
+			firstNonempty(track.albumName, track.album?.name, nested?.album?.name) ??
+			''
 		const trackNumber = getTrueTrackNumber(track)
-		let albumId =
-			track.albumId || track.album?.id || track.track?.album?.id || ''
+		const albumId =
+			firstNonempty(track.albumId, track.album?.id, nested?.album?.id) ?? ''
 
 		if (!targetIsrc || !targetDate) {
 			try {
 				const metaMap = await fetchCoreMetadataBatch([track.uri])
 				const coreMeta = metaMap.get(track.uri)
 				if (coreMeta) {
-					if (!targetIsrc) targetIsrc = coreMeta.isrc
+					targetIsrc = firstNonempty(targetIsrc) ?? coreMeta.isrc
 					if (!targetDate) {
 						targetDate = coreMeta.releaseDate
 						targetPrecision =
-							coreMeta.datePrecision || inferDatePrecision(coreMeta.releaseDate)
+							firstNonempty(coreMeta.datePrecision) ??
+							inferDatePrecision(coreMeta.releaseDate)
 					} else if (!targetPrecision && coreMeta.datePrecision) {
 						targetPrecision = coreMeta.datePrecision
 					}
-					if (!track.albumType && !track.album?.album_type)
-						albumType = coreMeta.albumType
+					if (!track.albumType && !track.album?.album_type) {
+						albumType = coreMeta.albumType ?? 'album'
+					}
 				}
-			} catch (e) {}
+			} catch {}
 
 			if (!targetIsrc || !targetDate) {
 				try {
 					const meta = await fetchInternalTrackMetadata(trackId)
 					if (meta) {
-						if (!targetIsrc) targetIsrc = meta.external_ids?.isrc
+						targetIsrc = firstNonempty(targetIsrc) ?? meta.external_ids.isrc
 						if (!targetDate) {
-							targetDate = meta.album?.release_date
+							targetDate = meta.album.release_date
 							targetPrecision =
-								meta.album?.release_date_precision ||
-								inferDatePrecision(meta.album?.release_date)
-						} else if (!targetPrecision && meta.album?.release_date_precision) {
+								firstNonempty(meta.album.release_date_precision) ??
+								inferDatePrecision(meta.album.release_date)
+						} else if (!targetPrecision && meta.album.release_date_precision) {
 							targetPrecision = meta.album.release_date_precision
 						}
-						if (!track.albumType && !track.album?.album_type)
-							albumType = meta.albumType || meta.album?.album_type || 'album'
+						if (!track.albumType && !track.album?.album_type) {
+							albumType =
+								firstNonempty(meta.albumType, meta.album.album_type) ?? 'album'
+						}
 					}
-				} catch (e) {}
+				} catch {}
 			}
 		}
 
 		if (!targetPlaycount && !track._playCountChecked) {
 			try {
 				const pcRes = await fetchPlayCountsBatchNew([track.uri])
-				targetPlaycount = pcRes.get(track.uri) || 0
-			} catch (e) {}
+				targetPlaycount = firstNonempty(pcRes.get(track.uri)) ?? 0
+			} catch {}
 
 			if (!targetPlaycount && Spicetify.GraphQL.Definitions.getTrack) {
 				try {
-					const res = await Spicetify.GraphQL.Request(
-						Spicetify.GraphQL.Definitions.getTrack,
-						{ uri: track.uri }
-					)
-					if (res?.data?.trackUnion?.playcount) {
-						targetPlaycount = parseInt(res.data.trackUnion.playcount, 10) || 0
-					}
-				} catch (e) {}
+					targetPlaycount =
+						(await requestTrackPlayCount(Spicetify.GraphQL, track.uri)) ?? 0
+				} catch {}
 			}
 		}
 
-		albumType = (albumType || 'album').toLowerCase()
+		albumType = (firstNonempty(albumType) ?? 'album').toLowerCase()
 
 		const SAFE_COMPILATION_KEYWORDS = [
 			'soundtrack',
@@ -368,7 +469,7 @@ export function createReleaseDates({
 		const isTargetComp =
 			albumType === 'compilation' ||
 			albumType === 'appears_on' ||
-			(track.allArtists || '').toLowerCase().includes('various artists')
+			(track.allArtists ?? '').toLowerCase().includes('various artists')
 
 		let isTargetTrustable = true
 		if (isTargetComp) {
@@ -379,18 +480,15 @@ export function createReleaseDates({
 			if (!hasSafeKeyword) isTargetTrustable = false
 		}
 
-		const rawTrackName = track.songTitle || track.name || ''
+		const rawTrackName = firstNonempty(track.songTitle, track.name) ?? ''
 		const cleanName = getCleanTitle(rawTrackName)
 		const searchBaseName = rawTrackName
-			.split(/[-(\[\/\u2010-\u2015\u2212]/)[0]
+			.split(/[-([/\u2010-\u2015\u2212]/)[0]
 			.trim()
 			.replace(/"/g, '')
 
-		let artistName = getPrimaryArtistName(track)
-		if (!artistName && track.artists && track.artists.length > 0) {
-			artistName = track.artists[0]?.name
-		}
-		artistName = artistName || ''
+		const artistName =
+			firstNonempty(getPrimaryArtistName(track), track.artists?.[0]?.name) ?? ''
 		const safeArtistName = artistName.replace(/"/g, '\\"')
 
 		const versionRegexStr = '(?:\\(|\\[|-).*?\\b'
@@ -434,22 +532,18 @@ export function createReleaseDates({
 		}
 
 		const searchPromises = queries.map((query) => {
-			return searchTracks(query, 50).catch(() => ({ tracks: { items: [] } }))
+			return searchTracks(query, 50).then(
+				(res) => res.tracks.items,
+				() => []
+			)
 		})
 
-		const searchResultsArray = await Promise.all(searchPromises)
-
-		let allItems = []
-		searchResultsArray.forEach((res) => {
-			if (res && res.tracks && res.tracks.items) {
-				allItems.push(...res.tracks.items)
-			}
-		})
+		const allItems = (await Promise.all(searchPromises)).flat()
 
 		let bestDate = isTargetTrustable ? targetDate : null
 		let bestPrecision = isTargetTrustable ? targetPrecision : null
 		let bestTrackNumber = trackNumber
-		let bestDiscNumber = track.discNumber || track.disc_number || 1
+		let bestDiscNumber = firstNonempty(track.discNumber, track.disc_number) ?? 1
 		let bestAlbumName = albumName
 		let bestAlbumId = albumId
 
@@ -457,7 +551,7 @@ export function createReleaseDates({
 			const itemUris = [...new Set(allItems.map((i) => i.uri))]
 			const itemIds = itemUris.map((u) => u.split(':')[2])
 
-			const metaMap = new Map()
+			const metaMap = new Map<string, ReleaseCandidate>()
 			try {
 				const fetchedCoreMeta = await fetchCoreMetadataBatch(itemUris)
 
@@ -476,18 +570,18 @@ export function createReleaseDates({
 						duration_ms: item.duration_ms,
 						artists: item.artists,
 						album: {
-							name: item.album?.name,
+							name: item.album.name,
 							release_date: coreData.releaseDate,
 							release_date_precision:
-								coreData?.datePrecision ||
-								inferDatePrecision(coreData?.releaseDate),
-							uri: item.album?.uri,
-							id: item.album?.id,
-							albumType: coreData?.albumType || 'album',
+								firstNonempty(coreData.datePrecision) ??
+								inferDatePrecision(coreData.releaseDate),
+							uri: item.album.uri,
+							id: item.album.id,
+							albumType: firstNonempty(coreData.albumType) ?? 'album',
 						},
-						external_ids: { isrc: coreData?.isrc || null },
+						external_ids: { isrc: firstNonempty(coreData.isrc) ?? null },
 						trackNumber: item.trackNumber,
-						discNumber: item.discNumber || 1,
+						discNumber: firstNonempty(item.discNumber) ?? 1,
 					})
 				})
 			} catch (e) {
@@ -507,44 +601,44 @@ export function createReleaseDates({
 				)
 				metaBatch.forEach((m) => {
 					if (m && !metaMap.has(m.id)) {
-						if (!m.album) m.album = {}
-						m.album.albumType = m.albumType || m.album.album_type || 'album'
-						if (!m.album.release_date_precision)
-							m.album.release_date_precision = inferDatePrecision(
-								m.album.release_date
-							)
+						m.album ??= {}
+						m.album.albumType =
+							firstNonempty(m.albumType, m.album.album_type) ?? 'album'
+						m.album.release_date_precision =
+							firstNonempty(m.album.release_date_precision) ??
+							inferDatePrecision(m.album.release_date)
 						metaMap.set(m.id, m)
 					}
 				})
 			}
 
 			const playsMap = await fetchPlayCountsBatchNew(itemUris).catch(
-				() => new Map()
+				() => new Map<string, number>()
 			)
 
-			const targetArtistIds = (track.artists || [])
-				.map((a) => a.id || (a.uri ? a.uri.split(':')[2] : null))
-				.filter(Boolean)
-			const targetArtistNames = (track.artists || []).map((a) =>
-				a.name.toLowerCase().trim()
-			)
-			if (targetArtistNames.length === 0 && artistName)
+			const targetArtistIds = (track.artists ?? [])
+				.map((a) => firstNonempty(a.id) ?? (a.uri ? a.uri.split(':')[2] : null))
+				.filter((id): id is string => Boolean(id))
+			const targetArtistNames = getArtistNames(track.artists)
+			if (targetArtistNames.length === 0 && artistName) {
 				targetArtistNames.push(artistName.toLowerCase().trim())
+			}
 
 			itemUris.forEach((uri) => {
 				const id = uri.split(':')[2]
 				const meta = metaMap.get(id)
-				const playcount = playsMap.get(uri) || 0
+				const playcount = firstNonempty(playsMap.get(uri)) ?? 0
 
-				if (!meta || !meta.album || !meta.album.release_date) return
+				if (!meta?.album?.release_date) return
 
 				const mAlbumType = (
-					meta.album.albumType ||
-					meta.albumType ||
-					meta.album.album_type ||
-					'album'
+					firstNonempty(
+						meta.album.albumType,
+						meta.albumType,
+						meta.album.album_type
+					) ?? 'album'
 				).toLowerCase()
-				const metaAllArtists = (meta.artists || [])
+				const metaAllArtists = (meta.artists ?? [])
 					.map((a) => a.name)
 					.join(', ')
 					.toLowerCase()
@@ -554,14 +648,14 @@ export function createReleaseDates({
 					metaAllArtists.includes('various artists')
 
 				if (mIsComp) {
-					const mAlbumNameLower = (meta.album.name || '').toLowerCase()
+					const mAlbumNameLower = (meta.album.name ?? '').toLowerCase()
 					const mHasSafeKeyword = SAFE_COMPILATION_KEYWORDS.some((kw) =>
 						new RegExp(kw).test(mAlbumNameLower)
 					)
 					if (!mHasSafeKeyword) return
 				}
 
-				const metaName = meta.name || ''
+				const metaName = meta.name ?? ''
 				const metaCleanName = getCleanTitle(metaName)
 
 				const metaIsLive = new RegExp(
@@ -586,16 +680,18 @@ export function createReleaseDates({
 				if (isAcoustic !== metaIsAcoustic) return
 				if (isDemo !== metaIsDemo) return
 
-				let isrcMatch = targetIsrc && meta.external_ids?.isrc === targetIsrc
-				let playMatch = targetPlaycount > 0 && playcount === targetPlaycount
+				const isrcMatch = Boolean(
+					targetIsrc && meta.external_ids?.isrc === targetIsrc
+				)
+				const playMatch = targetPlaycount > 0 && playcount === targetPlaycount
 
 				let softMatch = false
 				const metaBaseName = metaName
-					.split(/[-(\[\/\u2010-\u2015\u2212]/)[0]
+					.split(/[-([/\u2010-\u2015\u2212]/)[0]
 					.trim()
 					.toLowerCase()
 				const candBaseName = rawTrackName
-					.split(/[-(\[\/\u2010-\u2015\u2212]/)[0]
+					.split(/[-([/\u2010-\u2015\u2212]/)[0]
 					.trim()
 					.toLowerCase()
 
@@ -603,19 +699,19 @@ export function createReleaseDates({
 					metaCleanName === cleanName ||
 					(candBaseName === metaBaseName && candBaseName.length > 2)
 				) {
-					const metaArtistIds = (meta.artists || [])
-						.map((a) => a.id || (a.uri ? a.uri.split(':')[2] : null))
-						.filter(Boolean)
+					const metaArtistIds = (meta.artists ?? [])
+						.map(
+							(a) => firstNonempty(a.id) ?? (a.uri ? a.uri.split(':')[2] : null)
+						)
+						.filter((artistId): artistId is string => Boolean(artistId))
 
 					let artistMatch = false
 					if (targetArtistIds.length > 0 && metaArtistIds.length > 0) {
-						artistMatch = targetArtistIds.some((id) =>
-							metaArtistIds.includes(id)
+						artistMatch = targetArtistIds.some((artistId) =>
+							metaArtistIds.includes(artistId)
 						)
 					} else {
-						const metaArtistNames = (meta.artists || []).map((a) =>
-							a.name.toLowerCase().trim()
-						)
+						const metaArtistNames = getArtistNames(meta.artists)
 						artistMatch = targetArtistNames.some((ta) =>
 							metaArtistNames.includes(ta)
 						)
@@ -635,7 +731,7 @@ export function createReleaseDates({
 
 				if (isrcMatch || playMatch || softMatch) {
 					const candPrec =
-						meta.album.release_date_precision ||
+						firstNonempty(meta.album.release_date_precision) ??
 						inferDatePrecision(meta.album.release_date)
 					if (
 						isStrictlyEarlierDate(
@@ -647,7 +743,7 @@ export function createReleaseDates({
 					) {
 						bestDate = meta.album.release_date
 						bestPrecision = candPrec
-						bestTrackNumber = meta.trackNumber > 0 ? meta.trackNumber : 0
+						bestTrackNumber = positiveTrackNumber(meta.trackNumber) ?? 0
 						if (meta.discNumber !== undefined) bestDiscNumber = meta.discNumber
 						if (meta.album.name) bestAlbumName = meta.album.name
 						if (meta.album.id) bestAlbumId = meta.album.id
@@ -674,7 +770,12 @@ export function createReleaseDates({
 			albumId: bestAlbumId,
 		}
 		await idb.set('trueReleaseDates', trackId, trdCacheVal)
-		if (bestDate) setExtraColMem('trueReleaseDates', trackId, trdCacheVal)
+		if (bestDate) {
+			setExtraColMem('trueReleaseDates', trackId, {
+				...trdCacheVal,
+				date: bestDate,
+			})
+		}
 
 		return {
 			...track,
@@ -688,7 +789,9 @@ export function createReleaseDates({
 		}
 	}
 
-	async function getTrackDetailsWithReleaseDateForFilter(track) {
+	async function getTrackDetailsWithReleaseDateForFilter<
+		Track extends ReleaseTrack,
+	>(track: Track) {
 		const trackWithStandardReleaseDate =
 			await getTrackDetailsWithReleaseDate(track)
 
@@ -696,25 +799,18 @@ export function createReleaseDates({
 			return trackWithStandardReleaseDate
 		}
 
-		let albumId
-		if (track.albumId) {
-			albumId = track.albumId
-		} else if (track.albumUri) {
-			albumId = track.albumUri.split(':')[2]
-		} else {
+		if (!track.albumId && !track.albumUri) {
 			return trackWithStandardReleaseDate
 		}
 
-		if (Spicetify.URI.isLocal(track.uri)) return trackWithStandardReleaseDate
+		if (!track.uri || Spicetify.URI.isLocal(track.uri)) {
+			return trackWithStandardReleaseDate
+		}
 		const trackId = track.uri.split(':')[2]
 
 		try {
-			let releaseDate = null
-
 			const meta = await fetchInternalTrackMetadata(trackId)
-			if (meta && meta.album && meta.album.release_date) {
-				releaseDate = meta.album.release_date
-			}
+			const releaseDate = meta?.album.release_date
 
 			if (releaseDate) {
 				return {
@@ -724,22 +820,22 @@ export function createReleaseDates({
 			}
 
 			return trackWithStandardReleaseDate
-		} catch (error) {
+		} catch {
 			return trackWithStandardReleaseDate
 		}
 	}
 
-	async function processReleaseDatesConcurrently(
-		tracks,
-		updateProgress: (progress: number) => void = () => {},
-		fetchFunction = getTrackDetailsWithReleaseDate,
+	async function processReleaseDatesConcurrently<Track extends ReleaseTrack>(
+		tracks: Array<Track>,
+		updateProgress?: ProgressCallback,
+		fetchFunction: (
+			track: Track
+		) => Promise<Track | DatedTrack<Track>> = getTrackDetailsWithReleaseDate,
 		isCancelled = () => false
 	) {
 		const trackIds = [
-			...new Set<ClientData>(
-				tracks
-					.map((t) => t.trackId || (t.uri ? t.uri.split(':')[2] : null))
-					.filter(Boolean)
+			...new Set(
+				tracks.map(releaseTrackId).filter((id): id is string => Boolean(id))
 			),
 		]
 		const cachedMap = await idb.getMany(
@@ -749,41 +845,47 @@ export function createReleaseDates({
 		)
 		if (isCancelled()) return tracks
 
-		const missingUris = []
-		const results = new Array(tracks.length)
+		const missingUris: Array<{
+			track: Track
+			index: number
+			trackId: string | null
+			uri: string
+		}> = []
+		const results: Array<Track | DatedTrack<Track> | undefined> = []
+		results.length = tracks.length
 
 		tracks.forEach((track, index) => {
-			if (Spicetify.URI.isLocal(track.uri)) {
+			const { uri } = track
+			if (uri && Spicetify.URI.isLocal(uri)) {
 				results[index] = {
 					...track,
 					releaseDate: null,
-					trackNumber: track.trackNumber || 0,
-					discNumber: track.discNumber || 1,
+					trackNumber: firstNonempty(track.trackNumber) ?? 0,
+					discNumber: firstNonempty(track.discNumber) ?? 1,
 				}
 				return
 			}
-			const trackId =
-				track.trackId || (track.uri ? track.uri.split(':')[2] : null)
-			let cached = trackId ? cachedMap.get(trackId) : null
+			const trackId = releaseTrackId(track)
+			const cached = trackId ? cachedMap.get(trackId) : undefined
 
-			if (
-				cached &&
-				typeof cached === 'object' &&
-				cached.trackNumber !== undefined
-			) {
+			if (isReleaseDateRecord(cached) && cached.trackNumber !== undefined) {
 				const finalTrackNum =
-					track.trackNumber > 0 ? track.trackNumber : cached.trackNumber
-				const finalDiscNum = track.discNumber || cached.discNumber || 1
-				if (trackId && cached.date !== undefined && cached.date !== null)
+					positiveTrackNumber(track.trackNumber) ?? cached.trackNumber
+				const finalDiscNum =
+					firstNonempty(track.discNumber, cached.discNumber) ?? 1
+				if (trackId && cached.date != null) {
 					setExtraColMem('releaseDates', trackId, cached.date)
+				}
 				results[index] = {
 					...track,
 					releaseDate: cached.date,
 					trackNumber: finalTrackNum,
 					discNumber: finalDiscNum,
 				}
+			} else if (uri) {
+				missingUris.push({ track, index, trackId, uri })
 			} else {
-				missingUris.push({ track, index, trackId })
+				results[index] = track
 			}
 		})
 
@@ -794,24 +896,25 @@ export function createReleaseDates({
 			for (let i = 0; i < missingUris.length; i += BATCH_SIZE) {
 				if (isCancelled()) return results
 				const batch = missingUris.slice(i, i + BATCH_SIZE)
-				const urisToFetch = batch.map((b) => b.track.uri)
+				const urisToFetch = batch.map((b) => b.uri)
 
 				try {
 					const fetchedMetaMap = await fetchCoreMetadataBatch(urisToFetch)
 					if (isCancelled()) return results
-					const entriesToSave = []
+					const entriesToSave: Array<ReleaseDateEntry> = []
 
 					for (const item of batch) {
 						if (isCancelled()) break
-						const { track, index, trackId } = item
-						const meta = fetchedMetaMap.get(track.uri)
+						const { track, index, trackId, uri } = item
+						const meta = fetchedMetaMap.get(uri)
 
-						if (meta && meta.releaseDate) {
+						if (meta?.releaseDate) {
 							const finalTrackNum =
-								track.trackNumber > 0
-									? track.trackNumber
-									: meta.trackNumber || 0
-							const finalDiscNum = track.discNumber || meta.discNumber || 1
+								positiveTrackNumber(track.trackNumber) ??
+								firstNonempty(meta.trackNumber) ??
+								0
+							const finalDiscNum =
+								firstNonempty(track.discNumber, meta.discNumber) ?? 1
 							results[index] = {
 								...track,
 								releaseDate: meta.releaseDate,
@@ -850,23 +953,27 @@ export function createReleaseDates({
 				}
 
 				processedCount += batch.length
-				updateProgress(Math.floor((processedCount / missingUris.length) * 100))
+				updateProgress?.(
+					Math.floor((processedCount / missingUris.length) * 100)
+				)
 			}
 		} else {
-			updateProgress(100)
+			updateProgress?.(100)
 		}
 
 		return results
 	}
 
-	async function processTrueReleaseDatesConcurrently(
-		tracks,
-		updateProgress: (progress: number) => void = () => {},
+	async function processTrueReleaseDatesConcurrently<
+		Track extends ReleaseTrack,
+	>(
+		tracks: Array<Track>,
+		updateProgress?: ProgressCallback,
 		isCancelled = () => false
 	) {
 		const trackIds = tracks
-			.map((t) => t.trackId || (t.uri ? t.uri.split(':')[2] : null))
-			.filter(Boolean)
+			.map(releaseTrackId)
+			.filter((id): id is string => Boolean(id))
 		const cachedMap = await idb.getMany(
 			'trueReleaseDates',
 			trackIds,
@@ -874,48 +981,45 @@ export function createReleaseDates({
 		)
 		if (isCancelled()) return tracks
 
-		const missingTracks = []
-		const results = new Array(tracks.length)
+		const missingTracks: Array<{ track: Track; index: number; uri: string }> =
+			[]
+		const results: Array<OriginalReleaseTrack<Track> | undefined> = []
+		results.length = tracks.length
 
 		tracks.forEach((track, index) => {
-			if (Spicetify.URI.isLocal(track.uri)) {
+			const { uri } = track
+			if (uri && Spicetify.URI.isLocal(uri)) {
 				results[index] = {
 					...track,
 					trueReleaseDate: null,
-					trueTrackNumber: track.trackNumber || 0,
-					trueAlbumName: track.albumName || '',
+					trueTrackNumber: firstNonempty(track.trackNumber) ?? 0,
+					trueAlbumName: track.albumName ?? '',
 				}
 				return
 			}
-			const trackId =
-				track.trackId || (track.uri ? track.uri.split(':')[2] : null)
-			let cached = trackId ? cachedMap.get(trackId) : null
-			if (cached && typeof cached === 'object' && cached.date !== undefined) {
+			const trackId = releaseTrackId(track)
+			const cached = trackId ? cachedMap.get(trackId) : undefined
+			if (cached?.date !== undefined) {
+				const nested = track.track as TrackCacheData | null | undefined
 				const finalDiscNum =
-					cached.discNumber !== undefined
-						? cached.discNumber
-						: track.discNumber || 1
+					cached.discNumber ?? firstNonempty(track.discNumber) ?? 1
 				results[index] = {
 					...track,
 					trueReleaseDate: cached.date,
 					trueReleaseDatePrecision:
-						cached.precision || inferDatePrecision(cached.date),
+						firstNonempty(cached.precision) ?? inferDatePrecision(cached.date),
 					trueTrackNumber: getTrueTrackNumber(track, cached.trackNumber),
 					trueDiscNumber: finalDiscNum,
-					trueAlbumName:
-						cached.albumName !== undefined
-							? cached.albumName
-							: track.albumName || '',
+					trueAlbumName: cached.albumName ?? track.albumName ?? '',
 					trueAlbumId:
-						cached.albumId !== undefined
-							? cached.albumId
-							: track.albumId ||
-								track.album?.id ||
-								track.track?.album?.id ||
-								'',
+						cached.albumId ??
+						firstNonempty(track.albumId, track.album?.id, nested?.album?.id) ??
+						'',
 				}
+			} else if (uri) {
+				missingTracks.push({ track, index, uri })
 			} else {
-				missingTracks.push({ track, index })
+				results[index] = { ...track, trueReleaseDate: null }
 			}
 		})
 
@@ -926,7 +1030,7 @@ export function createReleaseDates({
 			for (let i = 0; i < missingTracks.length; i += BATCH_SIZE) {
 				if (isCancelled()) return results
 				const batch = missingTracks.slice(i, i + BATCH_SIZE)
-				const urisToFetch = batch.map((b) => b.track.uri)
+				const urisToFetch = batch.map((b) => b.uri)
 				const playCountUrisToFetch = batch
 					.filter(
 						(b) =>
@@ -936,7 +1040,7 @@ export function createReleaseDates({
 								Number(b.track.playCount) > 0
 							) && !b.track._playCountChecked
 					)
-					.map((b) => b.track.uri)
+					.map((b) => b.uri)
 
 				const [fetchedMetaMap, fetchedPlaysMap] = await Promise.all([
 					fetchCoreMetadataBatch(urisToFetch).catch((e) => {
@@ -944,45 +1048,48 @@ export function createReleaseDates({
 							'[BoxsMix] Batch core meta fetch failed in true dates',
 							e
 						)
-						return new Map()
+						return new Map<string, ReleaseDateMetadata>()
 					}),
 					playCountUrisToFetch.length > 0
 						? fetchPlayCountsBatchNew(playCountUrisToFetch).catch(
-								() => new Map()
+								() => new Map<string, number>()
 							)
-						: Promise.resolve(new Map()),
+						: new Map<string, number>(),
 				])
 				if (isCancelled()) return results
 
 				const CONCURRENCY_LIMIT = 10
-				const queue = [...batch]
 				let currentIndex = 0
 
-				const workers = Array(Math.min(CONCURRENCY_LIMIT, queue.length))
-					.fill(null)
-					.map(async () => {
-						while (currentIndex < queue.length && !isCancelled()) {
-							const { track, index } = queue[currentIndex++]
+				const workers = Array.from(
+					{ length: Math.min(CONCURRENCY_LIMIT, batch.length) },
+					async () => {
+						while (currentIndex < batch.length && !isCancelled()) {
+							const { track, index, uri } = batch[currentIndex++]
 
-							const meta = fetchedMetaMap.get(track.uri)
+							const meta = fetchedMetaMap.get(uri)
 							if (meta) {
-								if (!track.track) track.track = {}
-								if (!track.track.external_ids) track.track.external_ids = {}
-								if (meta.isrc && !track.track.external_ids.isrc)
-									track.track.external_ids.isrc = meta.isrc
-								if (meta.releaseDate && !track.releaseDate)
+								const nested = (track.track ??= {}) as TrackCacheData
+								nested.external_ids ??= {}
+								if (meta.isrc && !nested.external_ids.isrc) {
+									nested.external_ids.isrc = meta.isrc
+								}
+								if (meta.releaseDate && !track.releaseDate) {
 									track.releaseDate = meta.releaseDate
-								if (meta.datePrecision && !track.releaseDatePrecision)
+								}
+								if (meta.datePrecision && !track.releaseDatePrecision) {
 									track.releaseDatePrecision = meta.datePrecision
+								}
 								if (
 									meta.albumType &&
 									!track.albumType &&
 									!track.album?.album_type
-								)
+								) {
 									track.albumType = meta.albumType
+								}
 							}
 							if (
-								fetchedPlaysMap.has(track.uri) &&
+								fetchedPlaysMap.has(uri) &&
 								!track._playCountChecked &&
 								!(
 									track.playCount &&
@@ -990,7 +1097,7 @@ export function createReleaseDates({
 									Number(track.playCount) > 0
 								)
 							) {
-								const pc = fetchedPlaysMap.get(track.uri) || 0
+								const pc = fetchedPlaysMap.get(uri) ?? 0
 								if (pc > 0) track.playCount = pc
 								track._playCountChecked = true
 							}
@@ -1002,16 +1109,17 @@ export function createReleaseDates({
 								processedCount % 10 === 0 ||
 								processedCount === missingTracks.length
 							) {
-								updateProgress(
+								updateProgress?.(
 									Math.floor((processedCount / missingTracks.length) * 100)
 								)
 							}
 						}
-					})
+					}
+				)
 				await Promise.all(workers)
 			}
 		} else {
-			updateProgress(100)
+			updateProgress?.(100)
 		}
 
 		return results

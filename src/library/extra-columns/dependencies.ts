@@ -116,7 +116,7 @@ export type ExtraColumnMetadataServices = {
 	) => Promise<ColumnTrack | null | undefined>
 	fetchInternalAudioFeaturesBatch: (
 		ids: Array<string>
-	) => Promise<AudioStatsById>
+	) => Promise<Record<string, ColumnAudioStats | null | undefined>>
 	getAudioStats: (
 		ids: Array<string>,
 		isCancelled?: () => boolean
@@ -130,7 +130,7 @@ export type ExtraColumnMetadataServices = {
 		retries: number,
 		delay: number,
 		skipFast: boolean
-	) => Promise<{ playCount?: number | 'N/A' } | null | undefined>
+	) => Promise<{ playCount?: ColumnTrack['playCount'] } | null | undefined>
 	getTrackDetailsWithTrueReleaseDate: (
 		track: ColumnTrack,
 		force?: boolean

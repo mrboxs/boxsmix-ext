@@ -88,7 +88,7 @@ type CoreMetadataDependencies = Pick<
 	) => Promise<ReadonlyArray<{ uri: string }> | null | undefined>
 }
 
-function getMetadataItems(
+export function getMetadataItems(
 	response: MetadataResponse | null | undefined,
 	kind: number
 ) {
@@ -99,7 +99,7 @@ function getMetadataItems(
 	return []
 }
 
-function hasMetadataEntity(
+export function hasMetadataEntity(
 	item: MetadataEntityExtension | null | undefined
 ): item is MetadataEntityExtension & {
 	entityUri: string

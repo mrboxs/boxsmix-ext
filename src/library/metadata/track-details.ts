@@ -1,14 +1,48 @@
-import type { BoxsmixHost, ClientData } from '../../spotify/host.ts'
+import type { BoxsmixHost } from '../../spotify/host.ts'
 import type { createSpotifyMetadataClient } from '../../spotify/metadata/client.ts'
+import type { ProgressCallback } from '../batch.ts'
 import { wait } from '../effects.ts'
+import type { ColumnDate } from '../extra-columns/dependencies.ts'
+import { firstNonempty } from '../track-format.ts'
 import { CACHE_EXPIRE_METADATA } from './cache.ts'
-import type { LibraryMetadataCache, SetColumnMetadata } from './cache.ts'
+import type { SetColumnMetadata } from './cache.ts'
 import type { createCoreMetadata } from './core.ts'
 import { mergeTrackCacheData } from './track-utils.ts'
+import type { TrackCacheData } from './track-utils.ts'
+
+type TrackForDetails = Pick<
+	TrackCacheData,
+	'id' | 'albumType' | 'releaseDate' | 'popularity' | 'explicit'
+> & {
+	uri: string
+	trackId?: string | null
+	album_type?: string | null
+	albumName?: string | null
+	track?: unknown
+	_hasAccurateType?: boolean
+}
+type AlbumInfoFields = Pick<
+	TrackForDetails,
+	'albumType' | 'album_type' | 'releaseDate' | '_hasAccurateType'
+>
+type PopularityFields = Pick<
+	TrackForDetails,
+	'popularity' | 'releaseDate' | 'albumName' | 'explicit'
+>
+type CoreBatch = Awaited<
+	ReturnType<ReturnType<typeof createCoreMetadata>['fetchCoreMetadataBatch']>
+>
+type HttpTrackMetadata = Awaited<
+	ReturnType<
+		ReturnType<
+			typeof createSpotifyMetadataClient
+		>['fetchInternalTrackMetadataHttp']
+	>
+>
 
 type TrackDetailsDependencies = {
-	Spicetify: Pick<BoxsmixHost, 'URI' | 'GraphQL'>
-	idb: LibraryMetadataCache
+	Spicetify: Pick<BoxsmixHost, 'URI'>
+	idb: Parameters<typeof createCoreMetadata>[0]['idb']
 	setExtraColMem: SetColumnMetadata
 } & Pick<ReturnType<typeof createCoreMetadata>, 'fetchCoreMetadataBatch'> &
 	Pick<
@@ -24,23 +58,23 @@ export function createTrackDetails({
 	fetchInternalTrackMetadataHttp,
 }: TrackDetailsDependencies) {
 	async function getLikedIsrcsSet(
-		likedSongs,
-		updateProgress: (progress: string) => void = () => {}
+		likedSongs: ReadonlyArray<{ uri: string }>,
+		updateProgress?: (progress: string) => void
 	) {
 		const likedTrackIds = likedSongs
 			.map((s) => (Spicetify.URI.isLocal(s.uri) ? null : s.uri.split(':')[2]))
-			.filter(Boolean)
+			.filter((id): id is string => Boolean(id))
 		const cachedLikedMetadata = await idb.getMany(
 			'trackMetadata',
 			likedTrackIds,
 			CACHE_EXPIRE_METADATA
 		)
-		const likedIsrcSet = new Set<ClientData>()
-		const missingLikedIds = []
+		const likedIsrcSet = new Set<string>()
+		const missingLikedIds: Array<string> = []
 
 		likedTrackIds.forEach((id) => {
 			const meta = cachedLikedMetadata.get(id)
-			if (meta && meta.external_ids && meta.external_ids.isrc) {
+			if (meta?.external_ids?.isrc) {
 				likedIsrcSet.add(meta.external_ids.isrc)
 			} else {
 				missingLikedIds.push(id)
@@ -54,14 +88,14 @@ export function createTrackDetails({
 				const batchUris = batchIds.map((id) => `spotify:track:${id}`)
 				try {
 					const res = await fetchCoreMetadataBatch(batchUris)
-					res.forEach((val, uri) => {
-						if (val && val.isrc) {
+					res.forEach((val) => {
+						if (val.isrc) {
 							likedIsrcSet.add(val.isrc)
 						}
 					})
-				} catch (e) {}
+				} catch {}
 				processed += batchIds.length
-				updateProgress(
+				updateProgress?.(
 					`Liked ISRCs ${Math.floor((processed / missingLikedIds.length) * 100)}%`
 				)
 			}
@@ -69,16 +103,17 @@ export function createTrackDetails({
 		return likedIsrcSet
 	}
 
-	async function refreshTrackAlbumInfo(
-		tracks,
-		updateProgress: (progress: number) => void = () => {}
-	) {
-		const validUris = []
-		const uniqueIds = new Set<ClientData>()
+	async function refreshTrackAlbumInfo<Track extends TrackForDetails>(
+		tracks: Array<Track>,
+		updateProgress?: ProgressCallback
+	): Promise<Array<Omit<Track, keyof AlbumInfoFields> & AlbumInfoFields>> {
+		const validUris: Array<string> = []
+		const uniqueIds = new Set<string>()
 
 		tracks.forEach((t) => {
 			if (!Spicetify.URI.isLocal(t.uri) && t.uri.startsWith('spotify:track:')) {
-				const id = t.id || t.track?.id || t.uri.split(':')[2]
+				const nested = t.track as TrackCacheData | null | undefined
+				const id = firstNonempty(t.id, nested?.id) ?? t.uri.split(':')[2]
 				if (!uniqueIds.has(id)) {
 					uniqueIds.add(id)
 					validUris.push(t.uri)
@@ -86,7 +121,7 @@ export function createTrackDetails({
 			}
 		})
 
-		let fetchedData = new Map()
+		let fetchedData: CoreBatch = new Map()
 		if (validUris.length > 0) {
 			try {
 				fetchedData = await fetchCoreMetadataBatch(validUris)
@@ -98,25 +133,26 @@ export function createTrackDetails({
 			}
 		}
 
-		updateProgress(100)
+		updateProgress?.(100)
 
 		return tracks.map((track) => {
+			const nested = track.track as TrackCacheData | null | undefined
 			if (
 				Spicetify.URI.isLocal(track.uri) ||
 				!track.uri.startsWith('spotify:track:')
 			) {
 				track.albumType = 'album'
 				track.album_type = 'album'
-				if (track.track && track.track.album)
-					track.track.album.album_type = 'album'
+				if (nested?.album) nested.album.album_type = 'album'
 				return track
 			}
 
 			const fallbackType =
-				track.albumType ||
-				track.album_type ||
-				track.track?.album?.album_type ||
-				'album'
+				firstNonempty(
+					track.albumType,
+					track.album_type,
+					nested?.album?.album_type
+				) ?? 'album'
 			const meta = fetchedData.get(track.uri)
 			if (meta) {
 				const albumType = meta.hasExplicitAlbumType
@@ -129,26 +165,29 @@ export function createTrackDetails({
 					...(meta.hasExplicitAlbumType && { _hasAccurateType: true }),
 				}
 
-				if (result.track && result.track.album) {
-					result.track.album.album_type = albumType
+				if (nested?.album) {
+					nested.album.album_type = albumType
 				}
 
 				if (meta.releaseDate) {
 					if (
 						!result.releaseDate ||
-						meta.releaseDate.length >= result.releaseDate.length
+						(typeof meta.releaseDate === 'string' &&
+							typeof result.releaseDate === 'string' &&
+							meta.releaseDate.length >= result.releaseDate.length)
 					) {
 						result.releaseDate = meta.releaseDate
-						if (result.track && result.track.album) {
-							result.track.album.release_date = meta.releaseDate
+						if (nested?.album) {
+							nested.album.release_date = meta.releaseDate
 						}
 					}
 				}
 
 				if (meta.isrc) {
-					if (!result.track) result.track = {}
-					if (!result.track.external_ids) result.track.external_ids = {}
-					result.track.external_ids.isrc = meta.isrc
+					const innerTrack = nested ?? {}
+					if (!nested) result.track = innerTrack
+					innerTrack.external_ids ??= {}
+					innerTrack.external_ids.isrc = meta.isrc
 				}
 
 				return result
@@ -156,26 +195,30 @@ export function createTrackDetails({
 
 			track.albumType = fallbackType
 			track.album_type = fallbackType
-			if (track.track && track.track.album)
-				track.track.album.album_type = fallbackType
+			if (nested?.album) nested.album.album_type = fallbackType
 			return track
 		})
 	}
 
-	async function fetchPopularityForMultipleTracks(
-		tracks,
-		updateProgress,
+	async function fetchPopularityForMultipleTracks<
+		Track extends TrackForDetails,
+	>(
+		tracks: Array<Track>,
+		updateProgress?: ProgressCallback | null,
 		totalProgressSteps = 1,
-		skipNetworkForIds = new Set<ClientData>(),
+		skipNetworkForIds: ReadonlySet<string> = new Set(),
 		isCancelled = () => false
-	) {
+	): Promise<Array<Omit<Track, keyof PopularityFields> & PopularityFields>> {
 		const trackIds = tracks
 			.map((track) => {
 				if (Spicetify.URI.isLocal(track.uri)) return null
-				return track.trackId || (track.uri ? track.uri.split(':')[2] : null)
+				return (
+					firstNonempty(track.trackId) ??
+					(track.uri ? track.uri.split(':')[2] : null)
+				)
 			})
-			.filter(Boolean)
-		const uniqueTrackIds = [...new Set<ClientData>(trackIds)]
+			.filter((id): id is string => Boolean(id))
+		const uniqueTrackIds = [...new Set(trackIds)]
 
 		const cachedMetadata = await idb.getMany(
 			'trackMetadata',
@@ -186,7 +229,7 @@ export function createTrackDetails({
 
 		const missingIds = uniqueTrackIds.filter((id) => {
 			const meta = cachedMetadata.get(id)
-			if (meta && meta.popularity !== undefined && meta.popularity !== null) {
+			if (meta?.popularity != null) {
 				setExtraColMem('popularity', id, meta.popularity)
 				return false
 			}
@@ -195,7 +238,7 @@ export function createTrackDetails({
 
 		let tracksProcessed = 0
 		let failedCount = 0
-		const fallbackIds = []
+		const fallbackIds: Array<string> = []
 
 		if (missingIds.length > 0 && !isCancelled()) {
 			try {
@@ -204,19 +247,14 @@ export function createTrackDetails({
 					{
 						isCancelled,
 						onProgress: (pct) => {
-							if (updateProgress)
-								updateProgress(Math.round((pct * 0.9) / totalProgressSteps))
+							updateProgress?.(Math.round((pct * 0.9) / totalProgressSteps))
 						},
 					}
 				)
 				for (const id of missingIds) {
 					const uri = `spotify:track:${id}`
 					const meta = coreMap.get(uri)
-					if (
-						meta &&
-						meta.popularity !== undefined &&
-						meta.popularity !== null
-					) {
+					if (meta?.popularity != null) {
 						const existing = cachedMetadata.get(id)
 						const merged = mergeTrackCacheData(
 							existing,
@@ -240,8 +278,8 @@ export function createTrackDetails({
 			}
 		}
 
-		const processInternalItem = async (id) => {
-			let data = null
+		const processInternalItem = async (id: string) => {
+			let data: HttpTrackMetadata = null
 			const maxRetries = 3
 			let delay = 800
 
@@ -252,11 +290,7 @@ export function createTrackDetails({
 				if (isCancelled()) return null
 				if (statusOut.status === 404) break
 
-				if (
-					data &&
-					(data.popularity === null || data.popularity === undefined) &&
-					attempt < maxRetries
-				) {
+				if (data && data.popularity == null && attempt < maxRetries) {
 					data = null
 				}
 
@@ -278,20 +312,20 @@ export function createTrackDetails({
 					!existing?.album?.album_type
 				)
 				cachedMetadata.set(data.id, merged)
-				if (merged.popularity !== undefined && merged.popularity !== null)
+				if (merged.popularity != null) {
 					setExtraColMem('popularity', data.id, merged.popularity)
+				}
 				return { key: data.id, val: merged }
-			} else {
-				failedCount++
-				return null
 			}
+			failedCount++
+			return null
 		}
 
 		if (fallbackIds.length > 0 && !isCancelled()) {
 			const CONCURRENCY_LIMIT = 30
-			const totalToProcess = tracksProcessed + fallbackIds.length || 1
+			const totalToProcess = tracksProcessed + fallbackIds.length
 			let currentIndex = 0
-			const entriesToSave = []
+			const entriesToSave: Array<{ key: string; val: TrackCacheData }> = []
 
 			const worker = async () => {
 				while (currentIndex < fallbackIds.length && !isCancelled()) {
@@ -311,7 +345,7 @@ export function createTrackDetails({
 								((tracksProcessed / totalToProcess) * 100) / totalProgressSteps
 							)
 						)
-						if (updateProgress) updateProgress(intermediateProgress)
+						updateProgress?.(intermediateProgress)
 					}
 
 					if (entriesToSave.length >= 50) {
@@ -323,9 +357,10 @@ export function createTrackDetails({
 				}
 			}
 
-			const workers = Array(Math.min(CONCURRENCY_LIMIT, fallbackIds.length))
-				.fill(null)
-				.map(() => worker())
+			const workers = Array.from(
+				{ length: Math.min(CONCURRENCY_LIMIT, fallbackIds.length) },
+				worker
+			)
 
 			await Promise.all(workers)
 
@@ -343,32 +378,29 @@ export function createTrackDetails({
 		}
 
 		return tracks.map((track) => {
-			const id = track.trackId || (track.uri ? track.uri.split(':')[2] : null)
-			const meta = cachedMetadata.get(id)
+			const id =
+				firstNonempty(track.trackId) ??
+				(track.uri ? track.uri.split(':')[2] : null)
+			const meta = id ? cachedMetadata.get(id) : undefined
 
-			let releaseDate = track.releaseDate
+			let releaseDate: ColumnDate | undefined = track.releaseDate
 			let albumName = track.albumName
-			let explicit = track.explicit || track.track?.explicit
+			const nested = track.track as TrackCacheData | null | undefined
+			let explicit = (track.explicit ?? false) || nested?.explicit
 
 			if (meta) {
-				if (meta.album && meta.album.release_date)
+				if (meta.album?.release_date) {
 					releaseDate = meta.album.release_date
+				}
 				if (!albumName || albumName === 'Unknown Album') {
-					if (meta.album && meta.album.name) albumName = meta.album.name
+					if (meta.album?.name) albumName = meta.album.name
 				}
 				if (meta.explicit !== undefined) explicit = meta.explicit
 			}
 
-			let finalPop = track.popularity
-			if (meta && meta.popularity !== undefined && meta.popularity !== null) {
-				finalPop = meta.popularity
-			} else if (finalPop === undefined) {
-				finalPop = null
-			}
-
 			return {
 				...track,
-				popularity: finalPop,
+				popularity: meta?.popularity ?? track.popularity ?? null,
 				releaseDate: releaseDate,
 				albumName: albumName,
 				explicit: explicit,

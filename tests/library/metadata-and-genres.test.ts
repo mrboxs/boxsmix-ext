@@ -780,6 +780,40 @@ test.each([false, true])(
 	}
 )
 
+test.each(['single', 'batch'] as const)(
+	'caches a numeric zero from the GraphQL play count fallback (%s)',
+	async (mode) => {
+		const fixture = setup()
+		fixture.Spicetify.GraphQL.Definitions.getTrack = 'track-query'
+		vi.mocked(fixture.Spicetify.GraphQL.Request).mockResolvedValue({
+			data: { trackUnion: { playcount: 0 } },
+		})
+		const cacheWrite = vi.spyOn(
+			fixture.idb,
+			mode === 'single' ? 'set' : 'setMany'
+		)
+		const playCounts = createPlayCounts({
+			...fixture,
+			getMetadataClient: () => ({ fetch: async () => entityResponse(185) }),
+			getPlayCountsForAlbum: async () => [],
+		})
+		const input = { ...track, id: trackId }
+		const result =
+			mode === 'single'
+				? await playCounts.getTrackDetailsWithPlayCount(input)
+				: (await playCounts.enrichTracksWithPlayCounts([input]))[0]
+		const cacheArgs =
+			mode === 'single' ? [trackId, 0] : [[{ key: trackId, val: 0 }]]
+
+		expect(result).toMatchObject({ playCount: 0 })
+		expect(fixture.columns.get('playCounts', trackId)).toBe(0)
+		expect(cacheWrite).toHaveBeenCalledExactlyOnceWith(
+			'playCounts',
+			...cacheArgs
+		)
+	}
+)
+
 test.each([false, true])(
 	'uses the album date and disc number, with a warm album = %s',
 	async (warmAlbum) => {

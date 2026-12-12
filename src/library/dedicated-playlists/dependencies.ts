@@ -61,7 +61,8 @@ export type ReleaseAlbum = {
 	type?: string
 	date?: AlbumDate | null
 }
-export type ReleaseSourceTrack = Omit<SortTrack, 'track'> & {
+export type ReleaseSourceTrack = Omit<SortTrack, 'track' | 'releaseDate'> & {
+	releaseDate?: string | null
 	durationMilis?: number
 	_playCountFromGql?: boolean
 	track?: {
@@ -228,7 +229,7 @@ export type DiscoverySources = {
 	) => Promise<ReadonlyMap<string, ClientData>>
 	fetchPopularityForMultipleTracks: (
 		tracks: Array<ClientData>,
-		progress: ((message: string) => void) | null,
+		progress: ((percent: number) => void) | null,
 		steps?: number,
 		skip?: Set<string>
 	) => Promise<Array<ClientData>>

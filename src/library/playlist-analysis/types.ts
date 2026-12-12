@@ -6,14 +6,10 @@ export { firstNonempty } from '../track-format.ts'
 type Artist = { id?: string; uri?: string; name: string }
 type Album = { id?: string; name?: string; images?: Array<{ url: string }> }
 
-export type AnalysisTrack = Omit<
-	SortTrack,
-	'releaseDate' | 'track' | 'trackId' | 'uri'
-> & {
+export type AnalysisTrack = Omit<SortTrack, 'track' | 'trackId' | 'uri'> & {
 	uri?: string | null
 	id?: string
 	trackId?: string | null
-	releaseDate?: string | number | null
 	trueAlbumName?: string
 	durationMilis?: number
 	artists?: Array<Artist>

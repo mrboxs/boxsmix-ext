@@ -8,17 +8,13 @@ export type AlbumColor = {
 	dominantHsl: { h: number; s: number; l: number }
 }
 
-export type ActionTrack = Omit<
-	SortTrack,
-	'track' | 'releaseDate' | 'artistUris'
-> &
+export type ActionTrack = Omit<SortTrack, 'track' | 'artistUris'> &
 	AudioStats & {
 		artistUris?: Array<string | null | undefined>
 		albumUri?: string
 		album?: { uri?: string; name?: string }
 		artists?: Array<Artist>
 		durationMilis?: number
-		releaseDate?: string | number | null
 		trueAlbumName?: string
 		track?: {
 			id?: string

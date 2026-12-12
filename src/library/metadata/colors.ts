@@ -1,18 +1,37 @@
 import { getPaletteSync } from 'colorthief'
-import type { BoxsmixHost, ClientData } from '../../spotify/host.ts'
 import { spotifyHex } from '../../spotify/metadata/binary.ts'
 import type { createSpotifyMetadataClient } from '../../spotify/metadata/client.ts'
+import type { MetadataGraphQL } from '../../spotify/metadata/types.ts'
 import type { ProgressCallback } from '../batch.ts'
+import type { AlbumColor } from '../playlist-actions/types.ts'
+import { firstNonempty } from '../track-format.ts'
 import { CACHE_EXPIRE_PALETTE } from './cache.ts'
 import type { LibraryMetadataCache } from './cache.ts'
 import type { createCoreMetadata } from './core.ts'
 
 type ColorMetadataDependencies = {
-	Spicetify: Pick<BoxsmixHost, 'URI' | 'GraphQL'>
-	idb: LibraryMetadataCache
+	Spicetify: { GraphQL: MetadataGraphQL }
+	idb: Pick<LibraryMetadataCache, 'get' | 'getMany' | 'set'> &
+		Partial<Pick<LibraryMetadataCache, 'setMany'>>
 	maxAssetAge: number
 } & Pick<ReturnType<typeof createCoreMetadata>, 'fetchAlbumMetadataBatch'> &
 	Pick<ReturnType<typeof createSpotifyMetadataClient>, 'fetchWithSpotifyAuth'>
+
+type RGBColor = [number, number, number]
+type AlbumImage = { url: string }
+type AlbumImageData = {
+	albumUnion?: {
+		coverArt?: { sources?: ReadonlyArray<AlbumImage> | null } | null
+	} | null
+}
+type AlbumCoverResponse = {
+	cover_group?: {
+		image?: Array<{
+			file_id?: string | null
+			width?: number | null
+		} | null> | null
+	} | null
+}
 
 export function createColorMetadata({
 	Spicetify,
@@ -22,32 +41,30 @@ export function createColorMetadata({
 	fetchWithSpotifyAuth,
 }: ColorMetadataDependencies) {
 	const { GraphQL } = Spicetify
-	const dominantColorCache = new Map()
+	const dominantColorCache = new Map<string, { ts: number; data: RGBColor }>()
 
-	async function getCachedPaletteAnalysis(albumId) {
-		return await idb.get('palettes', albumId, CACHE_EXPIRE_PALETTE)
-	}
-
-	async function setCachedPaletteAnalysis(albumId, analysisData) {
-		await idb.set('palettes', albumId, analysisData)
-	}
-
-	function getCachedDominantColor(src: string, entityUri: string | null) {
-		for (const key of [entityUri || src, src]) {
+	function getCachedDominantColor(
+		src: string,
+		entityUri: string | null | undefined
+	) {
+		for (const key of [firstNonempty(entityUri) ?? src, src]) {
 			const cached = key && dominantColorCache.get(key)
 			if (cached && Date.now() - cached.ts < maxAssetAge) return cached.data
 		}
 	}
 
-	const getDominantColor = async (src, entityUri = null) => {
-		const processFinalColor = (r, g, b) => {
+	const getDominantColor = async (
+		src: string,
+		entityUri: string | null = null
+	): Promise<RGBColor> => {
+		const processFinalColor = (r: number, g: number, b: number): RGBColor => {
 			const { h, s, l } = rgbToHsl(r, g, b)
 			if (s > 0.75) {
 				const cappedS = 0.75
 				const hNorm = h / 360
 				const q = l < 0.5 ? l * (1 + cappedS) : l + cappedS - l * cappedS
 				const p = 2 * l - q
-				const hue2rgb = (p, q, t) => {
+				const hue2rgb = (t: number) => {
 					if (t < 0) t += 1
 					if (t > 1) t -= 1
 					if (t < 1 / 6) return p + (q - p) * 6 * t
@@ -56,21 +73,22 @@ export function createColorMetadata({
 					return p
 				}
 				return [
-					Math.round(hue2rgb(p, q, hNorm + 1 / 3) * 255),
-					Math.round(hue2rgb(p, q, hNorm) * 255),
-					Math.round(hue2rgb(p, q, hNorm - 1 / 3) * 255),
+					Math.round(hue2rgb(hNorm + 1 / 3) * 255),
+					Math.round(hue2rgb(hNorm) * 255),
+					Math.round(hue2rgb(hNorm - 1 / 3) * 255),
 				]
 			}
 			return [r, g, b]
 		}
 
-		const cacheKey = entityUri || src
+		const cacheKey = firstNonempty(entityUri) ?? src
 		const cached = getCachedDominantColor(src, entityUri)
 		if (cached) return cached
 
 		if (entityUri) {
 			try {
-				let queryName, dataPath
+				let queryName: string | undefined
+				let dataPath: Array<string | number> = []
 				if (entityUri.includes(':playlist:')) {
 					queryName = 'fetchExtractedColorForPlaylistEntity'
 					dataPath = [
@@ -104,15 +122,15 @@ export function createColorMetadata({
 				}
 
 				if (queryName) {
-					const res = await Spicetify.GraphQL.Request(
+					const res = await Spicetify.GraphQL.Request<unknown>(
 						GraphQL.Definitions[queryName],
 						{ uri: entityUri }
 					)
 
-					let current = res.data
+					let current = res?.data
 					for (const key of dataPath) {
 						if (current === undefined || current === null) break
-						current = current[key]
+						current = (current as Record<string | number, unknown>)[key]
 					}
 
 					if (typeof current === 'string' && current.startsWith('#')) {
@@ -126,11 +144,11 @@ export function createColorMetadata({
 								ts: Date.now(),
 								data: finalColor,
 							})
-							idb.set('palettes', cacheKey, finalColor)
+							void idb.set('palettes', cacheKey, finalColor)
 						}
 						if (src) {
 							dominantColorCache.set(src, { ts: Date.now(), data: finalColor })
-							idb.set('palettes', src, finalColor)
+							void idb.set('palettes', src, finalColor)
 						}
 						return finalColor
 					}
@@ -145,9 +163,9 @@ export function createColorMetadata({
 
 		if (!src || src.startsWith('spotify:')) return [40, 40, 40]
 
-		return new Promise<Array<number>>((resolve) => {
+		return new Promise<RGBColor>((resolve) => {
 			const img = new Image()
-			img.crossOrigin = 'Anonymous'
+			img.crossOrigin = 'anonymous'
 			img.onload = () => {
 				try {
 					const canvas = document.createElement('canvas')
@@ -175,10 +193,10 @@ export function createColorMetadata({
 						Math.round(b / count)
 					)
 					dominantColorCache.set(src, { ts: Date.now(), data: finalColor })
-					if (cacheKey) idb.set('palettes', cacheKey, finalColor)
-					idb.set('palettes', src, finalColor)
+					if (cacheKey) void idb.set('palettes', cacheKey, finalColor)
+					void idb.set('palettes', src, finalColor)
 					resolve(finalColor)
-				} catch (e) {
+				} catch {
 					resolve([40, 40, 40])
 				}
 			}
@@ -187,13 +205,15 @@ export function createColorMetadata({
 		})
 	}
 
-	function rgbToHsl(r, g, b) {
-		;((r /= 255), (g /= 255), (b /= 255))
+	function rgbToHsl(r: number, g: number, b: number) {
+		r /= 255
+		g /= 255
+		b /= 255
 		const max = Math.max(r, g, b),
 			min = Math.min(r, g, b)
-		let h,
-			s,
-			l = (max + min) / 2
+		let h = NaN
+		let s: number
+		const l = (max + min) / 2
 
 		if (max === min) {
 			h = s = 0
@@ -216,7 +236,7 @@ export function createColorMetadata({
 		return { h: h * 360, s, l }
 	}
 
-	async function loadImageDirectly(imageUrl) {
+	function loadImageDirectly(imageUrl: string) {
 		if (imageUrl.startsWith('spotify:')) {
 			return Promise.reject(
 				new Error('Cannot load spotify: URIs directly with crossOrigin')
@@ -224,9 +244,9 @@ export function createColorMetadata({
 		}
 		return new Promise<HTMLImageElement>((resolve, reject) => {
 			const img = new Image()
-			img.crossOrigin = 'Anonymous'
+			img.crossOrigin = 'anonymous'
 			img.onload = () => resolve(img)
-			img.onerror = (err) => {
+			img.onerror = () => {
 				const error = new Error(
 					`Failed to load image directly from ${imageUrl}`
 				)
@@ -236,7 +256,7 @@ export function createColorMetadata({
 		})
 	}
 
-	async function getPaletteAnalysis(imageUrl) {
+	async function getPaletteAnalysis(imageUrl: string): Promise<AlbumColor> {
 		try {
 			const img = await loadImageDirectly(imageUrl)
 			const palette = getPaletteSync(img, { colorCount: 5, colorSpace: 'rgb' })
@@ -267,20 +287,23 @@ export function createColorMetadata({
 	}
 
 	async function fetchAlbumColorsBatch(
-		albumIds,
-		options: { onProgress?: ProgressCallback; isCancelled?: () => boolean } = {}
+		albumIds: ReadonlyArray<string | null | undefined> | null | undefined,
+		options: {
+			onProgress?: ProgressCallback | null
+			isCancelled?: () => boolean
+		} | null = {}
 	) {
-		const { onProgress = null, isCancelled = () => false } = options || {}
+		const { onProgress, isCancelled = () => false } = options ?? {}
 		const uniqueIds = [
-			...new Set<ClientData>(
-				(albumIds || [])
-					.filter(Boolean)
+			...new Set(
+				(albumIds ?? [])
+					.filter((id): id is string => Boolean(id))
 					.map((id) =>
 						id.startsWith('spotify:album:') ? id.split(':')[2] : id
 					)
 			),
 		]
-		const results = new Map()
+		const results = new Map<string, AlbumColor>()
 		if (uniqueIds.length === 0) return results
 
 		const cachedMap = await idb.getMany(
@@ -290,22 +313,22 @@ export function createColorMetadata({
 		)
 		if (isCancelled()) return results
 
-		const missingIds = []
+		const missingIds: Array<string> = []
 		for (const id of uniqueIds) {
-			const cached = cachedMap.get(id)
-			if (cached && cached.dominantHsl) {
-				results.set(id, cached)
+			const cached = cachedMap.get(id) as Partial<AlbumColor> | null | undefined
+			if (cached?.dominantHsl) {
+				results.set(id, cached as AlbumColor)
 			} else {
 				missingIds.push(id)
 			}
 		}
 
 		if (missingIds.length === 0) {
-			if (onProgress) onProgress(100)
+			onProgress?.(100)
 			return results
 		}
 
-		const workItems = []
+		const workItems: Array<{ id: string; url: string }> = []
 		const META_BATCH_SIZE = 500
 		for (let i = 0; i < missingIds.length; i += META_BATCH_SIZE) {
 			if (isCancelled()) break
@@ -316,23 +339,22 @@ export function createColorMetadata({
 				)
 				for (const id of chunk) {
 					const imgs = metaMap.get(id)?.images
-					const url = imgs?.length > 0 ? imgs[imgs.length - 1]?.url : null
+					const url = imgs?.at(-1)?.url
 					if (url) workItems.push({ id, url })
 				}
 			} catch (e) {
 				console.warn('[BoxsMix] fetchAlbumColorsBatch metadata batch failed', e)
 			}
-			if (onProgress)
-				onProgress(
-					Math.min(
-						10,
-						Math.round(
-							(Math.min(i + META_BATCH_SIZE, missingIds.length) /
-								missingIds.length) *
-								10
-						)
+			onProgress?.(
+				Math.min(
+					10,
+					Math.round(
+						(Math.min(i + META_BATCH_SIZE, missingIds.length) /
+							missingIds.length) *
+							10
 					)
 				)
+			)
 		}
 
 		if (workItems.length === 0 || isCancelled()) {
@@ -344,7 +366,7 @@ export function createColorMetadata({
 		const FLUSH_SIZE = 60
 		let idx = 0
 		let completed = 0
-		let pendingSaves = []
+		let pendingSaves: Array<{ key: string; val: AlbumColor }> = []
 		const flushSaves = async () => {
 			if (!idb.setMany || pendingSaves.length === 0) return
 			const batch = pendingSaves
@@ -359,47 +381,44 @@ export function createColorMetadata({
 				const item = workItems[idx++]
 				try {
 					const analysis = await getPaletteAnalysis(item.url)
-					if (analysis?.dominantHsl) {
-						results.set(item.id, analysis)
-						pendingSaves.push({ key: item.id, val: analysis })
-						if (pendingSaves.length >= FLUSH_SIZE) await flushSaves()
-					}
+					results.set(item.id, analysis)
+					pendingSaves.push({ key: item.id, val: analysis })
+					if (pendingSaves.length >= FLUSH_SIZE) await flushSaves()
 				} catch {}
 				completed++
-				if (onProgress)
-					onProgress(10 + Math.round((completed / workItems.length) * 90))
+				onProgress?.(10 + Math.round((completed / workItems.length) * 90))
 			}
 		}
 
 		await Promise.all(
-			Array(Math.min(CONCURRENCY, workItems.length))
-				.fill(null)
-				.map(() => worker())
+			Array.from({ length: Math.min(CONCURRENCY, workItems.length) }, worker)
 		)
 		await flushSaves()
 		if (onProgress && !isCancelled()) onProgress(100)
 		return results
 	}
 
-	async function getAlbumColorAnalysis(albumId) {
-		const cachedAnalysis = await getCachedPaletteAnalysis(albumId)
+	async function getAlbumColorAnalysis(albumId: string) {
+		const cachedAnalysis = (await idb.get(
+			'palettes',
+			albumId,
+			CACHE_EXPIRE_PALETTE
+		)) as AlbumColor | null
 		if (cachedAnalysis) {
 			return cachedAnalysis
 		}
 
 		try {
-			let albumDetails
+			let images: ReadonlyArray<AlbumImage> | undefined
 			try {
 				const albMap = await fetchAlbumMetadataBatch([
 					`spotify:album:${albumId}`,
 				])
 				const albMeta = albMap.get(albumId)
-				if (albMeta?.images?.length > 0) {
-					albumDetails = { images: albMeta.images }
-				}
+				if (albMeta?.images.length) images = albMeta.images
 			} catch {}
 
-			if (!albumDetails) {
+			if (!images) {
 				try {
 					const hexId = spotifyHex(albumId)
 					const res = await fetchWithSpotifyAuth(
@@ -407,30 +426,30 @@ export function createColorMetadata({
 						{ headers: { Accept: 'application/json' } },
 						10000
 					)
-					if (res && res.ok) {
-						const body = await res.json()
-						if (Array.isArray(body.cover_group?.image)) {
-							const images = body.cover_group.image
-								.filter(
-									(img) =>
-										typeof img?.file_id === 'string' && img.file_id.trim()
-								)
-								.map((img) => ({
-									url: `https://i.scdn.co/image/${img.file_id}`,
-									width: img.width || 0,
-									height: img.height || 0,
-								}))
-							if (images.length > 0) {
-								images.sort((a, b) => b.width - a.width)
-								albumDetails = { images }
+					if (res?.ok) {
+						const body = (await res.json()) as AlbumCoverResponse | null
+						if (Array.isArray(body?.cover_group?.image)) {
+							const coverImages = body.cover_group.image.flatMap((img) => {
+								const fileId = img?.file_id
+								if (typeof fileId !== 'string' || !fileId.trim()) return []
+								return [
+									{
+										url: `https://i.scdn.co/image/${fileId}`,
+										width: firstNonempty(img?.width) ?? 0,
+									},
+								]
+							})
+							if (coverImages.length > 0) {
+								coverImages.sort((a, b) => b.width - a.width)
+								images = coverImages
 							}
 						}
 					}
 				} catch {}
 			}
 
-			if (!albumDetails) {
-				const res = await Spicetify.GraphQL.Request(
+			if (!images) {
+				const res = await Spicetify.GraphQL.Request<AlbumImageData>(
 					Spicetify.GraphQL.Definitions.getAlbum,
 					{
 						uri: `spotify:album:${albumId}`,
@@ -439,14 +458,9 @@ export function createColorMetadata({
 						limit: 1,
 					}
 				)
-				const u = res.data.albumUnion
-				if (
-					u &&
-					u.coverArt &&
-					u.coverArt.sources &&
-					u.coverArt.sources.length > 0
-				) {
-					albumDetails = { images: u.coverArt.sources }
+				const sources = res?.data?.albumUnion?.coverArt?.sources
+				if (sources?.length) {
+					images = sources
 				} else {
 					throw new Error(
 						`No images found for album ${albumId} via Internal APIs`
@@ -454,18 +468,17 @@ export function createColorMetadata({
 				}
 			}
 
-			const images = albumDetails.images
 			const imageUrl = images[images.length - 1].url
 			const analysisData = await getPaletteAnalysis(imageUrl)
 
-			await setCachedPaletteAnalysis(albumId, analysisData)
+			await idb.set('palettes', albumId, analysisData)
 			return analysisData
 		} catch (error) {
 			console.warn(
 				`Could not get palette analysis for album ${albumId}:`,
 				error
 			)
-			await setCachedPaletteAnalysis(albumId, null)
+			await idb.set('palettes', albumId, null)
 			return null
 		}
 	}
