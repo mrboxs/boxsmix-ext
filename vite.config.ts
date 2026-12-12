@@ -18,7 +18,6 @@ const libraryCompatibilitySources = [
 	'src/library/chat/panel.ts',
 	'src/library/custom-filter/modal.ts',
 	'src/library/playlist-actions/reports.ts',
-	'src/library/playlist-picker/library.ts',
 	'src/library/playlist-picker/modal.ts',
 	'src/library/runtime.ts',
 	'src/library/ui/dialogs.ts',

@@ -958,7 +958,11 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const { createKeywordTag, setupKeywordInput } = createKeywordInput({
     escapeHtml, fetchSourceNameAndArtist, localStorage, showConfirmationModal, showNotification, showSimpleInputModal,
   });
-  const fetchUserLibrary = () => readPlaylistSources(Spicetify, getLocalFilesTracks, LOCAL_FILES_COVER_URI);
+  const fetchUserLibrary = () => readPlaylistSources({
+    getRootlistItems: async () => (await Platform.RootlistAPI.getContents()).items,
+    getPlaylistMetadata: uri => PlaylistAPI.getMetadata(uri),
+    getLibraryContents: options => Platform.LibraryAPI.getContents(options),
+  }, getLocalFilesTracks, LOCAL_FILES_COVER_URI);
   const showChangeSourceModal = createPlaylistSourcePicker({
     Spicetify, FALLBACK_COVER_URI, LOCAL_FILES_COVER_URI, addLinkIconSvg, escapeHtml,
     folderIconSvg, getAllFollowedArtists, getLikedSongs, getLocalFilesTracks,
