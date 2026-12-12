@@ -1,4 +1,4 @@
-import type { ClientData } from '../../spotify/host.ts'
+import { isArray } from 'effect/Array'
 import {
 	COUNTRY_MAPPINGS,
 	GENRE_ALIASES_RAW,
@@ -6,36 +6,47 @@ import {
 } from '../data/genre-data.ts'
 import { GENRE_UMBRELLAS } from '../data/genre-umbrellas.ts'
 import genrePlaylistIds from '../data/genre_playlist_ids.json' with { type: 'json' }
+import type {
+	GenreTag,
+	RawTrackGenres,
+	TrackGenreMap,
+} from '../dynamic-playlists/types.ts'
 import type { GenreCatalog } from '../genre-tags/types.ts'
+import type { GenreSources } from '../models.ts'
 import type { LibraryPreferences } from '../settings-backup/preferences.ts'
+import { firstNonempty } from '../track-format.ts'
+
+type Catalog = GenreCatalog & { _normalizedSet?: Set<string> }
+type GenreName = string | { name?: string | null } | null | undefined
+type GenreScore = { name?: string | null; score?: unknown }
+
+function readGenreName(value: GenreName) {
+	return typeof value === 'string' ? value : (value?.name ?? '')
+}
 
 export function createGenreCatalog(
 	preferences: Pick<LibraryPreferences, 'matchAllGenres'>
 ) {
-	let genrePlaylistsCache: GenreCatalog & {
-		_normalizedSet?: Set<string>
-	} = null
+	let genrePlaylistsCache: Catalog | null = null
 
-	const GENRE_ALIAS_MAP = new Map()
+	const GENRE_ALIAS_MAP = new Map<string, string>()
 	for (const [canonical, aliases] of Object.entries(GENRE_ALIASES_RAW)) {
 		GENRE_ALIAS_MAP.set(canonical, canonical)
 		aliases.forEach((alias) => GENRE_ALIAS_MAP.set(alias, canonical))
 	}
 
-	function normalizeGenre(genre: string) {
+	function normalizeGenre(genre: string | null | undefined) {
 		if (!genre) return ''
-		let lower = genre.toLowerCase().trim()
-
-		if (GENRE_ALIAS_MAP.has(lower)) {
-			return GENRE_ALIAS_MAP.get(lower)
-		}
+		const lower = genre.toLowerCase().trim()
+		const alias = GENRE_ALIAS_MAP.get(lower)
+		if (alias !== undefined) return alias
 
 		const cleaned = lower
 			.replace(/-/g, ' ')
 			.replace(/&/g, 'and')
 			.replace(/\s+/g, ' ')
 
-		return GENRE_ALIAS_MAP.get(cleaned) || cleaned
+		return GENRE_ALIAS_MAP.get(cleaned) ?? cleaned
 	}
 
 	const UPPER_ACRONYMS = new Set([
@@ -63,8 +74,8 @@ export function createGenreCatalog(
 		'uae',
 		'czsk',
 	])
-	const genreTitleCache = new Map()
-	const formatGenreTitle = (rawName) => {
+	const genreTitleCache = new Map<string, string>()
+	const formatGenreTitle = (rawName: string | null | undefined) => {
 		if (!rawName) return ''
 		let cached = genreTitleCache.get(rawName)
 		if (cached) return cached
@@ -133,11 +144,9 @@ export function createGenreCatalog(
 		'soulful',
 	])
 
-	const mainGenres = Object.keys(GENRE_MAPPINGS)
-
-	const VARIANT_TO_MAIN_GENRE_MAP = {}
-	const VARIANT_TO_MAIN_COUNTRY_MAP = {}
-	function getNormalizedGenreKey(genre) {
+	const VARIANT_TO_MAIN_GENRE_MAP: Partial<Record<string, Array<string>>> = {}
+	const VARIANT_TO_MAIN_COUNTRY_MAP: Partial<Record<string, string>> = {}
+	function getNormalizedGenreKey(genre: string) {
 		return genre
 			.toLowerCase()
 			.replace(/&/g, 'and')
@@ -145,129 +154,88 @@ export function createGenreCatalog(
 	}
 
 	Object.entries(GENRE_MAPPINGS).forEach(([mainGenre, variants]) => {
-		const canonicalMainGenre = mainGenre
 		variants.forEach((variant) => {
 			const normalizedKey = getNormalizedGenreKey(variant)
-			if (!VARIANT_TO_MAIN_GENRE_MAP[normalizedKey]) {
-				VARIANT_TO_MAIN_GENRE_MAP[normalizedKey] = []
-			}
-			if (
-				!VARIANT_TO_MAIN_GENRE_MAP[normalizedKey].includes(canonicalMainGenre)
-			) {
-				VARIANT_TO_MAIN_GENRE_MAP[normalizedKey].push(canonicalMainGenre)
-			}
+			const parents = (VARIANT_TO_MAIN_GENRE_MAP[normalizedKey] ??= [])
+			if (!parents.includes(mainGenre)) parents.push(mainGenre)
 		})
 		const normalizedMainKey = getNormalizedGenreKey(mainGenre)
-		if (!VARIANT_TO_MAIN_GENRE_MAP[normalizedMainKey]) {
-			VARIANT_TO_MAIN_GENRE_MAP[normalizedMainKey] = [canonicalMainGenre]
-		}
+		VARIANT_TO_MAIN_GENRE_MAP[normalizedMainKey] ??= [mainGenre]
 	})
 
-	if (typeof GENRE_ALIASES_RAW !== 'undefined') {
-		for (const [canonical, aliases] of Object.entries(GENRE_ALIASES_RAW)) {
-			const canonicalKey = getNormalizedGenreKey(canonical)
-			const targetMains =
-				VARIANT_TO_MAIN_GENRE_MAP[canonicalKey] ||
-				(GENRE_MAPPINGS[canonical] ? [canonical] : null)
-			if (targetMains && targetMains.length > 0) {
-				aliases.forEach((alias) => {
-					const aliasKey = getNormalizedGenreKey(alias)
-					if (!VARIANT_TO_MAIN_GENRE_MAP[aliasKey]) {
-						VARIANT_TO_MAIN_GENRE_MAP[aliasKey] = []
-					}
-					targetMains.forEach((mainGenre) => {
-						if (!VARIANT_TO_MAIN_GENRE_MAP[aliasKey].includes(mainGenre)) {
-							VARIANT_TO_MAIN_GENRE_MAP[aliasKey].push(mainGenre)
-						}
-					})
+	for (const [canonical, aliases] of Object.entries(GENRE_ALIASES_RAW)) {
+		const canonicalKey = getNormalizedGenreKey(canonical)
+		const targetMains =
+			VARIANT_TO_MAIN_GENRE_MAP[canonicalKey] ??
+			(Object.hasOwn(GENRE_MAPPINGS, canonical) ? [canonical] : null)
+		if (targetMains?.length) {
+			aliases.forEach((alias) => {
+				const aliasKey = getNormalizedGenreKey(alias)
+				const parents = (VARIANT_TO_MAIN_GENRE_MAP[aliasKey] ??= [])
+				targetMains.forEach((mainGenre) => {
+					if (!parents.includes(mainGenre)) parents.push(mainGenre)
 				})
-			}
+			})
 		}
 	}
 
 	Object.entries(COUNTRY_MAPPINGS).forEach(([mainCountry, variants]) => {
 		variants.forEach((variant) => {
 			const normalizedKey = getNormalizedGenreKey(variant)
-			if (!VARIANT_TO_MAIN_COUNTRY_MAP[normalizedKey]) {
-				VARIANT_TO_MAIN_COUNTRY_MAP[normalizedKey] = mainCountry
-			}
+			VARIANT_TO_MAIN_COUNTRY_MAP[normalizedKey] ??= mainCountry
 		})
 		const normalizedMainKey = getNormalizedGenreKey(mainCountry)
-		if (!VARIANT_TO_MAIN_COUNTRY_MAP[normalizedMainKey]) {
-			VARIANT_TO_MAIN_COUNTRY_MAP[normalizedMainKey] = mainCountry
-		}
+		VARIANT_TO_MAIN_COUNTRY_MAP[normalizedMainKey] ??= mainCountry
 	})
 
-	let isCountryOnly_Set = null
-	function isCountryOnly(tag) {
+	let countryNames: Set<string> | null = null
+	function isCountryOnly(tag: string | null | undefined) {
 		if (!tag) return false
 		const lowerTag = tag.toLowerCase().trim()
 
-		if (!isCountryOnly_Set) {
-			isCountryOnly_Set = new Set<ClientData>()
-			Object.keys(COUNTRY_MAPPINGS).forEach((c) =>
-				isCountryOnly_Set.add(c.toLowerCase().trim())
-			)
-			Object.values(COUNTRY_MAPPINGS).forEach((variants) => {
-				variants.forEach((v) => isCountryOnly_Set.add(v.toLowerCase().trim()))
-			})
-		}
-
-		return isCountryOnly_Set.has(lowerTag)
+		countryNames ??= new Set(
+			[
+				...Object.keys(COUNTRY_MAPPINGS),
+				...Object.values(COUNTRY_MAPPINGS).flat(),
+			].map((name) => name.toLowerCase().trim())
+		)
+		return countryNames.has(lowerTag)
 	}
 
-	let isWhitelistedGenre_MappedSet = null
-	function isWhitelistedGenre(tag, genreMap) {
+	let mappedGenreNames: Set<string> | null = null
+	function isWhitelistedGenre(
+		tag: string | null | undefined,
+		genreMap?: Catalog | null
+	) {
 		if (!tag) return false
 		const normalizedTag = normalizeGenre(tag)
 
-		if (!isWhitelistedGenre_MappedSet) {
-			isWhitelistedGenre_MappedSet = new Set<ClientData>()
-			Object.keys(GENRE_MAPPINGS).forEach((g) =>
-				isWhitelistedGenre_MappedSet.add(normalizeGenre(g))
-			)
-			Object.values(GENRE_MAPPINGS).forEach((variants) => {
-				variants.forEach((v) =>
-					isWhitelistedGenre_MappedSet.add(normalizeGenre(v))
-				)
-			})
-			if (typeof GENRE_ALIASES_RAW !== 'undefined') {
-				Object.keys(GENRE_ALIASES_RAW).forEach((g) =>
-					isWhitelistedGenre_MappedSet.add(normalizeGenre(g))
-				)
-				Object.values(GENRE_ALIASES_RAW).forEach((aliases) => {
-					aliases.forEach((a) =>
-						isWhitelistedGenre_MappedSet.add(normalizeGenre(a))
-					)
-				})
-			}
-			Object.keys(GENRE_UMBRELLAS).forEach((g) =>
-				isWhitelistedGenre_MappedSet.add(normalizeGenre(g))
-			)
-			Object.values(GENRE_UMBRELLAS).forEach((subgenres) => {
-				subgenres.forEach((s) =>
-					isWhitelistedGenre_MappedSet.add(normalizeGenre(s))
-				)
-			})
-		}
-
-		const isMapped = isWhitelistedGenre_MappedSet.has(normalizedTag)
+		mappedGenreNames ??= new Set(
+			[
+				...Object.keys(GENRE_MAPPINGS),
+				...Object.values(GENRE_MAPPINGS).flat(),
+				...Object.keys(GENRE_ALIASES_RAW),
+				...Object.values(GENRE_ALIASES_RAW).flat(),
+				...Object.keys(GENRE_UMBRELLAS),
+				...Object.values(GENRE_UMBRELLAS).flat(),
+			].map(normalizeGenre)
+		)
+		const isMapped = mappedGenreNames.has(normalizedTag)
 
 		let isInJson = false
 		if (genreMap) {
-			if (!genreMap._normalizedSet) {
-				genreMap._normalizedSet = new Set<ClientData>(
-					genreMap.map((p) => normalizeGenre(p.genre))
-				)
-			}
+			genreMap._normalizedSet ??= new Set(
+				genreMap.map((p) => normalizeGenre(p.genre))
+			)
 			isInJson = genreMap._normalizedSet.has(normalizedTag)
 		}
 
 		return isMapped || isInJson
 	}
 
-	async function getGenreMapping() {
-		return (genrePlaylistsCache ??= [...genrePlaylistIds])
+	function getGenreMapping() {
+		genrePlaylistsCache ??= [...genrePlaylistIds]
+		return Promise.resolve(genrePlaylistsCache)
 	}
 
 	const GENRE_FILTER_CLEANUP_KEYWORDS = [
@@ -453,13 +421,17 @@ export function createGenreCatalog(
 		'revival',
 	])
 
-	let canonicalSubgenreMap = null
-	let cachedFilterCatalogSubgenres = null
+	let canonicalSubgenreMap:
+		| (Map<string, string> & { _hasEveryNoise: boolean })
+		| null = null
+	let cachedFilterCatalogSubgenres:
+		| (Array<string> & { _hasEveryNoise: boolean })
+		| null = null
 
-	function ensureCanonicalSubgenreMap(genreMap = genrePlaylistsCache) {
-		const hasEveryNoise = Boolean(
-			genreMap && Array.isArray(genreMap) && genreMap.length > 0
-		)
+	function ensureCanonicalSubgenreMap(
+		genreMap: Catalog | null = genrePlaylistsCache
+	) {
+		const hasEveryNoise = isArray(genreMap) && genreMap.length > 0
 		if (
 			canonicalSubgenreMap &&
 			(!hasEveryNoise || canonicalSubgenreMap._hasEveryNoise)
@@ -472,44 +444,37 @@ export function createGenreCatalog(
 			!canonicalSubgenreMap._hasEveryNoise &&
 			hasEveryNoise
 		)
-		const map = new Map() as Map<string, ClientData> & {
-			_hasEveryNoise?: boolean
-		}
-		const register = (rawStr) => {
+		const map = Object.assign(new Map<string, string>(), {
+			_hasEveryNoise: hasEveryNoise,
+		})
+		const register = (rawStr: string) => {
 			if (!rawStr) return
 			const clean = rawStr.toLowerCase().trim()
 			if (!clean) return
 			const norm = normalizeGenre(clean)
 			const key = getNormalizedGenreKey(clean)
 			const canonical =
-				GENRE_ALIAS_MAP.get(clean) ||
-				GENRE_ALIAS_MAP.get(norm) ||
-				map.get(norm) ||
-				map.get(key) ||
+				GENRE_ALIAS_MAP.get(clean) ??
+				GENRE_ALIAS_MAP.get(norm) ??
+				map.get(norm) ??
+				map.get(key) ??
 				clean
 			if (!map.has(clean)) map.set(clean, canonical)
 			if (norm && !map.has(norm)) map.set(norm, canonical)
 			if (key && !map.has(key)) map.set(key, canonical)
 		}
 
-		if (typeof GENRE_ALIASES_RAW !== 'undefined' && GENRE_ALIASES_RAW) {
-			Object.keys(GENRE_ALIASES_RAW).forEach(register)
-		}
-		if (typeof GENRE_MAPPINGS !== 'undefined' && GENRE_MAPPINGS) {
-			Object.keys(GENRE_MAPPINGS).forEach(register)
-		}
+		Object.keys(GENRE_ALIASES_RAW).forEach(register)
+		Object.keys(GENRE_MAPPINGS).forEach(register)
 		if (hasEveryNoise) {
 			genreMap.forEach((p) => {
-				if (p?.genre) register(p.genre)
+				if (p.genre) register(p.genre)
 			})
 		}
-		if (typeof GENRE_MAPPINGS !== 'undefined' && GENRE_MAPPINGS) {
-			Object.values(GENRE_MAPPINGS).forEach((arr) => arr.forEach(register))
-		}
+		Object.values(GENRE_MAPPINGS).forEach((arr) => arr.forEach(register))
 		Object.keys(GENRE_UMBRELLAS).forEach(register)
 		Object.values(GENRE_UMBRELLAS).forEach((arr) => arr.forEach(register))
 
-		map._hasEveryNoise = hasEveryNoise
 		canonicalSubgenreMap = map
 		if (wasUpgraded) {
 			normalizedGenreTagsCache.clear()
@@ -518,40 +483,33 @@ export function createGenreCatalog(
 		return map
 	}
 
-	function buildGenreSearchMatchSet(searchTerm, groupGenres = true) {
-		const matched = new Set<ClientData>()
+	function buildGenreSearchMatchSet(searchTerm: string, _groupGenres = true) {
+		const matched = new Set<string>()
 		if (!searchTerm) return matched
 
-		if (typeof GENRE_ALIASES_RAW !== 'undefined' && GENRE_ALIASES_RAW) {
-			for (const [canonical, aliases] of Object.entries(GENRE_ALIASES_RAW)) {
-				if (aliases.some((a) => a.includes(searchTerm))) {
-					const norm = normalizeGenre(canonical)
-					const canonSub = toCanonicalSubgenreName(
-						canonical,
-						genrePlaylistsCache
-					)
-					matched.add(canonical.toLowerCase())
-					if (norm) matched.add(norm)
-					if (canonSub) matched.add(canonSub)
-				}
+		for (const [canonical, aliases] of Object.entries(GENRE_ALIASES_RAW)) {
+			if (aliases.some((a) => a.includes(searchTerm))) {
+				const norm = normalizeGenre(canonical)
+				const canonSub = toCanonicalSubgenreName(canonical, genrePlaylistsCache)
+				matched.add(canonical.toLowerCase())
+				if (norm) matched.add(norm)
+				if (canonSub) matched.add(canonSub)
 			}
 		}
 
-		if (typeof COUNTRY_MAPPINGS !== 'undefined' && COUNTRY_MAPPINGS) {
-			for (const [mainCountry, variants] of Object.entries(COUNTRY_MAPPINGS)) {
-				if (
-					mainCountry.includes(searchTerm) ||
-					variants.some((v) => v.includes(searchTerm))
-				) {
-					matched.add(mainCountry.toLowerCase())
-				}
+		for (const [mainCountry, variants] of Object.entries(COUNTRY_MAPPINGS)) {
+			if (
+				mainCountry.includes(searchTerm) ||
+				variants.some((v) => v.includes(searchTerm))
+			) {
+				matched.add(mainCountry.toLowerCase())
 			}
 		}
 
 		return matched
 	}
 
-	function getSubgenreParentLabel(genreName) {
+	function getSubgenreParentLabel(genreName: string | null | undefined) {
 		if (!genreName) return ''
 		const normKey = getNormalizedGenreKey(normalizeGenre(genreName))
 		const mains = VARIANT_TO_MAIN_GENRE_MAP[normKey]
@@ -561,28 +519,29 @@ export function createGenreCatalog(
 		return filtered.length > 0 ? filtered[0] : ''
 	}
 
-	function toCanonicalSubgenreName(tag, genreMap = genrePlaylistsCache) {
-		if (!tag) return ''
-		const lower = (typeof tag === 'string' ? tag : tag?.name || '')
-			.toLowerCase()
-			.trim()
+	function toCanonicalSubgenreName(
+		tag: GenreName,
+		genreMap: Catalog | null = genrePlaylistsCache
+	) {
+		const lower = readGenreName(tag).toLowerCase().trim()
 		if (!lower) return ''
-		if (GENRE_ALIAS_MAP.has(lower)) return GENRE_ALIAS_MAP.get(lower)
+		const alias = GENRE_ALIAS_MAP.get(lower)
+		if (alias !== undefined) return alias
 		const map = ensureCanonicalSubgenreMap(genreMap)
 		const norm = normalizeGenre(lower)
 		return (
-			map.get(lower) ||
-			map.get(norm) ||
-			map.get(getNormalizedGenreKey(norm)) ||
-			norm ||
+			map.get(lower) ??
+			map.get(norm) ??
+			map.get(getNormalizedGenreKey(norm)) ??
+			firstNonempty(norm) ??
 			lower
 		)
 	}
 
-	function getFilterCatalogSubgenresPool(genreMap = genrePlaylistsCache) {
-		const hasEveryNoise = Boolean(
-			genreMap && Array.isArray(genreMap) && genreMap.length > 0
-		)
+	function getFilterCatalogSubgenresPool(
+		genreMap: Catalog | null = genrePlaylistsCache
+	) {
+		const hasEveryNoise = isArray(genreMap) && genreMap.length > 0
 		if (
 			cachedFilterCatalogSubgenres &&
 			(!hasEveryNoise || cachedFilterCatalogSubgenres._hasEveryNoise)
@@ -590,66 +549,63 @@ export function createGenreCatalog(
 			return cachedFilterCatalogSubgenres
 		}
 
-		const rawSet = new Set<ClientData>()
-		if (typeof GENRE_MAPPINGS !== 'undefined' && GENRE_MAPPINGS) {
-			Object.keys(GENRE_MAPPINGS).forEach((g) => rawSet.add(g))
-			Object.values(GENRE_MAPPINGS).forEach((arr) =>
-				arr.forEach((g) => rawSet.add(g))
-			)
-		}
-		if (typeof GENRE_ALIASES_RAW !== 'undefined' && GENRE_ALIASES_RAW) {
-			Object.keys(GENRE_ALIASES_RAW).forEach((g) => rawSet.add(g))
-		}
+		const rawSet = new Set([
+			...Object.keys(GENRE_MAPPINGS),
+			...Object.values(GENRE_MAPPINGS).flat(),
+			...Object.keys(GENRE_ALIASES_RAW),
+		])
 		if (hasEveryNoise) {
 			genreMap.forEach((p) => {
-				if (p?.genre) rawSet.add(p.genre)
+				if (p.genre) rawSet.add(p.genre)
 			})
 		}
 
-		const canonicalSet = new Set<ClientData>()
+		const canonicalSet = new Set<string>()
 		for (const g of rawSet) {
 			const canon = toCanonicalSubgenreName(g, genreMap)
 			if (
 				!canon ||
 				isPureMoodDescriptorForFilter(canon) ||
 				isCountryOnly(canon)
-			)
+			) {
 				continue
+			}
 			canonicalSet.add(canon)
 		}
 
-		cachedFilterCatalogSubgenres = Array.from(canonicalSet).sort()
-		cachedFilterCatalogSubgenres._hasEveryNoise = hasEveryNoise
+		const names = [...canonicalSet]
+		names.sort()
+		cachedFilterCatalogSubgenres = Object.assign(names, {
+			_hasEveryNoise: hasEveryNoise,
+		})
 		return cachedFilterCatalogSubgenres
 	}
 
-	function isPureMoodDescriptorForFilter(tag) {
+	function isPureMoodDescriptorForFilter(tag: GenreName) {
 		if (!tag) return false
-		const lower = (typeof tag === 'string' ? tag : tag?.name || '')
-			.toLowerCase()
-			.trim()
+		const lower = readGenreName(tag).toLowerCase().trim()
 		if (
 			lower === "children's music" ||
 			GENRE_FILTER_ALLOWED_MOOD_GENRES.has(lower)
-		)
+		) {
 			return false
+		}
 		return MOOD_DESCRIPTORS_SET.has(lower)
 	}
 
-	function isSpotifyTrackExcludedConcept(tag) {
+	function isSpotifyTrackExcludedConcept(tag: GenreName) {
 		if (!tag) return false
-		const lower = (typeof tag === 'string' ? tag : tag?.name || '')
-			.toLowerCase()
-			.trim()
+		const lower = readGenreName(tag).toLowerCase().trim()
 		if (GENRE_FILTER_ALLOWED_MOOD_GENRES.has(lower)) return false
-		if (lower === "children's music" || MOOD_DESCRIPTORS_SET.has(lower))
+		if (lower === "children's music" || MOOD_DESCRIPTORS_SET.has(lower)) {
 			return true
+		}
 		const norm = normalizeGenre(lower)
 		if (GENRE_FILTER_ALLOWED_MOOD_GENRES.has(norm)) return false
 		return norm === "children's music" || MOOD_DESCRIPTORS_SET.has(norm)
 	}
 
-	function isCuratedModifierOrCountryWord(word) {
+	function isCuratedModifierOrCountryWord(word: string) {
 		if (!word) return false
 		return CURATED_GENRE_MODIFIER_WORDS.has(word) || isCountryOnly(word)
 	}
@@ -658,7 +614,11 @@ export function createGenreCatalog(
 		CURATED_GENRE_MULTIWORD_MODIFIERS
 	)
 
-	function getGenreModifierStepAt(words, idx, limitIdx) {
+	function getGenreModifierStepAt(
+		words: ReadonlyArray<string>,
+		idx: number,
+		limitIdx: number
+	) {
 		if (idx + 2 <= limitIdx) {
 			const tri = `${words[idx]} ${words[idx + 1]} ${words[idx + 2]}`
 			if (CURATED_GENRE_MULTIWORD_MODIFIER_SET.has(tri)) return 3
@@ -671,7 +631,11 @@ export function createGenreCatalog(
 		return 0
 	}
 
-	function areAllWordsGenreModifiers(words, fromIdx, toIdx) {
+	function areAllWordsGenreModifiers(
+		words: ReadonlyArray<string>,
+		fromIdx: number,
+		toIdx: number
+	) {
 		let k = fromIdx
 		while (k <= toIdx) {
 			const step = getGenreModifierStepAt(words, k, toIdx)
@@ -681,20 +645,23 @@ export function createGenreCatalog(
 		return true
 	}
 
-	const normalizedGenreTagsCache = new Map()
+	const normalizedGenreTagsCache = new Map<string, Array<string>>()
 
-	function normalizeGenreTags(rawTag, genreMap = genrePlaylistsCache) {
-		const tagStr = typeof rawTag === 'string' ? rawTag : rawTag?.name || ''
+	function normalizeGenreTags(
+		rawTag: GenreName,
+		genreMap: Catalog | null = genrePlaylistsCache
+	): Array<string> {
+		const tagStr = readGenreName(rawTag)
 		const lower = tagStr.toLowerCase().trim()
 		if (!lower || lower.length < 2 || /^\d+$/.test(lower)) return []
-		if (GENRE_FILTER_CLEANUP_KEYWORDS.some((kw) => lower.includes(kw)))
+		if (GENRE_FILTER_CLEANUP_KEYWORDS.some((kw) => lower.includes(kw))) {
 			return []
+		}
 
 		const hasEveryNoise = Boolean(genreMap && genreMap.length > 0)
 		const cacheKey = `${lower}\0${hasEveryNoise ? 1 : 0}`
-		if (normalizedGenreTagsCache.has(cacheKey)) {
-			return normalizedGenreTagsCache.get(cacheKey)
-		}
+		const cached = normalizedGenreTagsCache.get(cacheKey)
+		if (cached) return cached
 
 		const norm = normalizeGenre(lower)
 		if (
@@ -722,16 +689,16 @@ export function createGenreCatalog(
 			return res
 		}
 
-		if (/[\/,;]/.test(lower)) {
+		if (/[/,;]/.test(lower)) {
 			const parts = lower
-				.split(/[\/,;]+/)
+				.split(/[/,;]+/)
 				.map((p) => p.trim())
 				.filter(Boolean)
 			if (parts.length > 1 && parts.length <= 4) {
 				const collected = []
 				let allPartsValid = true
-				for (let i = 0; i < parts.length; i++) {
-					const partRes = normalizeGenreTags(parts[i], genreMap)
+				for (const part of parts) {
+					const partRes = normalizeGenreTags(part, genreMap)
 					if (partRes.length === 0) {
 						allPartsValid = false
 						break
@@ -751,13 +718,15 @@ export function createGenreCatalog(
 			for (let span = words.length - 1; span >= 1; span--) {
 				for (let start = 0; start <= words.length - span; start++) {
 					const end = start + span - 1
-					if (start > 0 && !areAllWordsGenreModifiers(words, 0, start - 1))
+					if (start > 0 && !areAllWordsGenreModifiers(words, 0, start - 1)) {
 						continue
+					}
 					if (
 						end < words.length - 1 &&
 						!areAllWordsGenreModifiers(words, end + 1, words.length - 1)
-					)
+					) {
 						continue
+					}
 
 					const rawSlice = words.slice(start, end + 1).join(' ')
 					const candidate = normalizeGenre(rawSlice)
@@ -821,17 +790,16 @@ export function createGenreCatalog(
 		return []
 	}
 
-	const resolvedFilterGenreCache = new Map()
+	const resolvedFilterGenreCache = new Map<string, Array<string>>()
 
 	function resolveGenreForFilter(
-		rawGenreName,
-		source,
+		rawGenreName: GenreName,
+		source: string,
 		groupGenres = true,
 		filterNoise = true,
-		genreMap = genrePlaylistsCache
+		genreMap: Catalog | null = genrePlaylistsCache
 	) {
-		const rawStr =
-			typeof rawGenreName === 'string' ? rawGenreName : rawGenreName?.name || ''
+		const rawStr = readGenreName(rawGenreName)
 		if (!rawStr) return []
 		const lowerName = rawStr.toLowerCase().trim()
 		if (!lowerName || /^\d+$/.test(lowerName)) return []
@@ -841,9 +809,8 @@ export function createGenreCatalog(
 		const hasEveryNoise = Boolean(genreMap && genreMap.length > 0)
 		const cacheKey = `${lowerName}\0${isSpotifyTrack ? 'sp' : 'o'}\0${groupGenres ? 1 : 0}\0${filterNoise ? 1 : 0}\0${hasEveryNoise ? 1 : 0}`
 
-		if (resolvedFilterGenreCache.has(cacheKey)) {
-			return resolvedFilterGenreCache.get(cacheKey)
-		}
+		const cached = resolvedFilterGenreCache.get(cacheKey)
+		if (cached) return cached
 
 		if (GENRE_FILTER_CLEANUP_KEYWORDS.some((kw) => lowerName.includes(kw))) {
 			resolvedFilterGenreCache.set(cacheKey, [])
@@ -855,111 +822,77 @@ export function createGenreCatalog(
 			return []
 		}
 
-		let candidateTags
-		{
-			const norm = normalizeGenre(lowerName)
-			if (
-				filterNoise &&
-				(isPureMoodDescriptorForFilter(lowerName) ||
-					isPureMoodDescriptorForFilter(norm))
-			) {
-				resolvedFilterGenreCache.set(cacheKey, [])
-				return []
-			}
-			candidateTags = [lowerName]
+		const norm = normalizeGenre(lowerName)
+		if (
+			filterNoise &&
+			(isPureMoodDescriptorForFilter(lowerName) ||
+				isPureMoodDescriptorForFilter(norm))
+		) {
+			resolvedFilterGenreCache.set(cacheKey, [])
+			return []
 		}
 
-		const out = []
-		const seen = new Set<ClientData>()
-
-		for (let i = 0; i < candidateTags.length; i++) {
-			const tag = candidateTags[i]
-			const normGenre = normalizeGenre(tag)
-			const normKey = getNormalizedGenreKey(normGenre)
-
-			let mappedList
-			if (VARIANT_TO_MAIN_COUNTRY_MAP[normKey]) {
-				const mainCountry = VARIANT_TO_MAIN_COUNTRY_MAP[normKey]
-				mappedList = [
-					mainCountry.charAt(0).toUpperCase() + mainCountry.slice(1),
-				]
-			} else if (groupGenres && VARIANT_TO_MAIN_GENRE_MAP[normKey]) {
-				mappedList = VARIANT_TO_MAIN_GENRE_MAP[normKey]
-			} else {
-				mappedList = [toCanonicalSubgenreName(tag, genreMap)]
-			}
-
-			for (let j = 0; j < mappedList.length; j++) {
-				const item = mappedList[j]
-				if (!item) continue
-				if (isSpotifyTrack && isSpotifyTrackExcludedConcept(item)) continue
-				if (filterNoise && isPureMoodDescriptorForFilter(item)) continue
-				if (!seen.has(item)) {
-					seen.add(item)
-					out.push(item)
-				}
-			}
+		const normKey = getNormalizedGenreKey(norm)
+		const country = VARIANT_TO_MAIN_COUNTRY_MAP[normKey]
+		const parents = groupGenres ? VARIANT_TO_MAIN_GENRE_MAP[normKey] : undefined
+		const mappedList = country
+			? [country.charAt(0).toUpperCase() + country.slice(1)]
+			: (parents ?? [toCanonicalSubgenreName(lowerName, genreMap)])
+		const names = new Set<string>()
+		for (const name of mappedList) {
+			if (!name) continue
+			if (isSpotifyTrack && isSpotifyTrackExcludedConcept(name)) continue
+			if (filterNoise && isPureMoodDescriptorForFilter(name)) continue
+			names.add(name)
 		}
 
+		const out = [...names]
 		resolvedFilterGenreCache.set(cacheKey, out)
 		return out
 	}
 
 	function buildTrackGenresForFilter(
-		rawData,
-		gfSources,
+		rawData: RawTrackGenres | null | undefined,
+		gfSources: GenreSources,
 		groupGenres = true,
 		filterNoise = true,
-		genreMap = genrePlaylistsCache
+		genreMap: Catalog | null = genrePlaylistsCache
 	) {
 		if (!rawData) return []
 
-		const combined = []
+		const combined: Array<GenreTag> = []
 		if (gfSources.spotify_track && rawData.spotify_track_genres) {
-			for (let i = 0; i < rawData.spotify_track_genres.length; i++) {
-				combined.push({
-					name: rawData.spotify_track_genres[i],
-					source: 'spotify_track',
-				})
+			for (const name of rawData.spotify_track_genres) {
+				combined.push({ name, source: 'spotify_track' })
 			}
 		}
 		if (gfSources.everynoise_artist && rawData.everynoise_artist_genres) {
-			for (let i = 0; i < rawData.everynoise_artist_genres.length; i++) {
-				combined.push({
-					name: rawData.everynoise_artist_genres[i],
-					source: 'everynoise',
-				})
+			for (const name of rawData.everynoise_artist_genres) {
+				combined.push({ name, source: 'everynoise' })
 			}
 		}
 		if (gfSources.deezer) {
 			if (rawData.deezer_genres) {
-				for (let i = 0; i < rawData.deezer_genres.length; i++) {
-					combined.push({ name: rawData.deezer_genres[i], source: 'deezer' })
+				for (const name of rawData.deezer_genres) {
+					combined.push({ name, source: 'deezer' })
 				}
 			}
 			if (rawData.apple_music_genres) {
-				for (let i = 0; i < rawData.apple_music_genres.length; i++) {
-					combined.push({
-						name: rawData.apple_music_genres[i],
-						source: 'apple_music',
-					})
+				for (const name of rawData.apple_music_genres) {
+					combined.push({ name, source: 'apple_music' })
 				}
 			}
 		}
 		if (gfSources.spotify_artist && rawData.spotify_artist_genres) {
-			for (let i = 0; i < rawData.spotify_artist_genres.length; i++) {
-				combined.push({
-					name: rawData.spotify_artist_genres[i],
-					source: 'spotify',
-				})
+			for (const name of rawData.spotify_artist_genres) {
+				combined.push({ name, source: 'spotify' })
 			}
 		}
 
 		if (combined.length === 0) return []
 
-		const byName = new Map()
-		for (let i = 0; i < combined.length; i++) {
-			const { name: rawName, source } = combined[i]
+		const byName = new Map<string, GenreTag>()
+		for (const { name: rawName, source } of combined) {
 			const resolvedNames = resolveGenreForFilter(
 				rawName,
 				source,
@@ -967,10 +900,8 @@ export function createGenreCatalog(
 				filterNoise,
 				genreMap
 			)
-			for (let j = 0; j < resolvedNames.length; j++) {
-				const finalName = resolvedNames[j]
-				const existing = byName.get(finalName)
-				if (!existing) {
+			for (const finalName of resolvedNames) {
+				if (!byName.has(finalName)) {
 					byName.set(finalName, { name: finalName, source })
 				}
 			}
@@ -980,27 +911,22 @@ export function createGenreCatalog(
 	}
 
 	function buildGenreFilterTrackMap(
-		tracks,
-		rawGenresMap,
-		gfSources,
+		tracks: ReadonlyArray<{ uri: string }> | null | undefined,
+		rawGenresMap: ReadonlyMap<string, RawTrackGenres> | null | undefined,
+		gfSources: GenreSources,
 		groupGenres = true,
 		filterNoise = true,
-		genreMap = genrePlaylistsCache
+		genreMap: Catalog | null = genrePlaylistsCache
 	) {
-		const map = new Map() as Map<string, ClientData> & {
-			_nameSetsMap?: Map<string, Set<string>>
-			_ungroupedNameSetsMap?: Map<string, Set<string>>
-		}
-		const nameSetsMap = new Map()
-		const ungroupedNameSetsMap = new Map()
-		if (!tracks || !rawGenresMap) {
-			map._nameSetsMap = nameSetsMap
-			map._ungroupedNameSetsMap = ungroupedNameSetsMap
-			return map
-		}
+		const nameSetsMap = new Map<string, Set<string>>()
+		const ungroupedNameSetsMap = new Map<string, Set<string>>()
+		const map = Object.assign(new Map<string, Array<GenreTag>>(), {
+			_nameSetsMap: nameSetsMap,
+			_ungroupedNameSetsMap: ungroupedNameSetsMap,
+		})
+		if (!tracks || !rawGenresMap) return map
 
-		for (let i = 0; i < tracks.length; i++) {
-			const uri = tracks[i].uri
+		for (const { uri } of tracks) {
 			const rawData = rawGenresMap.get(uri)
 			const genres = rawData
 				? buildTrackGenresForFilter(
@@ -1012,10 +938,7 @@ export function createGenreCatalog(
 					)
 				: []
 			map.set(uri, genres)
-			const nameSet = new Set<ClientData>()
-			for (let j = 0; j < genres.length; j++) {
-				nameSet.add(genres[j].name)
-			}
+			const nameSet = new Set(genres.map((genre) => genre.name))
 			nameSetsMap.set(uri, nameSet)
 
 			if (groupGenres && rawData) {
@@ -1026,38 +949,34 @@ export function createGenreCatalog(
 					filterNoise,
 					genreMap
 				)
-				const uSet = new Set<ClientData>()
-				for (let j = 0; j < ungrouped.length; j++) {
-					uSet.add(ungrouped[j].name)
-				}
-				ungroupedNameSetsMap.set(uri, uSet)
+				ungroupedNameSetsMap.set(
+					uri,
+					new Set(ungrouped.map((genre) => genre.name))
+				)
 			} else {
 				ungroupedNameSetsMap.set(uri, nameSet)
 			}
 		}
 
-		map._nameSetsMap = nameSetsMap
-		map._ungroupedNameSetsMap = ungroupedNameSetsMap
 		return map
 	}
 
 	function translateGenreSelectionForGrouping(
-		selectedList,
-		rawItemsWithSources,
-		targetGroupGenres,
+		selectedList: ReadonlyArray<string> | null | undefined,
+		rawItemsWithSources: ReadonlyArray<GenreTag> | null | undefined,
+		targetGroupGenres: boolean,
 		filterNoise = true,
-		genreMap = genrePlaylistsCache
+		genreMap: Catalog | null = genrePlaylistsCache
 	) {
 		if (!selectedList || selectedList.length === 0) return []
-		const targetSet = new Set<ClientData>(selectedList)
-		const newSet = new Set<ClientData>()
+		const targetSet = new Set(selectedList)
+		const newSet = new Set<string>()
 
 		if (targetGroupGenres) {
-			const sVotes = new Set<ClientData>()
-			const wVotes = new Set<ClientData>()
+			const sVotes = new Set<string>()
+			const wVotes = new Set<string>()
 
-			for (let i = 0; i < selectedList.length; i++) {
-				const sel = selectedList[i]
+			for (const sel of selectedList) {
 				const grouped = resolveGenreForFilter(
 					sel,
 					'everynoise',
@@ -1070,8 +989,7 @@ export function createGenreCatalog(
 			}
 
 			if (rawItemsWithSources && rawItemsWithSources.length > 0) {
-				for (let i = 0; i < rawItemsWithSources.length; i++) {
-					const { name, source } = rawItemsWithSources[i]
+				for (const { name, source } of rawItemsWithSources) {
 					const ungrouped = resolveGenreForFilter(
 						name,
 						source,
@@ -1095,9 +1013,8 @@ export function createGenreCatalog(
 			const finalVotes = sVotes.size > 0 ? sVotes : wVotes
 			finalVotes.forEach((g) => newSet.add(g))
 		} else if (rawItemsWithSources && rawItemsWithSources.length > 0) {
-			const matchedParents = new Set<ClientData>()
-			for (let i = 0; i < rawItemsWithSources.length; i++) {
-				const { name, source } = rawItemsWithSources[i]
+			const matchedParents = new Set<string>()
+			for (const { name, source } of rawItemsWithSources) {
 				const grouped = resolveGenreForFilter(
 					name,
 					source,
@@ -1106,9 +1023,9 @@ export function createGenreCatalog(
 					genreMap
 				)
 				let hit = false
-				for (let j = 0; j < grouped.length; j++) {
-					if (targetSet.has(grouped[j])) {
-						matchedParents.add(grouped[j])
+				for (const parent of grouped) {
+					if (targetSet.has(parent)) {
+						matchedParents.add(parent)
 						hit = true
 					}
 				}
@@ -1123,8 +1040,7 @@ export function createGenreCatalog(
 					ungrouped.forEach((u) => newSet.add(u))
 				}
 			}
-			for (let i = 0; i < selectedList.length; i++) {
-				const sel = selectedList[i]
+			for (const sel of selectedList) {
 				if (!matchedParents.has(sel)) {
 					const ungrouped = resolveGenreForFilter(
 						sel,
@@ -1137,9 +1053,9 @@ export function createGenreCatalog(
 				}
 			}
 		} else {
-			for (let i = 0; i < selectedList.length; i++) {
+			for (const selected of selectedList) {
 				const ungrouped = resolveGenreForFilter(
-					selectedList[i],
+					selected,
 					'everynoise',
 					false,
 					filterNoise,
@@ -1152,13 +1068,12 @@ export function createGenreCatalog(
 		return Array.from(newSet)
 	}
 
-	const mappedSingleGenreCache = new Map()
+	const mappedSingleGenreCache = new Map<string, Array<string>>()
 
-	function mapSingleRawGenre(rawGenreName) {
+	function mapSingleRawGenre(rawGenreName: string) {
 		const lowerName = rawGenreName.toLowerCase().trim()
-		if (mappedSingleGenreCache.has(lowerName)) {
-			return mappedSingleGenreCache.get(lowerName)
-		}
+		const cached = mappedSingleGenreCache.get(lowerName)
+		if (cached) return cached
 
 		if (
 			GENRE_FILTER_CLEANUP_KEYWORDS.some((keyword) =>
@@ -1171,28 +1086,25 @@ export function createGenreCatalog(
 
 		const normalizedGenre = normalizeGenre(lowerName)
 		const normalizedKey = getNormalizedGenreKey(normalizedGenre)
-		let result
-
-		if (VARIANT_TO_MAIN_COUNTRY_MAP[normalizedKey]) {
-			const mainCountry = VARIANT_TO_MAIN_COUNTRY_MAP[normalizedKey]
-			result = [mainCountry.charAt(0).toUpperCase() + mainCountry.slice(1)]
-		} else if (VARIANT_TO_MAIN_GENRE_MAP[normalizedKey]) {
-			result = VARIANT_TO_MAIN_GENRE_MAP[normalizedKey]
-		} else {
-			result = [normalizedGenre || lowerName]
-		}
+		const country = VARIANT_TO_MAIN_COUNTRY_MAP[normalizedKey]
+		const result = country
+			? [country.charAt(0).toUpperCase() + country.slice(1)]
+			: (VARIANT_TO_MAIN_GENRE_MAP[normalizedKey] ?? [
+					firstNonempty(normalizedGenre) ?? lowerName,
+				])
 
 		mappedSingleGenreCache.set(lowerName, result)
 		return result
 	}
 
-	function mapAndNormalizeGenres(rawGenres) {
+	function mapAndNormalizeGenres(
+		rawGenres: ReadonlyArray<string | GenreTag> | null | undefined
+	) {
 		if (!rawGenres || rawGenres.length === 0) return []
-		const seen = new Set<ClientData>()
-		const result = []
+		const seen = new Set<string>()
+		const result: Array<GenreTag> = []
 
-		for (let i = 0; i < rawGenres.length; i++) {
-			const genreObj = rawGenres[i]
+		for (const genreObj of rawGenres) {
 			const rawGenreName =
 				typeof genreObj === 'string' ? genreObj : genreObj.name
 			if (!rawGenreName) continue
@@ -1211,8 +1123,7 @@ export function createGenreCatalog(
 			}
 
 			const mappedNames = mapSingleRawGenre(rawGenreName)
-			for (let j = 0; j < mappedNames.length; j++) {
-				const name = mappedNames[j]
+			for (const name of mappedNames) {
 				const key = `${name}\0${source}`
 				if (!seen.has(key)) {
 					seen.add(key)
@@ -1224,15 +1135,14 @@ export function createGenreCatalog(
 		return result
 	}
 
-	function filterTracksByGenres(
-		tracks,
-		selectedGenres,
-		excludedGenres,
-		trackGenreMap,
-		matchAll = null
+	function filterTracksByGenres<Track extends { uri: string }>(
+		tracks: Array<Track>,
+		selectedGenres: ReadonlyArray<string>,
+		excludedGenres: ReadonlyArray<string>,
+		trackGenreMap: TrackGenreMap,
+		matchAll: boolean | null = null
 	) {
-		const effectiveMatchAll =
-			matchAll !== null ? matchAll : preferences.matchAllGenres
+		const effectiveMatchAll = matchAll ?? preferences.matchAllGenres
 		const hasSelected = selectedGenres.length > 0
 		const hasExcluded = excludedGenres.length > 0
 
@@ -1240,22 +1150,17 @@ export function createGenreCatalog(
 			return tracks
 		}
 
-		const excludedSet = hasExcluded ? new Set<ClientData>(excludedGenres) : null
+		const excludedSet = new Set(excludedGenres)
 		const nameSetsMap = trackGenreMap._nameSetsMap
 		const ungroupedNameSetsMap = trackGenreMap._ungroupedNameSetsMap
 
 		return tracks.filter((track) => {
-			let trackGenreNames = nameSetsMap ? nameSetsMap.get(track.uri) : null
-			const ungroupedNames = ungroupedNameSetsMap
-				? ungroupedNameSetsMap.get(track.uri)
-				: null
+			let trackGenreNames = nameSetsMap?.get(track.uri)
+			const ungroupedNames = ungroupedNameSetsMap?.get(track.uri)
 			if (!trackGenreNames) {
 				const trackGenres = trackGenreMap.get(track.uri)
 				if (!trackGenres || trackGenres.length === 0) return !hasSelected
-				trackGenreNames = new Set<ClientData>()
-				for (let i = 0; i < trackGenres.length; i++) {
-					trackGenreNames.add(trackGenres[i].name)
-				}
+				trackGenreNames = new Set(trackGenres.map((genre) => genre.name))
 			} else if (
 				trackGenreNames.size === 0 &&
 				(!ungroupedNames || ungroupedNames.size === 0)
@@ -1263,42 +1168,34 @@ export function createGenreCatalog(
 				return !hasSelected
 			}
 
-			const hasGenre = (g) =>
-				trackGenreNames.has(g) ||
-				(ungroupedNames ? ungroupedNames.has(g) : false)
-
-			if (hasExcluded) {
-				for (const g of excludedSet) {
-					if (hasGenre(g)) return false
-				}
+			const names = trackGenreNames
+			const hasGenre = (g: string) =>
+				names.has(g) || (ungroupedNames?.has(g) ?? false)
+			for (const g of excludedSet) {
+				if (hasGenre(g)) return false
 			}
 
 			if (!hasSelected) return true
 
-			if (effectiveMatchAll) {
-				for (let i = 0; i < selectedGenres.length; i++) {
-					if (!hasGenre(selectedGenres[i])) return false
-				}
-				return true
-			} else {
-				for (let i = 0; i < selectedGenres.length; i++) {
-					if (hasGenre(selectedGenres[i])) return true
-				}
-				return false
-			}
+			return effectiveMatchAll
+				? selectedGenres.every(hasGenre)
+				: selectedGenres.some(hasGenre)
 		})
 	}
 
-	function resolveMappedGenreScore(genreName, rawGenres, fallbackScore = 0.5) {
+	function resolveMappedGenreScore(
+		genreName: string | null | undefined,
+		rawGenres: ReadonlyArray<GenreScore | null | undefined> | null | undefined,
+		fallbackScore = 0.5
+	) {
 		if (!genreName || !rawGenres || rawGenres.length === 0) return fallbackScore
 		const targetKey = getNormalizedGenreKey(genreName)
 		const targetNorm = normalizeGenre(genreName)
 		let directMax = 0
 		let parentMax = 0
 
-		for (let i = 0; i < rawGenres.length; i++) {
-			const g = rawGenres[i]
-			if (!g || !g.name) continue
+		for (const g of rawGenres) {
+			if (!g?.name) continue
 			const gScore = typeof g.score === 'number' ? g.score : fallbackScore
 			const rawKey = getNormalizedGenreKey(g.name)
 			if (rawKey === targetKey || normalizeGenre(g.name) === targetNorm) {
@@ -1306,8 +1203,7 @@ export function createGenreCatalog(
 			} else {
 				const mappedMains = VARIANT_TO_MAIN_GENRE_MAP[rawKey]
 				if (mappedMains) {
-					for (let j = 0; j < mappedMains.length; j++) {
-						const main = mappedMains[j]
+					for (const main of mappedMains) {
 						if (
 							getNormalizedGenreKey(main) === targetKey ||
 							normalizeGenre(main) === targetNorm

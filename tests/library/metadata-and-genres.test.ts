@@ -324,7 +324,10 @@ test('prefetches new tracks behind a warm head by track ID when ISRCs are absent
 		.spyOn(providers, 'syncReadFromTurso')
 		.mockImplementation(async ({ trackIds }) => {
 			const rows = trackIds.map(
-				(id) => ['spotify:track:' + id, { deezer_genres: ['techno'] }] as const
+				(id): [string, { deezer_genres: Array<string> }] => [
+					'spotify:track:' + id,
+					{ deezer_genres: ['techno'] },
+				]
 			)
 			return {
 				artists: createArtistGenreRead(false, false),
