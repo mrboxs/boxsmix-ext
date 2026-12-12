@@ -12,7 +12,6 @@
 		"src/library/chat/panel.ts",
 		"src/library/custom-filter/modal.ts",
 		"src/library/dedicated-playlists/discovery.ts",
-		"src/library/playlist-actions/reports.ts",
 		"src/library/runtime-globals.d.ts",
 		"src/library/runtime.ts",
 		"src/library/ui/track-preview.ts",
