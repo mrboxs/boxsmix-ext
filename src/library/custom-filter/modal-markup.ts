@@ -8,6 +8,8 @@ import {
 	saveIconSVG,
 } from '../icons.ts'
 
+export const CUSTOM_FILTER_OVERLAY_ID = 'custom-filter-overlay'
+
 type FilterMarkup = {
 	sourceLabel: string
 	rangeFiltersHtml: string

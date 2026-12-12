@@ -19,8 +19,6 @@ const libraryCompatibilitySources = [
 	'src/library/custom-filter/modal.ts',
 	'src/library/playlist-actions/reports.ts',
 	'src/library/runtime.ts',
-	'src/library/ui/dialogs.ts',
-	'src/library/ui/keywords.ts',
 	'src/library/ui/track-preview.ts',
 	'src/library/vibe-filter/controller.ts',
 	'tests/library/metadata-and-genres.test.ts',

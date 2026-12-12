@@ -8,7 +8,7 @@ import { loadColumnLayout, STORAGE_KEY_COLUMN_LAYOUT } from './columns.ts';
 import { createFilterUpdates } from './filter-updates.ts';
 import { compactIconSvg, normalIconSvg, restoreIconSVG } from './icons.ts';
 import type { CustomFilterDependencies } from './modal-dependencies.ts';
-import { renderCustomFilter } from './modal-markup.ts';
+import { CUSTOM_FILTER_OVERLAY_ID, renderCustomFilter } from './modal-markup.ts';
 import {
     loadKeywords, saveKeywords, STORAGE_KEY_CUSTOM_FILTER_COMPACT_MODE,
     STORAGE_KEY_CUSTOM_FILTER_PAGE_SIZE, STORAGE_KEY_FILTER_ALBUM, STORAGE_KEY_FILTER_ARTIST,
@@ -17,7 +17,7 @@ import {
 import { applyFilterRowSelection, markExcludedFilterRows } from './tracks.ts';
 import type { FilterTrackRow } from './tracks.ts';
 
-export const CUSTOM_FILTER_OVERLAY_ID = 'custom-filter-overlay';
+export { CUSTOM_FILTER_OVERLAY_ID };
 
 type ModalTrack = FilterTrackRow & {
     originalIndex?: number;

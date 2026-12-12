@@ -1,20 +1,50 @@
-import { CUSTOM_FILTER_OVERLAY_ID } from '../custom-filter/modal.ts'
+import { isRecord } from '../../spotify/storage.ts'
+import { CUSTOM_FILTER_OVERLAY_ID } from '../custom-filter/modal-markup.ts'
 import { removeIconSVG } from '../icons.ts'
+import type { ConfirmationOptions } from '../models.ts'
 import type { Notify } from '../playlist-actions/types.ts'
 import { STORAGE_KEY_KEYWORD_GROUPS } from '../settings-backup/preferences.ts'
 import type { SettingsStorage } from '../settings-backup/storage.ts'
-import type { createLibraryDialogs } from './dialogs.ts'
+import type { SingleInputDialogOptions } from './dialog-options.ts'
 
-type KeywordInputDependencies = Pick<
-	ReturnType<typeof createLibraryDialogs>,
-	'showConfirmationModal' | 'showSimpleInputModal'
-> & {
+type KeywordUpdate = () => void | Promise<void>
+type KeywordType = 'general' | 'artist'
+
+const keywordMenuClosers = new WeakMap<HTMLElement, () => void>()
+
+function isArtistLink(value: string) {
+	return (
+		value.includes('spotify:artist:') ||
+		value.includes('open.spotify.com/artist/')
+	)
+}
+
+function getArtistUri(value: string) {
+	const uri = /spotify:artist:[a-zA-Z0-9]+/.exec(value)?.[0]
+	if (uri) return uri
+	const id = /open\.spotify\.com\/artist\/([a-zA-Z0-9]+)/.exec(value)?.[1]
+	return id ? `spotify:artist:${id}` : undefined
+}
+
+async function notifyKeywordUpdate(update: KeywordUpdate | undefined) {
+	try {
+		await update?.()
+	} catch (error) {
+		console.error('Failed to update keywords:', error)
+	}
+}
+
+type KeywordInputDependencies = {
 	escapeHtml: (value: unknown, fallback?: string) => string
 	fetchSourceNameAndArtist: (
 		uri: string
 	) => Promise<{ sourceName: string; artistName: string }>
 	localStorage: Pick<SettingsStorage, 'getItem' | 'setItem'>
+	showConfirmationModal: (
+		options: ConfirmationOptions & { checkboxLabel?: undefined }
+	) => Promise<string>
 	showNotification: Notify
+	showSimpleInputModal: (options: SingleInputDialogOptions) => void
 }
 
 export function createKeywordInput({
@@ -26,20 +56,46 @@ export function createKeywordInput({
 	showSimpleInputModal,
 }: KeywordInputDependencies) {
 	function readSavedKeywordGroups() {
-		const groups: Record<string, Array<string>> = Object.create(null)
-		Object.assign(
-			groups,
-			JSON.parse(localStorage.getItem(STORAGE_KEY_KEYWORD_GROUPS) || '{}')
-		)
+		const groups = new Map<string, Array<string>>()
+		const stored = localStorage.getItem(STORAGE_KEY_KEYWORD_GROUPS)
+		if (!stored) return groups
+
+		let parsed: unknown
+		try {
+			parsed = JSON.parse(stored)
+		} catch {
+			return groups
+		}
+		if (!isRecord(parsed)) return groups
+		for (const [name, value] of Object.entries(parsed)) {
+			if (!Array.isArray(value)) continue
+			const keywords = value.filter(
+				(item: unknown): item is string => typeof item === 'string'
+			)
+			if (keywords.length > 0 || value.length === 0) {
+				groups.set(name, [...new Set(keywords)])
+			}
+		}
 		return groups
 	}
 
+	function writeSavedKeywordGroups(groups: ReadonlyMap<string, Array<string>>) {
+		localStorage.setItem(
+			STORAGE_KEY_KEYWORD_GROUPS,
+			JSON.stringify(Object.fromEntries(groups))
+		)
+	}
+
 	function createKeywordTag(
-		keyword,
-		container,
-		keywordSet,
-		onUpdateCallback = () => {}
+		keyword: string,
+		container: HTMLElement,
+		keywordSet: Set<string>,
+		onUpdateCallback?: KeywordUpdate
 	) {
+		const tagsContainer = container.querySelector<HTMLElement>(
+			'.keyword-tags-container'
+		)
+		if (!tagsContainer) return
 		const tag = document.createElement('span')
 		tag.className = 'keyword-tag'
 		const removeButton = document.createElement('span')
@@ -51,7 +107,7 @@ export function createKeywordInput({
 			e.stopPropagation()
 			tag.remove()
 			keywordSet.delete(keyword)
-			onUpdateCallback()
+			void notifyKeywordUpdate(onUpdateCallback)
 		})
 
 		tag.addEventListener('click', (e) => {
@@ -59,183 +115,158 @@ export function createKeywordInput({
 			e.stopPropagation()
 		})
 
-		const tagsContainer = container.querySelector('.keyword-tags-container')
 		tagsContainer.appendChild(tag)
 		tagsContainer.scrollTop = tagsContainer.scrollHeight
 	}
 
 	function setupKeywordInput(
-		container,
-		keywordSet,
-		onUpdateCallback = () => {},
-		signal,
-		type = 'general',
-		autocompleteOptions = []
+		container: HTMLElement | null,
+		keywordSet: Set<string>,
+		onUpdateCallback?: KeywordUpdate,
+		signal?: AbortSignal,
+		type: KeywordType = 'general',
+		autocompleteOptions: ReadonlyArray<string> = []
 	) {
-		if (!container) return
-		const input = container.querySelector('.keyword-input')
+		if (!container || signal?.aborted) return
+		const input = container.querySelector<HTMLInputElement>('.keyword-input')
+		const tagsContainer = container.querySelector<HTMLElement>(
+			'.keyword-tags-container'
+		)
+		if (!input || !tagsContainer) return
+
 		const clearButton = container.querySelector('.keyword-remove-all-button')
 		const saveButton = container.querySelector('.keyword-save-button')
 		const loadButton = container.querySelector('.keyword-load-button')
+		const inputClosed = () => signal?.aborted === true || !input.isConnected
+		const addKeyword = (value: string) => {
+			const keyword = value.toLowerCase()
+			if (keywordSet.has(keyword)) return
+			keywordSet.add(keyword)
+			createKeywordTag(keyword, container, keywordSet, onUpdateCallback)
+			void notifyKeywordUpdate(onUpdateCallback)
+		}
 
-		if (!input) return
-		const inputClosed = () => signal?.aborted || !input.isConnected
-
-		let dropdown = null
-		if (type === 'artist') {
-			dropdown = document.createElement('div')
-			dropdown.className = 'keyword-autocomplete-dropdown'
-			input.parentNode.appendChild(dropdown)
-
-			input.addEventListener('input', () => {
-				const val = input.value.trim().toLowerCase()
-				if (
-					!val ||
-					val.includes('spotify:artist:') ||
-					val.includes('open.spotify.com/artist/')
-				) {
-					dropdown.style.display = 'none'
-					return
-				}
-
-				const matches = autocompleteOptions
-					.filter((a) => a.toLowerCase().includes(val))
-					.sort((a, b) => {
-						const aLower = a.toLowerCase()
-						const bLower = b.toLowerCase()
-						const aStarts = aLower.startsWith(val)
-						const bStarts = bLower.startsWith(val)
-
-						if (aStarts && !bStarts) return -1
-						if (!aStarts && bStarts) return 1
-
-						const aWordStarts = aLower.includes(` ${val}`)
-						const bWordStarts = bLower.includes(` ${val}`)
-						if (aWordStarts && !bWordStarts) return -1
-						if (!aWordStarts && bWordStarts) return 1
-
-						return aLower.localeCompare(bLower)
-					})
-					.slice(0, 15)
-
-				if (matches.length > 0) {
-					dropdown.innerHTML = matches
-						.map(
-							(m) =>
-								`<div class="keyword-autocomplete-option" data-value="${escapeHtml(m)}">${escapeHtml(m)}</div>`
-						)
-						.join('')
-					dropdown.style.display = 'block'
-
-					dropdown
-						.querySelectorAll('.keyword-autocomplete-option')
-						.forEach((opt) => {
-							opt.addEventListener('mousedown', (e) => {
-								e.preventDefault()
-								const keyword = opt.dataset.value.toLowerCase()
-								if (!keywordSet.has(keyword)) {
-									keywordSet.add(keyword)
-									createKeywordTag(
-										keyword,
-										container,
-										keywordSet,
-										onUpdateCallback
-									)
-									onUpdateCallback()
-								}
-								input.value = ''
-								dropdown.style.display = 'none'
-							})
-						})
-				} else {
-					dropdown.style.display = 'none'
-				}
+		const autocomplete =
+			type === 'artist' ? document.createElement('div') : null
+		const hideAutocomplete = () => {
+			if (autocomplete) autocomplete.style.display = 'none'
+		}
+		if (autocomplete) {
+			autocomplete.className = 'keyword-autocomplete-dropdown'
+			input.parentElement?.appendChild(autocomplete)
+			signal?.addEventListener('abort', () => autocomplete.remove(), {
+				once: true,
 			})
+
+			input.addEventListener(
+				'input',
+				() => {
+					const query = input.value.trim().toLowerCase()
+					if (!query || isArtistLink(query)) {
+						hideAutocomplete()
+						return
+					}
+
+					const wordStart = ` ${query}`
+					const matches = autocompleteOptions.filter((name) =>
+						name.toLowerCase().includes(query)
+					)
+					matches.sort((a, b) => {
+						const left = a.toLowerCase()
+						const right = b.toLowerCase()
+						const prefixOrder =
+							Number(right.startsWith(query)) - Number(left.startsWith(query))
+						if (prefixOrder !== 0) return prefixOrder
+						const wordStartOrder =
+							Number(right.includes(wordStart)) -
+							Number(left.includes(wordStart))
+						return wordStartOrder === 0
+							? left.localeCompare(right)
+							: wordStartOrder
+					})
+
+					autocomplete.replaceChildren()
+					for (const match of matches.slice(0, 15)) {
+						const option = document.createElement('div')
+						option.className = 'keyword-autocomplete-option'
+						option.textContent = match
+						option.addEventListener('mousedown', (event) => {
+							if (inputClosed() || input.disabled) return
+							event.preventDefault()
+							addKeyword(match)
+							input.value = ''
+							hideAutocomplete()
+						})
+						autocomplete.appendChild(option)
+					}
+					autocomplete.style.display = matches.length > 0 ? 'block' : 'none'
+				},
+				{ signal }
+			)
 		}
 
-		const processInput = async (inputValue) => {
-			if (!inputValue) return
+		const processInput = async (inputValue: string) => {
+			if (!inputValue || input.disabled || inputClosed()) return
+			const artistUri = type === 'artist' ? getArtistUri(inputValue) : undefined
+			if (!artistUri) {
+				addKeyword(inputValue)
+				return
+			}
 
-			if (type === 'artist') {
-				const uriMatch = inputValue.match(/spotify:artist:[a-zA-Z0-9]+/)
-				const urlMatch = inputValue.match(
-					/open\.spotify\.com\/artist\/([a-zA-Z0-9]+)/
-				)
-				let artistUri = null
-				if (uriMatch) artistUri = uriMatch[0]
-				else if (urlMatch) artistUri = `spotify:artist:${urlMatch[1]}`
+			input.disabled = true
+			input.value = 'Fetching...'
+			try {
+				const { sourceName } = await fetchSourceNameAndArtist(artistUri)
+				if (inputClosed()) return
+				if (
+					sourceName &&
+					sourceName !== 'Unknown Artist' &&
+					sourceName !== 'Source'
+				) {
+					addKeyword(sourceName)
+				} else {
+					showNotification('Could not fetch artist name from link.', true)
+				}
+			} catch {
+				if (!inputClosed()) {
+					showNotification('Failed to fetch artist name.', true)
+				}
+			} finally {
+				if (!inputClosed()) {
+					input.disabled = false
+					input.value = ''
+					input.focus()
+				}
+			}
+		}
 
-				if (artistUri) {
-					input.value = 'Fetching...'
-					input.disabled = true
-					try {
-						const { sourceName } = await fetchSourceNameAndArtist(artistUri)
-						if (inputClosed()) return
-						if (
-							sourceName &&
-							sourceName !== 'Unknown Artist' &&
-							sourceName !== 'Source'
-						) {
-							const keyword = sourceName.toLowerCase()
-							if (!keywordSet.has(keyword)) {
-								keywordSet.add(keyword)
-								createKeywordTag(
-									keyword,
-									container,
-									keywordSet,
-									onUpdateCallback
-								)
-								onUpdateCallback()
-							}
-						} else {
-							showNotification('Could not fetch artist name from link.', true)
-						}
-					} catch (e) {
-						if (!inputClosed()) {
-							showNotification('Failed to fetch artist name.', true)
-						}
-					} finally {
-						if (!inputClosed()) {
-							input.disabled = false
-							input.value = ''
-							input.focus()
-						}
-					}
+		input.addEventListener(
+			'click',
+			(event) => {
+				event.preventDefault()
+				event.stopPropagation()
+			},
+			{ signal }
+		)
+
+		input.addEventListener(
+			'keydown',
+			(event) => {
+				event.stopPropagation()
+				if ((event.key !== 'Enter' && event.key !== ',') || input.disabled) {
 					return
 				}
-			}
-
-			const keyword = inputValue.toLowerCase()
-			if (!keywordSet.has(keyword)) {
-				keywordSet.add(keyword)
-				createKeywordTag(keyword, container, keywordSet, onUpdateCallback)
-				onUpdateCallback()
-			}
-		}
-
-		input.addEventListener('click', (e) => {
-			e.preventDefault()
-			e.stopPropagation()
-		})
-
-		input.addEventListener('keydown', (e) => {
-			e.stopPropagation()
-			if (e.key === 'Enter' || e.key === ',') {
-				e.preventDefault()
-				if (dropdown && dropdown.style.display === 'block') {
-					dropdown.style.display = 'none'
-				}
-				const val = input.value.trim()
+				event.preventDefault()
+				hideAutocomplete()
+				const value = input.value.trim()
 				input.value = ''
-				processInput(val)
-			}
-		})
+				void processInput(value)
+			},
+			{ signal }
+		)
 
-		if (clearButton) {
-			clearButton.addEventListener('click', async (e) => {
-				e.preventDefault()
-				e.stopPropagation()
-
+		const clearKeywords = async () => {
+			try {
 				if (keywordSet.size > 1) {
 					const confirmed = await showConfirmationModal({
 						title: 'Clear All Keywords?',
@@ -243,37 +274,50 @@ export function createKeywordInput({
 						confirmText: 'Clear All',
 						cancelText: 'Cancel',
 					})
-					if (confirmed !== 'confirm') return
+					if (confirmed !== 'confirm' || inputClosed()) return
 				}
 
-				const tagsContainer = container.querySelector('.keyword-tags-container')
-				tagsContainer.innerHTML = ''
+				tagsContainer.replaceChildren()
 				keywordSet.clear()
-				onUpdateCallback()
-			})
+				await notifyKeywordUpdate(onUpdateCallback)
+			} catch (error) {
+				console.error('Failed to clear keywords:', error)
+			}
 		}
 
-		input.addEventListener('blur', () => {
-			if (dropdown) dropdown.style.display = 'none'
-			const val = input.value.trim()
-			if (
-				type === 'artist' &&
-				(val.includes('spotify:artist:') ||
-					val.includes('open.spotify.com/artist/'))
-			) {
-				return
-			}
-			if (val) {
+		clearButton?.addEventListener(
+			'click',
+			(event) => {
+				event.preventDefault()
+				event.stopPropagation()
+				void clearKeywords()
+			},
+			{ signal }
+		)
+
+		input.addEventListener(
+			'blur',
+			() => {
+				hideAutocomplete()
+				const value = input.value.trim()
+				if (
+					!value ||
+					input.disabled ||
+					(type === 'artist' && isArtistLink(value))
+				) {
+					return
+				}
 				input.value = ''
-				processInput(val)
-			}
-		})
+				void processInput(value)
+			},
+			{ signal }
+		)
 
-		if (saveButton) {
-			saveButton.addEventListener('click', (e) => {
-				e.preventDefault()
-				e.stopPropagation()
-
+		saveButton?.addEventListener(
+			'click',
+			(event) => {
+				event.preventDefault()
+				event.stopPropagation()
 				if (keywordSet.size === 0) {
 					showNotification('No keywords to save.')
 					return
@@ -283,60 +327,64 @@ export function createKeywordInput({
 					title: 'Save Keywords',
 					inputLabel: 'Enter Keywords Group Name',
 					inputPlaceholder: 'Group Name',
-					onSave: async (groupName, btn, closeModal) => {
-						if (groupName) {
-							const savedKeywordGroups = readSavedKeywordGroups()
-
-							if (Object.hasOwn(savedKeywordGroups, groupName)) {
-								const confirmReplace = await showConfirmationModal({
-									title: 'Replace Keyword Group?',
-									description: `A group named "${escapeHtml(groupName)}" already exists. Do you want to replace it?`,
-									confirmText: 'Replace',
-									cancelText: 'Cancel',
-								})
-
-								if (confirmReplace !== 'confirm') return
-							}
-
-							savedKeywordGroups[groupName] = [...keywordSet]
-							localStorage.setItem(
-								STORAGE_KEY_KEYWORD_GROUPS,
-								JSON.stringify(savedKeywordGroups)
-							)
-							showNotification(`Keywords saved as "${groupName}"`)
-							closeModal()
-						} else {
+					onSave: async (groupName, _button, closeModal) => {
+						if (inputClosed()) return
+						if (!groupName) {
 							showNotification('Please enter a group name.')
+							return
 						}
+
+						let groups = readSavedKeywordGroups()
+						if (groups.has(groupName)) {
+							const choice = await showConfirmationModal({
+								title: 'Replace Keyword Group?',
+								description: `A group named "${escapeHtml(groupName)}" already exists. Do you want to replace it?`,
+								confirmText: 'Replace',
+								cancelText: 'Cancel',
+							})
+							if (choice !== 'confirm' || inputClosed()) return
+							groups = readSavedKeywordGroups()
+						}
+
+						groups.set(groupName, [...keywordSet])
+						writeSavedKeywordGroups(groups)
+						showNotification(`Keywords saved as "${groupName}"`)
+						closeModal()
 					},
 				})
-			})
-		}
+			},
+			{ signal }
+		)
 
 		if (loadButton) {
-			loadButton.addEventListener('click', (e) => {
-				e.preventDefault()
-				e.stopPropagation()
+			loadButton.addEventListener(
+				'click',
+				(openEvent) => {
+					openEvent.preventDefault()
+					openEvent.stopPropagation()
+					if (inputClosed()) return
 
-				const existingDropdown = document.querySelector<HTMLElement>(
-					'.load-keywords-dropdown'
-				)
-				if (existingDropdown) {
-					existingDropdown.remove()
-					return
-				}
+					const existingDropdown = document.querySelector<HTMLElement>(
+						'.load-keywords-dropdown'
+					)
+					if (existingDropdown) {
+						const closeExisting = keywordMenuClosers.get(existingDropdown)
+						if (closeExisting) closeExisting()
+						else existingDropdown.remove()
+						return
+					}
 
-				const savedKeywordGroups = readSavedKeywordGroups()
-				const groupNames = Object.keys(savedKeywordGroups).reverse()
+					const savedKeywordGroups = [...readSavedKeywordGroups()]
+					savedKeywordGroups.reverse()
 
-				if (groupNames.length === 0) {
-					showNotification('No saved keyword groups.')
-					return
-				}
+					if (savedKeywordGroups.length === 0) {
+						showNotification('No saved keyword groups.')
+						return
+					}
 
-				const dropdown = document.createElement('div')
-				dropdown.className = 'load-keywords-dropdown'
-				dropdown.innerHTML = `
+					const dropdown = document.createElement('div')
+					dropdown.className = 'load-keywords-dropdown'
+					dropdown.innerHTML = `
                   <style>
                     .load-keywords-dropdown { background-color: #313131; border-radius: 4px; box-shadow: 0 4px 8px rgba(0, 0, 0, 0.5); position: fixed; z-index: 3010; min-width: 180px; max-width: 250px; max-height: 200px; overflow-y: auto; overflow-x: hidden; border: 1px solid #444; scrollbar-width: auto !important; }
                     .load-keywords-dropdown::-webkit-scrollbar { width: 3px !important; height: 3px !important; display: block !important; background-color: transparent !important; }
@@ -353,101 +401,119 @@ export function createKeywordInput({
                   </style>
               `
 
-				let selectedOption = null
-
-				groupNames.forEach((groupName) => {
-					const option = document.createElement('div')
-					option.className = 'load-keywords-option'
-
-					const optionContent = document.createElement('span')
-					optionContent.className = 'load-keywords-option-text'
-					optionContent.textContent =
-						groupName.length > 30
-							? groupName.substring(0, 30) + '...'
-							: groupName
-					optionContent.dataset.fullName = groupName
-
-					const removeButton = document.createElement('div')
-					removeButton.className = 'remove-button'
-					removeButton.innerHTML = removeIconSVG
-
-					option.appendChild(optionContent)
-					option.appendChild(removeButton)
-
-					option.addEventListener('click', (e) => {
-						const tagsContainer = container.querySelector(
-							'.keyword-tags-container'
-						)
-						tagsContainer.innerHTML = ''
-						keywordSet.clear()
-
-						savedKeywordGroups[groupName].forEach((keyword) => {
-							keywordSet.add(keyword)
-							createKeywordTag(keyword, container, keywordSet, onUpdateCallback)
-						})
-
-						onUpdateCallback()
-						showNotification(`Keywords loaded from "${groupName}"`)
-
-						if (selectedOption) {
-							selectedOption.classList.remove('selected')
-						}
-						option.classList.add('selected')
-						selectedOption = option
-
+					const menuEvents = new AbortController()
+					const menuSignal = menuEvents.signal
+					const closeMenu = () => {
+						menuEvents.abort()
 						dropdown.remove()
-					})
-
-					removeButton.addEventListener('click', (e) => {
-						e.stopPropagation()
-
-						const savedKeywordGroups = readSavedKeywordGroups()
-						delete savedKeywordGroups[groupName]
-						localStorage.setItem(
-							STORAGE_KEY_KEYWORD_GROUPS,
-							JSON.stringify(savedKeywordGroups)
-						)
-
-						option.remove()
-						showNotification(`Removed keyword group "${groupName}"`)
-
-						if (Object.keys(savedKeywordGroups).length === 0) {
-							dropdown.remove()
-							showNotification('No more saved keyword groups.')
-						}
-					})
-
-					dropdown.appendChild(option)
-				})
-
-				const overlay =
-					document.getElementById(CUSTOM_FILTER_OVERLAY_ID) || document.body
-				overlay.appendChild(dropdown)
-
-				const buttonRect = loadButton.getBoundingClientRect()
-				dropdown.style.bottom = `${window.innerHeight - buttonRect.top + 4}px`
-				dropdown.style.right = `${window.innerWidth - buttonRect.right}px`
-
-				const removeDropdown = (event) => {
-					if (
-						!dropdown.contains(event.target) &&
-						event.target !== loadButton &&
-						!loadButton.contains(event.target)
-					) {
-						dropdown.remove()
-						document.removeEventListener('click', removeDropdown)
 					}
-				}
-				setTimeout(() => {
-					document.addEventListener('click', removeDropdown, { signal })
-				}, 0)
-			})
+					keywordMenuClosers.set(dropdown, closeMenu)
+					signal?.addEventListener('abort', closeMenu, {
+						once: true,
+						signal: menuSignal,
+					})
+
+					for (const [groupName, keywords] of savedKeywordGroups) {
+						const option = document.createElement('div')
+						option.className = 'load-keywords-option'
+
+						const optionContent = document.createElement('span')
+						optionContent.className = 'load-keywords-option-text'
+						optionContent.textContent =
+							groupName.length > 30
+								? groupName.substring(0, 30) + '...'
+								: groupName
+						optionContent.dataset.fullName = groupName
+
+						const removeButton = document.createElement('div')
+						removeButton.className = 'remove-button'
+						removeButton.innerHTML = removeIconSVG
+
+						option.appendChild(optionContent)
+						option.appendChild(removeButton)
+
+						option.addEventListener(
+							'click',
+							() => {
+								closeMenu()
+								if (inputClosed()) return
+								tagsContainer.replaceChildren()
+								keywordSet.clear()
+
+								for (const keyword of keywords) {
+									keywordSet.add(keyword)
+									createKeywordTag(
+										keyword,
+										container,
+										keywordSet,
+										onUpdateCallback
+									)
+								}
+
+								void notifyKeywordUpdate(onUpdateCallback)
+								showNotification(`Keywords loaded from "${groupName}"`)
+							},
+							{ signal: menuSignal }
+						)
+
+						removeButton.addEventListener(
+							'click',
+							(event) => {
+								event.stopPropagation()
+								if (inputClosed()) {
+									closeMenu()
+									return
+								}
+
+								const currentGroups = readSavedKeywordGroups()
+								currentGroups.delete(groupName)
+								writeSavedKeywordGroups(currentGroups)
+
+								option.remove()
+								showNotification(`Removed keyword group "${groupName}"`)
+
+								if (currentGroups.size === 0) {
+									closeMenu()
+									showNotification('No more saved keyword groups.')
+								}
+							},
+							{ signal: menuSignal }
+						)
+
+						dropdown.appendChild(option)
+					}
+
+					const overlay =
+						document.getElementById(CUSTOM_FILTER_OVERLAY_ID) ?? document.body
+					overlay.appendChild(dropdown)
+
+					const buttonRect = loadButton.getBoundingClientRect()
+					dropdown.style.bottom = `${window.innerHeight - buttonRect.top + 4}px`
+					dropdown.style.right = `${window.innerWidth - buttonRect.right}px`
+
+					document.addEventListener(
+						'click',
+						(event) => {
+							const path = event.composedPath()
+							if (!path.includes(dropdown) && !path.includes(loadButton)) {
+								closeMenu()
+							}
+						},
+						{ capture: true, signal: menuSignal }
+					)
+				},
+				{ signal }
+			)
 		}
 
-		container.addEventListener('click', (e) => {
-			e.preventDefault()
-			e.stopPropagation()
-		})
+		container.addEventListener(
+			'click',
+			(event) => {
+				event.preventDefault()
+				event.stopPropagation()
+			},
+			{ signal }
+		)
 	}
 
 	return { createKeywordTag, setupKeywordInput }
