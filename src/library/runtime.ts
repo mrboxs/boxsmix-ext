@@ -964,7 +964,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     getLibraryContents: options => Platform.LibraryAPI.getContents(options),
   }, getLocalFilesTracks, LOCAL_FILES_COVER_URI);
   const showChangeSourceModal = createPlaylistSourcePicker({
-    Spicetify, FALLBACK_COVER_URI, LOCAL_FILES_COVER_URI, addLinkIconSvg, escapeHtml,
+    uri: URI, graphQL: GraphQL, getPlaylistMetadata: uri => PlaylistAPI.getMetadata(uri),
+    FALLBACK_COVER_URI, LOCAL_FILES_COVER_URI, addLinkIconSvg, escapeHtml,
     folderIconSvg, getAllFollowedArtists, getLikedSongs, getLocalFilesTracks,
     isLikedSongsPage, isLocalFilesPage, localStorage, removeManualIconSvg, showNotification,
   });

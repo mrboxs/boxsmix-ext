@@ -1,49 +1,125 @@
-import type { BoxsmixHost, ClientData } from '../../spotify/host.ts'
+import { isRecord } from '../../spotify/storage.ts'
 import { caretIconSvg } from '../icons.ts'
-import type { PlaylistSources } from '../playlist-actions/dependencies.ts'
 import type { Notify } from '../playlist-actions/types.ts'
 import type {
 	PlaylistSource,
 	PlaylistSourcePickerOptions,
+	ShowChangeSourceModal,
 } from '../playlist-sources.ts'
 import type { SettingsStorage } from '../settings-backup/storage.ts'
+import { firstNonempty } from '../track-format.ts'
+import { createPlaylistPickerSources } from './spotify-sources.ts'
+import type {
+	PlaylistPickerSourceGroups,
+	PlaylistPickerSourceDependencies,
+} from './spotify-sources.ts'
 
-type PlaylistPickerDependencies = Pick<
-	PlaylistSources,
-	| 'getLikedSongs'
-	| 'getLocalFilesTracks'
-	| 'isLikedSongsPage'
-	| 'isLocalFilesPage'
-> & {
-	Spicetify: BoxsmixHost
+type PlaylistPickerDependencies = PlaylistPickerSourceDependencies & {
 	FALLBACK_COVER_URI: string
-	LOCAL_FILES_COVER_URI: string
 	addLinkIconSvg: string
 	escapeHtml: (value: unknown, fallback?: string) => string
 	folderIconSvg: string
-	getAllFollowedArtists: () => Promise<Array<ClientData>>
+	getAllFollowedArtists: () => Promise<
+		ReadonlyArray<Pick<PlaylistSource, 'uri' | 'name' | 'coverUrl'>>
+	>
 	localStorage: Pick<SettingsStorage, 'getItem' | 'setItem'>
 	removeManualIconSvg: string
 	showNotification: Notify
 }
 
-export function createPlaylistSourcePicker({
-	Spicetify,
-	FALLBACK_COVER_URI,
-	LOCAL_FILES_COVER_URI,
-	addLinkIconSvg,
-	escapeHtml,
-	folderIconSvg,
-	getAllFollowedArtists,
-	getLikedSongs,
-	getLocalFilesTracks,
-	isLikedSongsPage,
-	isLocalFilesPage,
-	localStorage,
-	removeManualIconSvg,
-	showNotification,
-}: PlaylistPickerDependencies) {
-	const { GraphQL, URI } = Spicetify
+type SortSettings = {
+	key: string
+	defaultValue: string
+	options: ReadonlyArray<{ val: string; text: string }>
+}
+
+const sortSettings = {
+	'root-playlists': {
+		key: 'boxsmix-library-sort-global',
+		defaultValue: 'custom',
+		options: [
+			{ val: 'recently-added', text: 'Recently Added' },
+			{ val: 'custom', text: 'Custom Order' },
+			{ val: 'alphabetical', text: 'A-Z' },
+			{ val: 'folders-first', text: 'Folders First' },
+			{ val: 'playlists-first', text: 'Playlists First' },
+		],
+	},
+	folder: {
+		key: 'boxsmix-library-sort-folder',
+		defaultValue: 'custom',
+		options: [
+			{ val: 'custom', text: 'Custom Order' },
+			{ val: 'alphabetical', text: 'A-Z' },
+			{ val: 'recently-added', text: 'Recently Added' },
+		],
+	},
+	albums: {
+		key: 'boxsmix-library-sort-albums',
+		defaultValue: 'recent',
+		options: [
+			{ val: 'recent', text: 'Recent' },
+			{ val: 'alphabetical', text: 'A-Z' },
+		],
+	},
+	artists: {
+		key: 'boxsmix-library-sort-artists',
+		defaultValue: 'custom',
+		options: [
+			{ val: 'custom', text: 'Custom Order' },
+			{ val: 'alphabetical', text: 'A-Z' },
+			{ val: 'reverse-alphabetical', text: 'Z-A' },
+		],
+	},
+} satisfies Record<string, SortSettings>
+type SortContext = keyof typeof sortSettings | 'global-search'
+
+const pickerId = 'boxsmix-change-source-modal'
+const activePickers = new WeakMap<HTMLElement, () => void>()
+
+function requireControl<Control extends Element>(
+	root: ParentNode,
+	selector: string
+) {
+	const control = root.querySelector<Control>(selector)
+	if (!control) throw new Error(`Missing source picker control ${selector}`)
+	return control
+}
+
+export function createPlaylistSourcePicker(
+	dependencies: PlaylistPickerDependencies
+): ShowChangeSourceModal {
+	const {
+		uri: URI,
+		FALLBACK_COVER_URI,
+		addLinkIconSvg,
+		escapeHtml,
+		folderIconSvg,
+		getAllFollowedArtists,
+		localStorage,
+		removeManualIconSvg,
+		showNotification,
+	} = dependencies
+	const { readSource, searchSources } =
+		createPlaylistPickerSources(dependencies)
+
+	const parseUri = (input: string) => {
+		const link =
+			!input.startsWith('http') &&
+			!input.startsWith('spotify:') &&
+			input.includes('spotify.com')
+				? `https://${input}`
+				: input
+		return URI.fromString(link)?.toURI()
+	}
+
+	const readSort = (settings: SortSettings) => {
+		const saved = localStorage.getItem(settings.key)
+		return (
+			settings.options.find(({ val }) => val === saved)?.val ??
+			settings.defaultValue
+		)
+	}
 
 	async function showChangeSourceModal(
 		title: string,
@@ -57,17 +133,10 @@ export function createPlaylistSourcePicker({
 			validateSelection = null,
 		}: PlaylistSourcePickerOptions = {}
 	) {
-		const existingChangeSource = document.getElementById(
-			'boxsmix-change-source-modal'
-		)
-		if (existingChangeSource) {
-			existingChangeSource._cleanup?.()
-			existingChangeSource.remove()
-		}
 		const abortController = new AbortController()
-		let isClosing = false
+		const { signal } = abortController
 		const overlay = document.createElement('div')
-		overlay.id = 'boxsmix-change-source-modal'
+		overlay.id = pickerId
 		overlay.className = 'boxsmix-font-scope'
 		overlay.style.cssText = `
         position: fixed; top: 0; left: 0; width: 100%; height: 100%;
@@ -100,18 +169,19 @@ export function createPlaylistSourcePicker({
     `
 
 		const shadowRoot = modalContainer.attachShadow({ mode: 'open' })
-		modalContainer.querySelector = (sel) => shadowRoot.querySelector(sel)
-		modalContainer.querySelectorAll = (sel) => shadowRoot.querySelectorAll(sel)
+		const isModalActive = () => !signal.aborted && overlay.isConnected
 
-		let selectedSources = new Set<ClientData>()
+		const selectedSources = new Set<string>()
 		let libraryData: Array<PlaylistSource> = []
-		let playlistsData = []
-		let albumsData = []
-		let artistsData = []
-		let globalSearchResults = { playlists: [], albums: [], artists: [] }
+		const libraryGroups: PlaylistPickerSourceGroups = {
+			playlists: [],
+			albums: [],
+			artists: [],
+		}
+		let globalSearchResults: PlaylistPickerSourceGroups | null = null
 		const sourceDataCache = new Map<string, PlaylistSource>()
-		const manuallyAddedUris = new Set<ClientData>()
-		const expandedFolders = new Set<ClientData>()
+		const manuallyAddedUris = new Set<string>()
+		const expandedFolders = new Set<string>()
 
 		shadowRoot.innerHTML = `
         <style>
@@ -268,163 +338,113 @@ export function createPlaylistSourcePicker({
         </div>
     `
 
-		document.body.appendChild(overlay)
-		overlay.appendChild(modalContainer)
-
-		requestAnimationFrame(() => {
-			overlay.style.opacity = '1'
-		})
-
-		const searchInput =
-			modalContainer.querySelector<HTMLInputElement>('#source-url-input')
-		const clearButton =
-			modalContainer.querySelector<HTMLButtonElement>('#source-clear-btn')
-		const addButton =
-			modalContainer.querySelector<HTMLButtonElement>('#source-add-btn')
-		const addedSourcesList = modalContainer.querySelector<HTMLElement>(
+		const searchInput = requireControl<HTMLInputElement>(
+			shadowRoot,
+			'#source-url-input'
+		)
+		const pickerBody = requireControl<HTMLElement>(shadowRoot, '.sp-cs-body')
+		const clearButton = requireControl<HTMLButtonElement>(
+			shadowRoot,
+			'#source-clear-btn'
+		)
+		const addButton = requireControl<HTMLButtonElement>(
+			shadowRoot,
+			'#source-add-btn'
+		)
+		const cancelButton = requireControl<HTMLButtonElement>(
+			shadowRoot,
+			'#cancel-change-source'
+		)
+		const confirmButton = requireControl<HTMLButtonElement>(
+			shadowRoot,
+			'#confirm-change-source'
+		)
+		const addedSourcesList = requireControl<HTMLElement>(
+			shadowRoot,
 			'#added-sources-list'
 		)
-
-		const sortDropdownOptions = {
-			playlists: [
-				{ val: 'recently-added', text: 'Recently Added' },
-				{ val: 'custom', text: 'Custom Order' },
-				{ val: 'alphabetical', text: 'A-Z' },
-				{ val: 'folders-first', text: 'Folders First' },
-				{ val: 'playlists-first', text: 'Playlists First' },
-			],
-			albums: [
-				{ val: 'recent', text: 'Recent' },
-				{ val: 'alphabetical', text: 'A-Z' },
-			],
-			artists: [
-				{ val: 'custom', text: 'Custom Order' },
-				{ val: 'alphabetical', text: 'A-Z' },
-				{ val: 'reverse-alphabetical', text: 'Z-A' },
-			],
-		}
+		const libraryContainer = shadowRoot.querySelector<HTMLElement>(
+			'#user-library-container'
+		)
+		const dynamicColumns = [
+			{
+				group: 'playlists',
+				context: 'root-playlists',
+				container: shadowRoot.querySelector<HTMLElement>('#col-playlists'),
+			},
+			{
+				group: 'albums',
+				context: 'albums',
+				container: shadowRoot.querySelector<HTMLElement>('#col-albums'),
+			},
+			{
+				group: 'artists',
+				context: 'artists',
+				container: shadowRoot.querySelector<HTMLElement>('#col-artists'),
+			},
+		] as const
 
 		const setupCustomDropdown = (
-			wrapper,
-			options,
-			storageKey,
-			defaultVal,
-			onChangeCallback
+			wrapper: Element | null,
+			settings: SortSettings,
+			onChange: () => void
 		) => {
 			if (!wrapper) return
-			const btn = wrapper.querySelector('.sp-custom-select-btn')
-			const menu = wrapper.querySelector('.sp-custom-select-menu')
-			const btnText = btn.querySelector('span')
+			const btn = requireControl<HTMLButtonElement>(
+				wrapper,
+				'.sp-custom-select-btn'
+			)
+			const menu = requireControl<HTMLElement>(
+				wrapper,
+				'.sp-custom-select-menu'
+			)
+			const btnText = requireControl<HTMLElement>(btn, 'span')
 
-			let currentVal = localStorage.getItem(storageKey) || defaultVal
-
-			const updateUI = (val) => {
-				const opt = options.find((o) => o.val === val) || options[0]
-				btnText.textContent = opt.text
-				menu.innerHTML = options
+			const updateUI = (value: string) => {
+				btnText.textContent =
+					settings.options.find(({ val }) => val === value)?.text ?? ''
+				menu.innerHTML = settings.options
 					.map(
-						(o) =>
-							`<button class="sp-custom-select-option ${o.val === val ? 'selected' : ''}" data-val="${o.val}">${o.text}</button>`
+						({ val, text }) =>
+							`<button class="sp-custom-select-option ${val === value ? 'selected' : ''}" data-val="${val}">${text}</button>`
 					)
 					.join('')
 
-				menu.querySelectorAll('.sp-custom-select-option').forEach((optBtn) => {
-					optBtn.addEventListener('click', (e) => {
-						e.stopPropagation()
-						const newVal = optBtn.dataset.val
-						localStorage.setItem(storageKey, newVal)
-						updateUI(newVal)
+				for (const option of menu.querySelectorAll<HTMLButtonElement>(
+					'.sp-custom-select-option'
+				)) {
+					option.addEventListener('click', (event) => {
+						event.stopPropagation()
+						const selectedValue = option.dataset.val
+						if (!selectedValue) return
+						localStorage.setItem(settings.key, selectedValue)
+						updateUI(selectedValue)
 						menu.classList.remove('visible')
-						onChangeCallback(newVal)
+						onChange()
 					})
-				})
+				}
 			}
+			updateUI(readSort(settings))
 
-			updateUI(currentVal)
-
-			btn.addEventListener('click', (e) => {
-				e.stopPropagation()
-				modalContainer
-					.querySelectorAll<HTMLElement>('.sp-custom-select-menu.visible')
-					.forEach((m) => {
-						if (m !== menu) m.classList.remove('visible')
-					})
+			btn.addEventListener('click', (event) => {
+				event.stopPropagation()
+				for (const other of shadowRoot.querySelectorAll(
+					'.sp-custom-select-menu.visible'
+				)) {
+					if (other !== menu) other.classList.remove('visible')
+				}
 				menu.classList.toggle('visible')
 			})
 		}
-
-		document.addEventListener(
-			'click',
-			(e) => {
-				const path = e.composedPath()
-				modalContainer
-					.querySelectorAll<HTMLElement>('.sp-custom-select-menu.visible')
-					.forEach((m) => {
-						if (!path.includes(m) && !path.includes(m.previousElementSibling)) {
-							m.classList.remove('visible')
-						}
-					})
-			},
-			{ signal: abortController.signal }
-		)
-
-		setupCustomDropdown(
-			modalContainer.querySelector('#global-sort-select'),
-			sortDropdownOptions.playlists,
-			'boxsmix-library-sort-global',
-			'custom',
-			() => {
-				const libraryContainer = modalContainer.querySelector<HTMLElement>(
-					'#user-library-container'
-				)
-				if (libraryContainer)
-					renderTree(
-						libraryData,
-						libraryContainer,
-						searchInput.value.trim(),
-						0,
-						false,
-						'root-playlists'
-					)
-			}
-		)
-
-		setupCustomDropdown(
-			modalContainer.querySelector('#dyn-playlists-sort'),
-			sortDropdownOptions.playlists,
-			'boxsmix-library-sort-global',
-			'custom',
-			() => {
-				renderDynamicColumns(searchInput.value.trim())
-			}
-		)
-
-		setupCustomDropdown(
-			modalContainer.querySelector('#dyn-albums-sort'),
-			sortDropdownOptions.albums,
-			'boxsmix-library-sort-albums',
-			'recent',
-			() => {
-				renderDynamicColumns(searchInput.value.trim())
-			}
-		)
-
-		setupCustomDropdown(
-			modalContainer.querySelector('#dyn-artists-sort'),
-			sortDropdownOptions.artists,
-			'boxsmix-library-sort-artists',
-			'custom',
-			() => {
-				renderDynamicColumns(searchInput.value.trim())
-			}
-		)
 
 		const processUri = async (uri: string): Promise<PlaylistSource> => {
 			const cached = sourceDataCache.get(uri)
 			if (cached) return cached
 
 			if (uri.includes('start-group') || uri.includes(':folder:')) {
-				const findFolder = (items) => {
+				const findFolder = (
+					items: ReadonlyArray<PlaylistSource>
+				): PlaylistSource | undefined => {
 					for (const item of items) {
 						if (item.uri === uri) return item
 						if (item.children) {
@@ -432,13 +452,12 @@ export function createPlaylistSourcePicker({
 							if (found) return found
 						}
 					}
-					return null
 				}
 
-				const folderObj = findFolder(libraryData)
-				const data = {
-					uri: uri,
-					name: folderObj ? folderObj.name : 'Folder',
+				const folder = findFolder(libraryData)
+				const data: PlaylistSource = {
+					uri,
+					name: folder ? folder.name : 'Folder',
 					info: 'Folder',
 					coverUrl: null,
 					isStatic: true,
@@ -449,91 +468,23 @@ export function createPlaylistSourcePicker({
 				return data
 			}
 
-			const uriObj = Spicetify.URI.fromString(uri)
-			const newUri = uriObj.toURI()
-			const newSourceData: PlaylistSource = { uri: newUri }
+			const normalizedUri = parseUri(uri)
+			if (!normalizedUri) throw new Error('Invalid Spotify link.')
+			const data = await readSource(normalizedUri)
+			sourceDataCache.set(normalizedUri, data)
+			return data
+		}
 
-			if (URI.isPlaylistV1OrV2(newUri)) {
-				const meta = await Spicetify.Platform.PlaylistAPI.getMetadata(newUri)
-				const owner =
-					meta.owner?.displayName ||
-					meta.owner?.name ||
-					meta.owner?.username ||
-					'Unknown Owner'
-				Object.assign(newSourceData, {
-					name: meta.name,
-					info: `Playlist by ${owner}`,
-					coverUrl: meta.images?.length
-						? (meta.images[meta.images.length - 1] || meta.images[0]).url
-						: null,
-					isStatic: false,
-					totalTracks: meta.totalLength,
-				})
-			} else if (URI.isArtist(newUri)) {
-				const res = await Spicetify.GraphQL.Request(
-					Spicetify.GraphQL.Definitions.queryArtistOverview,
-					{
-						uri: newUri,
-						locale: 'en',
-						includePrerelease: false,
-					}
-				)
-				const u = res.data.artistUnion
-				Object.assign(newSourceData, {
-					name: u.profile.name,
-					info: `Artist Page`,
-					coverUrl: u.visuals.avatarImage?.sources?.[0]?.url || null,
-					isStatic: true,
-					totalTracks: 'N/A',
-				})
-			} else if (URI.isAlbum(newUri)) {
-				const res = await Spicetify.GraphQL.Request(
-					Spicetify.GraphQL.Definitions.getAlbum,
-					{
-						uri: newUri,
-						locale: 'en',
-						offset: 0,
-						limit: 1,
-					}
-				)
-				const u = res.data.albumUnion
-				Object.assign(newSourceData, {
-					name: u.name,
-					info: `Album by ${u.artists.items.map((a) => a.profile.name).join(', ')}`,
-					coverUrl: u.coverArt.sources?.[0]?.url || null,
-					isStatic: true,
-					totalTracks: u.tracksV2 ? u.tracksV2.totalCount : u.tracks.totalCount,
-				})
-			} else if (isLikedSongsPage(newUri)) {
-				let totalTracks: number | string = 'N/A'
-				try {
-					const likedSongs = await getLikedSongs()
-					totalTracks = likedSongs.length
-				} catch (e) {}
-				Object.assign(newSourceData, {
-					name: 'Liked Songs',
-					info: 'Your collection',
-					coverUrl: 'https://misc.scdn.co/liked-songs/liked-songs-64.png',
-					isStatic: true,
-					totalTracks: totalTracks,
-				})
-			} else if (isLocalFilesPage(newUri)) {
-				let totalTracks: number | string = 'N/A'
-				try {
-					const localTracks = await getLocalFilesTracks()
-					totalTracks = localTracks.length
-				} catch (e) {}
-				Object.assign(newSourceData, {
-					name: 'Local Files',
-					info: 'Your local files',
-					coverUrl: LOCAL_FILES_COVER_URI,
-					isStatic: true,
-					totalTracks: totalTracks,
-				})
+		const trackCountLabel = (totalTracks: PlaylistSource['totalTracks']) => {
+			if (
+				totalTracks === undefined ||
+				totalTracks === null ||
+				totalTracks === '?' ||
+				totalTracks === 'N/A'
+			) {
+				return ''
 			}
-
-			sourceDataCache.set(newUri, newSourceData)
-			return newSourceData
+			return ` • ${escapeHtml(totalTracks)} tracks`
 		}
 
 		const renderAddedSourcesList = () => {
@@ -549,67 +500,63 @@ export function createPlaylistSourcePicker({
 			addedSourcesList.style.display = 'flex'
 			manualItems.forEach((uri) => {
 				const data = sourceDataCache.get(uri)
-				if (!data || !data.name) return
+				if (!data?.name) return
 
 				const itemDiv = document.createElement('div')
 				itemDiv.className = 'library-item manual-item'
 
-				const trackCountStr =
-					data.totalTracks !== undefined &&
-					data.totalTracks !== '?' &&
-					data.totalTracks !== 'N/A'
-						? ` • ${data.totalTracks} tracks`
-						: ''
-
 				itemDiv.innerHTML = `
-                <img src="${data.coverUrl || ''}" class="library-item-cover" onerror="this.style.display='none'">
+                <img src="${escapeHtml(data.coverUrl, '')}" class="library-item-cover" onerror="this.style.display='none'">
                 <div class="library-item-text">
                     <span class="library-item-title">${escapeHtml(data.name)}</span>
-                    <span class="library-item-info">${escapeHtml(data.info || 'Added via link')}${trackCountStr}</span>
+                    <span class="library-item-info">${escapeHtml(data.info, 'Added via link')}${trackCountLabel(data.totalTracks)}</span>
                 </div>
                 <button class="remove-manual-btn" title="Remove">
                     ${removeManualIconSvg}
                 </button>
             `
 
-				itemDiv.querySelector<HTMLElement>('.remove-manual-btn').onclick = (
-					e
-				) => {
-					e.stopPropagation()
+				const removeButton = requireControl<HTMLButtonElement>(
+					itemDiv,
+					'.remove-manual-btn'
+				)
+				removeButton.addEventListener('click', (event) => {
+					event.stopPropagation()
+					if (pickerBody.inert) return
 					manuallyAddedUris.delete(uri)
 					selectedSources.delete(uri)
 
-					const libEl = modalContainer.querySelector<HTMLElement>(
-						`[data-uri="${uri}"]`
+					const rows = shadowRoot.querySelectorAll(
+						`[data-uri="${CSS.escape(uri)}"]`
 					)
-					if (libEl) libEl.classList.remove('selected')
+					rows.forEach((row) => row.classList.remove('selected'))
 
 					renderAddedSourcesList()
-				}
+				})
 
 				addedSourcesList.appendChild(itemDiv)
 			})
 		}
 
-		const getNestedUris = (item) => {
-			let uris = item.type === 'folder' ? [] : [item.uri]
-			if (item.children) {
-				item.children.forEach((child) => {
-					uris = uris.concat(getNestedUris(child))
-				})
-			}
-			return uris
+		const clearSelection = () => {
+			selectedSources.clear()
+			manuallyAddedUris.clear()
+			renderAddedSourcesList()
+			shadowRoot
+				.querySelectorAll('.library-item.selected, .folder-header.selected')
+				.forEach((element) => element.classList.remove('selected'))
 		}
 
-		const toggleSelection = (item, element) => {
+		const getNestedUris = (item: PlaylistSource): Array<string> => {
+			const childUris = item.children?.flatMap(getNestedUris) ?? []
+			return item.type === 'folder' ? childUris : [item.uri, ...childUris]
+		}
+
+		const toggleSelection = (item: PlaylistSource, element: HTMLElement) => {
+			if (pickerBody.inert) return
 			if (!isMultiSelect) {
 				if (item.type === 'folder') return
-				selectedSources.clear()
-				manuallyAddedUris.clear()
-				renderAddedSourcesList()
-				modalContainer
-					.querySelectorAll<HTMLElement>('.selected')
-					.forEach((el) => el.classList.remove('selected'))
+				clearSelection()
 				selectedSources.add(item.uri)
 				element.classList.add('selected')
 				return
@@ -625,14 +572,13 @@ export function createPlaylistSourcePicker({
 					selectedSources.add(u)
 				} else {
 					selectedSources.delete(u)
-					if (manuallyAddedUris.has(u)) {
-						manuallyAddedUris.delete(u)
+					if (manuallyAddedUris.delete(u)) {
 						renderAddedSourcesList()
 					}
 				}
 
-				const elements = modalContainer.querySelectorAll<HTMLElement>(
-					`[data-uri="${u}"]`
+				const elements = shadowRoot.querySelectorAll(
+					`[data-uri="${CSS.escape(u)}"]`
 				)
 				elements.forEach((el) => el.classList.toggle('selected', shouldSelect))
 			})
@@ -643,13 +589,12 @@ export function createPlaylistSourcePicker({
 		}
 
 		const renderTree = (
-			items,
-			container,
-			filterText = '',
-			limit = 0,
-			append = false,
-			contextType = 'root-playlists'
+			items: ReadonlyArray<PlaylistSource>,
+			container: HTMLElement,
+			filterText: string,
+			context: SortContext
 		) => {
+			const append = context === 'global-search'
 			if (!append) container.innerHTML = ''
 
 			if (items.length === 0 && !append) {
@@ -659,70 +604,56 @@ export function createPlaylistSourcePicker({
 			}
 
 			let renderedCount = 0
+			const filter = filterText.toLowerCase()
+			const matchesFilter = (item: PlaylistSource) =>
+				(item.name ?? '').toLowerCase().includes(filter)
+			const hasMatchingChild = (item: PlaylistSource): boolean =>
+				matchesFilter(item) || (item.children?.some(hasMatchingChild) ?? false)
 
-			const processList = (list, parentEl, currentContext) => {
+			const processList = (
+				list: ReadonlyArray<PlaylistSource>,
+				parentEl: HTMLElement,
+				currentContext: SortContext
+			) => {
 				let displayItems = [...list]
-				let currentSort = 'custom'
+				const currentSort =
+					currentContext === 'global-search'
+						? 'custom'
+						: readSort(sortSettings[currentContext])
 
-				if (currentContext === 'root-playlists')
-					currentSort =
-						localStorage.getItem('boxsmix-library-sort-global') || 'custom'
-				else if (currentContext === 'folder')
-					currentSort =
-						localStorage.getItem('boxsmix-library-sort-folder') || 'custom'
-				else if (currentContext === 'albums')
-					currentSort =
-						localStorage.getItem('boxsmix-library-sort-albums') || 'recent'
-				else if (currentContext === 'artists')
-					currentSort =
-						localStorage.getItem('boxsmix-library-sort-artists') || 'custom'
-				else if (currentContext === 'global-search') currentSort = 'custom'
-
-				if (currentSort === 'alphabetical')
-					displayItems.sort((a, b) => a.name.localeCompare(b.name))
-				else if (currentSort === 'reverse-alphabetical')
-					displayItems.sort((a, b) => b.name.localeCompare(a.name))
-				else if (currentSort === 'folders-first')
+				if (currentSort === 'alphabetical') {
 					displayItems.sort((a, b) =>
-						a.type === 'folder' && b.type !== 'folder'
-							? -1
-							: a.type !== 'folder' && b.type === 'folder'
-								? 1
-								: 0
+						(a.name ?? '').localeCompare(b.name ?? '')
 					)
-				else if (currentSort === 'playlists-first')
+				} else if (currentSort === 'reverse-alphabetical') {
 					displayItems.sort((a, b) =>
-						a.type === 'folder' && b.type !== 'folder'
-							? 1
-							: a.type !== 'folder' && b.type === 'folder'
-								? -1
-								: 0
+						(b.name ?? '').localeCompare(a.name ?? '')
 					)
-				else if (currentSort === 'recently-added')
-					displayItems.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0))
-
-				if (currentSort === 'custom') {
+				} else if (currentSort === 'folders-first') {
+					displayItems.sort(
+						(a, b) => Number(b.type === 'folder') - Number(a.type === 'folder')
+					)
+				} else if (currentSort === 'playlists-first') {
+					displayItems.sort(
+						(a, b) => Number(a.type === 'folder') - Number(b.type === 'folder')
+					)
+				} else if (currentSort === 'recently-added') {
+					displayItems.sort(
+						(a, b) =>
+							(firstNonempty(b.addedAt) ?? 0) - (firstNonempty(a.addedAt) ?? 0)
+					)
+				} else if (currentSort === 'custom') {
 					const pinned = displayItems.filter((i) => i.isPinned)
 					const unpinned = displayItems.filter((i) => !i.isPinned)
 					displayItems = [...pinned, ...unpinned]
 				}
 
 				for (const item of displayItems) {
-					if (limit > 0 && renderedCount >= limit) break
-
-					const matchesFilter =
-						!filterText ||
-						item.name.toLowerCase().includes(filterText.toLowerCase())
+					if (append && renderedCount >= 15) break
 
 					if (item.type === 'folder') {
-						const hasMatchingChild = (node) => {
-							if (node.name.toLowerCase().includes(filterText.toLowerCase()))
-								return true
-							if (node.children) return node.children.some(hasMatchingChild)
-							return false
-						}
-
-						if (filterText && !hasMatchingChild(item)) continue
+						if (filter && !hasMatchingChild(item)) continue
+						const children = item.children ?? []
 
 						const folderDiv = document.createElement('div')
 						folderDiv.className = 'folder-container'
@@ -744,7 +675,7 @@ export function createPlaylistSourcePicker({
 						const childrenContainer = document.createElement('div')
 						childrenContainer.className = 'folder-children'
 
-						if (item.children && item.children.length > 0) {
+						if (children.length > 0) {
 							const folderSortWrapper = document.createElement('div')
 							folderSortWrapper.className =
 								'list-sort-header folder-sort-header'
@@ -759,30 +690,8 @@ export function createPlaylistSourcePicker({
                         `
 							setupCustomDropdown(
 								folderSortWrapper.querySelector('.folder-sort-select-wrapper'),
-								[
-									{ val: 'custom', text: 'Custom Order' },
-									{ val: 'alphabetical', text: 'A-Z' },
-									{ val: 'recently-added', text: 'Recently Added' },
-								],
-								'boxsmix-library-sort-folder',
-								'custom',
-								() => {
-									if (isDynamic) renderDynamicColumns(searchInput.value.trim())
-									else {
-										const libraryContainer =
-											modalContainer.querySelector<HTMLElement>(
-												'#user-library-container'
-											)
-										renderTree(
-											libraryData,
-											libraryContainer,
-											searchInput.value.trim(),
-											0,
-											false,
-											'root-playlists'
-										)
-									}
-								}
+								sortSettings.folder,
+								renderLibrary
 							)
 							childrenContainer.appendChild(folderSortWrapper)
 						}
@@ -790,11 +699,14 @@ export function createPlaylistSourcePicker({
 						const innerItemsContainer = document.createElement('div')
 						childrenContainer.appendChild(innerItemsContainer)
 
-						const caretBtn = header.querySelector<HTMLElement>('.caret-btn')
-						const caretIcon = caretBtn.querySelector<HTMLElement>('.caret-icon')
+						const caretBtn = requireControl<HTMLButtonElement>(
+							header,
+							'.caret-btn'
+						)
+						const caretIcon = requireControl<Element>(caretBtn, '.caret-icon')
 
-						const toggleExpand = (e) => {
-							e.stopPropagation()
+						caretBtn.addEventListener('click', (event) => {
+							event.stopPropagation()
 							const isExpanded =
 								childrenContainer.classList.contains('expanded')
 							if (isExpanded) {
@@ -806,34 +718,27 @@ export function createPlaylistSourcePicker({
 								caretIcon.classList.add('rotated')
 								expandedFolders.add(item.uri)
 								if (!innerItemsContainer.hasChildNodes()) {
-									processList(item.children, innerItemsContainer, 'folder')
+									processList(children, innerItemsContainer, 'folder')
 								}
 							}
-						}
-
-						caretBtn.addEventListener('click', toggleExpand)
-
-						header.addEventListener('click', (e) => {
-							if (
-								(e.target as HTMLElement).closest<HTMLElement>('.caret-btn') ||
-								(e.target as HTMLElement).closest('select')
-							)
-								return
-							toggleSelection(item, header)
 						})
+
+						header.addEventListener('click', () =>
+							toggleSelection(item, header)
+						)
 
 						if (filterText || expandedFolders.has(item.uri)) {
 							childrenContainer.classList.add('expanded')
 							caretIcon.classList.add('rotated')
 							expandedFolders.add(item.uri)
-							processList(item.children, innerItemsContainer, 'folder')
+							processList(children, innerItemsContainer, 'folder')
 						}
 
 						folderDiv.appendChild(header)
 						folderDiv.appendChild(childrenContainer)
 						parentEl.appendChild(folderDiv)
 					} else {
-						if (!matchesFilter) continue
+						if (!matchesFilter(item)) continue
 						renderedCount++
 
 						const itemDiv = document.createElement('div')
@@ -841,18 +746,11 @@ export function createPlaylistSourcePicker({
 						itemDiv.dataset.uri = item.uri
 						if (selectedSources.has(item.uri)) itemDiv.classList.add('selected')
 
-						const trackCountStr =
-							item.totalTracks !== undefined &&
-							item.totalTracks !== '?' &&
-							item.totalTracks !== 'N/A'
-								? ` • ${item.totalTracks} tracks`
-								: ''
-
 						itemDiv.innerHTML = `
-                        <img src="${item.coverUrl || FALLBACK_COVER_URI}" class="library-item-cover" onerror="this.src='${FALLBACK_COVER_URI}'">
+                        <img src="${escapeHtml(item.coverUrl, FALLBACK_COVER_URI)}" class="library-item-cover" onerror="this.src='${FALLBACK_COVER_URI}'">
                         <div class="library-item-text">
                             <span class="library-item-title">${escapeHtml(item.name)}</span>
-                            <span class="library-item-info">${escapeHtml(item.info)}${trackCountStr}</span>
+                            <span class="library-item-info">${escapeHtml(item.info)}${trackCountLabel(item.totalTracks)}</span>
                         </div>
                     `
 
@@ -865,262 +763,133 @@ export function createPlaylistSourcePicker({
 				}
 			}
 
-			processList(items, container, contextType)
+			processList(items, container, context)
 		}
 
-		const renderDynamicColumns = (filterText) => {
-			const colPlaylists =
-				modalContainer.querySelector<HTMLElement>('#col-playlists')
-			const colAlbums = modalContainer.querySelector<HTMLElement>('#col-albums')
-			const colArtists =
-				modalContainer.querySelector<HTMLElement>('#col-artists')
+		const renderLibrary = (filterText = searchInput.value.trim()) => {
+			if (!isModalActive()) return
 
-			if (colPlaylists)
-				renderTree(
-					playlistsData,
-					colPlaylists,
-					filterText,
-					0,
-					false,
-					'root-playlists'
-				)
-			if (colAlbums)
-				renderTree(albumsData, colAlbums, filterText, 0, false, 'albums')
-			if (colArtists)
-				renderTree(artistsData, colArtists, filterText, 0, false, 'artists')
-
-			if (
-				filterText &&
-				(globalSearchResults.playlists.length > 0 ||
-					globalSearchResults.albums.length > 0 ||
-					globalSearchResults.artists.length > 0)
-			) {
-				const appendGlobal = (globalItems, container) => {
-					if (globalItems.length === 0 || !container) return
-					const divider = document.createElement('div')
-					divider.className = 'global-search-divider'
-					divider.innerHTML = `<span>Global Search</span>`
-					container.appendChild(divider)
-					renderTree(globalItems, container, '', 15, true, 'global-search')
+			if (!isDynamic) {
+				if (libraryContainer) {
+					renderTree(
+						libraryData,
+						libraryContainer,
+						filterText,
+						'root-playlists'
+					)
 				}
+				return
+			}
 
-				appendGlobal(globalSearchResults.playlists, colPlaylists)
-				appendGlobal(globalSearchResults.albums, colAlbums)
-				appendGlobal(globalSearchResults.artists, colArtists)
+			for (const { group, context, container } of dynamicColumns) {
+				if (!container) continue
+				renderTree(libraryGroups[group], container, filterText, context)
+				const globalItems = globalSearchResults?.[group]
+				if (!filterText || !globalItems?.length) continue
+				const divider = document.createElement('div')
+				divider.className = 'global-search-divider'
+				divider.innerHTML = '<span>Global Search</span>'
+				container.appendChild(divider)
+				renderTree(globalItems, container, '', 'global-search')
 			}
 		}
 
-		let searchDebounce
-		searchInput.addEventListener('input', () => {
-			const text = searchInput.value.trim()
-			clearButton.style.display = text.length > 0 ? 'block' : 'none'
+		setupCustomDropdown(
+			shadowRoot.querySelector('#global-sort-select'),
+			sortSettings['root-playlists'],
+			renderLibrary
+		)
+		setupCustomDropdown(
+			shadowRoot.querySelector('#dyn-playlists-sort'),
+			sortSettings['root-playlists'],
+			renderLibrary
+		)
+		setupCustomDropdown(
+			shadowRoot.querySelector('#dyn-albums-sort'),
+			sortSettings.albums,
+			renderLibrary
+		)
+		setupCustomDropdown(
+			shadowRoot.querySelector('#dyn-artists-sort'),
+			sortSettings.artists,
+			renderLibrary
+		)
 
+		let searchDebounce: number | undefined
+		let searchRevision = 0
+
+		const searchGlobally = async (text: string, revision: number) => {
+			try {
+				const results = await searchSources(text)
+				if (
+					!isModalActive() ||
+					searchRevision !== revision ||
+					searchInput.value.trim() !== text
+				) {
+					return
+				}
+				globalSearchResults = results
+				renderLibrary(text)
+			} catch (error) {
+				if (isModalActive() && searchRevision === revision) {
+					console.error('Global search failed', error)
+				}
+			}
+		}
+
+		const updateSearch = () => {
+			const text = searchInput.value.trim()
 			const looksLikeLink =
 				text.includes('spotify.com') ||
 				text.includes('spotify:') ||
 				text.includes('http')
+			clearButton.style.display = text.length > 0 ? 'block' : 'none'
+			addButton.style.display = looksLikeLink ? 'flex' : 'none'
+			clearButton.style.right = looksLikeLink ? '45px' : '10px'
+			searchInput.style.paddingRight = looksLikeLink ? '75px' : '35px'
 
-			if (looksLikeLink) {
-				addButton.style.display = 'flex'
-				clearButton.style.right = '45px'
-				searchInput.style.paddingRight = '75px'
-			} else {
-				addButton.style.display = 'none'
-				clearButton.style.right = '10px'
-				searchInput.style.paddingRight = '35px'
+			window.clearTimeout(searchDebounce)
+			const revision = ++searchRevision
+			globalSearchResults = null
+			renderLibrary(text)
+
+			if (isDynamic && text.length > 1 && !looksLikeLink) {
+				searchDebounce = window.setTimeout(() => {
+					void searchGlobally(text, revision)
+				}, 600)
 			}
+		}
 
-			if (isDynamic) {
-				renderDynamicColumns(text)
-
-				clearTimeout(searchDebounce)
-				if (text.length > 1 && !looksLikeLink) {
-					searchDebounce = setTimeout(async () => {
-						try {
-							const res = await Spicetify.GraphQL.Request(
-								GraphQL.Definitions.searchDesktop,
-								{
-									searchTerm: text,
-									offset: 0,
-									limit: 15,
-									numberOfTopResults: 5,
-									includeAudiobooks: false,
-									includePreReleases: false,
-									includeEpisodes: false,
-								}
-							)
-
-							const searchData = res?.data?.searchV2
-							if (
-								isClosing ||
-								!overlay.isConnected ||
-								searchInput.value.trim() !== text
-							)
-								return
-
-							if (searchData) {
-								globalSearchResults.playlists = (
-									searchData.playlists?.items || []
-								)
-									.map((i) => i.data || i)
-									.filter((p) => p && p.uri && p.name)
-									.map((p) => {
-										const ownerName =
-											p.ownerV2?.data?.name || p.owner?.name || 'Spotify'
-										const coverUrl =
-											p.images?.items?.[0]?.sources?.[0]?.url ||
-											p.images?.[0]?.url ||
-											p.coverArt?.sources?.[0]?.url
-										return {
-											uri: p.uri,
-											name: p.name,
-											info: `By ${ownerName}`,
-											coverUrl: coverUrl,
-											type: 'playlist',
-											totalTracks: p.tracks?.totalCount ?? '?',
-											isGlobal: true,
-										}
-									})
-
-								globalSearchResults.albums = (
-									searchData.albumsV2?.items ||
-									searchData.albums?.items ||
-									[]
-								)
-									.map((i) => {
-										const rawAlbum = i.data || i
-										if (!rawAlbum) return null
-
-										let name = ''
-										let uri = ''
-										let artistNames = 'Unknown'
-										let coverUrl = null
-
-										if (
-											rawAlbum.__typename === 'PreRelease' ||
-											rawAlbum.preReleaseContent
-										) {
-											const content = rawAlbum.preReleaseContent
-											name = content?.name
-											uri = content?.uri
-											artistNames =
-												content?.artists?.items
-													?.map((ar) => {
-														const artistData = ar.data || ar
-														return artistData.profile?.name || artistData.name
-													})
-													.filter(Boolean)
-													.join(', ') || 'Unknown'
-											coverUrl = content?.coverArt?.sources?.[0]?.url
-										} else {
-											name = rawAlbum.name
-											uri = rawAlbum.uri
-											artistNames =
-												rawAlbum.artists?.items
-													?.map((ar) => ar.profile?.name || ar.name)
-													.filter(Boolean)
-													.join(', ') || 'Unknown'
-											coverUrl =
-												rawAlbum.coverArt?.sources?.[0]?.url ||
-												rawAlbum.images?.[0]?.url
-										}
-
-										if (!name || !uri) return null
-
-										return {
-											uri: uri,
-											name: name,
-											info: `Album by ${artistNames}`,
-											coverUrl: coverUrl,
-											type: 'album',
-											totalTracks: '?',
-											isGlobal: true,
-										}
-									})
-									.filter(Boolean)
-
-								globalSearchResults.artists = (searchData.artists?.items || [])
-									.map((i) => i.data || i)
-									.filter((a) => a && a.uri && (a.profile?.name || a.name))
-									.map((a) => {
-										const name = a.profile?.name || a.name
-										const coverUrl =
-											a.visuals?.avatarImage?.sources?.[0]?.url ||
-											a.images?.[0]?.url
-										return {
-											uri: a.uri,
-											name: name,
-											info: 'Artist',
-											coverUrl: coverUrl,
-											type: 'artist',
-											isGlobal: true,
-										}
-									})
-
-								renderDynamicColumns(text)
-							}
-						} catch (e) {
-							console.error('Global search failed', e)
-						}
-					}, 600)
-				} else {
-					globalSearchResults = { playlists: [], albums: [], artists: [] }
-					renderDynamicColumns(text)
-				}
-			} else {
-				const libraryContainer = modalContainer.querySelector<HTMLElement>(
-					'#user-library-container'
-				)
-				if (libraryContainer)
-					renderTree(
-						libraryData,
-						libraryContainer,
-						text,
-						0,
-						false,
-						'root-playlists'
-					)
-			}
-		})
-
-		clearButton.addEventListener('click', () => {
+		const clearSearch = () => {
 			searchInput.value = ''
-			clearButton.style.display = 'none'
-			addButton.style.display = 'none'
-			clearButton.style.right = '10px'
-			searchInput.style.paddingRight = '35px'
-			if (isDynamic) {
-				globalSearchResults = { playlists: [], albums: [], artists: [] }
-				renderDynamicColumns('')
-			} else {
-				const libraryContainer = modalContainer.querySelector<HTMLElement>(
-					'#user-library-container'
-				)
-				if (libraryContainer)
-					renderTree(
-						libraryData,
-						libraryContainer,
-						'',
-						0,
-						false,
-						'root-playlists'
-					)
-			}
-			searchInput.focus()
-		})
+			updateSearch()
+		}
 
-		addButton.addEventListener('click', async () => {
-			let rawInput = searchInput.value.trim()
-			if (!rawInput) return
+		const reportSelectionError = (error: unknown) => {
+			if (!isModalActive()) return
+			const message =
+				isRecord(error) && typeof error.message === 'string'
+					? error.message
+					: undefined
+			showNotification(
+				firstNonempty(message) ?? 'Error processing selections.',
+				true
+			)
+			console.error('Error parsing source URL(s):', error)
+		}
 
+		const addManualSources = async () => {
+			const rawInput = searchInput.value.trim()
+			if (!rawInput || addButton.disabled) return
+			const revision = searchRevision
 			const rawUrls = rawInput
 				.split(',')
-				.map((u) => u.trim())
+				.map((url) => url.trim())
 				.filter(Boolean)
 			const urls = isMultiSelect ? rawUrls : rawUrls.slice(0, 1)
-
-			addButton.disabled = true
 			const originalText = addButton.innerHTML
+			addButton.disabled = true
+			confirmButton.disabled = true
 			addButton.innerHTML =
 				'<div class="loader" style="width:14px;height:14px;border-width:2px;"></div>'
 
@@ -1128,273 +897,246 @@ export function createPlaylistSourcePicker({
 			let addedCount = 0
 			let alreadySelectedCount = 0
 
-			for (let url of urls) {
-				if (
-					!url.startsWith('http') &&
-					!url.startsWith('spotify:') &&
-					url.includes('spotify.com')
-				) {
-					url = 'https://' + url
+			try {
+				for (const url of urls) {
+					try {
+						const uri = parseUri(url)
+						if (!uri) throw new Error('Invalid Spotify link.')
+
+						if (uri.includes('start-group') || uri.includes(':folder:')) {
+							showNotification(
+								'Cannot add folders via link. Please select it from the library list below.',
+								'warning'
+							)
+							continue
+						}
+
+						if (selectedSources.has(uri)) {
+							alreadySelectedCount++
+							continue
+						}
+
+						const data = await processUri(uri)
+						if (!isModalActive()) return
+						if (!data.name) {
+							throw new Error('Could not fetch valid source details.')
+						}
+
+						if (!isMultiSelect) clearSelection()
+						selectedSources.add(uri)
+						manuallyAddedUris.add(uri)
+						addedCount++
+					} catch {
+						if (!isModalActive()) return
+						hasError = true
+					}
 				}
 
-				try {
-					const uriObj = Spicetify.URI.fromString(url)
-					const uri = uriObj.toURI()
-
-					if (uri.includes('start-group') || uri.includes(':folder:')) {
-						showNotification(
-							'Cannot add folders via link. Please select it from the library list below.',
-							'warning'
-						)
-						continue
-					}
-
-					if (selectedSources.has(uri)) {
-						alreadySelectedCount++
-						continue
-					}
-
-					const data = await processUri(uri)
-
-					if (!data || !data.name) {
-						throw new Error('Could not fetch valid source details.')
-					}
-
-					if (!isMultiSelect) {
-						selectedSources.clear()
-						manuallyAddedUris.clear()
-						modalContainer
-							.querySelectorAll<HTMLElement>('.selected')
-							.forEach((el) => el.classList.remove('selected'))
-					}
-
-					selectedSources.add(uri)
-					manuallyAddedUris.add(uri)
-					addedCount++
-
-					const libEl = modalContainer.querySelector<HTMLElement>(
-						`[data-uri="${uri}"]`
-					)
-					if (libEl) libEl.classList.add('selected')
-				} catch (e) {
-					hasError = true
+				if (alreadySelectedCount > 0 && addedCount === 0 && !hasError) {
+					showNotification('Source(s) already selected.', 'warning')
 				}
-			}
 
-			if (alreadySelectedCount > 0 && addedCount === 0 && !hasError) {
-				showNotification('Source(s) already selected.', 'warning')
-			}
-
-			if (addedCount > 0 || alreadySelectedCount > 0) {
 				if (addedCount > 0) renderAddedSourcesList()
-				searchInput.value = ''
-				addButton.style.display = 'none'
-				clearButton.style.display = 'none'
-				clearButton.style.right = '10px'
-				searchInput.style.paddingRight = '35px'
-				if (isDynamic) renderDynamicColumns('')
-				else {
-					const libraryContainer = modalContainer.querySelector<HTMLElement>(
-						'#user-library-container'
-					)
-					if (libraryContainer)
-						renderTree(
-							libraryData,
-							libraryContainer,
-							'',
-							0,
-							false,
-							'root-playlists'
-						)
+				if (
+					(addedCount > 0 || alreadySelectedCount > 0) &&
+					searchRevision === revision
+				) {
+					clearSearch()
+				} else if (addedCount > 0) {
+					renderLibrary()
 				}
-			}
 
-			if (hasError) {
-				showNotification('One or more invalid links or fetch failed.', true)
-			}
-
-			addButton.disabled = false
-			addButton.innerHTML = originalText
-		})
-
-		const onChangeSourceKeyDown = (e) => {
-			if (e.key === 'Escape') {
-				const openMenus = modalContainer.querySelectorAll<HTMLElement>(
-					'.sp-custom-select-menu.visible'
-				)
-				if (openMenus.length > 0) {
-					e.preventDefault()
-					e.stopPropagation()
-					openMenus.forEach((m) => m.classList.remove('visible'))
-					return
+				if (hasError) {
+					showNotification('One or more invalid links or fetch failed.', true)
 				}
-				e.preventDefault()
-				e.stopPropagation()
-				closeModal(false)
+			} finally {
+				addButton.disabled = false
+				confirmButton.disabled = false
+				addButton.innerHTML = originalText
 			}
 		}
-		document.addEventListener('keydown', onChangeSourceKeyDown, true)
 
-		overlay._cleanup = () => {
+		let didConfirm = false
+		const closeModal = () => {
+			if (signal.aborted) return
 			abortController.abort()
-			clearTimeout(searchDebounce)
-			document.removeEventListener('keydown', onChangeSourceKeyDown, true)
-		}
-
-		const closeModal = (isConfirmed = false) => {
-			if (isClosing) return
-			isClosing = true
-			overlay._cleanup?.()
 			overlay.style.pointerEvents = 'none'
 			overlay.style.opacity = '0'
-			setTimeout(() => {
+			window.setTimeout(() => {
 				overlay.remove()
-				if (!isConfirmed && onCancel) onCancel()
+				if (!didConfirm) onCancel?.()
 			}, 200)
 		}
 
-		overlay.addEventListener('click', (e) => {
-			if (e.target === overlay) {
-				e.preventDefault()
-				e.stopPropagation()
-			}
-		})
-
-		modalContainer
-			.querySelector<HTMLButtonElement>('#cancel-change-source')
-			.addEventListener('click', () => closeModal(false))
-
-		modalContainer
-			.querySelector<HTMLButtonElement>('#confirm-change-source')
-			.addEventListener('click', async (e) => {
-				const confirmButton = e.currentTarget as HTMLButtonElement
-				let url = searchInput.value.trim()
-
-				if (
-					url &&
-					(url.includes('spotify.com') || url.startsWith('spotify:'))
-				) {
-					if (
-						!url.startsWith('http') &&
-						!url.startsWith('spotify:') &&
-						url.includes('spotify.com')
-					) {
-						url = 'https://' + url
+		const confirmSelection = async () => {
+			if (confirmButton.disabled) return
+			const pendingSelection = new Set(selectedSources)
+			const url = searchInput.value.trim()
+			if (url.includes('spotify.com') || url.startsWith('spotify:')) {
+				try {
+					const uri = parseUri(url)
+					if (uri) {
+						if (!isMultiSelect) pendingSelection.clear()
+						pendingSelection.add(uri)
 					}
-					try {
-						const uriObj = Spicetify.URI.fromString(url)
-						const parsedUri = uriObj.toURI()
-						if (!isMultiSelect) {
-							selectedSources.clear()
-						}
-						selectedSources.add(parsedUri)
-					} catch (err) {}
-				}
+				} catch {}
+			}
 
-				if (selectedSources.size === 0) {
-					showNotification('Please select an item or paste a link.', true)
+			if (pendingSelection.size === 0) {
+				showNotification('Please select an item or paste a link.', true)
+				return
+			}
+
+			confirmButton.disabled = true
+			addButton.disabled = true
+			pickerBody.inert = true
+			confirmButton.textContent = 'Verifying...'
+
+			try {
+				const sourcesData = await Promise.all(
+					[...pendingSelection].map(processUri)
+				)
+				if (!isModalActive()) return
+				await validateSelection?.(sourcesData)
+				if (!isModalActive()) return
+				onSourceChanged(sourcesData)
+				didConfirm = true
+				closeModal()
+			} catch (error) {
+				reportSelectionError(error)
+			} finally {
+				confirmButton.disabled = false
+				addButton.disabled = false
+				pickerBody.inert = false
+				confirmButton.textContent = 'Confirm'
+			}
+		}
+
+		searchInput.addEventListener('input', updateSearch, { signal })
+		clearButton.addEventListener(
+			'click',
+			() => {
+				clearSearch()
+				searchInput.focus()
+			},
+			{ signal }
+		)
+		addButton.addEventListener(
+			'click',
+			() => {
+				void addManualSources().catch(reportSelectionError)
+			},
+			{ signal }
+		)
+		cancelButton.addEventListener('click', () => closeModal(), { signal })
+		confirmButton.addEventListener(
+			'click',
+			() => {
+				void confirmSelection().catch(reportSelectionError)
+			},
+			{ signal }
+		)
+
+		document.addEventListener(
+			'keydown',
+			(event) => {
+				if (event.key !== 'Escape') return
+				const openMenus = shadowRoot.querySelectorAll(
+					'.sp-custom-select-menu.visible'
+				)
+				event.preventDefault()
+				event.stopPropagation()
+				if (openMenus.length > 0) {
+					openMenus.forEach((menu) => menu.classList.remove('visible'))
 					return
 				}
+				closeModal()
+			},
+			{ capture: true, signal }
+		)
 
-				confirmButton.disabled = true
-				confirmButton.textContent = 'Verifying...'
-
-				try {
-					const sourcesData = await Promise.all(
-						Array.from(selectedSources).map((uri) => processUri(uri))
-					)
-					if (typeof validateSelection === 'function') {
-						await validateSelection(sourcesData)
+		document.addEventListener(
+			'click',
+			(event) => {
+				const path = event.composedPath()
+				for (const menu of shadowRoot.querySelectorAll(
+					'.sp-custom-select-menu.visible'
+				)) {
+					const button = menu.previousElementSibling
+					if (!path.includes(menu) && (!button || !path.includes(button))) {
+						menu.classList.remove('visible')
 					}
-					onSourceChanged(sourcesData)
-					closeModal(true)
-				} catch (error) {
-					showNotification(
-						error.message || 'Error processing selections.',
-						true
-					)
-					console.error('Error parsing source URL(s):', error)
-				} finally {
-					confirmButton.disabled = false
-					confirmButton.textContent = 'Confirm'
 				}
-			})
+			},
+			{ signal }
+		)
+
+		overlay.addEventListener(
+			'click',
+			(event) => {
+				if (event.target === overlay) {
+					event.preventDefault()
+					event.stopPropagation()
+				}
+			},
+			{ signal }
+		)
+
+		const existing = document.getElementById(pickerId)
+		if (existing) {
+			activePickers.get(existing)?.()
+			existing.remove()
+		}
+		activePickers.set(overlay, closeModal)
+		overlay.appendChild(modalContainer)
+		document.body.appendChild(overlay)
+		const frame = requestAnimationFrame(() => {
+			overlay.style.opacity = '1'
+		})
+		signal.addEventListener(
+			'abort',
+			() => {
+				window.clearTimeout(searchDebounce)
+				cancelAnimationFrame(frame)
+			},
+			{ once: true }
+		)
 
 		try {
-			libraryData = await libraryItemsPromise
-			if (isClosing || !overlay.isConnected) return
-			if (libraryData) {
-				if (isDynamic) {
-					playlistsData = libraryData.filter(
-						(item) => item.type === 'playlist' || item.type === 'folder'
-					)
-					albumsData = libraryData.filter((item) => item.type === 'album')
-
-					getAllFollowedArtists()
-						.then((artists) => {
-							if (isClosing || !overlay.isConnected) return
-							artistsData = (artists || []).map((a) => ({
-								uri: a.uri,
-								name: a.name,
-								info: 'Artist',
-								type: 'artist',
-								coverUrl: a.coverUrl,
-							}))
-							renderDynamicColumns(searchInput.value.trim())
-						})
-						.catch(() => {})
-
-					renderDynamicColumns(searchInput.value.trim())
-				} else {
-					const libraryContainer = modalContainer.querySelector<HTMLElement>(
-						'#user-library-container'
-					)
-					if (libraryContainer)
-						renderTree(
-							libraryData,
-							libraryContainer,
-							searchInput.value.trim(),
-							0,
-							false,
-							'root-playlists'
-						)
-				}
-			} else {
-				if (isDynamic) {
-					modalContainer
-						.querySelectorAll<HTMLElement>('.dynamic-col-content')
-						.forEach(
-							(c) =>
-								(c.innerHTML =
-									'<div style="text-align: center; color: #f15e6c; font-size: 14px; padding: 20px 0;">Error loading library.</div>')
-						)
-				} else {
-					const libraryContainer = modalContainer.querySelector<HTMLElement>(
-						'#user-library-container'
-					)
-					if (libraryContainer)
-						libraryContainer.innerHTML =
-							'<div style="text-align: center; color: #f15e6c; font-size: 14px; padding: 20px 0;">Error loading library.</div>'
-				}
-			}
-		} catch (error) {
-			if (isClosing || !overlay.isConnected) return
-			console.error('Failed to load library for modal:', error)
+			const items = await libraryItemsPromise
+			if (!isModalActive()) return
+			libraryData = items
 			if (isDynamic) {
-				modalContainer
-					.querySelectorAll<HTMLElement>('.dynamic-col-content')
-					.forEach(
-						(c) =>
-							(c.innerHTML =
-								'<div style="text-align: center; color: #f15e6c; font-size: 14px; padding: 20px 0;">Error loading library.</div>')
-					)
-			} else {
-				const libraryContainer = modalContainer.querySelector<HTMLElement>(
-					'#user-library-container'
+				libraryGroups.playlists = items.filter(
+					(item) => item.type === 'playlist' || item.type === 'folder'
 				)
-				if (libraryContainer)
-					libraryContainer.innerHTML =
+				libraryGroups.albums = items.filter((item) => item.type === 'album')
+				void getAllFollowedArtists()
+					.then((artists) => {
+						if (!isModalActive()) return
+						libraryGroups.artists = artists.map((artist) => ({
+							uri: artist.uri,
+							name: artist.name,
+							info: 'Artist',
+							type: 'artist',
+							coverUrl: artist.coverUrl,
+						}))
+						renderLibrary()
+					})
+					.catch(() => undefined)
+			}
+			renderLibrary()
+		} catch (error) {
+			if (!isModalActive()) return
+			console.error('Failed to load library for modal:', error)
+			const containers = isDynamic
+				? dynamicColumns.map(({ container }) => container)
+				: [libraryContainer]
+			for (const container of containers) {
+				if (container) {
+					container.innerHTML =
 						'<div style="text-align: center; color: #f15e6c; font-size: 14px; padding: 20px 0;">Error loading library.</div>'
+				}
 			}
 		}
 	}
