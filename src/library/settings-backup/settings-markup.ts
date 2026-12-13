@@ -117,6 +117,7 @@ export function renderSettingsMarkup(
       .switch input { opacity: 0; width: 0; height: 0; }
       .sliderx { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #484848; border-radius: 24px; transition: .2s; }
       .sliderx:before { position: absolute; content: ""; height: 18px; width: 18px; left: 3px; bottom: 3px; background-color: white; border-radius: 50%; transition: .2s; }
+      #vinylModeToggle:focus-visible + .sliderx { outline: 2px solid white; outline-offset: 3px; }
       input:checked + .sliderx { background-color: #1DB954; }
       input:checked + .sliderx:before { transform: translateX(16px); }
       .switch.disabled .sliderx { opacity: 0.5; cursor: not-allowed; }
@@ -360,6 +361,15 @@ export function renderSettingsMarkup(
     </div>
 \x20\x20\x20\x20
     ${nowPlayingData.settingsRow()}
+    <div class="setting-row" id="vinylModeSetting">
+        <label class="col description" for="vinylModeToggle">Vinyl Mode</label>
+        <div class="col action">
+            <label class="switch">
+                <input type="checkbox" id="vinylModeToggle">
+                <span class="sliderx"></span>
+            </label>
+        </div>
+    </div>
 
     <div style="color: white; font-weight: bold; font-size: 18px; margin-top: 10px;">
         Context Menus

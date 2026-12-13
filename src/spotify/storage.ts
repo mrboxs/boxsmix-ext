@@ -7,6 +7,7 @@ export const DEFAULT_SETTINGS = {
 	enabled: true,
 	notify: true,
 	marker: true,
+	vinyl: false,
 	beatOnly: false,
 	maxTempo: 0,
 	mixBars: 0,

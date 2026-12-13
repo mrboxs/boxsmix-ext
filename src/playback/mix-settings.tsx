@@ -150,6 +150,12 @@ export function MixSettings({
 						checked={settings.marker}
 						onToggle={actions.setToggle}
 					/>
+					<SettingSwitch
+						setting="vinyl"
+						label="Vinyl Mode"
+						checked={settings.vinyl}
+						onToggle={actions.setToggle}
+					/>
 				</div>
 			</section>
 			<section

@@ -997,6 +997,9 @@ test('restores upstream defaults and persists them without clearing history', as
 	const app = setup()
 	await advance()
 	expect(app.mixer.hasCustomSettings).toBe(false)
+	app.mixer.setToggle('vinyl', true)
+	expect(app.mixer.hasCustomSettings).toBe(true)
+	app.mixer.setToggle('vinyl', false)
 	app.mixer.setToggle('marker', false)
 	expect(app.mixer.hasCustomSettings).toBe(true)
 	app.mixer.setToggle('marker', true)
@@ -1013,6 +1016,7 @@ test('restores upstream defaults and persists them without clearing history', as
 		enabled: true,
 		notify: true,
 		marker: true,
+		vinyl: false,
 		beatOnly: false,
 		maxTempo: 0,
 		mixBars: 0,

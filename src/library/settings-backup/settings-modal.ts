@@ -271,6 +271,21 @@ export function openSettingsModal(
 	)
 	genreBlacklist.bindSettings(shadowRoot)
 	nowPlayingData.bindSettings(shadowRoot)
+	const vinyl = requireControl<HTMLInputElement>(shadowRoot, '#vinylModeToggle')
+	function syncVinylToggle() {
+		vinyl.disabled = !window.__boxsmix
+		vinyl.checked = window.__boxsmix?.settings.vinyl ?? false
+	}
+	syncVinylToggle()
+	if (vinyl.disabled) {
+		window.addEventListener('boxsmix-mixer-ready', syncVinylToggle, {
+			once: true,
+			signal,
+		})
+	}
+	vinyl.addEventListener('change', () => {
+		window.__boxsmix?.setToggle('vinyl', vinyl.checked)
+	})
 	likeButton.bindSettings(shadowRoot)
 	const useEnergyWaveShuffleToggle = requireControl<HTMLInputElement>(
 		shadowRoot,
