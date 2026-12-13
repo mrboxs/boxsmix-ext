@@ -39,6 +39,7 @@ import { createPlaylistWrites } from './playlist-actions/playlists.ts';
 import { createPlaylistQueue } from './playlist-actions/queue.ts';
 import { createPlaylistReorder } from './playlist-actions/reorder.ts';
 import { createShuffleAndPlay, getShuffleArtistTracks } from './playlist-actions/shuffle.ts';
+import { shuffleArray } from './shuffle.ts';
 import { GROUPING_SORT_TYPES, getSortTypeInfo as sortTypeInfo } from './playlist-actions/sort-types.ts';
 import { compareNullableNumeric, createStandardSort } from './playlist-actions/standard-sort.ts';
 import { createCustomSchedulePicker, SCHEDULER_INTERVAL_MINUTES } from './playlist-schedule.ts';
@@ -3827,79 +3828,6 @@ ${genreTagStyles}
       }
       closeAllMenus();
   }
-
-  function shuffleArray(array) {
-    if (array.length < 10) {
-      return simpleShuffle(array);
-    } else {
-      return complexShuffle(array);
-    }
-  }
-
-  function simpleShuffle(array) {
-    const shuffled = [...array];
-    for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-    }
-    return shuffled;
-  }
-
-  function complexShuffle(array) {
-    let shuffled = [...array];
-
-    for (let i = shuffled.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-    }
-
-    const mid = Math.floor(shuffled.length / 2);
-    const firstHalf = shuffled.slice(0, mid);
-    const secondHalf = shuffled.slice(mid);
-
-    shuffled = [];
-    while (firstHalf.length || secondHalf.length) {
-        if (Math.random() < 0.5 && firstHalf.length) {
-            shuffled.push(firstHalf.pop());
-        } else if (secondHalf.length) {
-            shuffled.push(secondHalf.pop());
-        } else if (firstHalf.length) {
-            shuffled.push(firstHalf.pop());
-        }
-    }
-    const chunkSize = Math.floor(Math.random() * 5) + 3;
-    for (let i = 0; i < shuffled.length; i += chunkSize) {
-        const chunk = shuffled.slice(i, i + chunkSize);
-        const rotateBy = Math.floor(Math.random() * chunk.length);
-        const rotatedChunk = [
-            ...chunk.slice(rotateBy),
-            ...chunk.slice(0, rotateBy)
-        ];
-        shuffled.splice(i, chunk.length, ...rotatedChunk);
-    }
-    const breakUpClusters = (arr) => {
-        for (let i = 0; i < arr.length - 2; i++) {
-            if (arr[i].artists?.[0]?.uri === arr[i + 1].artists?.[0]?.uri &&
-                arr[i].artists?.[0]?.uri === arr[i + 2].artists?.[0]?.uri) {
-                const moveIdx = i + 1;
-                const trackToMove = arr[moveIdx];
-                const minDistance = 5;
-                let newPosition;
-                do {
-                    newPosition = Math.floor(Math.random() * arr.length);
-                } while (Math.abs(newPosition - moveIdx) < minDistance);
-
-                arr.splice(moveIdx, 1);
-                arr.splice(newPosition, 0, trackToMove);
-                i++;
-            }
-        }
-        return arr;
-    };
-
-    return breakUpClusters(shuffled);
-  }
-
 
   function resetButtons() {
     setButtonProcessing(false);
