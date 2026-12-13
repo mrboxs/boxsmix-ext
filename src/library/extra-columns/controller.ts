@@ -21,11 +21,13 @@ import { createExtraColumnTracklists, isTracklistGrid } from './tracklist.ts'
 
 type ExtraColumnsWindow = Window & { __spViewSortCleanup?: () => void }
 
-export function createExtraColumns(deps: ExtraColumnsDependencies) {
+export function createExtraColumns(
+	deps: ExtraColumnsDependencies,
+	cache = createExtraColumnMetadataCache()
+) {
 	const hostWindow: ExtraColumnsWindow = window
 	hostWindow.__spViewSortCleanup?.()
 	const settings = createExtraColumnsSettings(deps.storage)
-	const cache = createExtraColumnMetadataCache()
 	const playlist = createPlaylistContents(deps.playlistAPI)
 	const batchReads = createExtraColumnBatchReads(deps.metadata, cache)
 	const refreshTimers = new Set<ReturnType<typeof setTimeout>>()

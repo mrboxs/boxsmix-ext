@@ -27,7 +27,7 @@ const ALBUM_METADATA_KIND = 9
 
 export type CoreTrackMetadata = {
 	id: string | null
-	uri: string | null
+	uri: string
 	name: string | null
 	isrc: string | null
 	releaseDate: ColumnDate
@@ -237,6 +237,8 @@ export function createCoreMetadata({
 						item.extensionData.value,
 						id
 					)
+					const uri = extracted.uri
+					if (!uri) continue
 					const merged = mergeTrackCacheData(
 						cachedMetaMap.get(id),
 						extracted,
@@ -244,6 +246,7 @@ export function createCoreMetadata({
 					)
 					batchMap.set(item.entityUri, {
 						...extracted,
+						uri,
 						albumType: merged.albumType,
 						hasExplicitAlbumType: merged.hasExplicitAlbumType,
 						album: { ...extracted.album, album_type: merged.albumType },

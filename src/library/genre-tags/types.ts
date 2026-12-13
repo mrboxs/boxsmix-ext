@@ -5,14 +5,14 @@ type Artist = { id?: string | null; uri?: string | null; name?: string | null }
 type Cover = { url?: string | null }
 type Album = {
 	id?: string | null
-	name?: string
-	uri?: string
-	images?: ReadonlyArray<Cover>
+	name?: string | null
+	uri?: string | null
+	images?: ReadonlyArray<Cover> | null
 }
 
 export type GenreTrack = {
 	uri: string
-	name?: string
+	name?: string | null
 	songTitle?: string
 	artistName?: string
 	artists?: ReadonlyArray<Artist>

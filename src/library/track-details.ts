@@ -37,7 +37,7 @@ export type DisplayTrack = Omit<SortTrack, 'track' | 'playcount'> &
 	}
 
 export function hasUnavailablePlayback(
-	track: Playability & { track?: Playability }
+	track: Playability & { track?: Playability | null }
 ) {
 	return (
 		track.isPlayable === false ||

@@ -1,7 +1,6 @@
 import { BOXSMIX_ICON } from '../icon.ts';
 import { playlistToolsMenu } from '../playlist/playlist-tools-menu.ts';
 import topTracksCoverUrl from '../../assets/base-covers/top.jpg';
-import { restoreSpotifyArtistGenres } from './artist-genres.ts';
 import { boxsmixApi, requestBackend } from './backend.ts';
 import type { ProgressCallback } from './batch.ts';
 import { createBoxsmixCache } from './cache.ts';
@@ -20,6 +19,7 @@ import { createLikeButtonFeature } from './like-button/controller.ts';
 import { createLikeButtonSpotify } from './like-button/spotify.ts';
 import { likeWrapperSelector } from './like-button/styles.ts';
 import { createExtraColumns } from './extra-columns/controller.ts';
+import { createExtraColumnMetadataCache } from './extra-columns/metadata-cache.ts';
 import { COLUMN_SELECTOR_ID } from './extra-columns/selector.ts';
 import { extraColumnGridStyles } from './extra-columns/styles.ts';
 import { analyzeCurrentView } from './playlist-analysis/controller.ts';
@@ -39,6 +39,7 @@ import { createPlaylistQueue } from './playlist-actions/queue.ts';
 import { createPlaylistReorder } from './playlist-actions/reorder.ts';
 import { createShuffleAndPlay, getShuffleArtistTracks } from './playlist-actions/shuffle.ts';
 import { GROUPING_SORT_TYPES, getSortTypeInfo as sortTypeInfo } from './playlist-actions/sort-types.ts';
+import { compareNullableNumeric, createStandardSort } from './playlist-actions/standard-sort.ts';
 import { createCustomSchedulePicker, SCHEDULER_INTERVAL_MINUTES } from './playlist-schedule.ts';
 import { createSettingsBackupFeature } from './settings-backup/controller.ts';
 import { createNotificationHistory } from './settings-backup/notification-history.ts';
@@ -64,30 +65,19 @@ import { createPlaylistReports } from './playlist-actions/reports.ts';
 
 import { parsePlayCount } from '../spotify/metadata/binary.ts';
 import { createGenreCatalog } from './genres/catalog.ts';
-import { CACHE_EXPIRE_EVERYNOISE, CACHE_EXPIRE_GENRES, createGenreProviders } from './genres/providers.ts';
-import { createNativeTrackGenres, readNativeTrackGenres, SPOTIFY_TRACK_GENRE_MIN_SCORE } from './genres/native-track.ts';
-import { createTrackGenres } from './genres/track-genres.ts';
-import { createQueueGenrePrefetch } from './genres/queue-prefetch.ts';
-import { extractCoreMetadataFromExtKind10 } from '../spotify/metadata/entities.ts';
-import { parseAudioAttributesV2Buffer } from '../spotify/metadata/audio.ts';
+import { createLibraryGenres } from './genres/services.ts';
+import { readNativeTrackGenres, SPOTIFY_TRACK_GENRE_MIN_SCORE } from './genres/native-track.ts';
 import { registerLibraryGraphqlDefinitions } from '../spotify/graphql-definitions.ts';
 import { createLibraryReads } from '../spotify/library-reads.ts';
 import { createCurrentView, getCurrentPlaylistName } from '../spotify/current-view.ts';
 import { createLikedSongs } from './track-sources/liked-songs.ts';
 import { createLocalFilesSource } from './track-sources/local-files.ts';
 import { createPlaylistTrackSources } from './track-sources/playlists.ts';
-import { createSpotifyMetadataClient, getWebpackService } from '../spotify/metadata/client.ts';
-import { BPM_KEY_CACHE_PREFIX, CACHE_EXPIRE_AUDIO_FEATURES, CACHE_EXPIRE_METADATA, CACHE_EXPIRE_PLAYCOUNTS, CACHE_EXPIRE_RELEASE_DATE, getAudioStatsCacheKey } from './metadata/cache.ts';
-import type { SetColumnMetadata } from './metadata/cache.ts';
-import { VARIOUS_ARTISTS_URI, extractTrackArtistUris, getPrimaryArtistName, inferDatePrecision, isStrictlyEarlierDate, isTrackItemPlayable, mergeTrackCacheData, normalizeArtistNames } from './metadata/track-utils.ts';
-import { createAlbumMetadata } from './metadata/album.ts';
-import { createCoreMetadata } from './metadata/core.ts';
-import { createArtistListeners } from './metadata/artist-listeners.ts';
-import { createPlayCounts } from './metadata/play-counts.ts';
-import { createReleaseDates } from './metadata/release-dates.ts';
-import { createTrackDetails } from './metadata/track-details.ts';
-import { createAudioStats } from './metadata/audio-stats.ts';
-import { createColorMetadata } from './metadata/colors.ts';
+import { getWebpackService } from '../spotify/metadata/client.ts';
+import { CACHE_EXPIRE_METADATA } from './metadata/cache.ts';
+import { createLibraryMetadata } from './metadata/services.ts';
+import { getCleanTitle, getNormalizedTitle } from './metadata/track-title.ts';
+import { VARIOUS_ARTISTS_URI, getPrimaryArtistName, inferDatePrecision, isStrictlyEarlierDate, isTrackItemPlayable, mergeTrackCacheData } from './metadata/track-utils.ts';
 
 export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const chatIdentity = boxsmixApi ? await getBoxsmixChatIdentity(boxsmixApi).catch(() => null) : null;
@@ -118,7 +108,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     getCachedGenreMapping, getGenreMapping, MOOD_DESCRIPTORS_SET, VARIANT_TO_MAIN_COUNTRY_MAP,
     VARIANT_TO_MAIN_GENRE_MAP, buildGenreFilterTrackMap, buildGenreSearchMatchSet, buildTrackGenresForFilter,
     filterTracksByGenres, formatGenreTitle, getFilterCatalogSubgenresPool, getNormalizedGenreKey, getSubgenreParentLabel,
-    isCountryOnly, isPureMoodDescriptorForFilter, isSpotifyTrackExcludedConcept, isWhitelistedGenre,
+    isCountryOnly, isSpotifyTrackExcludedConcept, isWhitelistedGenre,
     mapAndNormalizeGenres, normalizeGenre, normalizeGenreTags, resolveGenreForFilter, resolveMappedGenreScore,
     translateGenreSelectionForGrouping,
   } = genreCatalog;
@@ -227,7 +217,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   let isBuildingTasteProfile = false;
 
   const CACHE_EXPIRE_SHOUTBOX = 60 * 60 * 1000;
-  const CACHE_EXPIRE_MODAL_ASSETS = 60 * 60 * 1000;
 
   const STATS_URL = `${boxsmixApi}/stats`;
 
@@ -319,26 +308,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
   function escapeRegExp(string) {
     return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  }
-
-  function getPlayCountSortValue(track) {
-    if (!track) return null;
-    if (track.uri && Spicetify.URI.isLocal(track.uri)) return null;
-    const raw = track.playCount !== undefined ? track.playCount : track.playcount;
-    if (raw === null || raw === undefined || raw === "N/A" || raw === "_" || raw === "―") return null;
-    const n = Number(raw);
-    if (!Number.isFinite(n) || n < 0) return null;
-    if (n === 0) return isTrackItemPlayable(track) ? 0 : null;
-    return n;
-  }
-
-  function compareNullableNumeric(aVal, bVal, isAsc) {
-    const hasA = typeof aVal === 'number' && Number.isFinite(aVal);
-    const hasB = typeof bVal === 'number' && Number.isFinite(bVal);
-    if (!hasA && !hasB) return 0;
-    if (!hasA) return 1;
-    if (!hasB) return -1;
-    return isAsc ? aVal - bVal : bVal - aVal;
   }
 
   function formatDuration(ms) {
@@ -908,37 +877,25 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   };
 
   const idb = createBoxsmixCache<BoxsmixStoreValues>();
+  const columnMetadataCache = createExtraColumnMetadataCache();
+  const libraryMetadata = createLibraryMetadata({ Spicetify, idb, setExtraColMem: columnMetadataCache.set });
   const {
-    getMetadataClient, fetchWithSpotifyAuth, fetchInternalTrackMetadataHttp, searchTracks, getArtistImageUrl,
-  } = createSpotifyMetadataClient(Spicetify);
-  const setExtraColMem: SetColumnMetadata = (...args) => extraColumns.metadataCache.set(...args);
-  const albumMetadata = createAlbumMetadata({ Spicetify, idb, setExtraColMem });
-  const { getAlbumTracks, getPlayCountsForAlbum, getReleaseDatesForAlbum, getCachedAlbumTrack } = albumMetadata;
-  const coreMetadata = createCoreMetadata({
-    idb, setExtraColMem, getMetadataClient, fetchWithSpotifyAuth, fetchInternalTrackMetadataHttp, getAlbumTracks,
+    client: { getMetadataClient, fetchWithSpotifyAuth, fetchInternalTrackMetadataHttp, searchTracks, getArtistImageUrl },
+    albums: { getAlbumTracks },
+    core: { fetchCoreMetadataBatch, fetchAlbumTrackUrisBatch, fetchInternalTrackMetadata, fetchInternalTrackMetadataBatch },
+    artistListeners: { enrichTracksWithArtistMonthlyListeners, sortTracksByArtistMonthlyListeners },
+    playCounts: { fetchPlayCountsBatchNew, enrichTracksWithPlayCounts },
+    releaseDates: { getTrackDetailsWithReleaseDate, getTrackDetailsWithReleaseDateForFilter, processReleaseDatesConcurrently, processTrueReleaseDatesConcurrently },
+    trackDetails: { getLikedIsrcsSet, refreshTrackAlbumInfo, fetchPopularityForMultipleTracks },
+    audioStats: { getBatchTrackStats },
+    colors: { getCachedDominantColor, getDominantColor, fetchAlbumColorsBatch, getAlbumColorAnalysis },
+  } = libraryMetadata;
+  const { applyStandardSort, getPlayCountSortValue } = createStandardSort({
+    isLocal: uri => URI.isLocal(uri),
+    sortOrder: sortOrderState,
+    sortTracksByArtistMonthlyListeners,
+    shuffleArray,
   });
-  const {
-    fetchCoreMetadataBatch, fetchAlbumMetadataBatch, fetchAlbumTrackUrisBatch,
-    fetchInternalTrackMetadata, fetchInternalTrackMetadataBatch,
-  } = coreMetadata;
-  const { enrichTracksWithArtistMonthlyListeners, sortTracksByArtistMonthlyListeners } =
-    createArtistListeners({ Spicetify, idb, getMetadataClient });
-  const { setCachedPlayCount, fetchPlayCountsBatchNew, getTrackDetailsWithPlayCount, enrichTracksWithPlayCounts } =
-    createPlayCounts({ Spicetify, idb, setExtraColMem, getMetadataClient, getPlayCountsForAlbum });
-  const {
-    setCachedReleaseDate, getTrackDetailsWithReleaseDate, getTrackDetailsWithTrueReleaseDate,
-    getTrackDetailsWithReleaseDateForFilter, processReleaseDatesConcurrently, processTrueReleaseDatesConcurrently,
-  } = createReleaseDates({
-    Spicetify, idb, setExtraColMem, getCleanTitle, fetchCoreMetadataBatch, fetchInternalTrackMetadata,
-    fetchInternalTrackMetadataHttp, searchTracks, fetchPlayCountsBatchNew,
-    getReleaseDatesForAlbum, getCachedAlbumTrack,
-  });
-  const { getLikedIsrcsSet, refreshTrackAlbumInfo, fetchPopularityForMultipleTracks } =
-    createTrackDetails({ Spicetify, idb, setExtraColMem, fetchCoreMetadataBatch, fetchInternalTrackMetadataHttp });
-  const { fetchInternalAudioFeaturesBatch, getBatchTrackStats } =
-    createAudioStats({ Spicetify, idb, setExtraColMem, getMetadataClient, fetchWithSpotifyAuth });
-  const { getCachedDominantColor, getDominantColor, fetchAlbumColorsBatch, getAlbumColorAnalysis } =
-    createColorMetadata({ Spicetify, idb, maxAssetAge: CACHE_EXPIRE_MODAL_ASSETS, fetchAlbumMetadataBatch, fetchWithSpotifyAuth });
 
   const { getCurrentUri, isLikedSongsPage, isLocalFilesPage } = createCurrentView(URI, () => Platform.History?.location?.pathname);
   const { getPlaylistTracks, getTracksFromFolder } = createPlaylistTrackSources({
@@ -997,22 +954,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   };
 
   const setPlaylistActionProgress = (message: string) => { mainButton.innerText = message; };
-  const genreProviders = createGenreProviders(idb);
-  const {
-    artistGenreCache, everyNoiseCache, pendingEveryNoiseFetches, pendingSpotifyArtistFetches, sessionGenreCache,
-    tursoPrefetchedTrackCache, fetchEveryNoiseArtistGenres, fetchSpotifyArtistGenresFromCache, getArtistGenresFromTurso,
-    getDeezerGenres, getGenresFromTurso, readEveryNoiseGenres, rememberPrefetchedTrack, rememberSpotifyArtistGenres,
-    syncReadFromTurso,
-  } = genreProviders;
-  const {
-    fetchNativeSpotifyTrackGenres, fetchNativeSpotifyTrackGenresBatch, nativeSpotifyTrackGenreCache, setNativeTrackGenreCache,
-  } = createNativeTrackGenres(getMetadataClient);
-  const fetchAllTrackGenres = createTrackGenres({
-    Spicetify, idb, providers: genreProviders, catalog: genreCatalog, fetchNativeSpotifyTrackGenresBatch,
-    fetchCoreMetadataBatch, fetchInternalTrackMetadata, getGenreFilterSources, setProgress: setPlaylistActionProgress,
-  });
-  const { prefetchQueueTursoCache, clearQueueGenrePrefetch } = createQueueGenrePrefetch({
-    Spicetify, idb, providers: genreProviders, fetchCoreMetadataBatch,
+  const libraryGenres = createLibraryGenres({
+    Spicetify, idb, catalog: genreCatalog, getMetadataClient, fetchCoreMetadataBatch, fetchInternalTrackMetadata,
+    getGenreFilterSources, setProgress: setPlaylistActionProgress,
     getBlacklistSources: () => genreBlacklist.getSettings().sources,
     getDisplaySources: () => ({
       spotify_artist: genreTags.settings.genreSourcesNpSpotify,
@@ -1020,6 +964,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       deezer: genreTags.settings.genreSourcesNpDeezer,
     }),
   });
+  const { fetchAllTrackGenres, native, queue: { prefetchQueueTursoCache, clearQueueGenrePrefetch } } = libraryGenres;
+  const { fetchNativeSpotifyTrackGenresBatch, nativeSpotifyTrackGenreCache, setNativeTrackGenreCache } = native;
   const pushPlaylistPath = (path: string) => Platform.History.push(path);
   const refreshCurrentPlaylist = async () => {
     const path = Platform.History.location.pathname;
@@ -1180,7 +1126,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       getSubgenreParentLabel, buildTrackGenresForFilter, translateGenreSelectionForGrouping,
       saveGenreFilterSources: sources => localStorage.setItem(STORAGE_KEY_GENRE_FILTER_SOURCES, JSON.stringify(sources)),
       getCachedGenreMapping,
-      hasCachedGenres: uri => sessionGenreCache.has(uri),
+      hasCachedGenres: libraryGenres.hasCachedGenres,
       isMappedGenre: (genre, catalog) => {
         const key = getNormalizedGenreKey(genre);
         return !!VARIANT_TO_MAIN_GENRE_MAP[key] ||
@@ -1449,35 +1395,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       load: key => idb.get('staticData', key),
       save: (key, tracks) => idb.set('staticData', key, tracks),
     },
-    metadata: {
-      readTrack: id => idb.get('trackMetadata', id),
-      fetchTrack: async id => {
-        const fetched = await fetchInternalTrackMetadata(id);
-        if (!fetched) return null;
-        const existing = await idb.get('trackMetadata', id);
-        const merged = mergeTrackCacheData(existing, fetched, Boolean(fetched.albumType || fetched.album?.album_type));
-        await idb.set('trackMetadata', id, merged);
-        return merged;
-      },
-      readCachedIsrcs: async ids => {
-        const stored = await idb.getMany('trackMetadata', ids, CACHE_EXPIRE_METADATA);
-        const isrcs = new Map<string, string>();
-        for (const [id, meta] of stored) {
-          if (typeof meta?.external_ids?.isrc === 'string') isrcs.set(id, meta.external_ids.isrc);
-        }
-        return isrcs;
-      },
-      fetchIsrcs: async uris => {
-        const tracks = await fetchCoreMetadataBatch(uris);
-        const isrcs = new Map<string, string>();
-        for (const uri of uris) {
-          const isrc = tracks.get(uri)?.isrc;
-          if (typeof isrc === 'string') isrcs.set(uri, isrc);
-        }
-        return isrcs;
-      },
-      searchIsrc: async isrc => (await searchTracks(`isrc:${isrc}`, 20)).tracks.items,
-    },
+    metadata: libraryMetadata.likes,
     readLikedSongs,
     invalidateLikedSongs: () => {
       invalidateLikedSongsCache();
@@ -1514,22 +1432,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       isLocalTrack: uri => URI.isLocalTrack(uri),
       navigate: path => Platform.History.push(path),
     },
-    metadata: {
-      getReleaseDate: getTrackDetailsWithReleaseDate,
-      getTrueReleaseDate: getTrackDetailsWithTrueReleaseDate,
-      getPlayCount: getTrackDetailsWithPlayCount,
-      getPopularity: async trackId => {
-        const cached = await idb.get('trackMetadata', trackId, CACHE_EXPIRE_METADATA);
-        if (cached?.popularity != null) return cached.popularity;
-        const metadata = await fetchInternalTrackMetadata(trackId);
-        if (!metadata) return null;
-        const merged = mergeTrackCacheData(cached, metadata, Boolean(metadata.albumType || metadata.album?.album_type));
-        await idb.set('trackMetadata', trackId, merged);
-        return metadata.popularity;
-      },
-      prefetchPopularity: fetchInternalTrackMetadata,
-      getAudioStats: getBatchTrackStats,
-    },
+    metadata: libraryMetadata.nowPlaying,
     formatKey,
     escapeHtml,
     notify: showNotification,
@@ -1547,14 +1450,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       pause: () => Spicetify.Player.pause(),
     },
     data: {
-      normalizeGenre,
-      formatGenreTitle,
-      isCountryOnly,
-      isMood: name => MOOD_DESCRIPTORS_SET.has(name),
-      isWhitelistedGenre,
+      ...libraryGenres.blacklist,
       musicModelGenres: Object.keys(MUSIC_MODEL_MAP),
-      getCatalog: getCachedGenreMapping,
-      loadCatalog: getGenreMapping,
       readDisplayGenres: (uri): Promise<GenreMap | undefined> => genreTags.readTrackGenresForBlacklist(uri),
       getDisplaySources: (): Record<GenreSource, boolean> => ({
         spotify_track: genreTags.settings.genreSourcesNpSpotifyTrack,
@@ -1562,17 +1459,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         everynoise_artist: genreTags.settings.genreSourcesNpEveryNoise,
         deezer: genreTags.settings.genreSourcesNpDeezer,
       }),
-      readSessionGenres: key => sessionGenreCache.get(key),
-      getNativeTrackGenres: fetchNativeSpotifyTrackGenres,
-      loadSpotifyArtistGenres: fetchSpotifyArtistGenresFromCache,
-      spotifyArtists: artistGenreCache,
-      everyNoiseArtists: everyNoiseCache,
-      pendingEveryNoiseArtists: pendingEveryNoiseFetches,
-      everyNoiseExpiry: CACHE_EXPIRE_EVERYNOISE,
-      getEveryNoiseGenres: readEveryNoiseGenres,
-      getCoreIsrc: async uri => (await fetchCoreMetadataBatch([uri])).get(uri)?.isrc,
-      getDeezerGenres,
-      idb,
     },
     ui: {
       escapeHtml,
@@ -1590,36 +1476,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const genreTags = createGenreTags({
     storage: localStorage,
     uri: URI,
-    data: {
-      getGenreMapping,
-      normalizeGenre,
-      formatGenreTitle,
-      isCountryOnly,
-      isMood: name => MOOD_DESCRIPTORS_SET.has(name),
-      isPureMoodDescriptor: isPureMoodDescriptorForFilter,
-      isSpotifyTrackExcludedConcept,
-      isWhitelistedGenre,
-      minSpotifyTrackScore: SPOTIFY_TRACK_GENRE_MIN_SCORE,
-      getNativeTrackGenres: fetchNativeSpotifyTrackGenres,
-      getTrack: fetchInternalTrackMetadata,
-      getCoreIsrc: async uri => (await fetchCoreMetadataBatch([uri])).get(uri)?.isrc,
-      getDeezerGenres,
-      getSharedArtistGenres: getArtistGenresFromTurso,
-      getEveryNoiseGenres: readEveryNoiseGenres,
-      getSharedTrackGenres: getGenresFromTurso,
-      getSharedGenres: syncReadFromTurso,
-      rememberSpotifyArtistGenres,
-      idb,
-      spotifyArtistExpiry: CACHE_EXPIRE_GENRES,
-      everyNoiseExpiry: CACHE_EXPIRE_EVERYNOISE,
-      spotifyArtists: artistGenreCache,
-      everyNoiseArtists: everyNoiseCache,
-      pendingSpotifyArtists: pendingSpotifyArtistFetches,
-      pendingEveryNoiseArtists: pendingEveryNoiseFetches,
-      prefetchedTracks: tursoPrefetchedTrackCache,
-      rememberPrefetchedTrack,
-      sharedMetadataEnabled: Boolean(boxsmixApi),
-    },
+    data: libraryGenres.tags,
     source: {
       isLikedSongsPage,
       isLocalFilesPage,
@@ -1949,22 +1806,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       saveSettings,
       closeAllMenus,
       preventDragCloseModal,
-      metadata: {
-          idb, CACHE_EXPIRE_PLAYCOUNTS, CACHE_EXPIRE_RELEASE_DATE, CACHE_EXPIRE_AUDIO_FEATURES,
-          CACHE_EXPIRE_METADATA, BPM_KEY_CACHE_PREFIX, getAudioStatsCacheKey,
-          getMetadataClient, parsePlayCount, parseCoreMetadata: extractCoreMetadataFromExtKind10,
-          parseTempoKey: parseAudioAttributesV2Buffer,
-          fetchInternalTrackMetadata, fetchInternalAudioFeaturesBatch,
-          getAudioStats: (ids, isCancelled) => getBatchTrackStats(ids, undefined, isCancelled),
-          enrichPlayCounts: (tracks, isCancelled) => enrichTracksWithPlayCounts(tracks, undefined, isCancelled),
-          enrichPopularity: (tracks, isCancelled) => fetchPopularityForMultipleTracks(tracks, undefined, 1, new Set(), isCancelled),
-          enrichReleaseDates: (tracks, isCancelled) => processReleaseDatesConcurrently(tracks, undefined, getTrackDetailsWithReleaseDate, isCancelled),
-          enrichTrueReleaseDates: (tracks, isCancelled) => processTrueReleaseDatesConcurrently(tracks, undefined, isCancelled),
-          getTrackDetailsWithPlayCount, getTrackDetailsWithTrueReleaseDate,
-          mergeTrackCacheData, setCachedPlayCount, setCachedReleaseDate,
-          isTrackItemPlayable, normalizeArtistNames,
-      },
-  });
+      metadata: { idb, ...libraryMetadata.columns },
+  }, columnMetadataCache);
   const {
       getMinimal: getRawPlaylistContentsMinimal,
       getFastMetadata: getFastPlaylistMetadata,
@@ -3272,40 +3115,7 @@ ${genreTagStyles}
                     getCachedImage: (key) => spotifyImageCache.get(key)?.data,
                     cacheImage: (key, url) => spotifyImageCache.set(key, { ts: Date.now(), data: url }),
                 },
-                genres: {
-                    isLocal: (uri) => URI.isLocal(uri),
-                    getArtistUris: extractTrackArtistUris,
-                    variousArtistsUri: VARIOUS_ARTISTS_URI,
-                    minSpotifyTrackGenreScore: SPOTIFY_TRACK_GENRE_MIN_SCORE,
-                    loadTrackGenreFilter: async () => {
-                        const genreMap = await getGenreMapping();
-                        return (tag) => !isSpotifyTrackExcludedConcept(tag) && isWhitelistedGenre(tag, genreMap);
-                    },
-                    fetchTrackGenres: fetchNativeSpotifyTrackGenresBatch,
-                    restoreCachedEveryNoise: async (ids) => {
-                        const missing = ids.filter(id => !everyNoiseCache.has(id));
-                        if (missing.length === 0) return;
-                        const cached = await idb.getMany('everyNoiseArtistTags', missing, CACHE_EXPIRE_EVERYNOISE);
-                        for (const [id, tags] of cached) {
-                            if (tags !== null && tags !== undefined) everyNoiseCache.set(id, tags);
-                        }
-                    },
-                    restoreCachedSpotifyArtists: async (ids) => {
-                        const missing = ids.filter(id => !artistGenreCache.has(id));
-                        if (missing.length === 0) return;
-                        const cached = await idb.getMany('artistGenres', missing, CACHE_EXPIRE_GENRES);
-                        restoreSpotifyArtistGenres(artistGenreCache, cached);
-                    },
-                    readEveryNoise: (id) => everyNoiseCache.get(id),
-                    readSpotifyArtist: (id) => artistGenreCache.get(id),
-                    fetchSharedArtistGenres: (ids) => getArtistGenresFromTurso(ids, { includeEveryNoise: true, includeSpotify: true }),
-                    fetchSpotifyArtists: fetchSpotifyArtistGenresFromCache,
-                    fetchEveryNoise: fetchEveryNoiseArtistGenres,
-                    normalizeGenre,
-                    formatGenreTitle,
-                    isCountryOnly,
-                    isMoodDescriptor: isPureMoodDescriptorForFilter,
-                },
+                genres: libraryGenres.analysis,
             }, (message) => { mainButton.innerText = message; });
         }
       },
@@ -5979,53 +5789,6 @@ ${genreTagStyles}
     "Gm": "6A", "Dm": "7A", "Am": "8A", "Em": "9A", "Bm": "10A", "F♯/G♭m": "11A", "C♯/D♭m": "12A"
   };
 
-  const VERSION_KEYWORDS = [
-      'remastered', 'remaster', '\\d{4} remaster', 'restored', '\\d{4} restored', 'anniversary edition',
-      'deluxe edition', 'super deluxe', 'legacy edition', 'mono', 'stereo',
-      'radio edit', 'radio mix', 'radio', 'single version', 'single edit', 'album version',
-      'extended mix', 'extended version', 'club mix', 'clean', 'explicit',
-      'special edition', 'special version', 'bonus track', 'bonus tracks', 'commentary', 'original mix', 'original version', 'live', 'live at',
-      'live in', 'live from', 'feat\\.?', 'ft\\.?', 'featuring', 'demo',
-      'instrumental', 'acoustic'
-  ];
-  const VERSION_REGEX_STR = `[\\(\\[\\-\\u2010-\\u2015\\u2212]?\\s*(${VERSION_KEYWORDS.join('|')})[^\\)\\]]*[\\)\\]\\-\\u2010-\\u2015\\u2212]?`;
-  const VERSION_REGEX_REPLACE = new RegExp(VERSION_REGEX_STR, 'gi');
-
-  function getCleanTitle(rawTitle) {
-      if (!rawTitle) return "";
-      let clean = rawTitle
-          .toLowerCase()
-          .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-          .replace(VERSION_REGEX_REPLACE, '')
-          .replace(/['’ʼ]/g, "'")
-          .replace(/[^a-z0-9\s]/g, '')
-          .replace(/\s+/g, ' ')
-          .trim();
-
-      if (!clean) {
-          clean = rawTitle
-            .toLowerCase()
-            .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-            .replace(/['’ʼ]/g, "'")
-            .replace(/[^a-z0-9\s]/g, '')
-            .replace(/\s+/g, ' ')
-            .trim();
-      }
-      return clean;
-  }
-
-  function getNormalizedTitle(rawTitle) {
-      if (!rawTitle) return "";
-      return rawTitle
-          .trim()
-          .toLowerCase()
-          .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-          .replace(/['’ʼ]/g, "'")
-          .replace(/[()\[\],.:\-\u2010-\u2015\u2212]/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim();
-  }
-
   function getCamelotKey(features) {
       if (!features) return null;
       let camelotKey = features.camelot;
@@ -6790,178 +6553,6 @@ ${genreTagStyles}
     }
 
     return sorted.map(p => p.track);
-  }
-
-  function applyStandardSort(uniqueTracks, sortType, isAscending?) {
-    const isAsc = isAscending !== undefined ? isAscending : !!sortOrderState[sortType];
-    if (sortType === "playCount") {
-        return [...uniqueTracks].sort((a, b) => compareNullableNumeric(getPlayCountSortValue(a), getPlayCountSortValue(b), isAsc));
-    } else if (sortType === "popularity") {
-        const getPop = (t) => (typeof t.popularity === 'number' && Number.isFinite(t.popularity)) ? t.popularity : null;
-        return [...uniqueTracks].sort((a, b) => compareNullableNumeric(getPop(a), getPop(b), isAsc));
-    } else if (sortType === "artistMonthlyListeners") {
-        return sortTracksByArtistMonthlyListeners(uniqueTracks, isAsc);
-    } else if (sortType === "releaseDate" || sortType === "trueReleaseDate") {
-        return [...uniqueTracks].sort((a, b) => {
-            const valAStr = a._unifiedReleaseDate || (sortType === "trueReleaseDate" ? (a.trueReleaseDate || a.releaseDate) : (a.releaseDate || a.trueReleaseDate));
-            const valBStr = b._unifiedReleaseDate || (sortType === "trueReleaseDate" ? (b.trueReleaseDate || b.releaseDate) : (b.releaseDate || b.trueReleaseDate));
-            let valA = valAStr ? new Date(valAStr).getTime() : NaN;
-            let valB = valBStr ? new Date(valBStr).getTime() : NaN;
-            const hasDateA = !isNaN(valA);
-            const hasDateB = !isNaN(valB);
-
-            if (!hasDateA && hasDateB) return 1;
-            if (hasDateA && !hasDateB) return -1;
-            if (hasDateA && hasDateB) {
-                const dateComparison = isAsc ? valA - valB : valB - valA;
-                if (dateComparison !== 0) return dateComparison;
-            }
-
-            const albumA = a._unifiedAlbumName || (sortType === "trueReleaseDate" ? (a.trueAlbumName || a.albumName || "") : (a.albumName || a.trueAlbumName || ""));
-            const albumB = b._unifiedAlbumName || (sortType === "trueReleaseDate" ? (b.trueAlbumName || b.albumName || "") : (b.albumName || b.trueAlbumName || ""));
-
-            const albumCompare = albumA.toLowerCase().localeCompare(albumB.toLowerCase());
-            if (albumCompare !== 0) return albumCompare;
-
-            const origDateAStr = a._originalReleaseDate || (sortType === "trueReleaseDate" ? (a.trueReleaseDate || a.releaseDate) : (a.releaseDate || a.trueReleaseDate));
-            const origDateBStr = b._originalReleaseDate || (sortType === "trueReleaseDate" ? (b.trueReleaseDate || b.releaseDate) : (b.releaseDate || b.trueReleaseDate));
-            let origDateA = origDateAStr ? new Date(origDateAStr).getTime() : NaN;
-            let origDateB = origDateBStr ? new Date(origDateBStr).getTime() : NaN;
-            const hasOrigDateA = !isNaN(origDateA);
-            const hasOrigDateB = !isNaN(origDateB);
-
-            if (!hasOrigDateA && hasOrigDateB) return 1;
-            if (hasOrigDateA && !hasOrigDateB) return -1;
-            if (hasOrigDateA && hasOrigDateB) {
-                const origDateComparison = origDateA - origDateB;
-                if (origDateComparison !== 0) return origDateComparison;
-            }
-
-            const origAlbumA = a._originalAlbumName || (sortType === "trueReleaseDate" ? (a.trueAlbumName || a.albumName || "") : (a.albumName || a.trueAlbumName || ""));
-            const origAlbumB = b._originalAlbumName || (sortType === "trueReleaseDate" ? (b.trueAlbumName || b.albumName || "") : (b.albumName || b.trueAlbumName || ""));
-            const origAlbumCompare = origAlbumA.toLowerCase().localeCompare(origAlbumB.toLowerCase());
-            if (origAlbumCompare !== 0) return origAlbumCompare;
-
-            const typeRank = { "album": 1, "compilation": 2, "ep": 3, "single": 4, "appears_on": 5 };
-            const typeAStr = (a.albumType || a.album_type || "album").toLowerCase();
-            const typeBStr = (b.albumType || b.album_type || "album").toLowerCase();
-            const rankA = typeRank[typeAStr] || 6;
-            const rankB = typeRank[typeBStr] || 6;
-
-            const idA = (sortType === "trueReleaseDate" ? a.trueAlbumId : null) || a.albumId || a.track?.album?.id || "A";
-            const idB = (sortType === "trueReleaseDate" ? b.trueAlbumId : null) || b.albumId || b.track?.album?.id || "B";
-            const isSameAlbumId = (idA === idB);
-
-            if (!isSameAlbumId && rankA !== rankB) return rankA - rankB;
-
-            let discNumA = sortType === "trueReleaseDate" ? (a.trueDiscNumber || a.discNumber || a.track?.discNumber || a.track?.disc_number || 1) : (a.discNumber || a.track?.discNumber || a.track?.disc_number || 1);
-            let discNumB = sortType === "trueReleaseDate" ? (b.trueDiscNumber || b.discNumber || b.track?.discNumber || b.track?.disc_number || 1) : (b.discNumber || b.track?.discNumber || b.track?.disc_number || 1);
-            if (isNaN(discNumA)) discNumA = 1;
-            if (isNaN(discNumB)) discNumB = 1;
-            if (discNumA !== discNumB) return discNumA - discNumB;
-
-            let trackNumA = sortType === "trueReleaseDate" ? (a.trueTrackNumber || a.trackNumber || a.track?.trackNumber || a.track?.track_number || 0) : (a.trackNumber || a.track?.trackNumber || a.track?.track_number || 0);
-            let trackNumB = sortType === "trueReleaseDate" ? (b.trueTrackNumber || b.trackNumber || b.track?.trackNumber || b.track?.track_number || 0) : (b.trackNumber || b.track?.trackNumber || b.track?.track_number || 0);
-            if (isNaN(trackNumA)) trackNumA = 0;
-            if (isNaN(trackNumB)) trackNumB = 0;
-
-            return trackNumA - trackNumB;
-        });
-    } else if (sortType === "artistReleaseDate") {
-        const artistMetaMap = new Map();
-        uniqueTracks.forEach(t => {
-            let raw = t.artists?.[0]?.name || getPrimaryArtistName(t) || "";
-            if (raw.includes(',')) raw = raw.split(',')[0].trim();
-            if (raw.includes(';')) raw = raw.split(';')[0].trim();
-            const norm = raw ? raw.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/^(the|a|an)\s+/i, "").replace(/[^a-z0-9\s]/g, "").trim() : "";
-            const realId = t.artists?.[0]?.id || (t.artists?.[0]?.uri ? t.artists[0].uri.split(':')[2] : null) || (t.artistUris?.[0] ? t.artistUris[0].split(':')[2] : null) || null;
-            const id = realId || raw.toLowerCase();
-            artistMetaMap.set(t, { raw, norm, id, hasRealId: !!realId });
-        });
-
-        const typeRank = { "album": 1, "compilation": 2, "ep": 3, "single": 4, "appears_on": 5 };
-
-        return [...uniqueTracks].sort((a, b) => {
-            const aMeta = artistMetaMap.get(a);
-            const bMeta = artistMetaMap.get(b);
-
-            if (!aMeta.norm && bMeta.norm) return 1;
-            if (aMeta.norm && !bMeta.norm) return -1;
-            if (aMeta.norm && bMeta.norm) {
-                const artComp = aMeta.norm.localeCompare(bMeta.norm);
-                if (artComp !== 0) return artComp;
-                const rawComp = aMeta.raw.localeCompare(bMeta.raw);
-                if (rawComp !== 0) return rawComp;
-            }
-
-            if (aMeta.hasRealId && bMeta.hasRealId && aMeta.id !== bMeta.id) {
-                return String(aMeta.id).localeCompare(String(bMeta.id));
-            }
-
-            const valAStr = a._unifiedReleaseDate || a.releaseDate || a.trueReleaseDate;
-            const valBStr = b._unifiedReleaseDate || b.releaseDate || b.trueReleaseDate;
-            let valA = valAStr ? new Date(valAStr).getTime() : NaN;
-            let valB = valBStr ? new Date(valBStr).getTime() : NaN;
-            const hasDateA = !isNaN(valA);
-            const hasDateB = !isNaN(valB);
-
-            if (!hasDateA && hasDateB) return 1;
-            if (hasDateA && !hasDateB) return -1;
-            if (hasDateA && hasDateB) {
-                const dateComparison = isAsc ? valB - valA : valA - valB;
-                if (dateComparison !== 0) return dateComparison;
-            }
-
-            const albumA = a._unifiedAlbumName || a.albumName || "";
-            const albumB = b._unifiedAlbumName || b.albumName || "";
-            const albumCompare = albumA.toLowerCase().localeCompare(albumB.toLowerCase());
-            if (albumCompare !== 0) return albumCompare;
-
-            const origDateAStr = a._originalReleaseDate || a.releaseDate || a.trueReleaseDate;
-            const origDateBStr = b._originalReleaseDate || b.releaseDate || b.trueReleaseDate;
-            let origDateA = origDateAStr ? new Date(origDateAStr).getTime() : NaN;
-            let origDateB = origDateBStr ? new Date(origDateBStr).getTime() : NaN;
-            const hasOrigDateA = !isNaN(origDateA);
-            const hasOrigDateB = !isNaN(origDateB);
-
-            if (!hasOrigDateA && hasOrigDateB) return 1;
-            if (hasOrigDateA && !hasOrigDateB) return -1;
-            if (hasOrigDateA && hasOrigDateB) {
-                const origDateComparison = origDateA - origDateB;
-                if (origDateComparison !== 0) return origDateComparison;
-            }
-
-            const origAlbumA = a._originalAlbumName || a.albumName || "";
-            const origAlbumB = b._originalAlbumName || b.albumName || "";
-            const origAlbumCompare = origAlbumA.toLowerCase().localeCompare(origAlbumB.toLowerCase());
-            if (origAlbumCompare !== 0) return origAlbumCompare;
-
-            const typeAStr = (a.albumType || a.album_type || "album").toLowerCase();
-            const typeBStr = (b.albumType || b.album_type || "album").toLowerCase();
-            const rankA = typeRank[typeAStr] || 6;
-            const rankB = typeRank[typeBStr] || 6;
-
-            const idA = a.albumId || a.track?.album?.id || "A";
-            const idB = b.albumId || b.track?.album?.id || "B";
-            if (idA !== idB && rankA !== rankB) return rankA - rankB;
-
-            let discNumA = a.discNumber || 1;
-            let discNumB = b.discNumber || 1;
-            if (isNaN(discNumA)) discNumA = 1;
-            if (isNaN(discNumB)) discNumB = 1;
-            if (discNumA !== discNumB) return discNumA - discNumB;
-
-            let trackNumA = a.trackNumber || 0;
-            let trackNumB = b.trackNumber || 0;
-            if (isNaN(trackNumA)) trackNumA = 0;
-            if (isNaN(trackNumB)) trackNumB = 0;
-
-            return trackNumA - trackNumB;
-        });
-    } else if (sortType === "shuffle") {
-        return shuffleArray(uniqueTracks);
-    }
-    return uniqueTracks;
   }
 
   function shuffleArray(array) {

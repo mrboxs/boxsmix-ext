@@ -38,22 +38,26 @@ export type ColumnTrack = {
 	id?: string | null
 	trackId?: string | null
 	uid?: string
-	name?: string
+	name?: string | null
 	songTitle?: string
 	albumUri?: string | null
 	durationMs?: number
 	durationMilis?: number
-	artists?: Array<{ name?: string; id?: string | null; uri?: string | null }>
+	artists?: Array<{
+		name?: string | null
+		id?: string | null
+		uri?: string | null
+	}>
 	album?: {
 		id?: string | null
 		uri?: string | null
-		name?: string
-		album_type?: string
+		name?: string | null
+		album_type?: string | null
 		release_date?: ColumnDate
 	} | null
 	albumId?: string | null
-	albumName?: string
-	artistName?: string
+	albumName?: string | null
+	artistName?: string | null
 	allArtists?: string
 	isPlayable?: boolean
 	is_playable?: boolean
@@ -64,8 +68,8 @@ export type ColumnTrack = {
 	trueAlbumId?: string | null
 	trueAlbumName?: string
 	_exactAlbumIdFound?: boolean
-	discNumber?: TrackPosition
-	trackNumber?: TrackPosition
+	discNumber?: TrackPosition | null
+	trackNumber?: TrackPosition | null
 	trueDiscNumber?: TrackPosition
 	trueTrackNumber?: TrackPosition
 	popularity?: number | null
@@ -88,7 +92,7 @@ export type ExtraColumnCache = Pick<
 type TrackBatch = (
 	tracks: Array<ColumnTrack>,
 	isCancelled: () => boolean
-) => Promise<ReadonlyArray<ColumnTrack | null>>
+) => Promise<ReadonlyArray<ColumnTrack | null | undefined>>
 
 export type ExtraColumnMetadataServices = {
 	idb: ExtraColumnCache

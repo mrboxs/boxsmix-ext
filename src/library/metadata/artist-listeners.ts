@@ -1,9 +1,11 @@
+import { isArray } from 'effect/Array'
 import { parseArtistMonthlyListenersFromExt185 } from '../../spotify/metadata/artist.ts'
 import { toUint8Array } from '../../spotify/metadata/binary.ts'
 import type {
 	MetadataClient,
 	MetadataGraphQL,
 } from '../../spotify/metadata/types.ts'
+import { isRecord } from '../../spotify/storage.ts'
 import type { ProgressCallback } from '../batch.ts'
 import { fetchMetadataWithTimeout, wait } from '../effects.ts'
 import { firstNonempty } from '../track-format.ts'
@@ -245,7 +247,7 @@ export function createArtistListeners({
 
 	function sortTracksByArtistMonthlyListeners<
 		Track extends ListenerTrack & {
-			_artistListenerProfile?: Array<Listener | null | undefined> | null
+			_artistListenerProfile?: ReadonlyArray<unknown> | null
 		},
 	>(tracks: Array<Track> | null | undefined, isAscending = false) {
 		if (!Array.isArray(tracks) || tracks.length <= 1) return [...(tracks ?? [])]
@@ -291,10 +293,12 @@ export function createArtistListeners({
 				registerArtist(t.artistUris[0], t.artistName)
 			}
 
-			const profile = Array.isArray(t._artistListenerProfile)
-				? t._artistListenerProfile.filter(
+			const entries = t._artistListenerProfile
+			const profile = isArray<typeof entries>(entries)
+				? entries.filter(
 						(a): a is Listener =>
-							a != null &&
+							isRecord(a) &&
+							typeof a.uri === 'string' &&
 							Boolean(a.uri) &&
 							a.uri !== VARIOUS_ARTISTS_URI &&
 							typeof a.ml === 'number' &&

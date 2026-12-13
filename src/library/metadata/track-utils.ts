@@ -210,7 +210,10 @@ type PlaybackMetadata = Pick<
 }
 
 export function isTrackItemPlayable(
-	track: (PlaybackMetadata & { track?: PlaybackMetadata }) | null | undefined
+	track:
+		| (PlaybackMetadata & { track?: PlaybackMetadata | null })
+		| null
+		| undefined
 ) {
 	return (
 		!track ||
