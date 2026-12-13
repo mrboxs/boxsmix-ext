@@ -15,7 +15,6 @@ import type { BoxsmixStoreValues, GenreSource } from './models.ts';
 import type { ClientData } from '../spotify/host.ts';
 import { createLikeButtonFeature } from './like-button/controller.ts';
 import { createLikeButtonSpotify } from './like-button/spotify.ts';
-import { likeWrapperSelector } from './like-button/styles.ts';
 import { createExtraColumns } from './extra-columns/controller.ts';
 import { createExtraColumnMetadataCache } from './extra-columns/metadata-cache.ts';
 import { extraColumnGridStyles } from './extra-columns/styles.ts';
@@ -49,7 +48,7 @@ import { createGenreBlacklist } from './genre-blacklist/controller.ts';
 import { createGenreTags } from './genre-tags/controller.ts';
 import type { GenreMap } from './genre-tags/types.ts';
 import { genreTagStyles } from './genre-tags/tags.ts';
-import { getNowPlayingBarElements, NOW_PLAYING_DATA_CLASS, nowPlayingDataStyles } from './now-playing-data/bar.ts';
+import { getNowPlayingBarElements, nowPlayingDataStyles } from './now-playing-data/bar.ts';
 import { createNowPlayingData } from './now-playing-data/controller.ts';
 import { readPlaylistSources } from './playlist-picker/library.ts';
 import { createPlaylistSourcePicker } from './playlist-picker/modal.ts';
@@ -68,6 +67,7 @@ import { createLibraryMenu } from './menu/controller.ts';
 import { getSortArrowSvg, parseAndResizeIcon, settingsIconSvg } from './menu/icons.ts';
 import { createMenuItems } from './menu/items.ts';
 import { getNativeMenuTextColor } from './menu/theme.ts';
+import { observeLibraryPage } from './page-observer.ts';
 
 import { createGenreCatalog } from './genres/catalog.ts';
 import { createLibraryGenres } from './genres/services.ts';
@@ -2142,97 +2142,9 @@ ${genreTagStyles}
     extraColumns.onPageChange();
   }
 
-  const isOwnNpNode = (node) =>
-      node instanceof Element && node.matches(`.${NOW_PLAYING_DATA_CLASS}, .boxsmix-genre-container, ${likeWrapperSelector}`);
-
-  const mainPageObserver = new MutationObserver((mutations) => {
-      let shouldTrigger = false;
-      let shouldCheckNowPlaying = false;
-      for (const mutation of mutations) {
-          if (!shouldCheckNowPlaying && mutation.target?.nodeType === 1) {
-              const inNpBar = (mutation.target as HTMLElement).closest?.('.main-nowPlayingBar-left, [data-testid^="now-playing-widget"]');
-              if (inNpBar && !inNpBar.closest<HTMLElement>('.main-nowPlayingView-panel') && !(mutation.target as HTMLElement).closest?.(`.${NOW_PLAYING_DATA_CLASS}, .boxsmix-genre-container, ${likeWrapperSelector}`)) {
-                  for (const n of mutation.addedNodes) {
-                      if (n.nodeType === 1 && !isOwnNpNode(n)) {
-                          shouldCheckNowPlaying = true;
-                          break;
-                      }
-                  }
-              }
-          }
-
-          for (const node of mutation.addedNodes) {
-              if (node.nodeType === 1) {
-                  const testId = (node as HTMLElement).getAttribute?.('data-testid');
-                  const cls = typeof (node as HTMLElement).className === 'string' ? (node as HTMLElement).className : '';
-
-                  if (!shouldCheckNowPlaying && !isOwnNpNode(node) && !(node as HTMLElement).closest?.('main, .main-nowPlayingView-panel')) {
-                      if (
-                          (testId && testId.startsWith('now-playing-widget') && !testId.includes('byline')) ||
-                          cls.includes('main-nowPlayingBar-left') ||
-                          cls.includes('main-nowPlayingWidget-nowPlaying') ||
-                          cls.includes('main-nowPlayingWidget-trackInfo') ||
-                          (node as HTMLElement).querySelector?.('.main-nowPlayingBar-left, .main-nowPlayingWidget-nowPlaying, .main-nowPlayingWidget-trackInfo, [data-testid="now-playing-widget"], [data-testid="now-playing-widget-v2"]')
-                      ) {
-                          shouldCheckNowPlaying = true;
-                      }
-                  }
-
-                  if (shouldTrigger) continue;
-
-                  if ((node as HTMLElement).tagName === 'MAIN' || (node as HTMLElement).tagName === 'SECTION') {
-                      shouldTrigger = true;
-                      continue;
-                  }
-
-                  if (
-                      cls.includes('main-view-container') ||
-                      cls.includes('main-trackList-indexable') ||
-                      cls.includes('main-trackList-trackList') ||
-                      cls.includes('main-actionBar-ActionBarRow') ||
-                      cls.includes('playlist-playlist-searchBoxContainer') ||
-                      cls.includes('playlist-playlist-searchBoxContainerFlexCenter') ||
-                      cls.includes('x-sortBox-sortDropdown')
-                  ) {
-                      shouldTrigger = true;
-                      continue;
-                  }
-
-                  if (
-                      testId === 'action-bar-row' ||
-                      testId === 'action-bar' ||
-                      testId === 'entity-header' ||
-                      testId === 'adaptiveEntityTitle' ||
-                      (node as HTMLElement).getAttribute?.('role') === 'grid' ||
-                      (testId && testId.startsWith('now-playing-widget')) ||
-                      (node as HTMLElement).getAttribute?.('role') === 'combobox' ||
-                      (node as HTMLElement).getAttribute?.('role') === 'search'
-                  ) {
-                      shouldTrigger = true;
-                      continue;
-                  }
-
-                  if ((node as HTMLElement).querySelector) {
-                      if ((node as HTMLElement).querySelector<HTMLElement>('.main-trackList-indexable, .main-actionBar-ActionBarRow, .playlist-playlist-searchBoxContainer, .playlist-playlist-searchBoxContainerFlexCenter, .x-sortBox-sortDropdown, [data-testid="action-bar-row"], [data-testid="action-bar"], [data-testid="entity-header"], [data-testid="adaptiveEntityTitle"], .main-entityHeader-container, .main-entityHeader-headerText, [role="grid"], [data-testid^="now-playing-widget"], [role="combobox"], [role="search"]')) {
-                          shouldTrigger = true;
-                      }
-                  }
-              }
-          }
-          if (shouldTrigger && shouldCheckNowPlaying) break;
-      }
-
-      if (shouldTrigger) {
-          onPageChange();
-      }
-      if (shouldCheckNowPlaying) {
-          nowPlayingData.scheduleUiCheck(genreTags.reconcileNowPlayingTags);
-      }
-  });
-
-  mainPageObserver.observe(document.body, {
-    childList: true,
-    subtree: true,
+  observeLibraryPage(document.body, {
+    onPageChange,
+    onNowPlayingChange: () => nowPlayingData.scheduleUiCheck(genreTags.reconcileNowPlayingTags),
   });
 
   Spicetify.Platform.History.listen(onPageChange);
