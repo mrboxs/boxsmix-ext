@@ -9,7 +9,6 @@
 		"useUnknownInCatchVariables": false
 	},
 	"include": [
-		"src/library/dedicated-playlists/discovery.ts",
 		"src/library/runtime-globals.d.ts",
 		"src/library/runtime.ts",
 		"tests/library/metadata-and-genres.test.ts"

@@ -1,12 +1,224 @@
+import { isObject } from 'effect/Predicate'
 import { wait } from '../effects.ts'
-import type { ClientData } from '../../spotify/host.ts'
+import { firstNonempty } from '../track-format.ts'
 import type {
+	DiscoveryFeatures,
 	DiscoveryGenerator,
+	DiscoveryGenre,
 	DiscoverySources,
+	DiscoveryTrack,
 	DedicatedTrackSources,
 } from './dependencies.ts'
-import { filterLikedAlbums } from './discovery-albums.ts'
+import { filterLikedAlbums, shouldExcludeAlbum } from './discovery-albums.ts'
+import {
+	readArtistTopTracks,
+	readRadioPlaylistUri,
+	readRadioTracks,
+	readRelatedArtists,
+} from './discovery-spotify.ts'
+import type { DiscoveryCandidate, RadioTrack } from './discovery-spotify.ts'
 import { isTrackAvailable } from './track-availability.ts'
+
+type ArtistSeed = { id: string }
+type DiscoveryType = Exclude<
+	Parameters<DiscoveryGenerator>[0],
+	'genreTreeExplorer'
+>
+type TrackFeatures = {
+	features: DiscoveryFeatures | undefined
+	genres: Array<DiscoveryGenre>
+}
+type CorpusEntry = { track: DiscoveryTrack; weight: number; isPlayed?: boolean }
+type ProfiledCorpusEntry = CorpusEntry &
+	TrackFeatures & { features: DiscoveryFeatures }
+type ClusterMember<Item> = {
+	item: Item
+	resp: number
+	weight: number
+	normWeight: number
+}
+type FeatureMeans = { e: number; v: number; d: number; a: number; t: number }
+type GenreProfile = Partial<Record<string, number>>
+type TasteProfile = {
+	id: number
+	mass: number
+	featureMeans: FeatureMeans
+	genreProfile: GenreProfile
+	quota: number
+}
+type Exemplar = TasteProfile & { momentumScore: number; effectiveMass: number }
+type TastePillar = TasteProfile & {
+	members: Array<ClusterMember<ProfiledCorpusEntry>>
+	popProfile: Array<number>
+}
+type TasteCluster = TastePillar & {
+	moodProfile: GenreProfile
+	momentumScore: number
+}
+
+function getTrackId(track: DiscoveryTrack) {
+	return firstNonempty(track.id, track.uri.split(':')[2]) ?? ''
+}
+
+function getPrimaryArtistId(track: DiscoveryTrack) {
+	return firstNonempty(
+		track.artistUris?.[0]?.split(':')[2],
+		track.artists?.[0]?.id
+	)
+}
+
+function getArtistKeys(track: DiscoveryTrack) {
+	return (track.artists ?? []).flatMap((artist) => {
+		const id = firstNonempty(artist.id, artist.uri)
+		return id ? [id] : []
+	})
+}
+
+function getLeadArtistKey(track: DiscoveryTrack) {
+	const artist = track.artists?.[0]
+	return firstNonempty(
+		artist?.id,
+		artist?.uri,
+		track.artistName?.toLowerCase().trim()
+	)
+}
+
+function getAlbumKey(track: DiscoveryTrack) {
+	return firstNonempty(
+		track.album?.id,
+		track.album?.uri,
+		track.album?.name?.toLowerCase().trim()
+	)
+}
+
+function readTrashList(
+	serialized: string | null | undefined
+): Record<string, unknown> {
+	if (!serialized) return {}
+	const value: unknown = JSON.parse(serialized)
+	if (!isObject(value)) throw new Error('Invalid Spotify trash list')
+	return value
+}
+
+function hasAudioEnergy<
+	Track extends { features: DiscoveryFeatures | undefined },
+>(track: Track): track is Track & { features: DiscoveryFeatures } {
+	return track.features?.energy != null
+}
+
+function buildProfileVectors(
+	profiles: ReadonlyArray<TrackFeatures & { features: DiscoveryFeatures }>,
+	{
+		moodDescriptors,
+		clamp,
+	}: Pick<DiscoverySources, 'moodDescriptors' | 'clamp'>
+) {
+	const genreDocFreq = new Map<string, number>()
+	for (const { genres } of profiles) {
+		const trackGenres = new Map<string, number>()
+		for (const { name, score } of genres) {
+			if (!moodDescriptors.has(name)) {
+				trackGenres.set(
+					name,
+					Math.max(trackGenres.get(name) ?? 0, score || 0.85)
+				)
+			}
+		}
+		for (const [name, score] of trackGenres) {
+			genreDocFreq.set(name, (genreDocFreq.get(name) ?? 0) + score)
+		}
+	}
+	if (genreDocFreq.size === 0) {
+		for (const { genres } of profiles) {
+			for (const { name, score } of genres) {
+				genreDocFreq.set(name, (genreDocFreq.get(name) ?? 0) + (score || 0.85))
+			}
+		}
+	}
+
+	const rankedGenres = [...genreDocFreq.entries()]
+	rankedGenres.sort((a, b) => b[1] - a[1])
+	const topGenreTokens = rankedGenres.slice(0, 8).map(([name]) => name)
+	return profiles.map(({ features, genres }) => {
+		const trackGenres = new Set(genres.map((genre) => genre.name))
+		return [
+			...topGenreTokens.map((token) => (trackGenres.has(token) ? 0.35 : 0)),
+			(features.energy ?? 50) / 100,
+			(features.valence ?? 50) / 100,
+			(features.danceability ?? 50) / 100,
+			(features.acousticness ?? 50) / 100,
+			clamp(((firstNonempty(features.tempo) ?? 120) - 50) / 150, 0, 1),
+		]
+	})
+}
+
+function fitProfileClusters(
+	vectors: Array<Array<number>>,
+	maxClusters: number,
+	{
+		pca,
+		createClusterModel,
+	}: Pick<DiscoverySources, 'pca' | 'createClusterModel'>
+) {
+	const projection = pca(
+		vectors,
+		0.85,
+		Math.min(6, firstNonempty(vectors[0]?.length) ?? 4)
+	).projected
+	const projected = projection?.[0]?.length ? projection : vectors
+	let bestModel: ReturnType<DiscoverySources['createClusterModel']> | undefined
+	for (let k = 1; k <= maxClusters; k++) {
+		const model = createClusterModel(k)
+		if (model.fit(projected) && model.bic < (bestModel?.bic ?? Infinity)) {
+			bestModel = model
+		}
+	}
+	return { projected, model: bestModel ?? { k: 1, predict: () => [1] } }
+}
+
+function normalizeGenreProfile(
+	weightByGenre: Map<string, number>,
+	limit: number
+): GenreProfile {
+	const maxWeight = Math.max(...weightByGenre.values(), 1e-6)
+	const weights = [...weightByGenre.entries()]
+	weights.sort((a, b) => b[1] - a[1])
+	return Object.fromEntries(
+		weights
+			.slice(0, limit)
+			.map(([name, weight]) => [name, weight / maxWeight] as const)
+	)
+}
+
+function scoreAudioFeatures(
+	features: DiscoveryFeatures | undefined,
+	means: FeatureMeans
+) {
+	if (features?.energy == null) return 50
+	const diffE = Math.pow(features.energy / 100 - means.e, 2) * 1.8
+	const diffV = Math.pow((features.valence ?? 50) / 100 - means.v, 2) * 1.8
+	const diffT =
+		Math.pow((firstNonempty(features.tempo) ?? 120) / 220 - means.t, 2) * 1.4
+	const diffA = Math.pow((features.acousticness ?? 50) / 100 - means.a, 2) * 1.2
+	const diffD = Math.pow((features.danceability ?? 50) / 100 - means.d, 2) * 0.6
+	return Math.max(
+		0,
+		100 * Math.exp(-(diffE + diffV + diffT + diffA + diffD) * 1.4)
+	)
+}
+
+function scoreGenreProfile(
+	genres: ReadonlyArray<DiscoveryGenre>,
+	profile: GenreProfile
+) {
+	const matches = genres.map(
+		({ name, score }) => (profile[name] ?? 0) * Math.sqrt(score || 0.85)
+	)
+	const peak = Math.max(...matches)
+	const average =
+		matches.reduce((sum, value) => sum + value, 0) / matches.length
+	return (peak * 0.7 + average * 0.3) * 100
+}
 
 async function getComprehensiveKnownArtistsSet(
 	{ getTopItems }: DiscoverySources,
@@ -32,14 +244,14 @@ async function getComprehensiveKnownArtistsSet(
 export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 	vibeType,
 	options,
-	{ discovery, cache, storage, tracks, ui, playlists, genres },
+	{ discovery, cache, storage, tracks, ui, playlists, genres: genreSources },
 	preferences,
 	targets
 ) => {
 	const { discoveryPlaylistSize, discoveryStrictAlbumExclusion } = preferences
 	const { startProcessing, resetButtons, showNotification, setProgress } = ui
 	const { navigateToPlaylist } = playlists
-	const { shuffleArray } = genres
+	const { shuffleArray } = genreSources
 	const {
 		getTopItems,
 		getRecentlyPlayedTracks,
@@ -58,8 +270,6 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 		energyWaveSort,
 	} = discovery
 	const { isHeadless = false } = options
-	let playlistName = ''
-	let playlistDescription = ''
 
 	if (!isHeadless) {
 		startProcessing()
@@ -83,33 +293,31 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 		)
 
 		const albumFingerprintMap = new Map<string, Map<string, string>>()
-		const likedSongsFingerprintMap = new Map()
+		const likedSongsFingerprintMap = new Map<string, Set<string>>()
 
 		allLikedSongs.forEach((song) => {
-			const title = song.name.toLowerCase().trim()
-			if (!likedSongsFingerprintMap.has(title)) {
-				likedSongsFingerprintMap.set(title, new Set<ClientData>())
+			const title = song.name?.toLowerCase().trim()
+			if (title !== undefined) {
+				const artistUrisForTitle =
+					likedSongsFingerprintMap.get(title) ?? new Set<string>()
+				song.artistUris?.forEach((uri) => artistUrisForTitle.add(uri))
+				likedSongsFingerprintMap.set(title, artistUrisForTitle)
 			}
-			const artistUrisForTitle = likedSongsFingerprintMap.get(title)
-			song.artistUris.forEach((uri) => artistUrisForTitle.add(uri))
 
 			const id = song.uri.split(':')[2]
 			const meta = cachedLikedMetadata.get(id)
-			if (meta?.external_ids?.isrc) {
-				song.isrc = meta.external_ids.isrc
-			}
 
 			if (song.albumName) {
 				const cleanAlbum = getCleanTitle(song.albumName)
 				const primaryArtistUri =
-					song.artistUris?.[0] || song.artistName || 'Unknown'
+					firstNonempty(song.artistUris?.[0], song.artistName) ?? 'Unknown'
 				const fingerprint = `${cleanAlbum}|${primaryArtistUri}`
 
-				if (!albumFingerprintMap.has(fingerprint)) {
-					albumFingerprintMap.set(fingerprint, new Map())
-				}
-				const trackIdentifier = song.isrc || song.uri
-				albumFingerprintMap.get(fingerprint).set(trackIdentifier, song.uri)
+				const likedOnAlbum =
+					albumFingerprintMap.get(fingerprint) ?? new Map<string, string>()
+				const isrc = firstNonempty(meta?.external_ids?.isrc, song.isrc)
+				likedOnAlbum.set(isrc ?? song.uri, song.uri)
+				albumFingerprintMap.set(fingerprint, likedOnAlbum)
 			}
 		})
 
@@ -123,85 +331,62 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 		}
 
 		const fetchRadioTracks = async (
-			seedUris,
+			seedUris: ReadonlyArray<string>,
 			earlyStopThreshold = Infinity
 		) => {
-			if (!seedUris || seedUris.length === 0) return []
-			const results = []
+			const results: Array<RadioTrack> = []
 			const CONCURRENCY_LIMIT = 10
 			const queue = [...seedUris]
 			let shouldStop = false
+			let cursor = 0
 
 			const worker = async () => {
-				while (queue.length > 0 && !shouldStop) {
-					const uri = queue.shift()
+				while (cursor < queue.length && !shouldStop) {
+					const uri = queue[cursor++]
 					try {
 						const res = await discovery.fetchRadioSeed(uri)
-						if (!res || !res.ok) continue
-						const data = await res.json()
-						const radioUri = data?.mediaItems?.[0]?.uri
+						if (!res?.ok) continue
+						const data: unknown = await res.json()
+						const radioUri = readRadioPlaylistUri(data)
 						if (!radioUri) continue
 
 						const playlistContents = await discovery.getRadioContents(radioUri)
-						if (playlistContents && playlistContents.items) {
-							playlistContents.items.forEach((t) => {
-								if (t.uri.startsWith('spotify:track:')) {
-									results.push({
-										uri: t.uri,
-										id: t.uri.split(':')[2],
-										trackId: t.uri.split(':')[2],
-										name: t.name,
-										album: t.album
-											? { name: t.album.name, uri: t.album.uri }
-											: null,
-										artists: t.artists.map((a) => ({
-											id: a.uri.split(':')[2],
-											uri: a.uri,
-											name: a.name,
-										})),
-										duration_ms: t.duration.milliseconds,
-										explicit: t.isExplicit || t.explicit,
-										is_playable: t.isPlayable !== false,
-										_seedUri: uri,
-									})
-								}
-							})
-							if (results.length >= earlyStopThreshold) {
-								shouldStop = true
-							}
+						for (const track of readRadioTracks(playlistContents, uri)) {
+							results.push(track)
 						}
-					} catch (e) {}
+						if (results.length >= earlyStopThreshold) shouldStop = true
+					} catch {
+						// Continue with the other seeds when Spotify rejects this one.
+					}
 					await wait(10)
 				}
 			}
 
-			const workers = Array(Math.min(CONCURRENCY_LIMIT, queue.length))
-				.fill(null)
-				.map(() => worker())
+			const workers = Array.from(
+				{ length: Math.min(CONCURRENCY_LIMIT, queue.length) },
+				worker
+			)
 			await Promise.all(workers)
 			return results
 		}
 
-		const fetchRelatedBatch = async (artists, sampleSize) => {
-			const shuffled = shuffleArray<ClientData>(artists).slice(0, sampleSize)
-			const results = new Map()
+		const fetchRelatedBatch = async (
+			artists: Array<ArtistSeed>,
+			sampleSize: number
+		) => {
+			const shuffled = shuffleArray(artists).slice(0, sampleSize)
+			const results = new Map<string, ArtistSeed>()
 			const promises = shuffled.map(async (artist) => {
 				try {
 					const items = await discovery.getRelatedArtists(
 						`spotify:artist:${artist.id}`
 					)
-					if (items) {
-						items.forEach((item) => {
-							if (item.uri) {
-								results.set(item.uri.split(':')[2], {
-									id: item.uri.split(':')[2],
-									uri: item.uri,
-									name: item.profile?.name || item.name || 'Unknown',
-								})
-							}
-						})
+					for (const item of readRelatedArtists(items)) {
+						results.set(item.id, item)
 					}
-				} catch (e) {}
+				} catch {
+					// A missing related-artist list leaves the other seeds available.
+				}
 			})
 			await Promise.all(promises)
 			return Array.from(results.values())
@@ -220,21 +405,23 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 			}
 		})
 
-		let trashSongs = {}
-		let trashArtists = {}
-		try {
-			const sList = discovery.getExternalSetting('TrashSongList')
-			const aList = discovery.getExternalSetting('TrashArtistList')
-			if (sList) trashSongs = JSON.parse(sList)
-			if (aList) trashArtists = JSON.parse(aList)
-		} catch (e) {
+		const getTrashList = (key: 'TrashSongList' | 'TrashArtistList') => {
 			try {
-				trashSongs = JSON.parse(storage.getItem('TrashSongList') || '{}')
-				trashArtists = JSON.parse(storage.getItem('TrashArtistList') || '{}')
-			} catch (ex) {}
+				const external = discovery.getExternalSetting(key)
+				if (external) return readTrashList(external)
+			} catch {
+				// Fall back to the browser-stored list when the external list is invalid.
+			}
+			try {
+				return readTrashList(storage.getItem(key))
+			} catch {
+				return {}
+			}
 		}
 
-		const bannedArtistIds = new Set<ClientData>()
+		const trashSongs = getTrashList('TrashSongList')
+		const trashArtists = getTrashList('TrashArtistList')
+		const bannedArtistIds = new Set<string>()
 		const trashedUris = Object.keys(trashSongs)
 
 		Object.keys(trashArtists).forEach((uri) => {
@@ -256,29 +443,151 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 			const cachedMetaMap = await cache.readTrackMetadata(trashedIds)
 			trashedIds.forEach((id) => {
 				const meta = cachedMetaMap.get(id)
-				if (meta && meta.artists && meta.artists.length > 0) {
-					meta.artists.forEach((a) => {
-						if (a.id) bannedArtistIds.add(a.id)
-					})
-				}
+				meta?.artists?.forEach((a) => {
+					if (a.id) bannedArtistIds.add(a.id)
+				})
 			})
 		}
 
 		knownArtistIds.forEach((id) => bannedArtistIds.delete(id))
 
-		const isTrashFiltered = (track) => {
+		const isTrashFiltered = (track: DiscoveryTrack) => {
 			if (trashSongs[track.uri]) return true
-			const artists = track.artists || track.track?.artists || []
+			const artists = track.artists ?? track.track?.artists ?? []
 			for (const a of artists) {
-				const id = a.id || (a.uri ? a.uri.split(':')[2] : null)
+				const id = firstNonempty(a.id, a.uri?.split(':')[2])
 				if (id && bannedArtistIds.has(id)) return true
 			}
 			return false
 		}
 
+		const mapTrackGenres = (
+			uri: string,
+			genresByUri: ReadonlyMap<string, ReadonlyArray<DiscoveryGenre>>
+		) => {
+			const raw = (genresByUri.get(uri) ?? []).filter(
+				(genre) =>
+					genre.score >= discovery.minimumGenreScore &&
+					!isCountryOnly(genre.name)
+			)
+			return mapAndNormalizeGenres(
+				raw.map(({ name }) => ({ name, source: 'spotify_track' }))
+			).map(({ name }) => ({
+				name: normalizeGenre(name),
+				score: resolveMappedGenreScore(name, raw, 0.5),
+			}))
+		}
+
+		const profileCorpus = async (corpus: Array<CorpusEntry>) => {
+			const corpusTracks = corpus.map((entry) => entry.track)
+			const [audioStats, nativeGenres, tracksWithPopularity] =
+				await Promise.all([
+					getBatchTrackStats(corpusTracks.map(getTrackId).filter(Boolean)),
+					fetchNativeSpotifyTrackGenresBatch(
+						corpusTracks.map((track) => track.uri)
+					),
+					fetchPopularityForMultipleTracks(corpusTracks, null),
+				])
+			const popularityByUri = new Map(
+				tracksWithPopularity.map((track) => [track.uri, track.popularity])
+			)
+			let totalWeight = 0
+			const profiled: Array<ProfiledCorpusEntry> = []
+			for (const item of corpus) {
+				const features = audioStats[getTrackId(item.track)]
+				if (features?.energy == null) continue
+				profiled.push({
+					...item,
+					track: {
+						...item.track,
+						popularity:
+							popularityByUri.get(item.track.uri) ??
+							item.track.popularity ??
+							50,
+					},
+					features,
+					genres: mapTrackGenres(item.track.uri, nativeGenres),
+				})
+				totalWeight += item.weight
+			}
+			for (const item of profiled) item.weight /= totalWeight
+			return profiled
+		}
+
+		const filterRadioCandidates = async (radioTracks: Array<RadioTrack>) => {
+			const recommendedUris = radioTracks.map((track) => track.uri)
+			const isrcByUri = new Map<string, string>()
+			for (let i = 0; i < recommendedUris.length; i += 500) {
+				try {
+					const batch = await fetchCoreMetadataBatch(
+						recommendedUris.slice(i, i + 500)
+					)
+					for (const [uri, meta] of batch) {
+						if (meta.isrc) isrcByUri.set(uri, meta.isrc)
+					}
+				} catch {
+					// A failed metadata batch still permits URI and title exclusions.
+				}
+			}
+			const availability = await Promise.all(
+				radioTracks.map((track) =>
+					isTrackAvailable(track, tracks.getTrackPlayability)
+				)
+			)
+			const seenUris = new Set<string>()
+			const candidates = radioTracks.filter((track, index) => {
+				if (!availability[index] || seenUris.has(track.uri)) return false
+				seenUris.add(track.uri)
+				const isrc = isrcByUri.get(track.uri)
+				if (isrc) track.isrc = isrc
+				if (
+					completeLikedSongUrisSet.has(track.uri) ||
+					(track.isrc && likedIsrcs.has(track.isrc)) ||
+					isTrashFiltered(track)
+				) {
+					return false
+				}
+				const likedArtistUris = likedSongsFingerprintMap.get(
+					track.name.toLowerCase().trim()
+				)
+				return (
+					!likedArtistUris ||
+					!track.artists.some((artist) => likedArtistUris.has(artist.uri))
+				)
+			})
+			return filterLikedAlbums(candidates, likedAlbumFilter)
+		}
+
+		const saveDiscovery = async (
+			type: DiscoveryType,
+			name: string,
+			description: string,
+			selected: Array<DiscoveryTrack & TrackFeatures>,
+			anchorUris: ReadonlySet<string>
+		) => {
+			if (!isHeadless) setProgress('Sorting...')
+			const validForWave = selected.filter(hasAudioEnergy)
+			const others = selected.filter((track) => !hasAudioEnergy(track))
+			const sorted = await energyWaveSort(validForWave, 'wave', { anchorUris })
+			const uris = [...sorted, ...others]
+				.slice(0, discoveryPlaylistSize)
+				.map((track) => track.uri)
+			if (!isHeadless) setProgress('Creating...')
+			const { playlist, wasUpdated } = await targets.savePlaylist(
+				type,
+				description,
+				uris
+			)
+			showNotification(
+				`Playlist "${name}" ${wasUpdated ? 'updated' : 'created'} successfully!`
+			)
+			if (!isHeadless) await navigateToPlaylist(playlist)
+			return 'saved' as const
+		}
+
 		if (vibeType === 'pureDiscovery') {
-			playlistName = 'Pure Discovery'
-			playlistDescription =
+			const playlistName = 'Pure Discovery'
+			const playlistDescription =
 				'Discover tracks from new artists that match your musical taste. Created by BoxsMix.'
 
 			if (!isHeadless) setProgress('Profiling...')
@@ -336,15 +645,16 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				)
 			}
 
-			const activeArtistMap = new Map()
+			const activeArtistMap = new Map<string, ArtistSeed>()
 			shortTermArtists.forEach((a) => activeArtistMap.set(a.id, a))
 			recentLikedSample.forEach((t) => {
-				const aId = t.artistUris?.[0]?.split(':')[2] || t.artists?.[0]?.id
-				if (aId && !activeArtistMap.has(aId))
+				const aId = getPrimaryArtistId(t)
+				if (aId && !activeArtistMap.has(aId)) {
 					activeArtistMap.set(aId, { id: aId })
+				}
 			})
 
-			const foundationalArtistMap = new Map()
+			const foundationalArtistMap = new Map<string, ArtistSeed>()
 			medTermArtists.forEach((a) => {
 				if (!activeArtistMap.has(a.id)) foundationalArtistMap.set(a.id, a)
 			})
@@ -352,9 +662,10 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				if (!activeArtistMap.has(a.id)) foundationalArtistMap.set(a.id, a)
 			})
 			historicalLikedSample.forEach((t) => {
-				const aId = t.artistUris?.[0]?.split(':')[2] || t.artists?.[0]?.id
-				if (aId && !activeArtistMap.has(aId))
+				const aId = getPrimaryArtistId(t)
+				if (aId && !activeArtistMap.has(aId)) {
 					foundationalArtistMap.set(aId, { id: aId })
+				}
 			})
 
 			const activeVibeSeeds = shuffleArray(
@@ -370,7 +681,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 
 			if (!isHeadless) setProgress('Exploring...')
 			const l1Raw = await fetchRelatedBatch(topArtistsForSeeding, 25)
-			let level1 = l1Raw.filter((a) => !knownArtistIds.has(a.id))
+			const level1 = l1Raw.filter((a) => !knownArtistIds.has(a.id))
 			if (level1.length < 12 && topArtistsForSeeding.length > 10) {
 				const extraL1 = await fetchRelatedBatch(topArtistsForSeeding, 40)
 				const seenL1 = new Set(level1.map((a) => a.id))
@@ -385,7 +696,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 			}
 
 			const l2Raw = await fetchRelatedBatch(level1, 20)
-			let level2 = l2Raw.filter((a) => !knownArtistIds.has(a.id))
+			const level2 = l2Raw.filter((a) => !knownArtistIds.has(a.id))
 			if (level2.length < 10 && level1.length > 0) {
 				const extraL2 = await fetchRelatedBatch(level1, 30)
 				const seenL2 = new Set(level2.map((a) => a.id))
@@ -400,7 +711,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 			}
 
 			const l3Raw = await fetchRelatedBatch(level2, 20)
-			let level3 = l3Raw.filter((a) => !knownArtistIds.has(a.id))
+			const level3 = l3Raw.filter((a) => !knownArtistIds.has(a.id))
 			if (level3.length < 10 && level2.length > 0) {
 				const extraL3 = await fetchRelatedBatch(level2, 30)
 				const seenL3 = new Set(level3.map((a) => a.id))
@@ -415,7 +726,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 			}
 
 			const l4Raw = await fetchRelatedBatch(level3, 15)
-			let level4 = l4Raw.filter((a) => !knownArtistIds.has(a.id))
+			const level4 = l4Raw.filter((a) => !knownArtistIds.has(a.id))
 			if (level4.length < 5 && level3.length > 0) {
 				const extraL4 = await fetchRelatedBatch(level3, 25)
 				const seenL4 = new Set(level4.map((a) => a.id))
@@ -429,25 +740,25 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 					})
 			}
 
-			const directTracks = []
-			const processedArtistIds = new Set<ClientData>()
+			const directTracks: Array<DiscoveryCandidate> = []
+			const processedArtistIds = new Set<string>()
 
-			async function fillQuotaFromPool(pool, quota) {
+			async function fillQuotaFromPool(pool: Array<ArtistSeed>, quota: number) {
 				if (quota <= 0 || pool.length === 0) return 0
 				const queue = shuffleArray([...pool])
 				let filled = 0
+				let cursor = 0
 
 				const CONCURRENCY_LIMIT = 15
 				const worker = async () => {
-					while (queue.length > 0) {
-						if (filled >= quota) break
-
-						const artist = queue.shift()
+					while (cursor < queue.length && filled < quota) {
+						const artist = queue[cursor++]
 						if (
 							knownArtistIds.has(artist.id) ||
 							processedArtistIds.has(artist.id)
-						)
+						) {
 							continue
+						}
 						processedArtistIds.add(artist.id)
 
 						try {
@@ -455,31 +766,8 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 								`spotify:artist:${artist.id}`
 							)
 
-							const topTracks =
-								res?.data?.artistUnion?.discography?.topTracks?.items
-
-							if (topTracks && topTracks.length > 0) {
-								const mappedCandidates = topTracks.map((item) => {
-									const t = item.track
-									return {
-										uri: t.uri,
-										id: t.uri.split(':')[2],
-										name: t.name,
-										album: t.albumOfTrack
-											? { name: t.albumOfTrack.name, uri: t.albumOfTrack.uri }
-											: null,
-										artists:
-											t.artists?.items?.map((a) => ({
-												id: a.uri.split(':')[2],
-												uri: a.uri,
-												name: a.profile?.name || 'Unknown',
-											})) || [],
-										duration_ms: t.duration?.totalMilliseconds || 0,
-										playcount: parseInt(t.playcount, 10) || 0,
-										is_playable: t.playability?.playable !== false,
-									}
-								})
-
+							const mappedCandidates = readArtistTopTracks(res)
+							if (mappedCandidates.length > 0) {
 								const availabilityChecks = await Promise.all(
 									mappedCandidates.map((t) =>
 										isTrackAvailable(t, tracks.getTrackPlayability)
@@ -494,7 +782,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 										availabilityChecks[i] &&
 										!isTrashFiltered(t)
 									) {
-										const hasKnownArtist = (t.artists || []).some((a) =>
+										const hasKnownArtist = t.artists.some((a) =>
 											knownArtistIds.has(a.id)
 										)
 										if (!hasKnownArtist) {
@@ -525,41 +813,44 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 									filled++
 								}
 							}
-						} catch (e) {}
+						} catch {
+							// Try another artist when Spotify cannot return this one.
+						}
 					}
 				}
 
-				const workers = Array(Math.min(CONCURRENCY_LIMIT, queue.length))
-					.fill(null)
-					.map(() => worker())
+				const workers = Array.from(
+					{ length: Math.min(CONCURRENCY_LIMIT, queue.length) },
+					worker
+				)
 				await Promise.all(workers)
 				return filled
 			}
 
 			if (!isHeadless) setProgress('Picking...')
 			const directCandidateTarget = 40
-			let l4Pct = Math.random() * (0.1 - 0.05) + 0.05
-			let l3Pct = Math.random() * (0.5 - 0.35) + 0.35
-			let l2Pct = Math.random() * (0.3 - 0.2) + 0.2
-			let targetL4 = Math.round(directCandidateTarget * l4Pct)
-			let targetL3 = Math.round(directCandidateTarget * l3Pct)
-			let targetL2 = Math.round(directCandidateTarget * l2Pct)
-			let targetL1 = Math.max(
+			const l4Pct = Math.random() * (0.1 - 0.05) + 0.05
+			const l3Pct = Math.random() * (0.5 - 0.35) + 0.35
+			const l2Pct = Math.random() * (0.3 - 0.2) + 0.2
+			const targetL4 = Math.round(directCandidateTarget * l4Pct)
+			const targetL3 = Math.round(directCandidateTarget * l3Pct)
+			const targetL2 = Math.round(directCandidateTarget * l2Pct)
+			const targetL1 = Math.max(
 				0,
 				directCandidateTarget - targetL4 - targetL3 - targetL2
 			)
 
-			let filledL4 = await fillQuotaFromPool(level4, targetL4)
-			let deficitL4 = targetL4 - filledL4
+			const filledL4 = await fillQuotaFromPool(level4, targetL4)
+			const deficitL4 = targetL4 - filledL4
 
-			let filledL3 = await fillQuotaFromPool(level3, targetL3 + deficitL4)
-			let deficitL3 = targetL3 + deficitL4 - filledL3
+			const filledL3 = await fillQuotaFromPool(level3, targetL3 + deficitL4)
+			const deficitL3 = targetL3 + deficitL4 - filledL3
 
-			let filledL2 = await fillQuotaFromPool(level2, targetL2 + deficitL3)
-			let deficitL2 = targetL2 + deficitL3 - filledL2
+			const filledL2 = await fillQuotaFromPool(level2, targetL2 + deficitL3)
+			const deficitL2 = targetL2 + deficitL3 - filledL2
 
-			let filledL1 = await fillQuotaFromPool(level1, targetL1 + deficitL2)
-			let deficitL1 = targetL1 + deficitL2 - filledL1
+			const filledL1 = await fillQuotaFromPool(level1, targetL1 + deficitL2)
+			const deficitL1 = targetL1 + deficitL2 - filledL1
 
 			if (deficitL1 > 0) {
 				await fillQuotaFromPool(level2, deficitL1)
@@ -572,12 +863,15 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				fallbackListA: Array<{ id: string }>,
 				fallbackListB: Array<{ id: string }>
 			) => {
-				if (primaryList && primaryList.length > 0)
+				if (primaryList.length > 0) {
 					return shuffleArray(primaryList).slice(0, seedCount)
-				if (fallbackListA && fallbackListA.length > 0)
+				}
+				if (fallbackListA.length > 0) {
 					return shuffleArray(fallbackListA).slice(0, seedCount)
-				if (fallbackListB && fallbackListB.length > 0)
+				}
+				if (fallbackListB.length > 0) {
 					return shuffleArray(fallbackListB).slice(0, seedCount)
+				}
 				return []
 			}
 
@@ -595,7 +889,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 			]
 			const rawApiTracks = await fetchRadioTracks(allRadioSeeds, 300)
 
-			let apiRecommendedTracks = []
+			let apiRecommendedTracks: Array<RadioTrack> = []
 			if (rawApiTracks.length > 0) {
 				const availabilityChecks = await Promise.all(
 					rawApiTracks.map((track) =>
@@ -603,7 +897,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 					)
 				)
 
-				const seenApiUris = new Set<ClientData>()
+				const seenApiUris = new Set<string>()
 				apiRecommendedTracks = rawApiTracks.filter((track, index) => {
 					if (!availabilityChecks[index]) return false
 					if (seenApiUris.has(track.uri)) return false
@@ -623,8 +917,8 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 
 			if (!isHeadless) setProgress('Combining...')
 
-			let allCandidates = []
-			const uniqueUriSet = new Set<ClientData>()
+			let allCandidates: Array<DiscoveryCandidate> = []
+			const uniqueUriSet = new Set<string>()
 
 			for (const t of directTracks) {
 				if (!uniqueUriSet.has(t.uri)) {
@@ -644,52 +938,33 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				if (track.album?.name) {
 					const cleanAlbum = getCleanTitle(track.album.name)
 					const primaryArtistUri =
-						track.artists?.[0]?.uri || track.artists?.[0]?.name || 'Unknown'
+						firstNonempty(track.artists[0]?.uri, track.artists[0]?.name) ??
+						'Unknown'
 					const fingerprint = `${cleanAlbum}|${primaryArtistUri}`
 
 					const likedOnAlbum = albumFingerprintMap.get(fingerprint)
-					if (likedOnAlbum) {
-						if (discoveryStrictAlbumExclusion && likedOnAlbum.size >= 1) {
-							return false
-						} else if (
-							!discoveryStrictAlbumExclusion &&
-							likedOnAlbum.size >= 2
-						) {
-							return false
-						} else if (
-							!discoveryStrictAlbumExclusion &&
-							likedOnAlbum.size === 1
-						) {
-							const likedUri = likedOnAlbum.values().next().value
-							const likedId = likedUri ? likedUri.split(':')[2] : null
-							const meta = likedId ? cachedLikedMetadata.get(likedId) : null
-							if (
-								meta &&
-								meta.popularity !== undefined &&
-								meta.popularity !== null &&
-								meta.popularity < 75
-							) {
-								return false
-							}
-						}
+					if (
+						likedOnAlbum &&
+						shouldExcludeAlbum(likedOnAlbum.values(), likedAlbumFilter)
+					) {
+						return false
 					}
 				}
 				return true
 			})
 
-			if (allCandidates.length === 0)
+			if (allCandidates.length === 0) {
 				throw new Error(
 					'Could not find enough tracks matching discovery criteria.'
 				)
+			}
 
 			if (!isHeadless) setProgress('Evaluating...')
 
 			const profileTrackIds = [
-				...new Set(tracksToProfile.map((t) => t.id || t.uri.split(':')[2])),
+				...new Set(tracksToProfile.map(getTrackId)),
 			].filter(Boolean)
-			const candidateTrackIds = allCandidates
-				.map((t) => t.id || t.uri.split(':')[2])
-				.filter(Boolean)
+			const candidateTrackIds = allCandidates.map(getTrackId).filter(Boolean)
 			const allUrisForGenres = [
 				...new Set([
 					...tracksToProfile.map((t) => t.uri),
@@ -702,129 +977,40 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				fetchNativeSpotifyTrackGenresBatch(allUrisForGenres),
 			])
 
-			const assignGenres = (t) => {
-				const raw = (nativeGenresMap.get(t.uri) || []).filter(
-					(g) =>
-						g.score >= discovery.minimumGenreScore && !isCountryOnly(g.name)
-				)
-				const mapped = mapAndNormalizeGenres(
-					raw.map((g) => ({ name: g.name, source: 'spotify_track' }))
-				)
-				t.genres = mapped.map((m) => ({
-					name: normalizeGenre(m.name),
-					score: resolveMappedGenreScore(m.name, raw, 0.5),
+			const validProfiling = tracksToProfile
+				.map((track) => ({
+					...track,
+					features: allAudioStats[getTrackId(track)],
+					genres: mapTrackGenres(track.uri, nativeGenresMap),
 				}))
-			}
-
-			tracksToProfile.forEach((t) => {
-				t.features = allAudioStats[t.id || t.uri.split(':')[2]]
-				assignGenres(t)
-			})
-
-			const validProfiling = tracksToProfile.filter(
-				(t) => t.features && t.features.energy != null
-			)
-
-			const genreDocFreq = new Map()
-			validProfiling.forEach((t) => {
-				const trackGenreMap = new Map()
-				;(t.genres || []).forEach((g) => {
-					if (!discovery.moodDescriptors.has(g.name)) {
-						trackGenreMap.set(
-							g.name,
-							Math.max(trackGenreMap.get(g.name) || 0, g.score || 0.85)
-						)
-					}
-				})
-				trackGenreMap.forEach((score, name) => {
-					genreDocFreq.set(name, (genreDocFreq.get(name) || 0) + score)
-				})
-			})
-
-			if (genreDocFreq.size === 0) {
-				validProfiling.forEach((t) => {
-					;(t.genres || []).forEach((g) => {
-						genreDocFreq.set(
-							g.name,
-							(genreDocFreq.get(g.name) || 0) + (g.score || 0.85)
-						)
-					})
-				})
-			}
-
-			const topGenreTokens = Array.from(genreDocFreq.entries())
-				.sort((a, b) => b[1] - a[1])
-				.slice(0, 8)
-				.map((e) => e[0])
-
-			const dataVectors = validProfiling.map((t) => {
-				const f = t.features
-				const trackGenreSet = new Set<ClientData>(
-					(t.genres || []).map((g) => g.name)
-				)
-				const genreDims = topGenreTokens.map((token) =>
-					trackGenreSet.has(token) ? 0.35 : 0.0
-				)
-				return [
-					...genreDims,
-					(f.energy ?? 50) / 100,
-					(f.valence ?? 50) / 100,
-					(f.danceability ?? 50) / 100,
-					(f.acousticness ?? 50) / 100,
-					discovery.clamp(((f.tempo || 120) - 50) / 150, 0, 1),
-				]
-			})
-
-			const pcaResult = discovery.pca(
-				dataVectors,
-				0.85,
-				Math.min(6, dataVectors[0]?.length || 4)
-			)
-			let projected = pcaResult.projected
-			if (
-				!projected ||
-				projected.length === 0 ||
-				!projected[0] ||
-				projected[0].length === 0
-			) {
-				projected = dataVectors
-			}
-
-			let maxK =
+				.filter(hasAudioEnergy)
+			const maxClusters =
 				validProfiling.length < 25
 					? 1
 					: Math.min(3, Math.max(1, Math.floor(validProfiling.length / 15)))
-			let bestGMM = null
-			let bestBIC = Infinity
+			const { projected, model } = fitProfileClusters(
+				buildProfileVectors(validProfiling, discovery),
+				maxClusters,
+				discovery
+			)
 
-			for (let k = 1; k <= maxK; k++) {
-				const gmm = discovery.createClusterModel(k)
-				if (gmm.fit(projected)) {
-					if (gmm.bic < bestBIC) {
-						bestBIC = gmm.bic
-						bestGMM = gmm
-					}
-				}
-			}
-
-			if (!bestGMM) bestGMM = { k: 1, predict: () => [1.0] }
-
-			let exemplars = []
-			for (let c = 0; c < bestGMM.k; c++) {
+			let exemplars: Array<Exemplar> = []
+			for (let c = 0; c < model.k; c++) {
 				let clusterWeight = 0
-				const members = []
+				const members: Array<ClusterMember<(typeof validProfiling)[number]>> =
+					[]
 				validProfiling.forEach((item, i) => {
-					const resps = bestGMM.predict(projected[i])
+					const resps = model.predict(projected[i])
 					const w = resps[c]
 					clusterWeight += w
-					members.push({ item, weight: w, resp: resps[c] })
+					members.push({ item, weight: w, resp: resps[c], normWeight: 0 })
 				})
 
 				if (clusterWeight <= 0.01) continue
 				members.forEach((m) => (m.normWeight = m.weight / clusterWeight))
 
 				const featureMeans = { e: 0, v: 0, d: 0, a: 0, t: 0 }
-				const genreWeights = new Map()
+				const genreWeights = new Map<string, number>()
 				let momentumScore = 0
 
 				members.forEach((m) => {
@@ -833,13 +1019,14 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 					featureMeans.v += ((f.valence ?? 50) / 100) * m.normWeight
 					featureMeans.d += ((f.danceability ?? 50) / 100) * m.normWeight
 					featureMeans.a += ((f.acousticness ?? 50) / 100) * m.normWeight
-					featureMeans.t += ((f.tempo || 120) / 220) * m.normWeight
+					featureMeans.t +=
+						((firstNonempty(f.tempo) ?? 120) / 220) * m.normWeight
 
-					;(m.item.genres || []).forEach((g) => {
+					m.item.genres.forEach((g) => {
 						if (!discovery.moodDescriptors.has(g.name)) {
 							genreWeights.set(
 								g.name,
-								(genreWeights.get(g.name) || 0) +
+								(genreWeights.get(g.name) ?? 0) +
 									(g.score || 0.85) * m.normWeight
 							)
 						}
@@ -852,23 +1039,17 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 
 				if (genreWeights.size === 0) {
 					members.forEach((m) => {
-						;(m.item.genres || []).forEach((g) => {
+						m.item.genres.forEach((g) => {
 							genreWeights.set(
 								g.name,
-								(genreWeights.get(g.name) || 0) +
+								(genreWeights.get(g.name) ?? 0) +
 									(g.score || 0.85) * m.normWeight
 							)
 						})
 					})
 				}
 
-				const maxGWeight = Math.max(...genreWeights.values(), 1e-6)
-				const genreProfile = Object.fromEntries(
-					Array.from(genreWeights.entries())
-						.sort((a, b) => b[1] - a[1])
-						.slice(0, 35)
-						.map(([name, weight]) => [name, weight / maxGWeight])
-				)
+				const genreProfile = normalizeGenreProfile(genreWeights, 35)
 
 				const clusterMass = clusterWeight / (validProfiling.length || 1)
 				exemplars.push({
@@ -877,6 +1058,8 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 					featureMeans,
 					genreProfile,
 					momentumScore,
+					effectiveMass: 0,
+					quota: 0,
 				})
 			}
 
@@ -887,6 +1070,8 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 					featureMeans: { e: 0.5, v: 0.5, d: 0.5, a: 0.5, t: 0.54 },
 					genreProfile: {},
 					momentumScore: 1.0,
+					effectiveMass: 0,
+					quota: 0,
 				})
 			}
 
@@ -900,7 +1085,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 					viableExemplars.length < exemplars.length
 				) {
 					exemplars = viableExemplars
-					let totalViableMass = exemplars.reduce((sum, e) => sum + e.mass, 0)
+					const totalViableMass = exemplars.reduce((sum, e) => sum + e.mass, 0)
 					exemplars.forEach((e) => (e.mass /= totalViableMass))
 				} else if (viableExemplars.length === 0) {
 					exemplars.sort((a, b) => b.mass - a.mass)
@@ -958,70 +1143,36 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				assignedTotal++
 			}
 
-			const candidatesWithFeatures = allCandidates.map((t) => {
-				const withFeat = {
-					...t,
-					features: allAudioStats[t.id || t.uri.split(':')[2]],
-				}
-				assignGenres(withFeat)
-				return withFeat
-			})
-			const candidatesWithPop = await fetchPopularityForMultipleTracks(
+			const candidatesWithFeatures = allCandidates.map((track) => ({
+				...track,
+				features: allAudioStats[getTrackId(track)],
+				genres: mapTrackGenres(track.uri, nativeGenresMap),
+			}))
+			const populatedCandidates = await fetchPopularityForMultipleTracks(
 				candidatesWithFeatures,
 				null
 			)
 
-			const scoreAgainstExemplar = (track, exemplar) => {
-				const f = track.features
-				let vibeScore = 50
-				if (f && f.energy != null) {
-					const e = f.energy / 100
-					const v = (f.valence ?? 50) / 100
-					const d = (f.danceability ?? 50) / 100
-					const a = (f.acousticness ?? 50) / 100
-					const t = (f.tempo || 120) / 220
-
-					const diffE = Math.pow(e - exemplar.featureMeans.e, 2) * 1.8
-					const diffV = Math.pow(v - exemplar.featureMeans.v, 2) * 1.8
-					const diffT = Math.pow(t - exemplar.featureMeans.t, 2) * 1.4
-					const diffA = Math.pow(a - exemplar.featureMeans.a, 2) * 1.2
-					const diffD = Math.pow(d - exemplar.featureMeans.d, 2) * 0.6
-
-					vibeScore = Math.max(
-						0,
-						100 * Math.exp(-(diffE + diffV + diffT + diffA + diffD) * 1.4)
-					)
-				}
-
-				let genreScore = 50
-				const candidateMusicalGenres = (track.genres || []).filter(
-					(g) => !discovery.moodDescriptors.has(g.name)
+			const scoreAgainstExemplar = (
+				track: TrackFeatures,
+				exemplar: Exemplar
+			) => {
+				const vibeScore = scoreAudioFeatures(
+					track.features,
+					exemplar.featureMeans
 				)
-				const genresToScore =
-					candidateMusicalGenres.length > 0
-						? candidateMusicalGenres
-						: track.genres
 
-				if (genresToScore && genresToScore.length > 0) {
-					const matches = genresToScore.map(
-						(g) =>
-							(exemplar.genreProfile[g.name] || 0) * Math.sqrt(g.score || 0.85)
-					)
-					if (matches.length > 0) {
-						const peak = Math.max(...matches)
-						const avg =
-							matches.reduce((sum, val) => sum + val, 0) / matches.length
-						genreScore = (peak * 0.7 + avg * 0.3) * 100
-					}
-					return candidateMusicalGenres.length > 0
-						? vibeScore * 0.5 + genreScore * 0.5
-						: vibeScore
-				} else {
-					return vibeScore
-				}
+				const musicalGenres = track.genres.filter(
+					(genre) => !discovery.moodDescriptors.has(genre.name)
+				)
+				if (musicalGenres.length === 0) return vibeScore
+				return (
+					vibeScore * 0.5 +
+					scoreGenreProfile(musicalGenres, exemplar.genreProfile) * 0.5
+				)
 			}
 
-			candidatesWithPop.forEach((t) => {
+			const candidatesWithPop = populatedCandidates.map((t) => {
 				let bestScore = -1
 				let bestClusterId = exemplars[0].id
 
@@ -1041,17 +1192,21 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 					bestScore += Math.max(0, (45 - t.popularity) * 0.22)
 				}
 
-				t.assignedClusterId = bestClusterId
-				t.finalScore = Math.min(100, Math.max(0, bestScore))
+				const finalScore = Math.min(100, Math.max(0, bestScore))
 				const fuzz = 0.85 + Math.random() * 0.3
-				t.lotteryWeight = Math.pow(Math.max(0.1, t.finalScore * fuzz), 2)
+				return {
+					...t,
+					assignedClusterId: bestClusterId,
+					finalScore,
+					lotteryWeight: Math.pow(Math.max(0.1, finalScore * fuzz), 2),
+				}
 			})
 
 			if (!isHeadless) setProgress('Selecting...')
-			const finalSelected = []
-			const seenArtists = new Set<ClientData>()
-			const seenAlbums = new Set<ClientData>()
-			const anchorClusterSelectedUris = new Set<ClientData>()
+			const finalSelected: Array<(typeof candidatesWithPop)[number]> = []
+			const seenArtists = new Set<string>()
+			const seenAlbums = new Set<string>()
+			const anchorClusterSelectedUris = new Set<string>()
 
 			for (const cluster of exemplars) {
 				const clusterCandidates = candidatesWithPop.filter(
@@ -1079,13 +1234,11 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 					const track = clusterCandidates[selectedIdx]
 					clusterCandidates.splice(selectedIdx, 1)
 
-					const albumIdentifier =
-						track.album?.id ||
-						track.album?.uri ||
-						track.album?.name?.toLowerCase().trim() ||
+					const albumIdentifier = firstNonempty(
+						getAlbumKey(track),
 						track.albumName?.toLowerCase().trim()
-					const allArtistIds =
-						track.artists?.map((a) => a.id || a.uri).filter(Boolean) || []
+					)
+					const allArtistIds = getArtistKeys(track)
 					if (allArtistIds.length === 0 && track.artistName) {
 						allArtistIds.push(track.artistName.toLowerCase().trim())
 					}
@@ -1126,22 +1279,21 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 
 				for (const candidate of remainingPool) {
 					if (finalSelected.length >= targetPlaylistCount) break
-					const allArtistIds =
-						candidate.artists?.map((a) => a.id || a.uri).filter(Boolean) || []
+					const allArtistIds = getArtistKeys(candidate)
 					if (allArtistIds.length === 0 && candidate.artistName) {
 						allArtistIds.push(candidate.artistName.toLowerCase().trim())
 					}
-					const albumIdentifier =
-						candidate.album?.id ||
-						candidate.album?.uri ||
-						candidate.album?.name?.toLowerCase().trim() ||
+					const albumIdentifier = firstNonempty(
+						getAlbumKey(candidate),
 						candidate.albumName?.toLowerCase().trim()
+					)
 
 					if (
 						allArtistIds.some((id) => seenArtists.has(id)) ||
 						(albumIdentifier && seenAlbums.has(albumIdentifier))
-					)
+					) {
 						continue
+					}
 
 					allArtistIds.forEach((id) => seenArtists.add(id))
 					if (albumIdentifier) seenAlbums.add(albumIdentifier)
@@ -1165,8 +1317,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 					})
 					for (const candidate of anyRemaining) {
 						if (finalSelected.length >= targetPlaylistCount) break
-						const allArtistIds =
-							candidate.artists?.map((a) => a.id || a.uri).filter(Boolean) || []
+						const allArtistIds = getArtistKeys(candidate)
 						if (allArtistIds.some((id) => seenArtists.has(id))) continue
 						allArtistIds.forEach((id) => seenArtists.add(id))
 						finalSelected.push(candidate)
@@ -1185,43 +1336,18 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				}
 			}
 
-			const tracksToSort = finalSelected.slice(0, targetPlaylistCount)
-
-			if (!isHeadless) setProgress('Sorting...')
-			const validForWave = tracksToSort.filter(
-				(t) => t.features && t.features.energy != null
-			)
-			const others = tracksToSort.filter(
-				(t) => !t.features || t.features.energy == null
-			)
-
-			const sortedTracks = await energyWaveSort(validForWave, 'wave', {
-				anchorUris: anchorClusterSelectedUris,
-			})
-			const finalTracks = [...sortedTracks, ...others].slice(
-				0,
-				discoveryPlaylistSize
-			)
-
-			const trackUris = finalTracks.map((track) => track.uri)
-
-			if (!isHeadless) setProgress('Creating...')
-			const { playlist: newPlaylist, wasUpdated } = await targets.savePlaylist(
+			return await saveDiscovery(
 				vibeType,
+				playlistName,
 				playlistDescription,
-				trackUris
+				finalSelected.slice(0, targetPlaylistCount),
+				anchorClusterSelectedUris
 			)
-
-			showNotification(
-				`Playlist "${playlistName}" ${wasUpdated ? 'updated' : 'created'} successfully!`
-			)
-			if (!isHeadless) await navigateToPlaylist(newPlaylist)
-			return 'saved'
 		}
 
 		if (vibeType === 'recommendRecentVibe') {
-			playlistName = 'Discovery: Recent Taste'
-			playlistDescription =
+			const playlistName = 'Discovery: Recent Taste'
+			const playlistDescription =
 				'Discover tracks matching your multi-genre recent vibe. Created by BoxsMix.'
 
 			if (!isHeadless) setProgress('Profiling...')
@@ -1241,14 +1367,15 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 			const poolLikes =
 				recentLikes.length >= 15 ? recentLikes : allLikedSongs.slice(0, 50)
 
-			const corpusMap = new Map()
-			const playOccurrenceMap = new Map()
-			playedTracksRaw.forEach((t) => {
-				if (t?.uri)
-					playOccurrenceMap.set(t.uri, (playOccurrenceMap.get(t.uri) || 0) + 1)
-			})
+			const corpusMap = new Map<string, CorpusEntry>()
+			const playOccurrenceMap = new Map<string, number>()
+			for (const { uri } of playedTracksRaw) {
+				if (uri) {
+					playOccurrenceMap.set(uri, (playOccurrenceMap.get(uri) ?? 0) + 1)
+				}
+			}
 
-			const playedTrackUris = new Set<ClientData>()
+			const playedTrackUris = new Set<string>()
 
 			playedTracksRaw.forEach((t, idx) => {
 				if (discovery.isLocal(t.uri)) return
@@ -1256,7 +1383,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				const isLiked =
 					completeLikedSongUrisSet.has(t.uri) ||
 					(t.isrc && likedIsrcs.has(t.isrc))
-				const playCount = playOccurrenceMap.get(t.uri) || 1
+				const playCount = playOccurrenceMap.get(t.uri) ?? 1
 
 				if (!isLiked && playCount < 2) return
 
@@ -1266,8 +1393,8 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				const repeatMultiplier = playCount >= 2 ? 1.25 : 1.0
 				const addedWeight = 1.4 * recencyRank * repeatMultiplier
 
-				if (corpusMap.has(t.uri)) {
-					const entry = corpusMap.get(t.uri)
+				const entry = corpusMap.get(t.uri)
+				if (entry) {
 					entry.weight += addedWeight
 					entry.isPlayed = true
 				} else {
@@ -1282,10 +1409,11 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 			poolLikes.forEach((t) => {
 				if (discovery.isLocal(t.uri)) return
 				const daysAgo =
-					(now - new Date(t.addedAt || now).getTime()) / (1000 * 60 * 60 * 24)
+					(now - new Date(firstNonempty(t.addedAt) ?? now).getTime()) /
+					(1000 * 60 * 60 * 24)
 				const decayWeight = Math.exp(-0.05 * Math.max(0, daysAgo))
-				if (corpusMap.has(t.uri)) {
-					const entry = corpusMap.get(t.uri)
+				const entry = corpusMap.get(t.uri)
+				if (entry) {
 					entry.weight += decayWeight
 				} else {
 					corpusMap.set(t.uri, {
@@ -1299,8 +1427,8 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 			shortTermTracks.forEach((t, idx) => {
 				if (discovery.isLocal(t.uri)) return
 				const rankWeight = Math.exp(-idx / 30)
-				if (corpusMap.has(t.uri)) {
-					const entry = corpusMap.get(t.uri)
+				const entry = corpusMap.get(t.uri)
+				if (entry) {
 					entry.weight += rankWeight
 				} else {
 					corpusMap.set(t.uri, {
@@ -1312,161 +1440,43 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 			})
 
 			const corpus = Array.from(corpusMap.values())
-			if (corpus.length === 0)
+			if (corpus.length === 0) {
 				throw new Error(
 					'Not enough listening history to build a recent taste profile.'
 				)
+			}
 
-			const corpusTracks = corpus.map((c) => c.track)
-			const corpusTrackIds = corpusTracks
-				.map((t) => t.id || t.uri.split(':')[2])
-				.filter(Boolean)
-			const corpusTrackUris = corpusTracks.map((t) => t.uri)
-
-			const [corpusAudioStats, corpusNativeGenres, corpusTracksWithPop] =
-				await Promise.all([
-					getBatchTrackStats(corpusTrackIds),
-					fetchNativeSpotifyTrackGenresBatch(corpusTrackUris),
-					fetchPopularityForMultipleTracks(corpusTracks, null),
-				])
-
-			const corpusPopMap = new Map(
-				corpusTracksWithPop.map((t) => [t.uri, t.popularity])
-			)
-
-			const validCorpus = []
-			let totalCorpusWeight = 0
-
-			corpus.forEach((item) => {
-				const id = item.track.id || item.track.uri.split(':')[2]
-				const stats = corpusAudioStats[id]
-				if (!stats || stats.energy == null) return
-
-				item.features = stats
-				item.track.popularity =
-					corpusPopMap.get(item.track.uri) ?? item.track.popularity ?? 50
-
-				const rawGenres = (corpusNativeGenres.get(item.track.uri) || []).filter(
-					(g) =>
-						g.score >= discovery.minimumGenreScore && !isCountryOnly(g.name)
-				)
-				const mappedGenres = mapAndNormalizeGenres(
-					rawGenres.map((g) => ({ name: g.name, source: 'spotify_track' }))
-				)
-				item.genres = mappedGenres.map((m) => ({
-					name: normalizeGenre(m.name),
-					score: resolveMappedGenreScore(m.name, rawGenres, 0.5),
-				}))
-
-				validCorpus.push(item)
-				totalCorpusWeight += item.weight
-			})
-
-			if (validCorpus.length === 0)
+			const validCorpus = await profileCorpus(corpus)
+			if (validCorpus.length === 0) {
 				throw new Error('Could not extract audio features for recent tracks.')
-			validCorpus.forEach((item) => (item.weight /= totalCorpusWeight))
-
-			const genreDocFreq = new Map()
-			validCorpus.forEach((item) => {
-				const trackGenreMap = new Map()
-				;(item.genres || []).forEach((g) => {
-					if (!discovery.moodDescriptors.has(g.name)) {
-						trackGenreMap.set(
-							g.name,
-							Math.max(trackGenreMap.get(g.name) || 0, g.score || 0.85)
-						)
-					}
-				})
-				trackGenreMap.forEach((score, name) => {
-					genreDocFreq.set(name, (genreDocFreq.get(name) || 0) + score)
-				})
-			})
-
-			if (genreDocFreq.size === 0) {
-				validCorpus.forEach((item) => {
-					;(item.genres || []).forEach((g) => {
-						genreDocFreq.set(
-							g.name,
-							(genreDocFreq.get(g.name) || 0) + (g.score || 0.85)
-						)
-					})
-				})
 			}
-
-			const topGenreTokens = Array.from(genreDocFreq.entries())
-				.sort((a, b) => b[1] - a[1])
-				.slice(0, 8)
-				.map((e) => e[0])
-
-			const dataVectors = validCorpus.map((item) => {
-				const f = item.features
-				const trackGenreSet = new Set<ClientData>(
-					(item.genres || []).map((g) => g.name)
-				)
-				const genreDims = topGenreTokens.map((token) =>
-					trackGenreSet.has(token) ? 0.35 : 0.0
-				)
-				return [
-					...genreDims,
-					(f.energy ?? 50) / 100,
-					(f.valence ?? 50) / 100,
-					(f.danceability ?? 50) / 100,
-					(f.acousticness ?? 50) / 100,
-					discovery.clamp(((f.tempo || 120) - 50) / 150, 0, 1),
-				]
-			})
-
-			const pcaResult = discovery.pca(
-				dataVectors,
-				0.85,
-				Math.min(6, dataVectors[0]?.length || 4)
-			)
-			let projected = pcaResult.projected
-			if (
-				!projected ||
-				projected.length === 0 ||
-				!projected[0] ||
-				projected[0].length === 0
-			) {
-				projected = dataVectors
-			}
-
-			let maxK =
+			const maxClusters =
 				validCorpus.length < 25
 					? 1
 					: Math.min(3, Math.max(1, Math.floor(validCorpus.length / 15)))
-			let bestGMM = null
-			let bestBIC = Infinity
+			const { projected, model } = fitProfileClusters(
+				buildProfileVectors(validCorpus, discovery),
+				maxClusters,
+				discovery
+			)
 
-			for (let k = 1; k <= maxK; k++) {
-				const gmm = discovery.createClusterModel(k)
-				if (gmm.fit(projected)) {
-					if (gmm.bic < bestBIC) {
-						bestBIC = gmm.bic
-						bestGMM = gmm
-					}
-				}
-			}
-
-			if (!bestGMM) bestGMM = { k: 1, predict: () => [1.0] }
-
-			let clusters = []
-			for (let c = 0; c < bestGMM.k; c++) {
+			let clusters: Array<TasteCluster> = []
+			for (let c = 0; c < model.k; c++) {
 				let clusterWeight = 0
-				const members = []
+				const members: Array<ClusterMember<ProfiledCorpusEntry>> = []
 				validCorpus.forEach((item, i) => {
-					const resps = bestGMM.predict(projected[i])
+					const resps = model.predict(projected[i])
 					const w = item.weight * resps[c]
 					clusterWeight += w
-					members.push({ item, resp: resps[c], weight: w })
+					members.push({ item, resp: resps[c], weight: w, normWeight: 0 })
 				})
 
 				if (clusterWeight <= 0.01) continue
 				members.forEach((m) => (m.normWeight = m.weight / clusterWeight))
 
 				const featureMeans = { e: 0, v: 0, d: 0, a: 0, t: 0 }
-				const genreWeights = new Map()
-				const moodWeights = new Map()
+				const genreWeights = new Map<string, number>()
+				const moodWeights = new Map<string, number>()
 				let momentumScore = 0
 
 				members.forEach((m) => {
@@ -1475,18 +1485,19 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 					featureMeans.v += ((f.valence ?? 50) / 100) * m.normWeight
 					featureMeans.d += ((f.danceability ?? 50) / 100) * m.normWeight
 					featureMeans.a += ((f.acousticness ?? 50) / 100) * m.normWeight
-					featureMeans.t += ((f.tempo || 120) / 220) * m.normWeight
+					featureMeans.t +=
+						((firstNonempty(f.tempo) ?? 120) / 220) * m.normWeight
 
 					m.item.genres.forEach((g) => {
 						if (discovery.moodDescriptors.has(g.name)) {
 							moodWeights.set(
 								g.name,
-								(moodWeights.get(g.name) || 0) + g.score * m.normWeight
+								(moodWeights.get(g.name) ?? 0) + g.score * m.normWeight
 							)
 						} else {
 							genreWeights.set(
 								g.name,
-								(genreWeights.get(g.name) || 0) + g.score * m.normWeight
+								(genreWeights.get(g.name) ?? 0) + g.score * m.normWeight
 							)
 						}
 					})
@@ -1498,28 +1509,19 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 
 				if (genreWeights.size === 0) {
 					members.forEach((m) => {
-						;(m.item.genres || []).forEach((g) => {
+						m.item.genres.forEach((g) => {
 							genreWeights.set(
 								g.name,
-								(genreWeights.get(g.name) || 0) + g.score * m.normWeight
+								(genreWeights.get(g.name) ?? 0) + g.score * m.normWeight
 							)
 						})
 					})
 				}
 
-				const maxGWeight = Math.max(...genreWeights.values(), 1e-6)
-				const normalizedGenreEntries = Array.from(genreWeights.entries())
-					.sort((a, b) => b[1] - a[1])
-					.slice(0, 35)
-					.map(([name, weight]) => [name, weight / maxGWeight])
+				const genreProfile = normalizeGenreProfile(genreWeights, 35)
+				const moodProfile = normalizeGenreProfile(moodWeights, 20)
 
-				const maxMWeight = Math.max(...moodWeights.values(), 1e-6)
-				const normalizedMoodEntries = Array.from(moodWeights.entries())
-					.sort((a, b) => b[1] - a[1])
-					.slice(0, 20)
-					.map(([name, weight]) => [name, weight / maxMWeight])
-
-				const popProfile = new Array(10).fill(0)
+				const popProfile = Array.from({ length: 10 }, () => 0)
 				members.forEach((m) => {
 					const pop = m.item.track.popularity ?? 50
 					const bucket = Math.min(9, Math.floor(pop / 10))
@@ -1529,10 +1531,11 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				clusters.push({
 					id: c,
 					mass: clusterWeight,
+					quota: 0,
 					members,
 					featureMeans,
-					genreProfile: Object.fromEntries(normalizedGenreEntries),
-					moodProfile: Object.fromEntries(normalizedMoodEntries),
+					genreProfile,
+					moodProfile,
 					popProfile,
 					momentumScore,
 				})
@@ -1549,11 +1552,12 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				clusters.push({
 					id: 0,
 					mass: 1.0,
+					quota: 0,
 					members,
 					featureMeans,
 					genreProfile: {},
 					moodProfile: {},
-					popProfile: new Array(10).fill(0.1),
+					popProfile: Array.from({ length: 10 }, () => 0.1),
 					momentumScore: 1.0,
 				})
 			}
@@ -1568,7 +1572,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 					viableClusters.length < clusters.length
 				) {
 					clusters = viableClusters
-					let totalViableMass = clusters.reduce((sum, c) => sum + c.mass, 0)
+					const totalViableMass = clusters.reduce((sum, c) => sum + c.mass, 0)
 					clusters.forEach((c) => (c.mass /= totalViableMass))
 				} else if (viableClusters.length === 0) {
 					clusters.sort((a, b) => b.mass - a.mass)
@@ -1617,15 +1621,14 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 
 			if (!isHeadless) setProgress('Expanding...')
 
-			const clusterSeedMap = new Map()
+			const clusterSeedMap = new Map<number, Array<string>>()
 			const totalTargetSeeds = 32
 
 			await Promise.all(
 				clusters.map(async (cluster) => {
-					const clusterSeedUris = []
-					const sortedMembers = [...cluster.members].sort(
-						(a, b) => b.normWeight - a.normWeight
-					)
+					const clusterSeedUris: Array<string> = []
+					const sortedMembers = [...cluster.members]
+					sortedMembers.sort((a, b) => b.normWeight - a.normWeight)
 
 					const clusterTracks = sortedMembers.map((m) => m.item.track)
 					const deepCuts = clusterTracks.filter(
@@ -1638,32 +1641,34 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 						(t) => !playedTrackUris.has(t.uri)
 					)
 
-					const addTrackSeed = (t) => {
-						if (t && t.uri && !clusterSeedUris.includes(t.uri))
+					const addTrackSeed = (t: DiscoveryTrack) => {
+						if (t.uri && !clusterSeedUris.includes(t.uri)) {
 							clusterSeedUris.push(t.uri)
+						}
 					}
 
 					shuffleArray(playedInCluster).slice(0, 3).forEach(addTrackSeed)
 					shuffleArray(likedInCluster).slice(0, 4).forEach(addTrackSeed)
 					shuffleArray(deepCuts).slice(0, 3).forEach(addTrackSeed)
 
-					const clusterArtists = []
+					const clusterArtists: Array<ArtistSeed> = []
 					clusterTracks.forEach((t) => {
-						const aId = t.artistUris?.[0]?.split(':')[2] || t.artists?.[0]?.id
-						if (aId && !clusterArtists.some((a) => a.id === aId))
+						const aId = getPrimaryArtistId(t)
+						if (aId && !clusterArtists.some((a) => a.id === aId)) {
 							clusterArtists.push({ id: aId })
+						}
 					})
 
 					if (clusterArtists.length > 0) {
 						const l1Raw = await fetchRelatedBatch(clusterArtists, 12)
 						const l1 = l1Raw.filter((a) => !knownArtistIds.has(a.id))
-						let l2 = []
+						let l2: Array<ArtistSeed> = []
 						if (l1.length > 0) {
 							const l2Raw = await fetchRelatedBatch(l1, 12)
 							l2 = l2Raw.filter((a) => !knownArtistIds.has(a.id))
 						}
 
-						const uniqueUnknownsMap = new Map()
+						const uniqueUnknownsMap = new Map<string, ArtistSeed>()
 						;[...l1, ...l2].forEach((a) => {
 							if (!uniqueUnknownsMap.has(a.id)) {
 								uniqueUnknownsMap.set(a.id, a)
@@ -1713,73 +1718,25 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 			]
 			const rawApiTracks = await fetchRadioTracks(uniqueSeedsToFetch, 400)
 
-			if (rawApiTracks.length === 0)
+			if (rawApiTracks.length === 0) {
 				throw new Error(
 					"Spotify Radio API didn't return recommendations. Try again!"
 				)
+			}
 
 			if (!isHeadless) setProgress('Excluding...')
 
-			const recommendedUris = rawApiTracks.map((t) => t.uri)
-			const fetchedRecommendedMetaMap = new Map()
-			for (let i = 0; i < recommendedUris.length; i += 500) {
-				const batch = recommendedUris.slice(i, i + 500)
-				try {
-					const res = await fetchCoreMetadataBatch(batch)
-					res.forEach((val, key) => fetchedRecommendedMetaMap.set(key, val))
-				} catch (e) {}
+			const seedToClusterMap = new Map<string, number>()
+			for (const { uri, clusterId } of allSeededUrisWithCluster) {
+				if (!seedToClusterMap.has(uri)) seedToClusterMap.set(uri, clusterId)
 			}
+			const cleanCandidatePool = await filterRadioCandidates(rawApiTracks)
 
-			rawApiTracks.forEach((t) => {
-				const meta = fetchedRecommendedMetaMap.get(t.uri)
-				if (meta?.isrc) t.isrc = meta.isrc
-			})
-
-			const availabilityChecks = await Promise.all(
-				rawApiTracks.map((track) =>
-					isTrackAvailable(track, tracks.getTrackPlayability)
-				)
-			)
-
-			const seedToClusterMap = new Map()
-			allSeededUrisWithCluster.forEach((s) => {
-				if (!seedToClusterMap.has(s.uri))
-					seedToClusterMap.set(s.uri, s.clusterId)
-			})
-
-			const seenCandidateUris = new Set<ClientData>()
-			const preFilteredTracks = rawApiTracks.filter((track, index) => {
-				if (!availabilityChecks[index]) return false
-				if (seenCandidateUris.has(track.uri)) return false
-				seenCandidateUris.add(track.uri)
-
-				if (completeLikedSongUrisSet.has(track.uri)) return false
-				if (track.isrc && likedIsrcs.has(track.isrc)) return false
-				if (isTrashFiltered(track)) return false
-
-				const title = track.name.toLowerCase().trim()
-				const likedArtistUrisForTitle = likedSongsFingerprintMap.get(title)
-				if (likedArtistUrisForTitle) {
-					const recommendedArtistUris = track.artists.map((a) => a.uri)
-					if (
-						recommendedArtistUris.some((uri) =>
-							likedArtistUrisForTitle.has(uri)
-						)
-					)
-						return false
-				}
-				return true
-			})
-
-			const cleanCandidatePool = await filterLikedAlbums(
-				preFilteredTracks,
-				likedAlbumFilter
-			)
-
-			if (cleanCandidatePool.length === 0)
+			if (cleanCandidatePool.length === 0) {
 				throw new Error(
 					'All recommended tracks were filtered out by existing library rules.'
 				)
+			}
 
 			if (!isHeadless) setProgress('Evaluating...')
 
@@ -1793,17 +1750,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 
 			const evaluatedCandidates = cleanCandidatePool.map((t) => {
 				const stats = candidateStats[t.id]
-				const rawGenres = (candidateGenresMap.get(t.uri) || []).filter(
-					(g) =>
-						g.score >= discovery.minimumGenreScore && !isCountryOnly(g.name)
-				)
-				const mappedGenres = mapAndNormalizeGenres(
-					rawGenres.map((g) => ({ name: g.name, source: 'spotify_track' }))
-				)
-				const genres = mappedGenres.map((m) => ({
-					name: normalizeGenre(m.name),
-					score: resolveMappedGenreScore(m.name, rawGenres, 0.5),
-				}))
+				const genres = mapTrackGenres(t.uri, candidateGenresMap)
 
 				const nativeClusterId =
 					seedToClusterMap.get(t._seedUri) ?? primaryAnchorCluster.id
@@ -1815,63 +1762,34 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				}
 			})
 
-			const candidatesWithPop = await fetchPopularityForMultipleTracks(
+			const populatedCandidates = await fetchPopularityForMultipleTracks(
 				evaluatedCandidates,
 				null
 			)
 
-			const scoreTrackAgainstClusterProfile = (track, cluster) => {
-				const f = track.features
-				let vibeScore = 50
-				if (f && f.energy != null) {
-					const e = f.energy / 100
-					const v = (f.valence ?? 50) / 100
-					const d = (f.danceability ?? 50) / 100
-					const a = (f.acousticness ?? 50) / 100
-					const t = (f.tempo || 120) / 220
-
-					const diffE = Math.pow(e - cluster.featureMeans.e, 2) * 1.8
-					const diffV = Math.pow(v - cluster.featureMeans.v, 2) * 1.8
-					const diffT = Math.pow(t - cluster.featureMeans.t, 2) * 1.4
-					const diffA = Math.pow(a - cluster.featureMeans.a, 2) * 1.2
-					const diffD = Math.pow(d - cluster.featureMeans.d, 2) * 0.6
-
-					vibeScore = Math.max(
-						0,
-						100 * Math.exp(-(diffE + diffV + diffT + diffA + diffD) * 1.4)
-					)
-				}
-
-				const musicalGenres = (track.genres || []).filter(
-					(g) => !discovery.moodDescriptors.has(g.name)
-				)
-				const moodGenres = (track.genres || []).filter((g) =>
-					discovery.moodDescriptors.has(g.name)
+			const scoreTrackAgainstClusterProfile = (
+				track: DiscoveryTrack & TrackFeatures,
+				cluster: TasteCluster
+			) => {
+				const vibeScore = scoreAudioFeatures(
+					track.features,
+					cluster.featureMeans
 				)
 
-				let musicalScore = null
-				if (musicalGenres.length > 0) {
-					const matches = musicalGenres.map(
-						(g) =>
-							(cluster.genreProfile[g.name] || 0) * Math.sqrt(g.score || 0.85)
-					)
-					const peak = Math.max(...matches)
-					const avg =
-						matches.reduce((sum, val) => sum + val, 0) / matches.length
-					musicalScore = (peak * 0.7 + avg * 0.3) * 100
-				}
-
-				let moodScore = null
-				if (moodGenres.length > 0 && cluster.moodProfile) {
-					const matches = moodGenres.map(
-						(g) =>
-							(cluster.moodProfile[g.name] || 0) * Math.sqrt(g.score || 0.85)
-					)
-					const peak = Math.max(...matches)
-					const avg =
-						matches.reduce((sum, val) => sum + val, 0) / matches.length
-					moodScore = (peak * 0.7 + avg * 0.3) * 100
-				}
+				const musicalGenres = track.genres.filter(
+					(genre) => !discovery.moodDescriptors.has(genre.name)
+				)
+				const moodGenres = track.genres.filter((genre) =>
+					discovery.moodDescriptors.has(genre.name)
+				)
+				const musicalScore =
+					musicalGenres.length > 0
+						? scoreGenreProfile(musicalGenres, cluster.genreProfile)
+						: null
+				const moodScore =
+					moodGenres.length > 0
+						? scoreGenreProfile(moodGenres, cluster.moodProfile)
+						: null
 
 				let genreComponent
 				if (musicalScore !== null && moodScore !== null) {
@@ -1886,11 +1804,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 
 				let combinedScore = vibeScore * 0.5 + genreComponent * 0.5
 
-				if (
-					track.popularity !== null &&
-					track.popularity !== undefined &&
-					cluster.popProfile
-				) {
+				if (track.popularity != null) {
 					const bucket = Math.min(9, Math.floor(track.popularity / 10))
 					const popWeight = cluster.popProfile[bucket] || 0
 					combinedScore = combinedScore * 0.85 + popWeight * 15
@@ -1899,16 +1813,16 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				return Math.min(100, Math.max(0, combinedScore))
 			}
 
-			candidatesWithPop.forEach((t) => {
-				let nativeCluster =
-					clusters.find((c) => c.id === t.assignedClusterId) ||
+			const candidatesWithPop = populatedCandidates.map((t) => {
+				const nativeCluster =
+					clusters.find((c) => c.id === t.assignedClusterId) ??
 					primaryAnchorCluster
-				let nativeScore = scoreTrackAgainstClusterProfile(t, nativeCluster)
+				const nativeScore = scoreTrackAgainstClusterProfile(t, nativeCluster)
 				let assignedId = nativeCluster.id
 				let finalScore = nativeScore
 
 				if (clusters.length > 1) {
-					let bestSiblingId = null
+					let bestSiblingId: number | null = null
 					let bestSiblingScore = -1
 					for (const sibling of clusters) {
 						if (sibling.id === nativeCluster.id) continue
@@ -1929,17 +1843,20 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				}
 
 				const fuzz = 0.85 + Math.random() * 0.3
-				t.assignedClusterId = assignedId
-				t.finalScore = finalScore
-				t.lotteryWeight = Math.pow(Math.max(0.1, finalScore * fuzz), 2)
+				return {
+					...t,
+					assignedClusterId: assignedId,
+					finalScore,
+					lotteryWeight: Math.pow(Math.max(0.1, finalScore * fuzz), 2),
+				}
 			})
 
 			if (!isHeadless) setProgress('Selecting...')
 
-			const finalSelected = []
-			const globalSeenArtists = new Set<ClientData>()
-			const globalSeenAlbums = new Set<ClientData>()
-			const anchorClusterSelectedUris = new Set<ClientData>()
+			const finalSelected: Array<(typeof candidatesWithPop)[number]> = []
+			const globalSeenArtists = new Set<string>()
+			const globalSeenAlbums = new Set<string>()
+			const anchorClusterSelectedUris = new Set<string>()
 
 			for (const cluster of clusters) {
 				const clusterCandidates = candidatesWithPop.filter(
@@ -1967,12 +1884,8 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 					const candidate = clusterCandidates[pickIdx]
 					clusterCandidates.splice(pickIdx, 1)
 
-					const albumId =
-						candidate.album?.id ||
-						candidate.album?.uri ||
-						candidate.album?.name?.toLowerCase().trim()
-					const allArtistIds =
-						candidate.artists?.map((a) => a.id || a.uri).filter(Boolean) || []
+					const albumId = getAlbumKey(candidate)
+					const allArtistIds = getArtistKeys(candidate)
 					if (allArtistIds.length === 0 && candidate.artistName) {
 						allArtistIds.push(candidate.artistName.toLowerCase().trim())
 					}
@@ -2003,8 +1916,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 
 				for (const candidate of remainingPool) {
 					if (finalSelected.length >= targetPlaylistCount) break
-					const allArtistIds =
-						candidate.artists?.map((a) => a.id || a.uri).filter(Boolean) || []
+					const allArtistIds = getArtistKeys(candidate)
 					if (allArtistIds.length === 0 && candidate.artistName) {
 						allArtistIds.push(candidate.artistName.toLowerCase().trim())
 					}
@@ -2022,22 +1934,12 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 
 				if (finalSelected.length < targetPlaylistCount) {
 					const secondarySeenArtists = new Set(
-						finalSelected
-							.map(
-								(t) =>
-									t.artists?.[0]?.id ||
-									t.artists?.[0]?.uri ||
-									t.artistName?.toLowerCase().trim()
-							)
-							.filter(Boolean)
+						finalSelected.map(getLeadArtistKey).filter(Boolean)
 					)
 					for (const candidate of remainingPool) {
 						if (finalSelected.length >= targetPlaylistCount) break
 						if (finalSelected.some((s) => s.uri === candidate.uri)) continue
-						const leadArtistId =
-							candidate.artists?.[0]?.id ||
-							candidate.artists?.[0]?.uri ||
-							candidate.artistName?.toLowerCase().trim()
+						const leadArtistId = getLeadArtistKey(candidate)
 						if (leadArtistId && secondarySeenArtists.has(leadArtistId)) continue
 
 						if (leadArtistId) secondarySeenArtists.add(leadArtistId)
@@ -2060,41 +1962,18 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				}
 			}
 
-			if (!isHeadless) setProgress('Sorting...')
-
-			const validForWave = finalSelected.filter(
-				(t) => t.features && t.features.energy != null
-			)
-			const others = finalSelected.filter(
-				(t) => !t.features || t.features.energy == null
-			)
-
-			const sortedTracks = await energyWaveSort(validForWave, 'wave', {
-				anchorUris: anchorClusterSelectedUris,
-			})
-			const finalTracks = [...sortedTracks, ...others].slice(
-				0,
-				targetPlaylistCount
-			)
-			const trackUris = finalTracks.map((track) => track.uri)
-
-			if (!isHeadless) setProgress('Creating...')
-			const { playlist: newPlaylist, wasUpdated } = await targets.savePlaylist(
+			return await saveDiscovery(
 				vibeType,
+				playlistName,
 				playlistDescription,
-				trackUris
+				finalSelected,
+				anchorClusterSelectedUris
 			)
-
-			showNotification(
-				`Playlist "${playlistName}" ${wasUpdated ? 'updated' : 'created'} successfully!`
-			)
-			if (!isHeadless) await navigateToPlaylist(newPlaylist)
-			return 'saved'
 		}
 
 		if (vibeType === 'recommendAllTime') {
-			playlistName = 'Discovery: All-Time Taste'
-			playlistDescription =
+			const playlistName = 'Discovery: All-Time Taste'
+			const playlistDescription =
 				'Discover tracks matching your long-term taste. Created by BoxsMix.'
 
 			if (!isHeadless) setProgress('Profiling...')
@@ -2114,7 +1993,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 			const likedPool =
 				historicalLikes.length >= 20 ? historicalLikes : allLikedSongs
 
-			const corpusMap = new Map()
+			const corpusMap = new Map<string, CorpusEntry>()
 
 			longTermTracks.forEach((t, idx) => {
 				if (discovery.isLocal(t.uri)) return
@@ -2129,8 +2008,9 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				.slice(0, 200)
 				.forEach((t) => {
 					if (discovery.isLocal(t.uri)) return
-					if (corpusMap.has(t.uri)) {
-						corpusMap.get(t.uri).weight += 1.0
+					const entry = corpusMap.get(t.uri)
+					if (entry) {
+						entry.weight += 1.0
 					} else {
 						corpusMap.set(t.uri, {
 							track: t,
@@ -2140,159 +2020,42 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				})
 
 			const corpus = Array.from(corpusMap.values())
-			if (corpus.length === 0)
+			if (corpus.length === 0) {
 				throw new Error(
 					'Not enough listening history to build an all-time taste profile.'
 				)
+			}
 
-			const corpusTracks = corpus.map((c) => c.track)
-			const corpusTrackIds = corpusTracks
-				.map((t) => t.id || t.uri.split(':')[2])
-				.filter(Boolean)
-			const corpusTrackUris = corpusTracks.map((t) => t.uri)
-
-			const [corpusAudioStats, corpusNativeGenres, corpusTracksWithPop] =
-				await Promise.all([
-					getBatchTrackStats(corpusTrackIds),
-					fetchNativeSpotifyTrackGenresBatch(corpusTrackUris),
-					fetchPopularityForMultipleTracks(corpusTracks, null),
-				])
-
-			const corpusPopMap = new Map(
-				corpusTracksWithPop.map((t) => [t.uri, t.popularity])
-			)
-			const validCorpus = []
-			let totalCorpusWeight = 0
-
-			corpus.forEach((item) => {
-				const id = item.track.id || item.track.uri.split(':')[2]
-				const stats = corpusAudioStats[id]
-				if (!stats || stats.energy == null) return
-
-				item.features = stats
-				item.track.popularity =
-					corpusPopMap.get(item.track.uri) ?? item.track.popularity ?? 50
-
-				const rawGenres = (corpusNativeGenres.get(item.track.uri) || []).filter(
-					(g) =>
-						g.score >= discovery.minimumGenreScore && !isCountryOnly(g.name)
-				)
-				const mappedGenres = mapAndNormalizeGenres(
-					rawGenres.map((g) => ({ name: g.name, source: 'spotify_track' }))
-				)
-				item.genres = mappedGenres.map((m) => ({
-					name: normalizeGenre(m.name),
-					score: resolveMappedGenreScore(m.name, rawGenres, 0.5),
-				}))
-
-				validCorpus.push(item)
-				totalCorpusWeight += item.weight
-			})
-
-			if (validCorpus.length === 0)
+			const validCorpus = await profileCorpus(corpus)
+			if (validCorpus.length === 0) {
 				throw new Error('Could not extract audio features for all-time tracks.')
-			validCorpus.forEach((item) => (item.weight /= totalCorpusWeight))
-
-			const genreDocFreq = new Map()
-			validCorpus.forEach((item) => {
-				const trackGenreMap = new Map()
-				;(item.genres || []).forEach((g) => {
-					if (!discovery.moodDescriptors.has(g.name)) {
-						trackGenreMap.set(
-							g.name,
-							Math.max(trackGenreMap.get(g.name) || 0, g.score || 0.85)
-						)
-					}
-				})
-				trackGenreMap.forEach((score, name) => {
-					genreDocFreq.set(name, (genreDocFreq.get(name) || 0) + score)
-				})
-			})
-
-			if (genreDocFreq.size === 0) {
-				validCorpus.forEach((item) => {
-					;(item.genres || []).forEach((g) => {
-						genreDocFreq.set(
-							g.name,
-							(genreDocFreq.get(g.name) || 0) + (g.score || 0.85)
-						)
-					})
-				})
 			}
-
-			const topGenreTokens = Array.from(genreDocFreq.entries())
-				.sort((a, b) => b[1] - a[1])
-				.slice(0, 8)
-				.map((e) => e[0])
-
-			const dataVectors = validCorpus.map((item) => {
-				const f = item.features
-				const trackGenreSet = new Set<ClientData>(
-					(item.genres || []).map((g) => g.name)
-				)
-				const genreDims = topGenreTokens.map((token) =>
-					trackGenreSet.has(token) ? 0.35 : 0.0
-				)
-				return [
-					...genreDims,
-					(f.energy ?? 50) / 100,
-					(f.valence ?? 50) / 100,
-					(f.danceability ?? 50) / 100,
-					(f.acousticness ?? 50) / 100,
-					discovery.clamp(((f.tempo || 120) - 50) / 150, 0, 1),
-				]
-			})
-
-			const pcaResult = discovery.pca(
-				dataVectors,
-				0.85,
-				Math.min(6, dataVectors[0]?.length || 4)
-			)
-			let projected = pcaResult.projected
-			if (
-				!projected ||
-				projected.length === 0 ||
-				!projected[0] ||
-				projected[0].length === 0
-			) {
-				projected = dataVectors
-			}
-
-			let maxK =
+			const maxClusters =
 				validCorpus.length < 30
 					? 1
 					: Math.min(3, Math.max(1, Math.floor(validCorpus.length / 25)))
-			let bestGMM = null
-			let bestBIC = Infinity
+			const { projected, model } = fitProfileClusters(
+				buildProfileVectors(validCorpus, discovery),
+				maxClusters,
+				discovery
+			)
 
-			for (let k = 1; k <= maxK; k++) {
-				const gmm = discovery.createClusterModel(k)
-				if (gmm.fit(projected)) {
-					if (gmm.bic < bestBIC) {
-						bestBIC = gmm.bic
-						bestGMM = gmm
-					}
-				}
-			}
-
-			if (!bestGMM) bestGMM = { k: 1, predict: () => [1.0] }
-
-			let pillars = []
-			for (let c = 0; c < bestGMM.k; c++) {
+			let pillars: Array<TastePillar> = []
+			for (let c = 0; c < model.k; c++) {
 				let clusterWeight = 0
-				const members = []
+				const members: Array<ClusterMember<ProfiledCorpusEntry>> = []
 				validCorpus.forEach((item, i) => {
-					const resps = bestGMM.predict(projected[i])
+					const resps = model.predict(projected[i])
 					const w = item.weight * resps[c]
 					clusterWeight += w
-					members.push({ item, resp: resps[c], weight: w })
+					members.push({ item, resp: resps[c], weight: w, normWeight: 0 })
 				})
 
 				if (clusterWeight <= 0.01) continue
 				members.forEach((m) => (m.normWeight = m.weight / clusterWeight))
 
 				const featureMeans = { e: 0, v: 0, d: 0, a: 0, t: 0 }
-				const genreWeights = new Map()
+				const genreWeights = new Map<string, number>()
 
 				members.forEach((m) => {
 					const f = m.item.features
@@ -2300,13 +2063,14 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 					featureMeans.v += ((f.valence ?? 50) / 100) * m.normWeight
 					featureMeans.d += ((f.danceability ?? 50) / 100) * m.normWeight
 					featureMeans.a += ((f.acousticness ?? 50) / 100) * m.normWeight
-					featureMeans.t += ((f.tempo || 120) / 220) * m.normWeight
+					featureMeans.t +=
+						((firstNonempty(f.tempo) ?? 120) / 220) * m.normWeight
 
 					m.item.genres.forEach((g) => {
 						if (!discovery.moodDescriptors.has(g.name)) {
 							genreWeights.set(
 								g.name,
-								(genreWeights.get(g.name) || 0) + g.score * m.normWeight
+								(genreWeights.get(g.name) ?? 0) + g.score * m.normWeight
 							)
 						}
 					})
@@ -2314,22 +2078,18 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 
 				if (genreWeights.size === 0) {
 					members.forEach((m) => {
-						;(m.item.genres || []).forEach((g) => {
+						m.item.genres.forEach((g) => {
 							genreWeights.set(
 								g.name,
-								(genreWeights.get(g.name) || 0) + g.score * m.normWeight
+								(genreWeights.get(g.name) ?? 0) + g.score * m.normWeight
 							)
 						})
 					})
 				}
 
-				const maxGWeight = Math.max(...genreWeights.values(), 1e-6)
-				const normalizedGenreEntries = Array.from(genreWeights.entries())
-					.sort((a, b) => b[1] - a[1])
-					.slice(0, 35)
-					.map(([name, weight]) => [name, weight / maxGWeight])
+				const genreProfile = normalizeGenreProfile(genreWeights, 35)
 
-				const popProfile = new Array(10).fill(0)
+				const popProfile = Array.from({ length: 10 }, () => 0)
 				members.forEach((m) => {
 					const pop = m.item.track.popularity ?? 50
 					const bucket = Math.min(9, Math.floor(pop / 10))
@@ -2339,9 +2099,10 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				pillars.push({
 					id: c,
 					mass: clusterWeight,
+					quota: 0,
 					members,
 					featureMeans,
-					genreProfile: Object.fromEntries(normalizedGenreEntries),
+					genreProfile,
 					popProfile,
 				})
 			}
@@ -2356,10 +2117,11 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				pillars.push({
 					id: 0,
 					mass: 1.0,
+					quota: 0,
 					members,
 					featureMeans: { e: 0.5, v: 0.5, d: 0.5, a: 0.5, t: 0.54 },
 					genreProfile: {},
-					popProfile: new Array(10).fill(0.1),
+					popProfile: Array.from({ length: 10 }, () => 0.1),
 				})
 			}
 
@@ -2368,7 +2130,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				const viablePillars = pillars.filter((p) => p.mass >= minMassThreshold)
 				if (viablePillars.length > 0 && viablePillars.length < pillars.length) {
 					pillars = viablePillars
-					let totalViableMass = pillars.reduce((sum, p) => sum + p.mass, 0)
+					const totalViableMass = pillars.reduce((sum, p) => sum + p.mass, 0)
 					pillars.forEach((p) => (p.mass /= totalViableMass))
 				} else if (viablePillars.length === 0) {
 					pillars.sort((a, b) => b.mass - a.mass)
@@ -2377,7 +2139,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				}
 			}
 
-			let dominantPillar = pillars.reduce(
+			const dominantPillar = pillars.reduce(
 				(max, p) => (p.mass > max.mass ? p : max),
 				pillars[0]
 			)
@@ -2408,40 +2170,41 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 
 			if (!isHeadless) setProgress('Expanding...')
 
-			const pillarSeedMap = new Map()
+			const pillarSeedMap = new Map<number, Array<string>>()
 			const totalTargetSeeds = 34
 
 			await Promise.all(
 				pillars.map(async (pillar) => {
-					const pillarSeedUris = []
-					const sortedMembers = [...pillar.members].sort(
-						(a, b) => b.normWeight - a.normWeight
-					)
+					const pillarSeedUris: Array<string> = []
+					const sortedMembers = [...pillar.members]
+					sortedMembers.sort((a, b) => b.normWeight - a.normWeight)
 					const pillarTracks = sortedMembers.map((m) => m.item.track)
 
 					const deepCuts = pillarTracks.filter((t) => (t.popularity ?? 50) < 50)
 					const stapleTracks = pillarTracks.slice(0, 15)
 
-					const addTrackSeed = (t) => {
-						if (t && t.uri && !pillarSeedUris.includes(t.uri))
+					const addTrackSeed = (t: DiscoveryTrack) => {
+						if (t.uri && !pillarSeedUris.includes(t.uri)) {
 							pillarSeedUris.push(t.uri)
+						}
 					}
 
 					shuffleArray(stapleTracks).slice(0, 3).forEach(addTrackSeed)
 					shuffleArray(deepCuts).slice(0, 3).forEach(addTrackSeed)
 
-					const pillarArtists = []
+					const pillarArtists: Array<ArtistSeed> = []
 					pillarTracks.forEach((t) => {
-						const aId = t.artistUris?.[0]?.split(':')[2] || t.artists?.[0]?.id
-						if (aId && !pillarArtists.some((a) => a.id === aId))
+						const aId = getPrimaryArtistId(t)
+						if (aId && !pillarArtists.some((a) => a.id === aId)) {
 							pillarArtists.push({ id: aId })
+						}
 					})
 
 					if (pillarArtists.length > 0) {
 						const l1Raw = await fetchRelatedBatch(pillarArtists, 12)
 						const l1 = l1Raw.filter((a) => !knownArtistIds.has(a.id))
-						let l2 = []
-						let l3 = []
+						let l2: Array<ArtistSeed> = []
+						let l3: Array<ArtistSeed> = []
 
 						if (l1.length > 0) {
 							const l2Raw = await fetchRelatedBatch(l1, 12)
@@ -2453,7 +2216,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 							l3 = l3Raw.filter((a) => !knownArtistIds.has(a.id))
 						}
 
-						const uniqueUnknownsMap = new Map()
+						const uniqueUnknownsMap = new Map<string, ArtistSeed>()
 						;[...l1, ...l2, ...l3].forEach((a) => {
 							if (!uniqueUnknownsMap.has(a.id)) {
 								uniqueUnknownsMap.set(a.id, a)
@@ -2504,72 +2267,25 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 			]
 			const rawApiTracks = await fetchRadioTracks(uniqueSeedsToFetch, 350)
 
-			if (rawApiTracks.length === 0)
+			if (rawApiTracks.length === 0) {
 				throw new Error(
 					"Spotify Radio API didn't return recommendations. Try again!"
 				)
+			}
 
 			if (!isHeadless) setProgress('Excluding...')
 
-			const recommendedUris = rawApiTracks.map((t) => t.uri)
-			const fetchedRecommendedMetaMap = new Map()
-			for (let i = 0; i < recommendedUris.length; i += 500) {
-				const batch = recommendedUris.slice(i, i + 500)
-				try {
-					const res = await fetchCoreMetadataBatch(batch)
-					res.forEach((val, key) => fetchedRecommendedMetaMap.set(key, val))
-				} catch (e) {}
+			const seedToPillarMap = new Map<string, number>()
+			for (const { uri, pillarId } of allSeededUrisWithPillar) {
+				if (!seedToPillarMap.has(uri)) seedToPillarMap.set(uri, pillarId)
 			}
+			const cleanCandidatePool = await filterRadioCandidates(rawApiTracks)
 
-			rawApiTracks.forEach((t) => {
-				const meta = fetchedRecommendedMetaMap.get(t.uri)
-				if (meta?.isrc) t.isrc = meta.isrc
-			})
-
-			const availabilityChecks = await Promise.all(
-				rawApiTracks.map((track) =>
-					isTrackAvailable(track, tracks.getTrackPlayability)
-				)
-			)
-
-			const seedToPillarMap = new Map()
-			allSeededUrisWithPillar.forEach((s) => {
-				if (!seedToPillarMap.has(s.uri)) seedToPillarMap.set(s.uri, s.pillarId)
-			})
-
-			const seenCandidateUris = new Set<ClientData>()
-			const preFilteredTracks = rawApiTracks.filter((track, index) => {
-				if (!availabilityChecks[index]) return false
-				if (seenCandidateUris.has(track.uri)) return false
-				seenCandidateUris.add(track.uri)
-
-				if (completeLikedSongUrisSet.has(track.uri)) return false
-				if (track.isrc && likedIsrcs.has(track.isrc)) return false
-				if (isTrashFiltered(track)) return false
-
-				const title = track.name.toLowerCase().trim()
-				const likedArtistUrisForTitle = likedSongsFingerprintMap.get(title)
-				if (likedArtistUrisForTitle) {
-					const recommendedArtistUris = track.artists.map((a) => a.uri)
-					if (
-						recommendedArtistUris.some((uri) =>
-							likedArtistUrisForTitle.has(uri)
-						)
-					)
-						return false
-				}
-				return true
-			})
-
-			const cleanCandidatePool = await filterLikedAlbums(
-				preFilteredTracks,
-				likedAlbumFilter
-			)
-
-			if (cleanCandidatePool.length === 0)
+			if (cleanCandidatePool.length === 0) {
 				throw new Error(
 					'All recommended tracks were already known or filtered out.'
 				)
+			}
 
 			if (!isHeadless) setProgress('Evaluating...')
 
@@ -2583,17 +2299,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 
 			const evaluatedCandidates = cleanCandidatePool.map((t) => {
 				const stats = candidateStats[t.id]
-				const rawGenres = (candidateGenresMap.get(t.uri) || []).filter(
-					(g) =>
-						g.score >= discovery.minimumGenreScore && !isCountryOnly(g.name)
-				)
-				const mappedGenres = mapAndNormalizeGenres(
-					rawGenres.map((g) => ({ name: g.name, source: 'spotify_track' }))
-				)
-				const genres = mappedGenres.map((m) => ({
-					name: normalizeGenre(m.name),
-					score: resolveMappedGenreScore(m.name, rawGenres, 0.5),
-				}))
+				const genres = mapTrackGenres(t.uri, candidateGenresMap)
 
 				const nativePillarId =
 					seedToPillarMap.get(t._seedUri) ?? dominantPillar.id
@@ -2605,67 +2311,30 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				}
 			})
 
-			const candidatesWithPop = await fetchPopularityForMultipleTracks(
+			const populatedCandidates = await fetchPopularityForMultipleTracks(
 				evaluatedCandidates,
 				null
 			)
 
-			const scoreTrackAgainstPillarProfile = (track, pillar) => {
-				const f = track.features
-				let vibeScore = 50
-				if (f && f.energy != null) {
-					const e = f.energy / 100
-					const v = (f.valence ?? 50) / 100
-					const d = (f.danceability ?? 50) / 100
-					const a = (f.acousticness ?? 50) / 100
-					const t = (f.tempo || 120) / 220
-
-					const diffE = Math.pow(e - pillar.featureMeans.e, 2) * 1.8
-					const diffV = Math.pow(v - pillar.featureMeans.v, 2) * 1.8
-					const diffT = Math.pow(t - pillar.featureMeans.t, 2) * 1.4
-					const diffA = Math.pow(a - pillar.featureMeans.a, 2) * 1.2
-					const diffD = Math.pow(d - pillar.featureMeans.d, 2) * 0.6
-
-					vibeScore = Math.max(
-						0,
-						100 * Math.exp(-(diffE + diffV + diffT + diffA + diffD) * 1.4)
-					)
-				}
-
-				let genreScore = 50
-				const candidateMusicalGenres = (track.genres || []).filter(
-					(g) => !discovery.moodDescriptors.has(g.name)
+			const scoreTrackAgainstPillarProfile = (
+				track: DiscoveryTrack & TrackFeatures,
+				pillar: TastePillar
+			) => {
+				const vibeScore = scoreAudioFeatures(
+					track.features,
+					pillar.featureMeans
 				)
-				const genresToScore =
-					candidateMusicalGenres.length > 0
-						? candidateMusicalGenres
-						: track.genres
 
-				if (genresToScore && genresToScore.length > 0) {
-					const matches = genresToScore.map(
-						(g) =>
-							(pillar.genreProfile[g.name] || 0) * Math.sqrt(g.score || 0.85)
-					)
-					if (matches.length > 0) {
-						const peak = Math.max(...matches)
-						const avg =
-							matches.reduce((sum, val) => sum + val, 0) / matches.length
-						genreScore = (peak * 0.7 + avg * 0.3) * 100
-					}
-				} else {
-					genreScore = vibeScore
-				}
-
+				const musicalGenres = track.genres.filter(
+					(genre) => !discovery.moodDescriptors.has(genre.name)
+				)
 				let combinedScore =
-					candidateMusicalGenres.length > 0
-						? vibeScore * 0.5 + genreScore * 0.5
+					musicalGenres.length > 0
+						? vibeScore * 0.5 +
+							scoreGenreProfile(musicalGenres, pillar.genreProfile) * 0.5
 						: vibeScore
 
-				if (
-					track.popularity !== null &&
-					track.popularity !== undefined &&
-					pillar.popProfile
-				) {
+				if (track.popularity != null) {
 					const bucket = Math.min(9, Math.floor(track.popularity / 10))
 					const popWeight = pillar.popProfile[bucket] || 0
 					combinedScore = combinedScore * 0.85 + popWeight * 15
@@ -2674,15 +2343,15 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				return Math.min(100, Math.max(0, combinedScore))
 			}
 
-			candidatesWithPop.forEach((t) => {
-				let nativePillar =
-					pillars.find((p) => p.id === t.assignedPillarId) || dominantPillar
-				let nativeScore = scoreTrackAgainstPillarProfile(t, nativePillar)
+			const candidatesWithPop = populatedCandidates.map((t) => {
+				const nativePillar =
+					pillars.find((p) => p.id === t.assignedPillarId) ?? dominantPillar
+				const nativeScore = scoreTrackAgainstPillarProfile(t, nativePillar)
 				let assignedId = nativePillar.id
 				let finalScore = nativeScore
 
 				if (pillars.length > 1) {
-					let bestSiblingId = null
+					let bestSiblingId: number | null = null
 					let bestSiblingScore = -1
 					for (const sibling of pillars) {
 						if (sibling.id === nativePillar.id) continue
@@ -2703,17 +2372,20 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				}
 
 				const fuzz = 0.85 + Math.random() * 0.3
-				t.assignedPillarId = assignedId
-				t.finalScore = finalScore
-				t.lotteryWeight = Math.pow(Math.max(0.1, finalScore * fuzz), 2)
+				return {
+					...t,
+					assignedPillarId: assignedId,
+					finalScore,
+					lotteryWeight: Math.pow(Math.max(0.1, finalScore * fuzz), 2),
+				}
 			})
 
 			if (!isHeadless) setProgress('Selecting...')
 
-			const finalSelected = []
-			const globalSeenArtists = new Set<ClientData>()
-			const globalSeenAlbums = new Set<ClientData>()
-			const dominantPillarSelectedUris = new Set<ClientData>()
+			const finalSelected: Array<(typeof candidatesWithPop)[number]> = []
+			const globalSeenArtists = new Set<string>()
+			const globalSeenAlbums = new Set<string>()
+			const dominantPillarSelectedUris = new Set<string>()
 
 			for (const pillar of pillars) {
 				const pillarCandidates = candidatesWithPop.filter(
@@ -2741,12 +2413,8 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 					const candidate = pillarCandidates[pickIdx]
 					pillarCandidates.splice(pickIdx, 1)
 
-					const albumId =
-						candidate.album?.id ||
-						candidate.album?.uri ||
-						candidate.album?.name?.toLowerCase().trim()
-					const allArtistIds =
-						candidate.artists?.map((a) => a.id || a.uri).filter(Boolean) || []
+					const albumId = getAlbumKey(candidate)
+					const allArtistIds = getArtistKeys(candidate)
 					if (allArtistIds.length === 0 && candidate.artistName) {
 						allArtistIds.push(candidate.artistName.toLowerCase().trim())
 					}
@@ -2777,8 +2445,7 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 
 				for (const candidate of remainingPool) {
 					if (finalSelected.length >= targetPlaylistCount) break
-					const allArtistIds =
-						candidate.artists?.map((a) => a.id || a.uri).filter(Boolean) || []
+					const allArtistIds = getArtistKeys(candidate)
 					if (allArtistIds.length === 0 && candidate.artistName) {
 						allArtistIds.push(candidate.artistName.toLowerCase().trim())
 					}
@@ -2796,22 +2463,12 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 
 				if (finalSelected.length < targetPlaylistCount) {
 					const secondarySeenArtists = new Set(
-						finalSelected
-							.map(
-								(t) =>
-									t.artists?.[0]?.id ||
-									t.artists?.[0]?.uri ||
-									t.artistName?.toLowerCase().trim()
-							)
-							.filter(Boolean)
+						finalSelected.map(getLeadArtistKey).filter(Boolean)
 					)
 					for (const candidate of remainingPool) {
 						if (finalSelected.length >= targetPlaylistCount) break
 						if (finalSelected.some((s) => s.uri === candidate.uri)) continue
-						const leadArtistId =
-							candidate.artists?.[0]?.id ||
-							candidate.artists?.[0]?.uri ||
-							candidate.artistName?.toLowerCase().trim()
+						const leadArtistId = getLeadArtistKey(candidate)
 						if (leadArtistId && secondarySeenArtists.has(leadArtistId)) continue
 
 						if (leadArtistId) secondarySeenArtists.add(leadArtistId)
@@ -2834,36 +2491,13 @@ export const generateSpotifyRecommendations: DiscoveryGenerator = async (
 				}
 			}
 
-			if (!isHeadless) setProgress('Sorting...')
-
-			const validForWave = finalSelected.filter(
-				(t) => t.features && t.features.energy != null
-			)
-			const others = finalSelected.filter(
-				(t) => !t.features || t.features.energy == null
-			)
-
-			const sortedTracks = await energyWaveSort(validForWave, 'wave', {
-				anchorUris: dominantPillarSelectedUris,
-			})
-			const finalTracks = [...sortedTracks, ...others].slice(
-				0,
-				targetPlaylistCount
-			)
-			const trackUris = finalTracks.map((track) => track.uri)
-
-			if (!isHeadless) setProgress('Creating...')
-			const { playlist: newPlaylist, wasUpdated } = await targets.savePlaylist(
+			return await saveDiscovery(
 				vibeType,
+				playlistName,
 				playlistDescription,
-				trackUris
+				finalSelected,
+				dominantPillarSelectedUris
 			)
-
-			showNotification(
-				`Playlist "${playlistName}" ${wasUpdated ? 'updated' : 'created'} successfully!`
-			)
-			if (!isHeadless) await navigateToPlaylist(newPlaylist)
-			return 'saved'
 		}
 		return 'failed'
 	} catch (error) {
