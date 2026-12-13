@@ -17,10 +17,8 @@ import type { BoxsmixHost } from '../spotify/host.ts';
 import type { BoxsmixStoreValues, GenreSource, SortMenuItem, SortTrack } from './models.ts';
 import type { ClientData } from '../spotify/host.ts';
 import { createLikeButtonFeature } from './like-button/controller.ts';
-import type { LikedTrack } from './like-button/dependencies.ts';
 import { createLikeButtonSpotify } from './like-button/spotify.ts';
 import { likeWrapperSelector } from './like-button/styles.ts';
-import { getLikeTrackId } from './like-button/tracks.ts';
 import { createExtraColumns } from './extra-columns/controller.ts';
 import { COLUMN_SELECTOR_ID } from './extra-columns/selector.ts';
 import { extraColumnGridStyles } from './extra-columns/styles.ts';
@@ -34,7 +32,7 @@ import { customCoverKey } from './dedicated-playlists/cover-backup.ts';
 import { generateSpotifyRecommendations } from './dedicated-playlists/discovery.ts';
 import type { ArtistCatalogMetadata } from './artist-discography/catalog.ts';
 import { createSortAction } from './playlist-actions/controller.ts';
-import type { PlaylistSources, SortMetadata, SourceLoadOptions, TrackSorting } from './playlist-actions/dependencies.ts';
+import type { PlaylistSources, SortMetadata, TrackSorting } from './playlist-actions/dependencies.ts';
 import { createLocalTrackActions } from './playlist-actions/local-tracks.ts';
 import { createPlaylistWrites } from './playlist-actions/playlists.ts';
 import { createPlaylistQueue } from './playlist-actions/queue.ts';
@@ -74,6 +72,10 @@ import { extractCoreMetadataFromExtKind10 } from '../spotify/metadata/entities.t
 import { parseAudioAttributesV2Buffer } from '../spotify/metadata/audio.ts';
 import { registerLibraryGraphqlDefinitions } from '../spotify/graphql-definitions.ts';
 import { createLibraryReads } from '../spotify/library-reads.ts';
+import { createCurrentView, getCurrentPlaylistName } from '../spotify/current-view.ts';
+import { createLikedSongs } from './track-sources/liked-songs.ts';
+import { createLocalFilesSource } from './track-sources/local-files.ts';
+import { createPlaylistTrackSources } from './track-sources/playlists.ts';
 import { createSpotifyMetadataClient, getWebpackService } from '../spotify/metadata/client.ts';
 import { BPM_KEY_CACHE_PREFIX, CACHE_EXPIRE_AUDIO_FEATURES, CACHE_EXPIRE_METADATA, CACHE_EXPIRE_PLAYCOUNTS, CACHE_EXPIRE_RELEASE_DATE, getAudioStatsCacheKey } from './metadata/cache.ts';
 import type { SetColumnMetadata } from './metadata/cache.ts';
@@ -216,15 +218,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
   const spotifyImageCache = new Map();
   let cachedNativeMenuStyles = null;
-  let cachedLikedSongs = null;
-  let cachedLikedSongsTimestamp = 0;
-  let activeLikedSongsRequest = null;
-  let likedSongsAccount: string | null = null;
-  let likedSongsRevision = 0;
-  let likedSongsIndexRevision = -1;
-  let activeLikedUriSet = null;
-  let activeLikedIsrcSet = null;
-  const CACHE_EXPIRE_LIKED_SONGS = 2 * 60 * 1000;
 
   let cachedTasteProfile = null;
   let cachedTasteProfileTimestamp = 0;
@@ -947,6 +940,29 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const { getCachedDominantColor, getDominantColor, fetchAlbumColorsBatch, getAlbumColorAnalysis } =
     createColorMetadata({ Spicetify, idb, maxAssetAge: CACHE_EXPIRE_MODAL_ASSETS, fetchAlbumMetadataBatch, fetchWithSpotifyAuth });
 
+  const { getCurrentUri, isLikedSongsPage, isLocalFilesPage } = createCurrentView(URI, () => Platform.History?.location?.pathname);
+  const { getPlaylistTracks, getTracksFromFolder } = createPlaylistTrackSources({
+    uriApi: URI,
+    readPlaylistContents: uri => getRawPlaylistContentsMinimal(uri, 'tracks'),
+    readRootlistItems: async () => (await Platform.RootlistAPI.getContents()).items,
+    notify: showNotification,
+  });
+  const getLocalFilesTracks = createLocalFilesSource(() => Platform.LocalFilesAPI.getTracks(), showNotification);
+  const likeButtonSpotify = createLikeButtonSpotify(Spicetify, () => extraColumns.isSyntheticPlaylistUpdate());
+  const {
+    getLikedSongs, readLikedSongs, isTrackDirectlyLiked, isTrackRecordingLiked, getTrackLikedRank,
+    ensureIndex: ensureLikedSongsIndex, updateIndex: updateLikedSongsIndex, invalidate: invalidateLikedSongsCache, isCachedLiked,
+  } = createLikedSongs({
+    readCollection: () => Platform.PlaylistAPI?.getContents?.('spotify:user:@me:collection'),
+    readLibraryTracks: () => Platform.LibraryAPI.getTracks({ limit: Number.MAX_SAFE_INTEGER }),
+    isLocal: uri => URI.isLocal(uri),
+    getAccount: likeButtonSpotify.getAccount,
+    getLikedIsrcsSet,
+    hasLikedTrack: id => likeButton.library.has(id),
+    hasLikedIsrc: isrc => likeButton.library.hasIsrc(isrc),
+    notify: showNotification,
+  });
+
   const localStorage = createSettingsStorage({
     cache: idb,
     storage: window.localStorage,
@@ -1426,7 +1442,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   });
 
 
-  const likeButtonSpotify = createLikeButtonSpotify(Spicetify, () => extraColumns.isSyntheticPlaylistUpdate());
   const likeButton = createLikeButtonFeature({
     storage: localStorage,
     spotify: likeButtonSpotify,
@@ -1464,7 +1479,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       searchIsrc: async isrc => (await searchTracks(`isrc:${isrc}`, 20)).tracks.items,
     },
     readLikedSongs,
-    invalidateLikedSongs: invalidateLikedSongsCache,
+    invalidateLikedSongs: () => {
+      invalidateLikedSongsCache();
+      genreBlacklist.invalidatePrefetch({ retryLive: true });
+    },
     onMembershipChanged: updateLikedSongsIndex,
     getCurrentUri,
     getPathname: () => Platform.History.location?.pathname,
@@ -1524,7 +1542,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       getPlayback: () => Spicetify.Player.data,
       isLocal: uri => URI.isLocal(uri),
       contains: async uri => Platform.LibraryAPI?.contains?.(uri),
-      isCachedLiked: uri => isTrackDirectlyLiked({ uri }) || Boolean(cachedLikedSongs?.some(song => song.uri === uri)),
+      isCachedLiked,
       next: () => Spicetify.Player.next(),
       pause: () => Spicetify.Player.pause(),
     },
@@ -2550,472 +2568,6 @@ ${nowPlayingDataStyles}
 ${genreTagStyles}
   `;
   document.head.appendChild(styleElement);
-
-  function getCurrentPlaylistName() {
-    const playlistNameElement = document.querySelector<HTMLElement>(
-      ".encore-text.encore-text-headline-large"
-    );
-    return playlistNameElement ? playlistNameElement.textContent.trim() : null;
-  }
-
-  function isLikedSongsPage(uri) {
-    if (!uri || typeof uri !== 'string') return false;
-    try {
-      const uriObj = Spicetify.URI.fromString(uri);
-      return uriObj && uriObj.type === Spicetify.URI.Type.COLLECTION && uriObj.category === "tracks";
-    } catch (e) {
-      return false;
-    }
-  }
-
-  function isLocalFilesPage(uri) {
-    if (!uri || typeof uri !== 'string') return false;
-    return uri === "spotify:collection:local-files";
-  }
-
-  function getCurrentUri() {
-    const path = Spicetify.Platform.History.location?.pathname;
-    if (!path) return null;
-
-    const segments = path.split('/').filter(segment => segment.length > 0);
-
-    const albumIndex = segments.indexOf('album');
-    if (albumIndex > -1 && segments[albumIndex + 1]) {
-        return `spotify:album:${segments[albumIndex + 1]}`;
-    }
-
-    const artistIndex = segments.indexOf('artist');
-    if (artistIndex > -1 && segments[artistIndex + 1]) {
-        return `spotify:artist:${segments[artistIndex + 1]}`;
-    }
-
-    const playlistIndex = segments.indexOf('playlist');
-    if (playlistIndex > -1 && segments[playlistIndex + 1]) {
-        return `spotify:playlist:${segments[playlistIndex + 1]}`;
-    }
-
-    if (segments.includes('collection') && segments.includes('tracks')) {
-        return "spotify:collection:tracks";
-    }
-
-    if (segments.includes('collection') && segments.includes('local-files')) {
-        return "spotify:collection:local-files";
-    }
-
-    return null;
-  }
-
-  async function getLikedSongs(forceRefresh = false, options?: SourceLoadOptions) {
-    return (await readLikedSongs(forceRefresh, options)) ?? [];
-  }
-
-  async function readLikedSongs(forceRefresh = false, options?: SourceLoadOptions) {
-    syncLikedSongsAccount();
-    if (!forceRefresh && cachedLikedSongs && (Date.now() - cachedLikedSongsTimestamp < CACHE_EXPIRE_LIKED_SONGS)) {
-      return cachedLikedSongs;
-    }
-
-    if (activeLikedSongsRequest) {
-      activeLikedSongsRequest.callers.push(options);
-      return await activeLikedSongsRequest.promise;
-    }
-
-    const callers = [options];
-    let failure: { error: unknown } | undefined;
-    const promise = (async () => {
-      try {
-        let rawItems = null;
-
-        try {
-          if (Spicetify.Platform?.PlaylistAPI?.getContents) {
-            const playlistRes = await Spicetify.Platform.PlaylistAPI.getContents("spotify:user:@me:collection");
-            if (playlistRes && Array.isArray(playlistRes.items)) {
-              rawItems = playlistRes.items;
-            }
-          }
-        } catch (_) {}
-
-        if (!rawItems) {
-          const libraryRes = await Spicetify.Platform.LibraryAPI.getTracks({
-            limit: Number.MAX_SAFE_INTEGER,
-          });
-          rawItems = Array.isArray(libraryRes) ? libraryRes : libraryRes?.items || [];
-        }
-
-        const validRawItems = (rawItems || []).filter((item) => item && item.uri);
-
-        const likedTracks = validRawItems.map((item) => {
-          const durationMs = item.duration?.milliseconds || item.duration_ms || item.durationMs || 0;
-          const albumUri = item.album?.uri || (item.album?.id ? `spotify:album:${item.album.id}` : null);
-          const albumId = albumUri ? albumUri.split(":")[2] : (item.album?.id || null);
-          const isPlayable = item.isPlayable ?? item.playable ?? item.playability?.playable ?? true;
-          const rawReleaseDate = item.release?.isoString || item.releaseDate || item.album?.release_date || null;
-          const artists = item.artists || [];
-          const artistUris = artists.map((a) => a.uri).filter(Boolean);
-
-          return {
-            uri: item.uri,
-            uid: item.uid || null,
-            name: item.name,
-            songTitle: item.name,
-            albumUri: albumUri,
-            albumName: item.album?.name || "Unknown Album",
-            artistUris: artistUris,
-            artists: artists,
-            artistName: artists[0]?.name || "Unknown Artist",
-            allArtists: normalizeArtistNames(artists),
-            durationMilis: durationMs,
-            durationMs: durationMs,
-            playcount: 0,
-            playCount: "N/A",
-            popularity: null,
-            releaseDate: rawReleaseDate,
-            addedAt: item.addedAt || null,
-            explicit: (item.isExplicit || item.explicit),
-            trackNumber: item.trackNumber || parseInt(item.album?.trackNumber, 10) || 0,
-            discNumber: item.discNumber || parseInt(item.album?.discNumber, 10) || 1,
-            isPlayable: isPlayable,
-            is_playable: isPlayable,
-            track: {
-              album: {
-                id: albumId,
-                name: item.album?.name || "Unknown Album"
-              },
-              name: item.name,
-              duration_ms: durationMs,
-              id: Spicetify.URI.isLocal(item.uri) ? item.uri : item.uri.split(":")[2],
-              explicit: (item.isExplicit || item.explicit),
-              trackNumber: item.trackNumber || parseInt(item.album?.trackNumber, 10) || 0,
-              discNumber: item.discNumber || parseInt(item.album?.discNumber, 10) || 1,
-              isPlayable: isPlayable,
-              is_playable: isPlayable
-            }
-          };
-        });
-
-        return likedTracks;
-      } catch (error) {
-        failure = { error };
-        return null;
-      }
-    })();
-
-    const request = { callers, promise };
-    activeLikedSongsRequest = request;
-    try {
-      const tracks = await promise;
-      syncLikedSongsAccount();
-      if (tracks && activeLikedSongsRequest === request) {
-        cachedLikedSongs = tracks;
-        cachedLikedSongsTimestamp = Date.now();
-      }
-      return tracks;
-    } finally {
-      if (activeLikedSongsRequest === request) activeLikedSongsRequest = null;
-      if (failure && callers.some(caller => !caller?.isCancelled())) {
-        console.error("Error fetching liked songs:", failure.error);
-        showNotification("Failed to fetch liked songs.", true);
-      }
-    }
-  }
-
-  function clearLikedSongsCache() {
-    likedSongsRevision++;
-    cachedLikedSongs = null;
-    cachedLikedSongsTimestamp = 0;
-    activeLikedSongsRequest = null;
-  }
-
-  function syncLikedSongsAccount() {
-    const account = likeButtonSpotify.getAccount();
-    if (likedSongsAccount === account) return;
-    likedSongsAccount = account;
-    clearLikedSongsCache();
-    activeLikedUriSet = null;
-    activeLikedIsrcSet = null;
-  }
-
-  function invalidateLikedSongsCache() {
-    clearLikedSongsCache();
-    genreBlacklist.invalidatePrefetch({ retryLive: true });
-  }
-
-  async function ensureLikedSongsIndex() {
-    syncLikedSongsAccount();
-    while (likedSongsIndexRevision !== likedSongsRevision || Date.now() - cachedLikedSongsTimestamp >= CACHE_EXPIRE_LIKED_SONGS) {
-      const revision = likedSongsRevision;
-      const liked = await readLikedSongs();
-      if (!liked) return;
-      const isrcs = await getLikedIsrcsSet(liked).catch(() => new Set<string>());
-      syncLikedSongsAccount();
-      if (revision !== likedSongsRevision) continue;
-      activeLikedUriSet = new Set<string>(liked.flatMap(song => [song.uri, getLikeTrackId(song.uri)]));
-      activeLikedIsrcSet = isrcs;
-      likedSongsIndexRevision = revision;
-      return;
-    }
-  }
-
-  function isTrackDirectlyLiked(track) {
-    if (!track) return false;
-    syncLikedSongsAccount();
-    const uri = track.uri || (track.trackId ? `spotify:track:${track.trackId}` : null);
-    if (!uri) return false;
-    const id = getLikeTrackId(uri);
-    return Boolean(activeLikedUriSet?.has(uri) || activeLikedUriSet?.has(id) || likeButton.library.has(id));
-  }
-
-  function isTrackRecordingLiked(isrc: string) {
-    syncLikedSongsAccount();
-    return Boolean(activeLikedIsrcSet?.has(isrc) || likeButton.library.hasIsrc(isrc));
-  }
-
-  function getTrackLikedRank(track) {
-    if (!track) return 0;
-    if (isTrackDirectlyLiked(track)) return 2;
-    const isrc = track.isrc || track.track?.external_ids?.isrc || track.external_ids?.isrc;
-    if (isrc && isTrackRecordingLiked(isrc)) return 1;
-    return 0;
-  }
-
-  function updateLikedSongsIndex({ uri, trackId, isrc }: LikedTrack, liked: boolean) {
-    syncLikedSongsAccount();
-    if (liked) {
-      activeLikedUriSet?.add(uri);
-      activeLikedUriSet?.add(trackId);
-      if (isrc) activeLikedIsrcSet?.add(isrc);
-    } else {
-      activeLikedUriSet?.delete(uri);
-      activeLikedUriSet?.delete(trackId);
-      if (isrc && !likeButton.library.hasIsrc(isrc)) activeLikedIsrcSet?.delete(isrc);
-    }
-  }
-
-  async function getLocalFilesTracks(options?: SourceLoadOptions) {
-    try {
-        const localTracksData = await Spicetify.Platform.LocalFilesAPI.getTracks();
-        if (options?.isCancelled()) return [];
-        if (!localTracksData) {
-            throw new Error("Failed to fetch local files data.");
-        }
-
-        return localTracksData.map((item) => ({
-            uri: item.uri,
-            uid: item.uid,
-            name: item.name,
-            albumUri: item.album.uri,
-            albumName: item.album.name,
-            artistUris: item.artists.map((artist) => artist.uri),
-            artistName: item.artists[0]?.name,
-            allArtists: normalizeArtistNames(item.artists),
-            durationMilis: item.duration.milliseconds,
-            durationMs: item.duration.milliseconds,
-            playCount: "N/A",
-            popularity: null,
-            releaseDate: null,
-            addedAt: item.addedAt || null,
-            explicit: (item.isExplicit || item.explicit),
-            trackNumber: item.trackNumber || item.album?.trackNumber || 0,
-            discNumber: item.discNumber || item.album?.discNumber || 1,
-            track: {
-                album: {
-                    id: item.album.uri ? item.album.uri.split(":")[2] : null,
-                    name: item.album.name,
-                },
-                name: item.name,
-                duration_ms: item.duration.milliseconds,
-                id: item.uri,
-                explicit: (item.isExplicit || item.explicit),
-                trackNumber: item.trackNumber || item.album?.trackNumber || 0,
-                discNumber: item.discNumber || item.album?.discNumber || 1
-            }
-        }));
-    } catch (error) {
-        if (options?.isCancelled()) return [];
-        console.error("Error fetching local files:", error);
-        showNotification("Failed to fetch local files.", true);
-        return [];
-    }
-  }
-
-  const fetchPlaylistContents = async (uri) => (await getRawPlaylistContentsMinimal(uri, 'tracks')).items;
-
-  const parsePlaylistAPITrack = (track) => ({
-    uri: track.uri,
-    uid: track.uid,
-    name: track.name,
-    albumUri: track.album.uri,
-    albumName: track.album.name,
-    artistUris: track.artists.map((artist) => artist.uri),
-    allArtists: normalizeArtistNames(track.artists),
-    artistName: track.artists[0]?.name,
-    durationMilis: track.duration.milliseconds,
-    durationMs: track.duration.milliseconds,
-    playcount: 0,
-    popularity: 0,
-    releaseDate: 0,
-    addedAt: track.addedAt,
-    trackNumber: track.album?.trackNumber || track.trackNumber || 0,
-    discNumber: track.discNumber || track.album?.discNumber || 1,
-    explicit: (track.isExplicit || track.explicit),
-    isPlayable: track.isPlayable ?? track.playable ?? track.playability?.playable ?? true,
-    is_playable: track.isPlayable ?? track.playable ?? track.playability?.playable ?? true,
-    track: {
-      album: {
-        id: track.album.uri ? track.album.uri.split(":")[2] : null
-      },
-      name: track.name,
-      duration_ms: track.duration.milliseconds,
-      id: Spicetify.URI.isLocal(track.uri) ? track.uri : track.uri.split(":")[2],
-      explicit: (track.isExplicit || track.explicit),
-      trackNumber: track.album?.trackNumber || track.trackNumber || 0,
-      discNumber: track.discNumber || track.album?.discNumber || 1,
-      isPlayable: track.isPlayable ?? track.playable ?? track.playability?.playable ?? true,
-      is_playable: track.isPlayable ?? track.playable ?? track.playability?.playable ?? true
-    }
-  });
-
-  const getPlaylistTracksSpicetify = async (playlistId, options = null) => {
-    const playlistUri = `spotify:playlist:${playlistId}`;
-    const isCancelled = options?.isCancelled || null;
-    const retries = 5;
-    let delay = 1000;
-
-    for (let attempt = 1; attempt <= retries; attempt++) {
-        if (isCancelled?.()) return [];
-        try {
-            if (!Spicetify || !URI) {
-                throw new Error('Spicetify is not properly initialized');
-            }
-
-            if (!playlistId) {
-                throw new Error('Invalid playlist ID');
-            }
-
-            const playlistContents = await fetchPlaylistContents(playlistUri);
-            if (isCancelled?.()) return [];
-
-            if (!playlistContents || !Array.isArray(playlistContents)) {
-                throw new Error('Failed to fetch playlist contents');
-            }
-
-            const parsedTracks = playlistContents
-                .filter(track => {
-                    if (!track || !track.uri) {
-                        return false;
-                    }
-                    return track.uri.startsWith("spotify:track:") || Spicetify.URI.isLocal(track.uri);
-                })
-                .map(track => {
-                    try {
-                        return parsePlaylistAPITrack(track);
-                    } catch (parseError) {
-                        showNotification(
-                            'Error processing some tracks. Please try again.',
-                            true
-                        );
-                        return null;
-                    }
-                })
-                .filter(track => track !== null);
-
-            if (parsedTracks.length === 0) {
-                throw new Error('No valid tracks found in playlist');
-            }
-
-            return parsedTracks;
-        } catch (error) {
-            if (isCancelled?.()) return [];
-            console.error(
-                `Error fetching playlist tracks (Attempt ${attempt}/${retries}):`,
-                error
-            );
-
-            if (attempt < retries) {
-                await wait(delay);
-                delay *= 2;
-            } else {
-                console.error(
-                    `Failed to fetch playlist tracks after ${retries} attempts.`
-                );
-                throw error;
-            }
-        }
-    }
-  };
-
-  async function getTracksFromFolder(folderUri) {
-      try {
-          const rootlist = await Spicetify.Platform.RootlistAPI.getContents();
-
-          const findFolderItems = (items, targetUri) => {
-              for (const item of items) {
-                  if (item.uri === targetUri) return item.items || [];
-                  if (item.type === 'folder' && item.items) {
-                      const found = findFolderItems(item.items, targetUri);
-                      if (found) return found;
-                  }
-              }
-              return null;
-          };
-
-          const folderItems = findFolderItems(rootlist.items, folderUri);
-          if (!folderItems) return [];
-
-          const allTracks = [];
-
-          const traverseAndFetch = async (items) => {
-              for (const item of items) {
-                  if (item.type === 'playlist') {
-                      try {
-                          const tracks = await getPlaylistTracks(item.uri.split(':')[2]);
-                          if (tracks) allTracks.push(...tracks);
-                      } catch (e) {
-                          console.warn(`Failed to fetch tracks from playlist ${item.name} inside folder`, e);
-                      }
-                  } else if (item.type === 'folder' && item.items) {
-                      await traverseAndFetch(item.items);
-                  }
-              }
-          };
-
-          await traverseAndFetch(folderItems);
-          return allTracks;
-      } catch (e) {
-          console.error("Error getting tracks from folder:", e);
-          return [];
-      }
-  }
-
-  async function getPlaylistTracks(playlistId, options = null) {
-    try {
-        if (!playlistId || typeof playlistId !== 'string') {
-            throw new Error('Invalid playlist format');
-        }
-
-        const tracks = await getPlaylistTracksSpicetify(playlistId, options);
-        if (options?.isCancelled?.()) return [];
-
-        if (!Array.isArray(tracks)) {
-            throw new Error('Failed to process playlist tracks');
-        }
-
-        if (tracks.length > 0) {
-            return tracks;
-        } else {
-            throw new Error('No tracks found in playlist');
-        }
-    } catch (error) {
-        if (options?.isCancelled?.() || options?.silent) return [];
-        console.error('Error in getPlaylistTracks:', error);
-        showNotification(
-            `Failed to fetch playlist tracks: ${error.message}. Please try again.`,
-            true
-        );
-    }
-
-    return [];
-  }
 
   function setPlaylistImage(playlistId, base64Image, maxRetries = 10, retryInterval = 4000) {
     (async () => {

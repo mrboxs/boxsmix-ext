@@ -8,14 +8,15 @@ import type {
 	MetadataResponse,
 } from '../../spotify/metadata/types.ts'
 import type { BoxsmixStore, createBoxsmixCache } from '../cache.ts'
+import type { TrackPosition } from '../models.ts'
 import type { ExtraColumnsStorage } from './settings.ts'
 
 export type ColumnDate = string | number | Date | null
 export type StoredColumnDate = {
 	date: ColumnDate
 	albumId?: string | null
-	discNumber?: number
-	trackNumber?: number
+	discNumber?: TrackPosition
+	trackNumber?: TrackPosition
 }
 
 export type ColumnAudioStats = {
@@ -63,10 +64,10 @@ export type ColumnTrack = {
 	trueAlbumId?: string | null
 	trueAlbumName?: string
 	_exactAlbumIdFound?: boolean
-	discNumber?: number
-	trackNumber?: number
-	trueDiscNumber?: number
-	trueTrackNumber?: number
+	discNumber?: TrackPosition
+	trackNumber?: TrackPosition
+	trueDiscNumber?: TrackPosition
+	trueTrackNumber?: TrackPosition
 	popularity?: number | null
 	playCount?: number | string | null
 	track?: unknown

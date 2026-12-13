@@ -3,7 +3,7 @@ import type { createSpotifyMetadataClient } from '../../spotify/metadata/client.
 import type { MetadataGraphQL } from '../../spotify/metadata/types.ts'
 import type { ProgressCallback } from '../batch.ts'
 import type { ColumnDate } from '../extra-columns/dependencies.ts'
-import type { BoxsmixStoreValues } from '../models.ts'
+import type { BoxsmixStoreValues, TrackPosition } from '../models.ts'
 import { firstNonempty } from '../track-format.ts'
 import type { createAlbumMetadata } from './album.ts'
 import { CACHE_EXPIRE_RELEASE_DATE } from './cache.ts'
@@ -69,8 +69,8 @@ type DatedTrack<Track> = Omit<
 type OriginalReleaseTrack<Track> = Track & {
 	trueReleaseDate: ColumnDate | undefined
 	trueReleaseDatePrecision?: string | null
-	trueTrackNumber?: number
-	trueDiscNumber?: number
+	trueTrackNumber?: TrackPosition
+	trueDiscNumber?: TrackPosition
 	trueAlbumName?: string
 	trueAlbumId?: string
 	_exactAlbumIdFound?: boolean
@@ -110,11 +110,14 @@ type ReleaseDateDependencies = {
 	Pick<ReturnType<typeof createSpotifyMetadataClient>, 'searchTracks'> &
 	Pick<ReturnType<typeof createPlayCounts>, 'fetchPlayCountsBatchNew'>
 
-function positiveTrackNumber(number: number | null | undefined) {
-	return number != null && number > 0 ? number : undefined
+function positiveTrackNumber(number: TrackPosition | null | undefined) {
+	return number != null && Number(number) > 0 ? number : undefined
 }
 
-function getTrueTrackNumber(track: ReleaseTrack, releaseTrackNumber?: number) {
+function getTrueTrackNumber(
+	track: ReleaseTrack,
+	releaseTrackNumber?: TrackPosition
+) {
 	const nested = track.track as TrackCacheData | null | undefined
 	return (
 		[
@@ -122,7 +125,7 @@ function getTrueTrackNumber(track: ReleaseTrack, releaseTrackNumber?: number) {
 			track.trackNumber,
 			track.track_number,
 			nested?.track_number,
-		].find((number) => number != null && number > 0) ?? 0
+		].find((number) => positiveTrackNumber(number) !== undefined) ?? 0
 	)
 }
 
@@ -162,8 +165,8 @@ export function createReleaseDates({
 	async function setCachedReleaseDate(
 		trackId: string,
 		rawReleaseDate: ColumnDate,
-		trackNumber = 0,
-		discNumber = 1
+		trackNumber: TrackPosition = 0,
+		discNumber: TrackPosition = 1
 	) {
 		await idb.set('releaseDates', trackId, {
 			date: rawReleaseDate,

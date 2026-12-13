@@ -154,7 +154,7 @@ export function createPlayCounts({
 
 		try {
 			let playCount: PlayCount = 'N/A'
-			let trackNumber: number | undefined =
+			let trackNumber: ColumnTrack['trackNumber'] =
 				firstNonempty(
 					track.trackNumber,
 					nested?.track_number,

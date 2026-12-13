@@ -64,9 +64,14 @@ export type ReleaseAlbum = {
 	type?: string
 	date?: AlbumDate | null
 }
-export type ReleaseSourceTrack = Omit<SortTrack, 'track' | 'releaseDate'> & {
+export type ReleaseSourceTrack = Omit<
+	SortTrack,
+	'track' | 'releaseDate' | 'trackNumber' | 'discNumber'
+> & {
 	releaseDate?: string | null
 	durationMilis?: number
+	trackNumber?: number
+	discNumber?: number
 	_playCountFromGql?: boolean
 	track?: {
 		artists?: Array<{ id?: string; name?: string }>
@@ -214,7 +219,7 @@ export type DiscoveryTrack = Pick<
 		albumName?: string | null
 		addedAt?: string | number | null
 		isrc?: string | null
-		track?: Pick<TrackCacheData, 'artists'> | null
+		track?: Pick<TrackCacheData, 'album' | 'artists'> | null
 	}
 
 export type DiscoveryFeatures = ColumnAudioStats & {

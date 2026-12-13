@@ -11,7 +11,7 @@ export type AlbumColor = {
 export type ActionTrack = Omit<SortTrack, 'track' | 'artistUris'> &
 	AudioStats & {
 		artistUris?: Array<string | null | undefined>
-		albumUri?: string
+		albumUri?: string | null
 		album?: { uri?: string; name?: string }
 		artists?: Array<Artist>
 		durationMilis?: number
@@ -24,8 +24,8 @@ export type ActionTrack = Omit<SortTrack, 'track' | 'artistUris'> &
 			album?: { id?: string | null; name?: string; album_type?: string }
 			artists?: Array<Artist & { name: string }>
 			explicit?: boolean
-			trackNumber?: number
-			discNumber?: number
+			trackNumber?: SortTrack['trackNumber']
+			discNumber?: SortTrack['discNumber']
 		}
 		features?: AudioStats | null
 		genres?: ReadonlyArray<GenreTag>

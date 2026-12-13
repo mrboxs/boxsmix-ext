@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test'
 import { createPlaylistContents } from '../../src/spotify/playlist-contents.ts'
-import type { PlaylistQuery } from '../../src/spotify/playlist-contents.ts'
+import type {
+	PlaylistItem,
+	PlaylistQuery,
+} from '../../src/spotify/playlist-contents.ts'
 import { registerPhysicalPlaylistMethods } from '../../src/spotify/playlist-host.ts'
 import type { PlaylistAPI } from '../../src/spotify/spicetify.ts'
 import { createSortAction } from '../../src/library/playlist-actions/controller.ts'
@@ -32,7 +35,8 @@ const sourceUri = 'spotify:playlist:source'
 const sourcePath = '/playlist/source'
 const trackUri = (id: string) => `spotify:track:${id}`
 const isLocal = (uri: string) => uri.startsWith('spotify:local:')
-type Row = ActionTrack & { uid: string }
+type Row = ActionTrack &
+	Pick<PlaylistItem, 'uid' | 'trackNumber' | 'discNumber'>
 type Playlist = { name: string; description: string; rows: Array<Row> }
 
 const originalRows: Array<Row> = [

@@ -570,11 +570,11 @@ export async function showCustomFilterModal(
 
                 const discNumA = firstNonempty(useTrueDate ? a.trueDiscNumber : undefined, a.discNumber) ?? 1;
                 const discNumB = firstNonempty(useTrueDate ? b.trueDiscNumber : undefined, b.discNumber) ?? 1;
-                if (discNumA !== discNumB) return direction === 'ascending' ? discNumA - discNumB : discNumB - discNumA;
+                if (discNumA !== discNumB) return direction === 'ascending' ? Number(discNumA) - Number(discNumB) : Number(discNumB) - Number(discNumA);
 
                 const trackNumA = (useTrueDate ? a.trueTrackNumber : undefined) ?? firstNonempty(a.trackNumber) ?? 0;
                 const trackNumB = (useTrueDate ? b.trueTrackNumber : undefined) ?? firstNonempty(b.trackNumber) ?? 0;
-                return direction === 'ascending' ? trackNumA - trackNumB : trackNumB - trackNumA;
+                return direction === 'ascending' ? Number(trackNumA) - Number(trackNumB) : Number(trackNumB) - Number(trackNumA);
             }
 
             if (sortKey === 'playCount') {

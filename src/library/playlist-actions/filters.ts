@@ -277,10 +277,10 @@ export async function runTrackFilter(
 						(a.albumName ?? '')
 							.toLowerCase()
 							.localeCompare((b.albumName ?? '').toLowerCase()) ||
-						(firstNonempty(a.discNumber) ?? 1) -
-							(firstNonempty(b.discNumber) ?? 1) ||
-						(firstNonempty(a.trackNumber) ?? 0) -
-							(firstNonempty(b.trackNumber) ?? 0)
+						Number(firstNonempty(a.discNumber) ?? 1) -
+							Number(firstNonempty(b.discNumber) ?? 1) ||
+						Number(firstNonempty(a.trackNumber) ?? 0) -
+							Number(firstNonempty(b.trackNumber) ?? 0)
 				),
 				removed,
 			}

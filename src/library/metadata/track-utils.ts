@@ -1,4 +1,5 @@
 import type { ColumnDate } from '../extra-columns/dependencies.ts'
+import type { TrackPosition } from '../models.ts'
 import { hasUnavailablePlayback } from '../track-details.ts'
 import type { DisplayTrack } from '../track-details.ts'
 import { firstNonempty } from '../track-format.ts'
@@ -35,10 +36,10 @@ export type TrackCacheData = {
 	datePrecision?: string | null
 	duration_ms?: number | null
 	popularity?: number | null
-	trackNumber?: number | null
-	track_number?: number | null
-	discNumber?: number | null
-	disc_number?: number | null
+	trackNumber?: TrackPosition | null
+	track_number?: TrackPosition | null
+	discNumber?: TrackPosition | null
+	disc_number?: TrackPosition | null
 	explicit?: boolean | null
 	external_ids?: ExternalIds | null
 }
@@ -153,7 +154,7 @@ export function mergeTrackCacheData(
 		duration_ms: incoming.duration_ms ?? existing.duration_ms,
 		popularity: incoming.popularity ?? existing.popularity,
 		trackNumber:
-			incoming.trackNumber > 0
+			Number(incoming.trackNumber) > 0
 				? incoming.trackNumber
 				: (existing.trackNumber ?? 0) || 0,
 		discNumber: incoming.discNumber,

@@ -11,6 +11,7 @@ import type {
 import type { ProgressCallback } from '../batch.ts'
 import { fetchMetadataWithTimeout } from '../effects.ts'
 import type { ColumnDate } from '../extra-columns/dependencies.ts'
+import type { TrackPosition } from '../models.ts'
 import { firstNonempty } from '../track-format.ts'
 import { CACHE_EXPIRE_METADATA } from './cache.ts'
 import type { SetColumnMetadata } from './cache.ts'
@@ -35,8 +36,8 @@ export type CoreTrackMetadata = {
 	hasExplicitAlbumType: boolean
 	popularity: number | null
 	explicit: boolean
-	trackNumber: number
-	discNumber: number
+	trackNumber: TrackPosition
+	discNumber: TrackPosition
 	duration_ms: number | null
 	album: NonNullable<TrackCacheData['album']>
 	artists: NonNullable<TrackCacheData['artists']>

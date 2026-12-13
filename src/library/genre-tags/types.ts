@@ -18,7 +18,7 @@ export type GenreTrack = {
 	artists?: ReadonlyArray<Artist>
 	album?: Album
 	albumName?: string
-	albumUri?: string
+	albumUri?: string | null
 	track?: { album?: Album }
 	metadata?: {
 		artist_uri?: string

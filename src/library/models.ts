@@ -3,12 +3,14 @@ import type { BoxsmixStore } from './cache.ts'
 import type { NotificationHistoryEntry } from './settings-backup/notification-history.ts'
 import type { ClientData } from '../spotify/host.ts'
 
+export type TrackPosition = number | string
+
 type ReleaseDate = {
 	date: string | number | Date | null
 	precision?: string | null
 	albumName?: string
-	trackNumber?: number
-	discNumber?: number
+	trackNumber?: TrackPosition
+	discNumber?: TrackPosition
 	albumId?: string
 }
 
@@ -57,8 +59,8 @@ export type SortTrack = {
 	playCount?: number | string
 	playcount?: number
 	releaseDate?: ReleaseDate['date']
-	trackNumber?: number
-	discNumber?: number
+	trackNumber?: TrackPosition
+	discNumber?: TrackPosition
 	addedAt?: string | null
 	explicit?: boolean
 	is_playable?: boolean
