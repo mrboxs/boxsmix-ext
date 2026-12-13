@@ -7,6 +7,7 @@ import type {
 import { registerPhysicalPlaylistMethods } from '../../src/spotify/playlist-host.ts'
 import type { PlaylistAPI } from '../../src/spotify/spicetify.ts'
 import { createSortAction } from '../../src/library/playlist-actions/controller.ts'
+import { createPlaylistCoverWriter } from '../../src/library/playlist-actions/covers.ts'
 import {
 	chooseDateAddedBehavior,
 	getHardwareTierLimit,
@@ -402,6 +403,87 @@ beforeEach(() => {
 afterEach(() => {
 	vi.useRealTimers()
 	vi.restoreAllMocks()
+})
+
+test('playlist cover verification retries until Spotify returns an image URL', async () => {
+	const getMetadata = vi
+		.fn<() => Promise<{ images: Array<{ url?: string }> }>>()
+		.mockResolvedValueOnce({ images: [{}] })
+		.mockResolvedValueOnce({
+			images: [{ url: 'https://i.scdn.co/image/cover' }],
+		})
+	const api = {
+		uploadImage: vi.fn(() => Promise.resolve('token')),
+		setAttributes: vi.fn(() => Promise.resolve()),
+		getMetadata,
+	}
+	const setCover = createPlaylistCoverWriter(
+		() => api,
+		() => Promise.resolve(new Response(Uint8Array.of(0x0a, 0x14, 0xab)))
+	)
+
+	setCover('source', Uint8Array.of(0xff).buffer, 2, 0)
+	await vi.runAllTimersAsync()
+
+	expect(api.uploadImage).toHaveBeenCalledTimes(2)
+	expect(getMetadata).toHaveBeenCalledTimes(2)
+	expect(api.setAttributes).toHaveBeenLastCalledWith(sourceUri, {
+		picture: 'ab',
+	})
+})
+
+test('playlist cover registration with no image ID preserves the current cover', async () => {
+	const api = {
+		uploadImage: vi.fn(() => Promise.resolve('token')),
+		setAttributes: vi.fn(() => Promise.resolve()),
+		getMetadata: vi.fn(() =>
+			Promise.resolve({ images: [{ url: 'https://i.scdn.co/image/current' }] })
+		),
+	}
+	const setCover = createPlaylistCoverWriter(
+		() => api,
+		() => Promise.resolve(new Response(Uint8Array.of(0x0a, 0x14)))
+	)
+
+	setCover('source', Uint8Array.of(0xff).buffer, 1)
+	await vi.runAllTimersAsync()
+
+	expect(api.uploadImage).toHaveBeenCalledOnce()
+	expect(console.error).toHaveBeenCalledOnce()
+	expect(api.setAttributes).not.toHaveBeenCalled()
+})
+
+test('playlist cover resync and verification use the PlaylistAPI installed after the write', async () => {
+	const initial = {
+		uploadImage: vi.fn(() => Promise.resolve('token')),
+		setAttributes: vi.fn(() => Promise.resolve()),
+		getMetadata: vi.fn(() => Promise.resolve({ images: [] })),
+	}
+	const replacement = {
+		...initial,
+		resync: vi.fn(() => Promise.resolve()),
+		getMetadata: vi.fn(() =>
+			Promise.resolve({ images: [{ url: 'https://i.scdn.co/image/uploaded' }] })
+		),
+	}
+	let api: typeof initial | typeof replacement = initial
+	initial.setAttributes.mockImplementation(() => {
+		api = replacement
+		return Promise.resolve()
+	})
+	const setCover = createPlaylistCoverWriter(
+		() => api,
+		() => Promise.resolve(new Response(Uint8Array.of(0xab)))
+	)
+
+	setCover('source', Uint8Array.of(0xff).buffer, 2, 0)
+	await vi.runAllTimersAsync()
+
+	expect(initial.uploadImage).toHaveBeenCalledOnce()
+	expect(initial.getMetadata).not.toHaveBeenCalled()
+	expect(replacement.resync).toHaveBeenCalledExactlyOnceWith(sourceUri)
+	expect(replacement.resync.mock.contexts[0]).toBe(replacement)
+	expect(replacement.getMetadata).toHaveBeenCalledExactlyOnceWith(sourceUri)
 })
 
 test('preserve Date Added moves physical rows by UID with an Extra Columns view active', async () => {

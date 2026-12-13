@@ -7,7 +7,7 @@ import { createBoxsmixCache } from './cache.ts';
 import { createChatController } from './chat/controller.ts';
 import { getBoxsmixChatIdentity } from './chat/identity.ts';
 import { createAndInitializeChatPanel } from './chat/panel.ts';
-import { request, startBoxsmixScheduler, wait } from './effects.ts';
+import { startBoxsmixScheduler, wait } from './effects.ts';
 import { showCustomFilterModal } from './custom-filter/modal.ts';
 import { prepareFilterTracks } from './custom-filter/tracks.ts';
 import type { BoxsmixHost } from '../spotify/host.ts';
@@ -30,6 +30,7 @@ import { customCoverKey } from './dedicated-playlists/cover-backup.ts';
 import { generateSpotifyRecommendations } from './dedicated-playlists/discovery.ts';
 import type { ArtistCatalogMetadata } from './artist-discography/catalog.ts';
 import { createSortAction } from './playlist-actions/controller.ts';
+import { createPlaylistCoverWriter, cropCoverToBase64 as toBase64, imageUrlToBase64, isDefaultMosaicCover } from './playlist-actions/covers.ts';
 import type { PlaylistSources, SortMetadata, TrackSorting } from './playlist-actions/dependencies.ts';
 import { createLocalTrackActions } from './playlist-actions/local-tracks.ts';
 import { createPlaylistWrites } from './playlist-actions/playlists.ts';
@@ -371,6 +372,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     audioStats: { getBatchTrackStats },
     colors: { getCachedDominantColor, getDominantColor, fetchAlbumColorsBatch, getAlbumColorAnalysis },
   } = libraryMetadata;
+  const setPlaylistImage = createPlaylistCoverWriter(() => Spicetify.Platform.PlaylistAPI, fetchWithSpotifyAuth);
   const { applyStandardSort, getPlayCountSortValue } = createStandardSort({
     isLocal: uri => URI.isLocal(uri),
     sortOrder: sortOrderState,
@@ -1673,118 +1675,6 @@ ${genreTagStyles}
   `;
   document.head.appendChild(styleElement);
 
-  function setPlaylistImage(playlistId, base64Image, maxRetries = 10, retryInterval = 4000) {
-    (async () => {
-        const playlistUri = `spotify:playlist:${playlistId}`;
-
-        const setInternalImage = async () => {
-            const bufferToHex = (buffer) => Array.from(new Uint8Array(buffer)).map(b => b.toString(16).padStart(2, '0')).join('');
-            const getFileFromBase64 = async (b64) => {
-                const res = await request(b64);
-                const blob = await res.blob();
-                return new File([blob], "cover.jpg", { type: "image/jpeg" });
-            };
-
-            const file = await getFileFromBase64(base64Image);
-            const uploadToken = await Spicetify.Platform.PlaylistAPI.uploadImage(file);
-
-            if (!uploadToken) throw new Error("Upload failed: No token returned");
-
-            const regRes = await fetchWithSpotifyAuth(
-                `https://spclient.wg.spotify.com/playlist/v2/playlist/${playlistId}/register-image`,
-                {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ uploadToken })
-                },
-                15000
-            );
-
-            if (!regRes || !regRes.ok) throw new Error(`Registration failed: ${regRes?.status}`);
-
-            const buffer = await regRes.arrayBuffer();
-            const fullHex = bufferToHex(buffer);
-            const cleanHexId = fullHex.startsWith('0a14') ? fullHex.slice(4) : fullHex;
-
-            await Spicetify.Platform.PlaylistAPI.setAttributes(playlistUri, { picture: cleanHexId });
-            if (typeof Spicetify.Platform.PlaylistAPI.resync === 'function') await Spicetify.Platform.PlaylistAPI.resync(playlistUri);
-        };
-
-        for (let attempt = 1; attempt <= maxRetries; attempt++) {
-            try {
-                await setInternalImage();
-
-                await wait(1500);
-
-                const meta = await Spicetify.Platform.PlaylistAPI.getMetadata(playlistUri);
-                if (meta && meta.images && meta.images.length > 0 && !isDefaultMosaicCover(meta.images[0].url)) {
-                    return;
-                }
-
-                throw new Error("Verification failed: Image not updated on Spotify side yet.");
-
-            } catch (error) {
-                if (attempt < maxRetries) {
-                    await wait(retryInterval);
-                } else {
-                    console.error(`[BoxsMix] Failed to set and verify playlist image for ${playlistId} after ${maxRetries} attempts.`, error);
-                }
-            }
-        }
-    })();
-  }
-
-  async function imageUrlToBase64(url) {
-    if (typeof url === 'string') {
-        if (url.startsWith("spotify:image:")) {
-            const imageId = url.split(":")[2];
-            url = `https://i.scdn.co/image/${imageId}`;
-        } else if (url.startsWith("spotify:")) {
-            throw new Error("Unsupported URI scheme for image fetch");
-        }
-    }
-
-    const response = await request(url);
-    const blob = await response.blob();
-    return new Promise<string | ArrayBuffer>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(reader.result);
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-    });
-  }
-
-  async function toBase64(imageUrl) {
-    if (imageUrl.startsWith('spotify:')) {
-        return Promise.reject(new Error("Cannot convert spotify: URIs to base64 using canvas"));
-    }
-    return new Promise<string>((resolve, reject) => {
-      const img = new Image();
-      img.crossOrigin = "Anonymous";
-      img.onload = () => {
-        const canvas = document.createElement("canvas");
-        const ctx = canvas.getContext("2d");
-        const size = 640;
-        canvas.width = size;
-        canvas.height = size;
-
-        const sourceWidth = img.naturalWidth;
-        const sourceHeight = img.naturalHeight;
-
-        const cropSize = Math.min(sourceWidth, sourceHeight);
-        const sx = (sourceWidth - cropSize) / 2;
-        const sy = (sourceHeight - cropSize) / 2;
-
-        ctx.drawImage(img, sx, sy, cropSize, cropSize, 0, 0, size, size);
-
-        const dataUrl = canvas.toDataURL("image/jpeg");
-        resolve(dataUrl);
-      };
-      img.onerror = (error) => reject(error);
-      img.src = imageUrl;
-    });
-  }
-
   async function handlePlaylistAnalysis() {
     closeAllMenus();
     const getAlbumMetadata = async (uri: string) => {
@@ -1961,11 +1851,6 @@ ${genreTagStyles}
     }
 
     return { unlikedCount, failedCount };
-  }
-
-  function isDefaultMosaicCover(url) {
-    if (!url) return false;
-    return url.startsWith("spotify:mosaic:") || url.includes("mosaic.scdn.co") || url.includes("ab67616d");
   }
 
   function onPageChange() {
