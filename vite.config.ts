@@ -15,7 +15,6 @@ const ignorePatterns = [
 ]
 
 const libraryCompatibilitySources = [
-	'src/library/chat/panel.ts',
 	'src/library/runtime.ts',
 	'tests/library/metadata-and-genres.test.ts',
 ]

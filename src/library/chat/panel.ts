@@ -1,10 +1,14 @@
-import type { ClientData } from '../../spotify/host.ts';
+import { isArray } from 'effect/Array';
+import { isObject } from 'effect/Predicate';
 import { boxsmixApi, requestBackend } from '../backend.ts';
 import { request, wait } from '../effects.ts';
 import { closeIcon24Svg } from '../icons.ts';
+import { escapeHTML, formatMessageContent } from './format-message.ts';
 import { STORAGE_KEY_CHAT_CUSTOM_NAME } from './identity.ts';
 import type { ChatIdentity } from './identity.ts';
 import { CHAT_IMAGE_VIEWER_ID, CHAT_PANEL_ID, positionChatPanel, resizeChatSettingsFooter } from './layout.ts';
+import { parseChatAttachments, parseChatReply, readChatMessages, readChatReactions } from './message-data.ts';
+import type { ChatAttachment, ChatMessage, ChatReply } from './message-data.ts';
 import { chatPanelMarkup } from './panel-markup.ts';
 
 type ChatPanelOptions = {
@@ -14,7 +18,38 @@ type ChatPanelOptions = {
     showNotification: (text: string, isError: boolean) => void;
 };
 
+type QueuedMessage = {
+    tempMsg: ChatMessage;
+    text: string;
+    replyPayload: string | null;
+    attachmentPayload: string | null;
+};
+type ChatPanelElement = HTMLElement & { cleanup?: () => void };
+type AttachmentUrls = Array<string | undefined>;
+type AttachmentRead = { id: string; attachment: ChatMessage['attachment'] };
+type Timer = ReturnType<typeof setTimeout>;
+
+function requireChatElement<E extends HTMLElement>(root: ParentNode, selector: string) {
+    const element = root.querySelector<E>(selector);
+    if (!element) throw new Error(`Missing chat control ${selector}`);
+    return element;
+}
+
+function isAbortError(error: unknown) {
+    return isObject(error) && error.name === 'AbortError';
+}
+
+function sortMessagesByTime(messages: Array<ChatMessage>) {
+    // oxlint-disable-next-line unicorn/no-array-sort -- The callers pass a fresh array.
+    return messages.sort((a, b) => a.timestamp - b.timestamp);
+}
+
 const CHAT_API_URL = `${boxsmixApi}/chat`;
+const CHAT_FILE_PATH = '/chat/file/';
+const CHAT_ADMIN_TOKEN_KEY = `boxsmix-chat-admin-token:${boxsmixApi}`;
+const cleanedUpPanels = new WeakSet<HTMLElement>();
+let nameSaveRevision = 0;
+let refreshChatProfile: ((storage: ChatPanelOptions['storage']) => void) | undefined;
 const chatDotsIconSvg = `<svg viewBox="0 0 24 24"><path d="M12 7a2 2 0 1 0-.001-4.001A2 2 0 0 0 12 7zm0 2a2 2 0 1 0-.001 3.999A2 2 0 0 0 12 9zm0 6a2 2 0 1 0-.001 3.999A2 2 0 0 0 12 15z"/></svg>`;
 const clockIconsvg = `<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2"/><path d="M12 8V12L14.5 14.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;
 
@@ -24,9 +59,10 @@ export function createAndInitializeChatPanel({
     getSpotifyUser,
     showNotification,
 }: ChatPanelOptions) {
-    let chatPanel = document.getElementById(CHAT_PANEL_ID);
-    if (chatPanel) {
-        return chatPanel;
+    const existingPanel = document.getElementById(CHAT_PANEL_ID);
+    if (existingPanel) {
+        if (!cleanedUpPanels.has(existingPanel)) return existingPanel;
+        existingPanel.remove();
     }
 
     const CHAT_REACTIONS = [
@@ -53,127 +89,118 @@ export function createAndInitializeChatPanel({
     const SECONDARY_REACTIONS = CHAT_REACTIONS.slice(1);
     const ALL_SUBSET_EMOJIS = [...CHAT_REACTIONS, ...EXTRA_SUBSET_EMOJIS];
 
-    let initialFontLoadPromise: Promise<void | Array<FontFace>> = Promise.resolve();
     const existingFontLink = document.getElementById('sp-chat-emoji-font');
     const emojiString = ALL_SUBSET_EMOJIS.join('');
+    const loadEmojiFont = () => document.fonts.load('1em "Noto Color Emoji"', emojiString).then(() => undefined, () => undefined);
+    let fontReady: Promise<void>;
 
     if (!existingFontLink) {
-        initialFontLoadPromise = new Promise<void>(resolve => {
-            let resolved = false;
-            const done = () => { if (!resolved) { resolved = true; resolve(); } };
-            setTimeout(done, 2000);
-
+        fontReady = new Promise<void>(resolve => {
             const encodedEmojis = encodeURIComponent(emojiString);
             const link = document.createElement('link');
             link.id = 'sp-chat-emoji-font';
             link.rel = 'stylesheet';
             link.href = `https://fonts.googleapis.com/css2?family=Noto+Color+Emoji&text=${encodedEmojis}&display=swap`;
 
-            link.onload = () => {
-                if (document.fonts) {
-                    document.fonts.load('1em "Noto Color Emoji"', emojiString)
-                        .then(done)
-                        .catch(done);
-                } else {
-                    done();
-                }
-            };
-            link.onerror = done;
+            link.onload = () => resolve(loadEmojiFont());
+            link.onerror = () => resolve();
             document.head.appendChild(link);
         });
     } else {
-        if (document.fonts) {
-            initialFontLoadPromise = Promise.race([
-                document.fonts.load('1em "Noto Color Emoji"', emojiString).catch(() => {}),
-                wait(2000)
-            ]);
-        }
+        fontReady = loadEmojiFont();
     }
+    let initialFontLoadPromise: Promise<void> | null = Promise.race([fontReady, wait(2000)]);
 
-    chatPanel = document.createElement('div');
+    const chatPanel: ChatPanelElement = document.createElement('div');
     const chatPanelAbortController = new AbortController();
+    const { signal } = chatPanelAbortController;
+    const isClosed = () => signal.aborted;
     chatPanel.id = CHAT_PANEL_ID;
     chatPanel.className = 'boxsmix-font-scope';
 
     chatPanel.innerHTML = chatPanelMarkup;
 
-    document.body.appendChild(chatPanel);
-
     document.addEventListener('click', (e) => {
-        const chatPanelRef = document.getElementById(CHAT_PANEL_ID);
-        if (!chatPanelRef) return;
-        if (!(e.target as HTMLElement).closest<HTMLElement>('.sp-chat-dots-btn')) {
+        if (e.target instanceof Element && !e.target.closest('.sp-chat-dots-btn')) {
             closeChatMenus();
         }
-    }, { signal: chatPanelAbortController.signal });
+    }, { signal });
 
     document.addEventListener('contextmenu', (e) => {
-        const chatPanelRef = document.getElementById(CHAT_PANEL_ID);
-        if (!chatPanelRef) return;
-        if (!(e.target as HTMLElement).closest<HTMLElement>('.sp-chat-bubble')) {
+        if (e.target instanceof Element && !e.target.closest('.sp-chat-bubble')) {
             closeChatMenus();
         }
-    }, { signal: chatPanelAbortController.signal });
+    }, { signal });
 
     window.addEventListener('resize', () => {
-        const chatPanelRef = document.getElementById(CHAT_PANEL_ID);
-        if (chatPanelRef && chatPanelRef.classList.contains('visible')) {
-            positionChatPanel(chatPanelRef);
+        if (chatPanel.classList.contains('visible')) {
+            positionChatPanel(chatPanel);
         }
-    }, { signal: chatPanelAbortController.signal });
+    }, { signal });
 
     const { token, id: deviceId } = identity;
     const chatAuthorization = { Authorization: `Bearer ${token}` };
     let spotifyName = "Spotify User";
-    let customName = localStorage.getItem(STORAGE_KEY_CHAT_CUSTOM_NAME) || "";
-    let adminToken = localStorage.getItem(`boxsmix-chat-admin-token:${boxsmixApi}`) || null;
-    let isAdmin = !!adminToken;
-    let replyingTo = null;
-    let editingId = null;
-    let serverMessages = [];
-    let currentETag = null;
+    const getAdminToken = () => localStorage.getItem(CHAT_ADMIN_TOKEN_KEY);
+    let replyingTo: ChatReply | null = null;
+    let editingId: string | null = null;
+    let composerRevision = 0;
+    const advanceComposer = () => {
+        chatPanel.style.cursor = '';
+        return ++composerRevision;
+    };
+    let serverMessages: Array<ChatMessage> = [];
+    let currentETag: string | null = null;
     let hasMoreMessages = true;
     let isFetchingOlder = false;
-    const scrollContainer = chatPanel.querySelector<HTMLElement>('#sp-chat-scroll-container');
-    const msgList = chatPanel.querySelector<HTMLElement>('#sp-chat-msg-list');
-    const scrollBottomBtn = chatPanel.querySelector<HTMLButtonElement>('#sp-chat-scroll-bottom-btn');
-    let jumpBackId = null;
-    let jumpBackTimer = null;
-    let hasOpenChatMenu = false;
+    const scrollContainer = requireChatElement(chatPanel, '#sp-chat-scroll-container');
+    const msgList = requireChatElement(chatPanel, '#sp-chat-msg-list');
+    const scrollBottomBtn = requireChatElement<HTMLButtonElement>(chatPanel, '#sp-chat-scroll-bottom-btn');
+    let jumpBackId: string | null = null;
+    let jumpBackTimer: Timer | undefined;
+    let openMenu: HTMLElement | null = null;
+    const menuOrigins = new Map<HTMLElement, HTMLElement>();
     let scrollTicking = false;
-    let scrollStopTimer = null;
+    let scrollStopTimer: Timer | undefined;
 
-    const closeChatMenus = (exceptMenu = null) => {
-        if (!hasOpenChatMenu) return;
-        hasOpenChatMenu = false;
-        document.querySelectorAll<HTMLElement>('.sp-chat-menu.show').forEach(m => {
-            if (m === exceptMenu) {
-                hasOpenChatMenu = true;
-                return;
-            }
-            m.classList.remove('show');
-            m.classList.add('closing');
-            const actions = m._sourceActions || m.closest('.sp-chat-actions');
-            if (actions) actions.classList.remove('active');
-            setTimeout(() => {
-                if (!m.classList.contains('show')) {
-                    m.classList.remove('closing');
-                    m.style.position = ''; m.style.left = ''; m.style.top = ''; m.style.right = ''; m.style.bottom = '';
-                    if (m._sourceActions) {
-                        m._sourceActions.appendChild(m);
-                        m._sourceActions = null;
-                    }
-                }
-            }, 150);
-        });
+    const closeChatMenus = () => {
+        if (!openMenu) return;
+        const menu = openMenu;
+        openMenu = null;
+        menu.classList.remove('show');
+        menu.classList.add('closing');
+        menuOrigins.get(menu)?.classList.remove('active');
+        setTimeout(() => {
+            const actions = menuOrigins.get(menu);
+            if (!actions) return;
+            menuOrigins.delete(menu);
+            menu.classList.remove('closing');
+            menu.style.position = ''; menu.style.left = ''; menu.style.top = ''; menu.style.right = ''; menu.style.bottom = '';
+            if (actions.isConnected) actions.appendChild(menu);
+            else menu.remove();
+        }, 150);
+    };
+
+    const findChatMenu = (actions: HTMLElement) => {
+        if (openMenu && menuOrigins.get(openMenu) === actions) return openMenu;
+        return actions.querySelector<HTMLElement>('.sp-chat-menu');
+    };
+
+    const floatChatMenu = (menu: HTMLElement, actions: HTMLElement) => {
+        openMenu = menu;
+        menuOrigins.set(menu, actions);
+        menu.style.position = 'fixed';
+        menu.style.visibility = 'hidden';
+        menu.classList.add('show', 'boxsmix-font-scope');
+        actions.classList.add('active');
+        document.body.appendChild(menu);
     };
 
     const updateScrollBtnState = () => {
-        if (!scrollBottomBtn) return;
         const dist = scrollContainer.scrollHeight - scrollContainer.scrollTop - scrollContainer.clientHeight;
 
         if (jumpBackId) {
-            const sourceEl = scrollContainer.querySelector<HTMLElement>(`.sp-chat-msg[data-id="${jumpBackId}"]`);
+            const sourceEl = scrollContainer.querySelector<HTMLElement>(`.sp-chat-msg[data-id="${CSS.escape(jumpBackId)}"]`);
             if (sourceEl) {
                 const rect = sourceEl.getBoundingClientRect();
                 const containerRect = scrollContainer.getBoundingClientRect();
@@ -195,32 +222,34 @@ export function createAndInitializeChatPanel({
         }
     };
 
-    const input = chatPanel.querySelector<HTMLTextAreaElement>('#sp-chat-input');
+    const input = requireChatElement<HTMLTextAreaElement>(chatPanel, '#sp-chat-input');
     let isChatLoaded = false;
-    let queuedMessages = [];
+    let queuedMessages: Array<QueuedMessage> = [];
 
     const updatePlaceholder = () => {
-        input.placeholder = `Messaging as ${getCurrentName()}...`;
+        if (!isClosed()) input.placeholder = `Messaging as ${getCurrentName()}...`;
     };
 
-    getSpotifyUser().then(user => {
-        if (user.displayName || user.username) spotifyName = user.displayName || user.username;
+    void getSpotifyUser().then(user => {
+        spotifyName = [user.displayName, user.username].find(name => name) ?? spotifyName;
         updatePlaceholder();
     }).catch(() => updatePlaceholder());
 
-    const getCurrentName = () => customName || spotifyName || `anonymous`;
+    const getCurrentName = () => {
+        const name = localStorage.getItem(STORAGE_KEY_CHAT_CUSTOM_NAME) ?? '';
+        return name || spotifyName || 'anonymous';
+    };
     const getCurrentAuthorId = () => deviceId;
 
-    const stringToColor = (str, alpha = 1, isAdmin = false) => {
-        if (isAdmin) return alpha === 1 ? '#1db954' : `rgba(29, 185, 84, ${alpha})`;
-        if (!str) return alpha === 1 ? '#1db954' : `rgba(29, 185, 84, ${alpha})`;
+    const stringToColor = (str: string | undefined, alpha = 1, authorIsAdmin = false) => {
+        if (authorIsAdmin || !str) return alpha === 1 ? '#1db954' : `rgba(29, 185, 84, ${alpha})`;
         let hash = 0;
         for (let i = 0; i < str.length; i++) hash = str.charCodeAt(i) + ((hash << 5) - hash);
         const hue = Math.abs(hash) % 360;
         return `hsla(${hue}, 70%, 65%, ${alpha})`;
     };
 
-    const getDiscriminator = (str) => {
+    const getDiscriminator = (str: string | undefined) => {
         if (!str) return '0000';
         if (str.startsWith('anon-')) return str.split('-')[1].padStart(4, '0').substring(0, 4);
         let hash = 0;
@@ -231,14 +260,14 @@ export function createAndInitializeChatPanel({
         return Math.abs(hash).toString().substring(0, 4).padStart(4, '0');
     };
 
-    const fetchWithRetry = async (url, options, maxRetries = 6) => {
+    const fetchWithRetry = async (url: string, options: RequestInit, maxRetries = 6) => {
         let delay = 1000;
         for (let i = 0; i < maxRetries; i++) {
             try {
                 const res = await requestBackend(url, options);
                 if (res.ok || (res.status >= 400 && res.status < 500)) return res;
             } catch (err) {
-                if (err.name === 'AbortError') throw err;
+                if (isAbortError(err)) throw err;
                 if (i === maxRetries - 1) throw err;
             }
             await wait(delay);
@@ -247,7 +276,7 @@ export function createAndInitializeChatPanel({
         throw new Error("Max retries reached");
     };
 
-    const isSameDate = (ts1, ts2) => {
+    const isSameDate = (ts1: number, ts2: number) => {
         const d1 = new Date(ts1);
         const d2 = new Date(ts2);
         return d1.getFullYear() === d2.getFullYear() &&
@@ -255,99 +284,144 @@ export function createAndInitializeChatPanel({
                d1.getDate() === d2.getDate();
     };
 
-    const imageCache = new Map();
-    const fetchingCache = new Set<ClientData>();
-    const attachmentQueue = [];
-    let attachmentTimer = null;
+    const imageCache = new Map<string, AttachmentUrls>();
+    const fetchingAttachments = new Map<string, AttachmentRead>();
+    const attachmentQueue: Array<AttachmentRead> = [];
+    let attachmentTimer: Timer | undefined;
+
+    const getMessageAttachment = (id: string) => serverMessages.find(msg => msg.id === id)?.attachment;
+
+    const getImageUrl = (msg: ChatMessage, index: number) => {
+        if (!msg.attachment) return;
+        if (!msg.attachment.startsWith('[') && !msg.attachment.startsWith('{')) return msg.attachment;
+        const entry = parseChatAttachments(msg.attachment)[index];
+        return entry?.hasImage ? imageCache.get(msg.id)?.[index] : entry?.url;
+    };
+
+    const fetchAttachmentUrls = async (reads: Array<AttachmentRead>) => {
+        if (reads.length === 0) return;
+        const query = new URLSearchParams({ ids: reads.map(read => read.id).join(',') });
+        const response = await requestBackend(`${CHAT_API_URL}/attachments?${query}`, { signal });
+        if (!response.ok || isClosed()) return;
+        const payload: unknown = await response.json();
+        if (!isObject(payload) || isClosed()) return;
+
+        for (const { id, attachment } of reads) {
+            if (attachment !== getMessageAttachment(id)) continue;
+            const entry = payload[id];
+            const values = typeof entry === 'string' ? [entry] : isArray(entry) ? entry : undefined;
+            if (!values) continue;
+            const urls = values.map(url => typeof url === 'string' && url ? url : undefined);
+            const items = parseChatAttachments(attachment);
+            if (items.length === 0) {
+                imageCache.set(id, urls);
+                continue;
+            }
+
+            // The server can reorder attachments before this panel receives the edited message.
+            const urlsByKey = new Map<string, string>();
+            for (const url of urls) {
+                if (!url) continue;
+                try {
+                    const path = new URL(url).pathname;
+                    if (path.startsWith(CHAT_FILE_PATH)) urlsByKey.set(path.slice(CHAT_FILE_PATH.length), url);
+                } catch {
+                    // Only server file URLs carry a key in their path.
+                }
+            }
+            const ordered = items.map((item, index) => {
+                if (item?.key && urlsByKey.size > 0) return urlsByKey.get(item.key);
+                return urls.length === items.length ? urls[index] : undefined;
+            });
+            imageCache.set(id, ordered);
+        }
+    };
 
     const processAttachmentQueue = async () => {
-        if (attachmentQueue.length === 0) return;
-        const idsToFetch = attachmentQueue.splice(0, 30);
+        if (isClosed() || attachmentQueue.length === 0) return;
+        const queued = attachmentQueue.splice(0, 30);
+        const reads = queued.filter(read => fetchingAttachments.get(read.id) === read && read.attachment === getMessageAttachment(read.id));
 
         try {
-            const res = await requestBackend(`${CHAT_API_URL}/attachments?ids=${idsToFetch.join(',')}`);
-            if (res.ok) {
-                const map = await res.json();
-                for (const id of idsToFetch) {
-                    if (map[id]) {
-                        const urls = Array.isArray(map[id]) ? map[id] : [map[id]];
-                        imageCache.set(id, urls);
+            await fetchAttachmentUrls(reads);
+            for (const { id, attachment } of reads) {
+                if (attachment !== getMessageAttachment(id)) continue;
+                const urls = imageCache.get(id);
+                urls?.forEach((url, idx) => {
+                    if (!url) return;
+                    const img = new Image();
+                    img.src = url;
 
-                        urls.forEach((url, idx) => {
-                            if (!url) return;
-                            const img = new Image();
-                            img.src = url;
-
-                            const applyImages = () => {
-                                msgList.querySelectorAll<HTMLElement>(`img[data-id="${id}"][data-index="${idx}"]`).forEach(imgEl => {
-                                    if (imgEl.classList.contains('sp-chat-attachment') || imgEl.classList.contains('sp-chat-reply-img')) {
-                                        imgEl.style.transition = 'filter 0.4s ease-out';
-                                        (imgEl as HTMLImageElement).src = url;
-                                        imgEl.classList.remove('lazy-attachment');
-                                        setTimeout(() => { imgEl.style.transition = ''; }, 400);
-                                    } else {
-                                        (imgEl as HTMLImageElement).src = url;
-                                        imgEl.classList.remove('lazy-attachment');
-                                    }
-                                });
-                            };
-
-                            if ('decode' in (img as Partial<HTMLImageElement>)) {
-                                img.decode().then(applyImages).catch(() => applyImages());
+                    const applyImages = () => {
+                        if (isClosed() || imageCache.get(id)?.[idx] !== url) return;
+                        msgList.querySelectorAll<HTMLImageElement>(`img[data-id="${CSS.escape(id)}"][data-index="${idx}"]`).forEach(imgEl => {
+                            if (imgEl.classList.contains('sp-chat-attachment') || imgEl.classList.contains('sp-chat-reply-img')) {
+                                imgEl.style.transition = 'filter 0.4s ease-out';
+                                imgEl.src = url;
+                                imgEl.classList.remove('lazy-attachment');
+                                setTimeout(() => { imgEl.style.transition = ''; }, 400);
                             } else {
-                                img.onload = applyImages;
+                                imgEl.src = url;
+                                imgEl.classList.remove('lazy-attachment');
                             }
                         });
-                    }
-                    fetchingCache.delete(id);
-                }
-            } else {
-                idsToFetch.forEach(id => fetchingCache.delete(id));
+                    };
+
+                    void img.decode().then(applyImages, applyImages);
+                });
             }
-        } catch(e) {
-            idsToFetch.forEach(id => fetchingCache.delete(id));
+        } catch {
+            // Keep these images eligible for a later render.
+        } finally {
+            for (const read of queued) {
+                if (fetchingAttachments.get(read.id) === read) fetchingAttachments.delete(read.id);
+            }
         }
 
-        if (attachmentQueue.length > 0) {
-            attachmentTimer = setTimeout(processAttachmentQueue, 100);
+        if (!isClosed() && attachmentQueue.length > 0) {
+            attachmentTimer = setTimeout(() => { void processAttachmentQueue(); }, 100);
         }
     };
 
     const attachmentObserver = new IntersectionObserver((entries) => {
+        if (isClosed()) return;
         let triggered = false;
-        entries.forEach(entry => {
-            if (entry.isIntersecting) {
-                const id = (entry.target as HTMLElement).dataset.id;
-                if (id && !imageCache.has(id) && !fetchingCache.has(id)) {
-                    fetchingCache.add(id);
-                    attachmentQueue.push(id);
-                    triggered = true;
+        for (const entry of entries) {
+            if (entry.isIntersecting && entry.target instanceof HTMLImageElement) {
+                const id = entry.target.dataset.id;
+                if (id && !imageCache.has(id)) {
+                    const attachment = getMessageAttachment(id);
+                    const pending = fetchingAttachments.get(id);
+                    if (!pending || pending.attachment !== attachment) {
+                        const read = { id, attachment };
+                        fetchingAttachments.set(id, read);
+                        attachmentQueue.push(read);
+                        triggered = true;
+                    }
                 }
                 attachmentObserver.unobserve(entry.target);
             }
-        });
+        }
         if (triggered) {
             if (attachmentTimer) clearTimeout(attachmentTimer);
-            attachmentTimer = setTimeout(processAttachmentQueue, 100);
+            attachmentTimer = setTimeout(() => { void processAttachmentQueue(); }, 100);
         }
     }, { root: scrollContainer, rootMargin: "300px" });
 
     const msgListResizeObserver = new ResizeObserver(() => {
         if (!chatPanel.classList.contains('visible') || isFetchingOlder) return;
-        if (scrollContainer && scrollContainer.scrollHeight - scrollContainer.scrollTop - scrollContainer.clientHeight < 50) {
+        if (scrollContainer.scrollHeight - scrollContainer.scrollTop - scrollContainer.clientHeight < 50) {
             scrollContainer.scrollTop = scrollContainer.scrollHeight;
         }
     });
     msgListResizeObserver.observe(msgList);
 
-    function showImageViewer(imageSource, startIndex = 0) {
-        const existingOverlay = document.getElementById(CHAT_IMAGE_VIEWER_ID);
-        if (existingOverlay) {
-            existingOverlay._cleanup?.();
-            existingOverlay.remove();
-        }
+    let removeImageViewer: (() => void) | undefined;
 
-        const images = Array.isArray(imageSource) ? imageSource : [imageSource];
+    function showImageViewer(images: Array<string>, startIndex = 0) {
+        if (isClosed() || images.length === 0) return;
+        removeImageViewer?.();
+
         let currentIndex = startIndex;
 
         const overlay = document.createElement('div');
@@ -369,9 +443,6 @@ export function createAndInitializeChatPanel({
         `;
 
         const shadowRoot = modal.attachShadow({ mode: 'open' });
-        modal.querySelector = (sel) => shadowRoot.querySelector(sel);
-        modal.querySelectorAll = (sel) => shadowRoot.querySelectorAll(sel);
-
         shadowRoot.innerHTML = `
             <style>
                 :host { font-family: 'SpotifyMixUI', sans-serif !important; color: #fff; display: flex; flex-direction: column; width: 100%; height: 100%; }
@@ -406,21 +477,20 @@ export function createAndInitializeChatPanel({
         overlay.appendChild(modal);
         document.body.appendChild(overlay);
 
-        const closeBtn = modal.querySelector<HTMLButtonElement>('#sp-chat-iv-close');
-        const img = modal.querySelector<HTMLImageElement>('#sp-chat-iv-img');
-        const body = modal.querySelector<HTMLElement>('#sp-chat-iv-body');
-        const prevBtn = modal.querySelector<HTMLButtonElement>('#sp-chat-iv-prev');
-        const nextBtn = modal.querySelector<HTMLButtonElement>('#sp-chat-iv-next');
+        const closeBtn = requireChatElement<HTMLButtonElement>(shadowRoot, '#sp-chat-iv-close');
+        const img = requireChatElement<HTMLImageElement>(shadowRoot, '#sp-chat-iv-img');
+        const body = requireChatElement(shadowRoot, '#sp-chat-iv-body');
+        const prevBtn = requireChatElement<HTMLButtonElement>(shadowRoot, '#sp-chat-iv-prev');
+        const nextBtn = requireChatElement<HTMLButtonElement>(shadowRoot, '#sp-chat-iv-next');
 
-        requestAnimationFrame(() => {
-            overlay.style.opacity = '1';
-        });
+        const viewerController = new AbortController();
+        const viewerSignal = viewerController.signal;
+        const frame = requestAnimationFrame(() => { overlay.style.opacity = '1'; });
+        let closeTimer: Timer | undefined;
+        let activeMouseMove: ((event: MouseEvent) => void) | null = null;
+        let activeMouseUp: (() => void) | null = null;
 
-        let isClosing = false;
-        let activeMouseMove = null;
-        let activeMouseUp = null;
-
-        const onViewerKeyDown = (e) => {
+        const onViewerKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
                 e.preventDefault();
                 e.stopPropagation();
@@ -435,22 +505,23 @@ export function createAndInitializeChatPanel({
                 updateNav();
             }
         };
-        document.addEventListener('keydown', onViewerKeyDown, true);
-        overlay._cleanup = () => {
-            document.removeEventListener('keydown', onViewerKeyDown, true);
-            if (activeMouseMove) document.removeEventListener('mousemove', activeMouseMove);
-            if (activeMouseUp) document.removeEventListener('mouseup', activeMouseUp);
-            activeMouseMove = null;
-            activeMouseUp = null;
+        document.addEventListener('keydown', onViewerKeyDown, { capture: true, signal: viewerSignal });
+        const removeViewer = () => {
+            viewerController.abort();
+            cancelAnimationFrame(frame);
+            if (closeTimer) clearTimeout(closeTimer);
+            overlay.remove();
+            if (removeImageViewer === removeViewer) removeImageViewer = undefined;
         };
+        removeImageViewer = removeViewer;
 
         const closeViewer = () => {
-            if (isClosing) return;
-            isClosing = true;
-            overlay._cleanup?.();
+            if (viewerSignal.aborted) return;
+            viewerController.abort();
+            cancelAnimationFrame(frame);
             overlay.style.pointerEvents = 'none';
             overlay.style.opacity = '0';
-            setTimeout(() => overlay.remove(), 200);
+            closeTimer = setTimeout(removeViewer, 200);
         };
 
         closeBtn.addEventListener('click', closeViewer);
@@ -468,7 +539,6 @@ export function createAndInitializeChatPanel({
         let lastTranslateX = 0;
         let lastTranslateY = 0;
         let isDragging = false;
-        let startX, startY;
 
         const updateTransform = (animate = false) => {
             img.style.transition = animate ? 'transform 0.2s ease' : 'none';
@@ -543,10 +613,10 @@ export function createAndInitializeChatPanel({
             if (!isZoomed) return;
             e.preventDefault();
             isDragging = false;
-            startX = e.clientX;
-            startY = e.clientY;
+            const startX = e.clientX;
+            const startY = e.clientY;
 
-            const onMouseMove = (moveEvent) => {
+            const onMouseMove = (moveEvent: MouseEvent) => {
                 const dx = moveEvent.clientX - startX;
                 const dy = moveEvent.clientY - startY;
 
@@ -578,14 +648,14 @@ export function createAndInitializeChatPanel({
             if (activeMouseUp) document.removeEventListener('mouseup', activeMouseUp);
             activeMouseMove = onMouseMove;
             activeMouseUp = onMouseUp;
-            document.addEventListener('mousemove', onMouseMove);
-            document.addEventListener('mouseup', onMouseUp);
+            document.addEventListener('mousemove', onMouseMove, { signal: viewerSignal });
+            document.addEventListener('mouseup', onMouseUp, { signal: viewerSignal });
         });
     }
 
     msgList.addEventListener('mouseover', (e) => {
-        if (scrollContainer.classList.contains('sp-is-scrolling')) return;
-        const bubbleWrap = (e.target as HTMLElement).closest<HTMLElement>('.sp-chat-bubble-wrap');
+        if (!(e.target instanceof Element) || scrollContainer.classList.contains('sp-is-scrolling')) return;
+        const bubbleWrap = e.target.closest<HTMLElement>('.sp-chat-bubble-wrap');
         if (bubbleWrap && !bubbleWrap.dataset.qrChecked) {
             bubbleWrap.dataset.qrChecked = "true";
             window.requestAnimationFrame(() => {
@@ -605,23 +675,26 @@ export function createAndInitializeChatPanel({
                 }
             });
         }
-    });
+    }, { signal });
 
     msgList.addEventListener('mouseout', (e) => {
-        if (scrollContainer.classList.contains('sp-is-scrolling')) return;
-        const bubbleWrap = (e.target as HTMLElement).closest<HTMLElement>('.sp-chat-bubble-wrap');
-        if (bubbleWrap && !bubbleWrap.contains((e.relatedTarget as Node))) {
+        if (!(e.target instanceof Element) || scrollContainer.classList.contains('sp-is-scrolling')) return;
+        const bubbleWrap = e.target.closest<HTMLElement>('.sp-chat-bubble-wrap');
+        if (bubbleWrap && !(e.relatedTarget instanceof Node && bubbleWrap.contains(e.relatedTarget))) {
             delete bubbleWrap.dataset.qrChecked;
         }
-    });
+    }, { signal });
 
-    msgList.addEventListener('click', async (e) => {
-        const cancelUploadBtn = (e.target as HTMLElement).closest<HTMLElement>('.sp-chat-cancel-upload-btn');
+    const handleMessageClick = async (e: MouseEvent) => {
+        const target = e.target;
+        if (!(target instanceof Element)) return;
+
+        const cancelUploadBtn = target.closest<HTMLElement>('.sp-chat-cancel-upload-btn');
         if (cancelUploadBtn) {
             e.stopPropagation();
             const msgId = cancelUploadBtn.dataset.id;
             const msg = serverMessages.find(m => m.id === msgId);
-            if (msg && msg.status === 'sending') {
+            if (msg?.status === 'sending') {
                 msg.status = 'cancelled';
                 if (msg.abortController) msg.abortController.abort();
                 if (msg.isNew) {
@@ -632,55 +705,38 @@ export function createAndInitializeChatPanel({
             return;
         }
 
-        const fileDl = (e.target as HTMLElement).closest<HTMLElement>('.sp-chat-file-dl');
+        const fileDl = target.closest<HTMLElement>('.sp-chat-file-dl');
         if (fileDl) {
             const msgId = fileDl.dataset.id;
-            const index = parseInt(fileDl.dataset.index, 10);
+            if (!msgId || fileDl.dataset.fetching) return;
+            const index = parseInt(fileDl.dataset.index ?? '', 10);
             const msg = serverMessages.find(m => m.id === msgId);
+            if (!msg || msg.status === 'sending') return;
+            const attachment = msg.attachment;
+            const item = parseChatAttachments(attachment)[index];
+            if (!item) return;
 
-            if (fileDl.dataset.fetching || (msg && msg.status === 'sending')) return;
-
-            let cachedUrls = imageCache.get(msgId) || [];
-            let fileUrl = cachedUrls[index];
-
-            if (!fileUrl && msg && msg.attachment) {
+            let fileUrl = imageCache.get(msgId)?.[index] ?? item.url;
+            if (!fileUrl) {
+                const iconWrap = requireChatElement(fileDl, '.sp-chat-file-icon');
+                const originalIcon = iconWrap.innerHTML;
+                iconWrap.innerHTML = '<div class="sp-spinner-loader" style="width:16px;height:16px;border-width:2px;margin:0;transform:scale(0.8);"></div>';
+                fileDl.dataset.fetching = 'true';
                 try {
-                    const parsed = JSON.parse(msg.attachment);
-                    const item = Array.isArray(parsed) ? parsed[index] : parsed;
-                    if (item.url && !item.url.startsWith('data:')) {
-                        fileUrl = item.url;
-                    } else if (item.url && item.url.startsWith('data:')) {
-                        fileUrl = item.url;
-                    } else {
-                        fileDl.dataset.fetching = "true";
-                        const iconWrap = fileDl.querySelector<HTMLElement>('.sp-chat-file-icon');
-                        iconWrap.innerHTML = '<div class="sp-spinner-loader" style="width:16px;height:16px;border-width:2px;margin:0;transform:scale(0.8);"></div>';
-
-                        const res = await requestBackend(`${CHAT_API_URL}/attachments?ids=${msgId}`);
-                        if (res.ok) {
-                            const map = await res.json();
-                            if (map[msgId]) {
-                                const urls = Array.isArray(map[msgId]) ? map[msgId] : [map[msgId]];
-                                imageCache.set(msgId, urls);
-                                fileUrl = urls[index];
-                            }
-                        }
-
-                        fileDl.dataset.fetching = "";
-                        iconWrap.innerHTML = '<svg viewBox="0 0 24 24"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline></svg>';
-                    }
-                } catch(err) {
-                    fileDl.dataset.fetching = "";
-                    fileDl.querySelector<HTMLElement>('.sp-chat-file-icon').innerHTML = '<svg viewBox="0 0 24 24"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline></svg>';
+                    await fetchAttachmentUrls([{ id: msgId, attachment }]);
+                    if (getMessageAttachment(msgId) !== attachment) return;
+                    fileUrl = imageCache.get(msgId)?.[index];
+                } catch {
+                    // Leave the download available for a retry.
+                } finally {
+                    delete fileDl.dataset.fetching;
+                    iconWrap.innerHTML = originalIcon;
                 }
             }
 
-            if (fileUrl) {
+            if (fileUrl && !isClosed()) {
                 try {
-                    const parsed = JSON.parse(msg.attachment);
-                    const item = Array.isArray(parsed) ? parsed[index] : parsed;
-
-                    let blob = null;
+                    let blob: Blob | null = null;
                     if (fileUrl.startsWith('data:')) {
                         const parts = fileUrl.split(',');
                         const meta = parts[0].split(':')[1].split(';');
@@ -696,28 +752,29 @@ export function createAndInitializeChatPanel({
                         try {
                             if (!blob) {
                                 const response = await request(fileUrl);
+                                if (!response.ok) return;
                                 blob = await response.blob();
                             }
                             const fileHandle = await window.showSaveFilePicker({
-                                suggestedName: item.name || `file-${msgId}`
+                                suggestedName: item.name ?? `file-${msgId}`
                             });
                             const writable = await fileHandle.createWritable();
                             await writable.write(blob);
                             await writable.close();
                             return;
                         } catch (err) {
-                            if (err.name === 'AbortError') return;
+                            if (isAbortError(err)) return;
                         }
                     }
 
-                    let downloadUrl = blob ? URL.createObjectURL(blob) : fileUrl;
+                    const downloadUrl = blob ? URL.createObjectURL(blob) : fileUrl;
                     const a = document.createElement('a');
                     a.href = downloadUrl;
-                    a.download = item.name || `file-${msgId}`;
+                    a.download = item.name ?? `file-${msgId}`;
                     document.body.appendChild(a);
                     a.click();
                     setTimeout(() => {
-                        document.body.removeChild(a);
+                        a.remove();
                         if (blob) URL.revokeObjectURL(downloadUrl);
                     }, 100);
                 } catch(err) {
@@ -727,27 +784,26 @@ export function createAndInitializeChatPanel({
             return;
         }
 
-        const replyRef = (e.target as HTMLElement).closest<HTMLElement>('.sp-chat-reply-ref');
+        const replyRef = target.closest<HTMLElement>('.sp-chat-reply-ref');
         if (replyRef) {
             if (replyRef.dataset.isDeleted === "true") return;
             const targetId = replyRef.dataset.replyId;
             if (!targetId) return;
 
-            const msgEl = (e.target as HTMLElement).closest<HTMLElement>('.sp-chat-msg');
-            const sourceId = msgEl ? msgEl.dataset.id : null;
+            const sourceId = target.closest<HTMLElement>('.sp-chat-msg')?.dataset.id;
 
             if (sourceId) {
                 jumpBackId = sourceId;
                 if (jumpBackTimer) clearTimeout(jumpBackTimer);
                 jumpBackTimer = setTimeout(() => {
                     jumpBackId = null;
-                    if (typeof updateScrollBtnState === 'function') updateScrollBtnState();
+                    updateScrollBtnState();
                 }, 60000);
             }
-            if (typeof updateScrollBtnState === 'function') updateScrollBtnState();
+            updateScrollBtnState();
 
-            const scrollToMessageAndHighlight = (id) => {
-                const el = scrollContainer.querySelector<HTMLElement>(`.sp-chat-msg[data-id="${id}"]`);
+            const scrollToMessageAndHighlight = (id: string) => {
+                const el = scrollContainer.querySelector<HTMLElement>(`.sp-chat-msg[data-id="${CSS.escape(id)}"]`);
                 if (el) {
                     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
                     el.classList.remove('sp-chat-msg-highlight');
@@ -764,17 +820,21 @@ export function createAndInitializeChatPanel({
                 if (loadMoreEl) loadMoreEl.style.display = 'flex';
 
                 try {
-                    const res = await requestBackend(`${CHAT_API_URL}/jump?id=${targetId}`);
-                    if (res.ok) {
-                        const jumpedMsgs = await res.json();
+                    const res = await requestBackend(`${CHAT_API_URL}/jump?id=${encodeURIComponent(targetId)}`, { signal });
+                    if (res.ok && !isClosed()) {
+                        const jumpedMsgs = await readChatMessages(res);
+                        if (isClosed()) return;
                         if (jumpedMsgs.length > 0) {
                             const newMsgs = jumpedMsgs.filter(jm => !serverMessages.some(sm => sm.id === jm.id));
-                            serverMessages = [...newMsgs, ...serverMessages].sort((a, b) => a.timestamp - b.timestamp);
+                            serverMessages = sortMessagesByTime([...newMsgs, ...serverMessages]);
                         }
                     }
-                } catch(err) { console.error("Failed to jump to message", err); }
-
-                document.body.style.cursor = '';
+                } catch(err) {
+                    if (!isClosed()) console.error("Failed to jump to message", err);
+                } finally {
+                    document.body.style.cursor = '';
+                }
+                if (isClosed()) return;
 
                 const currentScrollTop = scrollContainer.scrollTop;
                 const currentScrollHeight = scrollContainer.scrollHeight;
@@ -783,75 +843,63 @@ export function createAndInitializeChatPanel({
                 if (serverMessages.some(m => m.id === targetId)) {
                     setTimeout(() => {
                         scrollToMessageAndHighlight(targetId);
-                        if (typeof updateScrollBtnState === 'function') updateScrollBtnState();
+                        updateScrollBtnState();
                     }, 50);
                 } else {
                     scrollContainer.scrollTop = currentScrollTop + (scrollContainer.scrollHeight - currentScrollHeight);
                     jumpBackId = null;
                     if (jumpBackTimer) clearTimeout(jumpBackTimer);
-                    if (typeof updateScrollBtnState === 'function') updateScrollBtnState();
+                    updateScrollBtnState();
                 }
             }
             return;
         }
 
-        if (((e.target as HTMLElement).classList.contains('sp-chat-attachment') || (e.target as HTMLElement).classList.contains('sp-chat-attachment-bg')) && !(e.target as HTMLElement).classList.contains('lazy-attachment')) {
-            const msgEl = (e.target as HTMLElement).closest<HTMLElement>('.sp-chat-msg');
+        if (target instanceof HTMLImageElement && target.matches('.sp-chat-attachment, .sp-chat-attachment-bg') && !target.classList.contains('lazy-attachment')) {
+            const msgEl = target.closest<HTMLElement>('.sp-chat-msg');
             if (msgEl) {
                 const msg = serverMessages.find(m => m.id === msgEl.dataset.id);
-                if (msg && msg.status === 'sending') return;
-            }
-            let images = [];
-            let startIndex = 0;
-            if (msgEl) {
+                if (msg?.status === 'sending') return;
                 const imgEls = Array.from(msgEl.querySelectorAll<HTMLImageElement>('.sp-chat-attachment'));
-                images = imgEls.map(img => img.src);
-                let clickedTarget = e.target as HTMLImageElement;
-                if (clickedTarget.classList.contains('sp-chat-attachment-bg')) {
-                    clickedTarget = clickedTarget.nextElementSibling as HTMLImageElement;
-                }
-                startIndex = imgEls.indexOf(clickedTarget);
-                if (startIndex === -1) startIndex = 0;
+                const clickedTarget = target.classList.contains('sp-chat-attachment-bg') ? target.nextElementSibling : target;
+                const startIndex = clickedTarget instanceof HTMLImageElement ? imgEls.indexOf(clickedTarget) : -1;
+                showImageViewer(imgEls.map(img => img.src), Math.max(0, startIndex));
             } else {
-                images = [(e.target as HTMLImageElement).src];
+                showImageViewer([target.src]);
             }
-            showImageViewer(images, startIndex);
         }
-    });
+    };
+    msgList.addEventListener('click', (e) => { void handleMessageClick(e); }, { signal });
 
     msgList.addEventListener('contextmenu', (e) => {
-        if ((e.target as HTMLElement).closest('a')) return;
-        const bubble = (e.target as HTMLElement).closest<HTMLElement>('.sp-chat-bubble');
+        const target = e.target;
+        if (!(target instanceof Element) || target.closest('a')) return;
+        const bubble = target.closest<HTMLElement>('.sp-chat-bubble');
         if (!bubble) return;
 
         const selection = window.getSelection();
-        if (selection.toString().length > 0) return;
+        if (selection?.toString()) return;
 
         e.preventDefault();
 
         const msgEl = bubble.closest<HTMLElement>('.sp-chat-msg');
-        if (!msgEl) return;
-        let menu = msgEl.querySelector<HTMLElement>('.sp-chat-menu');
-        if (!menu) {
-            const openMenu = document.querySelector<HTMLElement>('.sp-chat-menu.show');
-            if (openMenu && openMenu._sourceActions && openMenu._sourceActions.closest<HTMLElement>('.sp-chat-msg') === msgEl) {
-                menu = openMenu;
-            }
-        }
+        const actions = msgEl?.querySelector<HTMLElement>('.sp-chat-actions');
+        if (!msgEl || !actions) return;
+        const menu = findChatMenu(actions);
         if (!menu) return;
 
-        const isAlreadyOpen = menu.classList.contains('show');
-        closeChatMenus(isAlreadyOpen ? null : menu);
+        const isAlreadyOpen = menu === openMenu;
+        closeChatMenus();
         if (isAlreadyOpen) return;
 
-        const imgTarget = (e.target as HTMLElement).closest<HTMLElement>('.sp-chat-attachment, .sp-chat-attachment-bg');
-        const copyImgBtn = menu.querySelector<HTMLImageElement>('.copy-img-btn');
-        const dlImgBtn = menu.querySelector<HTMLImageElement>('.dl-img-btn');
+        const imgTarget = target.closest<HTMLImageElement>('.sp-chat-attachment, .sp-chat-attachment-bg');
+        const copyImgBtn = menu.querySelector<HTMLButtonElement>('.copy-img-btn');
+        const dlImgBtn = menu.querySelector<HTMLButtonElement>('.dl-img-btn');
 
         if (copyImgBtn && dlImgBtn) {
             const gallery = msgEl.querySelector<HTMLElement>('.sp-chat-msg-gallery');
             if (imgTarget) {
-                const idx = imgTarget.dataset.index || copyImgBtn.dataset.index;
+                const idx = imgTarget.dataset.index ?? copyImgBtn.dataset.index ?? '0';
                 copyImgBtn.style.display = 'block';
                 copyImgBtn.dataset.index = idx;
                 dlImgBtn.style.display = 'block';
@@ -867,20 +915,12 @@ export function createAndInitializeChatPanel({
             }
         }
 
-        menu.style.position = 'fixed';
-        menu.style.visibility = 'hidden';
-        menu.classList.add('show');
-        hasOpenChatMenu = true;
-
-        menu._sourceActions = msgEl.querySelector('.sp-chat-actions');
-        menu.classList.add('boxsmix-font-scope');
-        document.body.appendChild(menu);
+        floatChatMenu(menu, actions);
 
         const menuRect = menu.getBoundingClientRect();
         menu.style.visibility = '';
 
-        const panel = document.getElementById(CHAT_PANEL_ID);
-        const panelRect = panel ? panel.getBoundingClientRect() : { right: window.innerWidth, bottom: window.innerHeight };
+        const panelRect = chatPanel.getBoundingClientRect();
 
         let left = e.clientX;
         let top = e.clientY;
@@ -906,41 +946,39 @@ export function createAndInitializeChatPanel({
         menu.style.top = top + 'px';
         menu.style.right = 'auto';
         menu.style.bottom = 'auto';
+    }, { signal });
 
-        if (menu._sourceActions) menu._sourceActions.classList.add('active');
-    });
+    const sendBtn = requireChatElement<HTMLButtonElement>(chatPanel, '#sp-chat-send-btn');
+    const replyBanner = requireChatElement<HTMLElement>(chatPanel, '#sp-chat-reply-banner');
+    const replyText = requireChatElement<HTMLElement>(chatPanel, '#sp-chat-reply-text');
+    const replyCancel = requireChatElement<HTMLButtonElement>(chatPanel, '#sp-chat-reply-cancel');
 
-    const sendBtn = chatPanel.querySelector<HTMLButtonElement>('#sp-chat-send-btn');
-    const replyBanner = chatPanel.querySelector<HTMLElement>('#sp-chat-reply-banner');
-    const replyText = chatPanel.querySelector<HTMLElement>('#sp-chat-reply-text');
-    const replyCancel = chatPanel.querySelector<HTMLButtonElement>('#sp-chat-reply-cancel');
+    const delOverlay = requireChatElement<HTMLElement>(chatPanel, '#sp-chat-del-overlay');
+    const delYes = requireChatElement<HTMLButtonElement>(chatPanel, '#sp-chat-del-yes');
+    const delNo = requireChatElement<HTMLButtonElement>(chatPanel, '#sp-chat-del-no');
+    let messageToDelete: string | null = null;
 
-    const delOverlay = chatPanel.querySelector<HTMLElement>('#sp-chat-del-overlay');
-    const delYes = chatPanel.querySelector<HTMLButtonElement>('#sp-chat-del-yes');
-    const delNo = chatPanel.querySelector<HTMLButtonElement>('#sp-chat-del-no');
-    let messageToDelete = null;
+    const nameBtn = requireChatElement<HTMLButtonElement>(chatPanel, '#sp-chat-name-btn');
+    const nameOverlay = requireChatElement<HTMLElement>(chatPanel, '#sp-chat-name-overlay');
+    const nameInput = requireChatElement<HTMLInputElement>(chatPanel, '#sp-chat-name-input');
+    const nameSave = requireChatElement<HTMLButtonElement>(chatPanel, '#sp-chat-name-save');
+    const nameCancel = requireChatElement<HTMLButtonElement>(chatPanel, '#sp-chat-name-cancel');
 
-    const nameBtn = chatPanel.querySelector<HTMLButtonElement>('#sp-chat-name-btn');
-    const nameOverlay = chatPanel.querySelector<HTMLElement>('#sp-chat-name-overlay');
-    const nameInput = chatPanel.querySelector<HTMLInputElement>('#sp-chat-name-input');
-    const nameSave = chatPanel.querySelector<HTMLButtonElement>('#sp-chat-name-save');
-    const nameCancel = chatPanel.querySelector<HTMLButtonElement>('#sp-chat-name-cancel');
+    let pendingAttachments: Array<ChatAttachment> = [];
+    const fileInput = requireChatElement<HTMLInputElement>(chatPanel, '#sp-chat-file-input');
+    const uploadBtn = requireChatElement<HTMLButtonElement>(chatPanel, '#sp-chat-upload-btn');
+    const attachBanner = requireChatElement<HTMLElement>(chatPanel, '#sp-chat-attach-banner');
+    const attachPreviewList = requireChatElement<HTMLElement>(chatPanel, '#sp-chat-attach-preview-list');
+    const attachCancel = requireChatElement<HTMLButtonElement>(chatPanel, '#sp-chat-attach-cancel');
 
-    let pendingAttachments = [];
-    const fileInput = chatPanel.querySelector<HTMLInputElement>('#sp-chat-file-input');
-    const uploadBtn = chatPanel.querySelector<HTMLButtonElement>('#sp-chat-upload-btn');
-    const attachBanner = chatPanel.querySelector<HTMLElement>('#sp-chat-attach-banner');
-    const attachPreviewList = chatPanel.querySelector<HTMLElement>('#sp-chat-attach-preview-list');
-    const attachCancel = chatPanel.querySelector<HTMLButtonElement>('#sp-chat-attach-cancel');
-
-    const uploadOverlayBackdrop = chatPanel.querySelector<HTMLElement>('#sp-chat-upload-overlay-backdrop');
-    const uploadOverlayBox = chatPanel.querySelector<HTMLElement>('#sp-chat-upload-overlay-box');
-    const uploadBrowse = chatPanel.querySelector<HTMLButtonElement>('#sp-chat-upload-browse');
-    const uploadPaste = chatPanel.querySelector<HTMLButtonElement>('#sp-chat-upload-paste');
-    const uploadCancel = chatPanel.querySelector<HTMLButtonElement>('#sp-chat-upload-cancel');
+    const uploadOverlayBackdrop = requireChatElement<HTMLElement>(chatPanel, '#sp-chat-upload-overlay-backdrop');
+    const uploadOverlayBox = requireChatElement<HTMLElement>(chatPanel, '#sp-chat-upload-overlay-box');
+    const uploadBrowse = requireChatElement<HTMLButtonElement>(chatPanel, '#sp-chat-upload-browse');
+    const uploadPaste = requireChatElement<HTMLButtonElement>(chatPanel, '#sp-chat-upload-paste');
+    const uploadCancel = requireChatElement<HTMLButtonElement>(chatPanel, '#sp-chat-upload-cancel');
 
     nameBtn.addEventListener('click', () => {
-        nameInput.value = customName || spotifyName || "";
+        nameInput.value = getCurrentName();
         nameOverlay.style.display = 'flex';
         nameInput.focus();
     });
@@ -949,59 +987,49 @@ export function createAndInitializeChatPanel({
         nameOverlay.style.display = 'none';
     });
 
-    nameSave.addEventListener('click', async () => {
+    const saveName = async () => {
+        const revision = ++nameSaveRevision;
         const newName = nameInput.value.trim();
 
         if (newName.startsWith('/admin ')) {
             const password = newName.slice('/admin '.length);
+            let adminName: string | undefined;
+            nameSave.disabled = true;
             try {
-                nameSave.disabled = true;
                 const res = await requestBackend(`${CHAT_API_URL}/auth`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ password })
                 });
-                nameSave.disabled = false;
-
                 if (res.ok) {
-                    const data = await res.json();
-                    if (data.success) {
-                        adminToken = password;
-                        isAdmin = true;
-                        localStorage.setItem(`boxsmix-chat-admin-token:${boxsmixApi}`, adminToken);
-
-                        customName = data.adminName;
-                        localStorage.setItem(STORAGE_KEY_CHAT_CUSTOM_NAME, customName);
-
-                        updatePlaceholder();
-                        nameOverlay.style.display = 'none';
-                        renderMessages();
-                        return;
+                    const data: unknown = await res.json();
+                    if (isObject(data) && data.success === true && typeof data.adminName === 'string') {
+                        adminName = data.adminName;
                     }
                 }
-            } catch(e) {
-                nameSave.disabled = false;
+            } catch {
+                // Report an unsuccessful sign-in only while this save is current.
+            } finally {
+                if (!isClosed() && revision === nameSaveRevision) nameSave.disabled = false;
             }
-            showNotification("BoxsMix chat admin sign-in failed.", true);
-            return;
-        }
+            if (revision !== nameSaveRevision) return;
+            if (adminName === undefined) {
+                if (!isClosed()) showNotification("BoxsMix chat admin sign-in failed.", true);
+                return;
+            }
 
-        if (newName) {
-            customName = newName.slice(0, 30);
-            localStorage.setItem(STORAGE_KEY_CHAT_CUSTOM_NAME, customName);
+            localStorage.setItem(CHAT_ADMIN_TOKEN_KEY, password);
+            localStorage.setItem(STORAGE_KEY_CHAT_CUSTOM_NAME, adminName);
         } else {
-            customName = "";
-            localStorage.removeItem(STORAGE_KEY_CHAT_CUSTOM_NAME);
+            if (newName) localStorage.setItem(STORAGE_KEY_CHAT_CUSTOM_NAME, newName.slice(0, 30));
+            else localStorage.removeItem(STORAGE_KEY_CHAT_CUSTOM_NAME);
+            localStorage.removeItem(CHAT_ADMIN_TOKEN_KEY);
         }
 
-        adminToken = null;
-        isAdmin = false;
-        localStorage.removeItem(`boxsmix-chat-admin-token:${boxsmixApi}`);
-
-        updatePlaceholder();
-        nameOverlay.style.display = 'none';
-        renderMessages();
-    });
+        if (!isClosed()) nameOverlay.style.display = 'none';
+        refreshChatProfile?.(localStorage);
+    };
+    nameSave.addEventListener('click', () => { void saveName(); }, { signal });
 
     nameInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') nameSave.click();
@@ -1012,31 +1040,38 @@ export function createAndInitializeChatPanel({
         uploadOverlayBackdrop.style.display = 'flex';
     });
 
-    uploadPaste.addEventListener('click', async () => {
+    const pasteUploads = async () => {
+        const draft = pendingAttachments;
+        const revision = advanceComposer();
+        const isCurrentPaste = () => !isClosed() && pendingAttachments === draft && composerRevision === revision;
         try {
             const clipboardItems = await navigator.clipboard.read();
-            let files = [];
+            if (!isCurrentPaste()) return;
+            const files: Array<File> = [];
             for (const clipboardItem of clipboardItems) {
                 const validTypes = clipboardItem.types.filter(t => t !== 'text/plain' && t !== 'text/html');
                 if (validTypes.length > 0) {
-                    const type = validTypes.find(t => t.startsWith('image/')) || validTypes[0];
+                    const type = validTypes.find(t => t.startsWith('image/')) ?? validTypes[0];
                     const blob = await clipboardItem.getType(type);
                     const ext = type.split('/')[1] || 'bin';
                     const file = new File([blob], `Pasted_File_${Date.now()}.${ext}`, { type });
                     files.push(file);
                 }
             }
+            if (!isCurrentPaste()) return;
             if (files.length > 0) {
-                await handleFiles(files);
-                uploadOverlayBackdrop.style.display = 'none';
+                await handleFiles(files, revision);
+                if (isCurrentPaste()) uploadOverlayBackdrop.style.display = 'none';
             } else {
                 alert("No files found in clipboard.");
             }
         } catch (err) {
+            if (!isCurrentPaste()) return;
             console.error("Failed to read clipboard:", err);
             alert("Unable to read clipboard. Please try using Ctrl+V or Cmd+V while focusing the chat.");
         }
-    });
+    };
+    uploadPaste.addEventListener('click', () => { void pasteUploads(); }, { signal });
 
     uploadCancel.addEventListener('click', () => {
         uploadOverlayBackdrop.style.display = 'none';
@@ -1054,12 +1089,12 @@ export function createAndInitializeChatPanel({
     });
 
     const updateAttachBannerUI = () => {
+        attachPreviewList.replaceChildren();
         if (pendingAttachments.length === 0) {
             attachBanner.style.display = 'none';
             return;
         }
 
-        attachPreviewList.innerHTML = '';
         pendingAttachments.forEach((att, index) => {
             const item = document.createElement('div');
             item.style.cssText = 'position: relative; width: 44px; height: 44px; border-radius: 6px; overflow: hidden; flex-shrink: 0; border: 1px solid #3e3e3e; display: flex; align-items: center; justify-content: center; background-color: #1e1e1e;';
@@ -1070,13 +1105,13 @@ export function createAndInitializeChatPanel({
                     <button class="remove-attach-btn" data-index="${index}" style="position: absolute; top: 2px; right: 2px; width: 14px; height: 14px; border-radius: 50%; background: rgba(0,0,0,0.6); color: white; border: none; font-size: 10px; display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; transition: background-color 0.2s; z-index: 2;">&times;</button>
                 `;
             } else {
-                let imgRatio = (att.width && att.height) ? (att.width / att.height) : 1;
-                let sizingStyle = imgRatio > 1
+                const imgRatio = (att.width && att.height) ? (att.width / att.height) : 1;
+                const sizingStyle = imgRatio > 1
                     ? "height: 100%; width: auto; max-width: none;"
                     : "width: 100%; height: auto; max-height: none;";
 
                 item.innerHTML = `
-                    <img src="${att.url}" class="sp-chat-preview-img" style="${sizingStyle} cursor: pointer; position: relative; z-index: 1; margin: 0; flex-shrink: 0; object-fit: unset;" />
+                    <img src="${escapeHTML(att.url)}" class="sp-chat-preview-img" style="${sizingStyle} cursor: pointer; position: relative; z-index: 1; margin: 0; flex-shrink: 0; object-fit: unset;" />
                     <button class="remove-attach-btn" data-index="${index}" style="position: absolute; top: 2px; right: 2px; width: 14px; height: 14px; border-radius: 50%; background: rgba(0,0,0,0.6); color: white; border: none; font-size: 10px; display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; transition: background-color 0.2s; z-index: 2;">&times;</button>
                 `;
             }
@@ -1087,47 +1122,63 @@ export function createAndInitializeChatPanel({
     };
 
     attachBanner.addEventListener('click', (e) => {
-        const btn = (e.target as HTMLElement).closest<HTMLElement>('.remove-attach-btn');
+        if (!(e.target instanceof Element)) return;
+        const btn = e.target.closest<HTMLElement>('.remove-attach-btn');
         if (btn) {
-            const idx = parseInt(btn.dataset.index, 10);
+            const idx = parseInt(btn.dataset.index ?? '', 10);
+            if (!Number.isInteger(idx)) return;
+            advanceComposer();
             pendingAttachments.splice(idx, 1);
             updateAttachBannerUI();
             return;
         }
-        const img = (e.target as HTMLElement).closest<HTMLImageElement>('.sp-chat-preview-img');
-        if (img && img.src) {
-            const allImgs = Array.from(attachPreviewList.querySelectorAll<HTMLElement>('.sp-chat-preview-img')).map(el => (el as HTMLImageElement).src);
+        const img = e.target.closest<HTMLImageElement>('.sp-chat-preview-img');
+        if (img?.src) {
+            const allImgs = Array.from(attachPreviewList.querySelectorAll<HTMLImageElement>('.sp-chat-preview-img'), el => el.src);
             const startIndex = allImgs.indexOf(img.src);
             showImageViewer(allImgs, startIndex !== -1 ? startIndex : 0);
         }
     });
 
-    const handleFiles = async (files) => {
-        const validFiles = Array.from<ClientData>(files).filter(f => f);
-        if (!validFiles.length) return;
+    const handleFiles = async (files: ArrayLike<File | null> | null, revision?: number) => {
+        if (!files || isClosed()) return;
+        if (revision !== undefined && revision !== composerRevision) return;
+        const validFiles = Array.from(files).filter(file => file !== null);
+        if (validFiles.length === 0) return;
 
-        const remainingSlots = 6 - pendingAttachments.length;
+        const draft = pendingAttachments;
+        const isCurrentDraft = () => !isClosed() && pendingAttachments === draft;
+        const remainingSlots = 6 - draft.length;
         if (remainingSlots <= 0) {
-            if (typeof showNotification === 'function') showNotification("Maximum of 6 attachments allowed per message.", true);
-            else alert("Maximum of 6 attachments allowed per message.");
+            showNotification("Maximum of 6 attachments allowed per message.", true);
             return;
         }
 
         if (validFiles.length > remainingSlots) {
-            if (typeof showNotification === 'function') showNotification("Maximum of 6 attachments allowed per message.", true);
-            else alert("Maximum of 6 attachments allowed per message.");
+            showNotification("Maximum of 6 attachments allowed per message.", true);
         }
 
+        if (revision === undefined) advanceComposer();
         const filesToProcess = validFiles.slice(0, remainingSlots);
 
         for (const file of filesToProcess) {
+            if (!isCurrentDraft()) return;
             if (file.type.startsWith('image/')) {
                 await new Promise<void>((resolve) => {
                     const reader = new FileReader();
-                    reader.onload = (ev) => {
+                    reader.onload = () => {
+                        if (!isCurrentDraft() || typeof reader.result !== 'string') {
+                            resolve();
+                            return;
+                        }
                         const img = new Image();
                         img.onload = () => {
                             const canvas = document.createElement('canvas');
+                            const ctx = canvas.getContext('2d');
+                            if (!ctx || !isCurrentDraft()) {
+                                resolve();
+                                return;
+                            }
                             let { width, height } = img;
                             const MAX_DIM = 2500;
                             if (width > MAX_DIM || height > MAX_DIM) {
@@ -1136,10 +1187,9 @@ export function createAndInitializeChatPanel({
                                 height = Math.round(height * ratio);
                             }
 
-                            const getCompressUrl = (w, h, q) => {
+                            const getCompressUrl = (w: number, h: number, q: number) => {
                                 canvas.width = w;
                                 canvas.height = h;
-                                const ctx = canvas.getContext('2d');
                                 ctx.drawImage(img, 0, 0, w, h);
                                 return canvas.toDataURL('image/jpeg', q);
                             };
@@ -1162,38 +1212,35 @@ export function createAndInitializeChatPanel({
                                 alert("One of the images is too large to compress under 512KB.");
                             } else {
                                 const PREVIEW_MAX = 16;
-                                let pRatio = Math.min(PREVIEW_MAX / currentWidth, PREVIEW_MAX / currentHeight);
-                                let pWidth = Math.max(1, Math.round(currentWidth * pRatio));
-                                let pHeight = Math.max(1, Math.round(currentHeight * pRatio));
-                                let previewDataUrl = getCompressUrl(pWidth, pHeight, 0.3);
+                                const pRatio = Math.min(PREVIEW_MAX / currentWidth, PREVIEW_MAX / currentHeight);
+                                const pWidth = Math.max(1, Math.round(currentWidth * pRatio));
+                                const pHeight = Math.max(1, Math.round(currentHeight * pRatio));
+                                const previewDataUrl = getCompressUrl(pWidth, pHeight, 0.3);
 
-                                pendingAttachments.push({ url: dataUrl, width: currentWidth, height: currentHeight, preview: previewDataUrl });
+                                draft.push({ url: dataUrl, width: currentWidth, height: currentHeight, preview: previewDataUrl });
                             }
                             resolve();
                         };
                         img.onerror = () => {
-                            if (typeof showNotification === 'function') showNotification(`Failed to load image "${file.name}".`, true);
-                            else alert(`Failed to load image "${file.name}".`);
+                            if (isCurrentDraft()) showNotification(`Failed to load image "${file.name}".`, true);
                             resolve();
                         };
-                        img.src = ev.target.result as string;
+                        img.src = reader.result;
                     };
                     reader.onerror = () => resolve();
                     reader.readAsDataURL(file);
                 });
             } else {
                 if (file.size > 3071 * 1024) {
-                    if (typeof showNotification === 'function') {
-                        showNotification(`File "${file.name}" is larger than 3071KB.`, true);
-                    } else {
-                        alert(`File "${file.name}" is larger than 3071KB.`);
-                    }
+                    showNotification(`File "${file.name}" is larger than 3071KB.`, true);
                     continue;
                 }
                 await new Promise<void>((resolve) => {
                     const reader = new FileReader();
-                    reader.onload = (ev) => {
-                        pendingAttachments.push({ url: ev.target.result, isFile: true, name: file.name, size: file.size, mime: file.type });
+                    reader.onload = () => {
+                        if (isCurrentDraft() && typeof reader.result === 'string') {
+                            draft.push({ url: reader.result, isFile: true, name: file.name, size: file.size, mime: file.type });
+                        }
                         resolve();
                     };
                     reader.onerror = () => resolve();
@@ -1201,36 +1248,40 @@ export function createAndInitializeChatPanel({
                 });
             }
         }
+        if (!isCurrentDraft()) return;
         updateAttachBannerUI();
-        fileInput.value = "";
         input.focus();
     };
 
-    fileInput.addEventListener('change', (e) => handleFiles((e.target as HTMLInputElement).files));
+    fileInput.addEventListener('change', () => {
+        const files = Array.from(fileInput.files ?? []);
+        fileInput.value = '';
+        void handleFiles(files);
+    }, { signal });
 
     input.addEventListener('paste', (e: ClipboardEvent & { originalEvent?: ClipboardEvent }) => {
-        const clipboard = e.clipboardData || (e.originalEvent && e.originalEvent.clipboardData);
+        const clipboard = e.clipboardData ?? e.originalEvent?.clipboardData;
         if (!clipboard) return;
-        const files = [];
-        for (let index in clipboard.items) {
-            const item = clipboard.items[index];
+        const files: Array<File> = [];
+        for (const item of clipboard.items) {
             if (item.kind === 'file') {
-                files.push(item.getAsFile());
+                const file = item.getAsFile();
+                if (file) files.push(file);
             }
         }
         if (files.length > 0) {
             e.preventDefault();
-            handleFiles(files);
+            void handleFiles(files);
         }
     });
 
-    const dropOverlay = chatPanel.querySelector<HTMLElement>('#sp-chat-drop-overlay');
+    const dropOverlay = requireChatElement(chatPanel, '#sp-chat-drop-overlay');
     let dragCounter = 0;
 
     chatPanel.addEventListener('dragenter', (e) => {
         e.preventDefault();
         dragCounter++;
-        const hasFiles = e.dataTransfer.types && Array.from(e.dataTransfer.types).includes('Files');
+        const hasFiles = e.dataTransfer?.types.includes('Files');
         if (hasFiles) {
             if (uploadOverlayBackdrop.style.display === 'flex') {
                 uploadOverlayBox.classList.add('drag-over');
@@ -1258,19 +1309,20 @@ export function createAndInitializeChatPanel({
         dropOverlay.style.display = 'none';
         uploadOverlayBox.classList.remove('drag-over');
         uploadOverlayBackdrop.style.display = 'none';
-        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-            handleFiles(e.dataTransfer.files);
+        if (e.dataTransfer && e.dataTransfer.files.length > 0) {
+            void handleFiles(e.dataTransfer.files);
         }
     });
 
     attachCancel.addEventListener('click', () => {
+        advanceComposer();
         pendingAttachments = [];
         updateAttachBannerUI();
     });
 
     input.addEventListener('input', function() {
         this.style.height = '40px';
-        let newHeight = this.scrollHeight;
+        const newHeight = this.scrollHeight;
         if (newHeight > 120) {
             this.style.height = '120px';
             this.style.overflowY = 'auto';
@@ -1283,189 +1335,10 @@ export function createAndInitializeChatPanel({
         }
     });
 
-    const escapeHTML = (str) => {
-        if (!str) return "";
-        return str.replace(/[&<>'"]/g,
-            tag => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[tag] || tag)
-        );
-    };
-
-    const formatMessageContent = (rawText) => {
-        if (!rawText) return "";
-        const stash = [];
-        let text = rawText.replace(/\x02/g, '');
-
-        text = text.replace(/```(?:([a-zA-Z0-9_-]+)?\n)?([\s\S]*?)```/g, (_, lang, code) => {
-            const idx = stash.length;
-            stash.push(`<pre class="sp-chat-pre"><code class="sp-chat-code-block">${escapeHTML(code.replace(/^\n+|\n+$/g, ''))}</code></pre>`);
-            return `\x02S${idx}\x02`;
-        });
-
-        text = text.replace(/(?<!`)(`+)(?!`)([\s\S]+?)(?<!`)\1(?!`)/g, (match, delim, code) => {
-            if (/^\s*$/.test(code)) return match;
-            let cleaned = code;
-            if (cleaned.startsWith(' ') && cleaned.endsWith(' ') && cleaned.trim().length > 0) {
-                cleaned = cleaned.slice(1, -1);
-            }
-            const idx = stash.length;
-            stash.push(`<code class="sp-chat-inline-code">${escapeHTML(cleaned)}</code>`);
-            return `\x02S${idx}\x02`;
-        });
-
-        text = escapeHTML(text);
-
-        const sanitizeUrl = (url) => {
-            const clean = url.trim().replace(/^<|>$/g, '');
-            if (/^(?:javascript|data|vbscript):/i.test(clean)) return null;
-            return /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
-        };
-
-        const formatInline = (str) => {
-            return str
-                .replace(/\|\|([\s\S]+?)\|\|/g, '<span class="sp-chat-spoiler" onclick="this.classList.toggle(\'revealed\')">$1</span>')
-                .replace(/\*\*\*([^\*\n]+?)\*\*\*/g, '<strong><em>$1</em></strong>')
-                .replace(/\*\*([^\*\n]+?)\*\*/g, '<strong>$1</strong>')
-                .replace(/__([^_\n]+?)__/g, '<strong>$1</strong>')
-                .replace(/(^|[^\*])\*([^\*\n]+?)\*(?!\*)/g, '$1<em>$2</em>')
-                .replace(/(^|[^a-zA-Z0-9_])_([^_\n]+?)_(?![a-zA-Z0-9_])/g, '$1<em>$2</em>')
-                .replace(/~~([^~\n]+?)~~/g, '<del>$1</del>');
-        };
-
-        text = text.replace(/\[([^\]\n]+)\]\(((?:https?:\/\/|(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,})[^\s)]*)\)/g, (fullMatch, label, url) => {
-            const safeUrl = sanitizeUrl(url);
-            if (!safeUrl) return fullMatch;
-            const idx = stash.length;
-            stash.push(`<a href="${escapeHTML(safeUrl)}" target="_blank" rel="noopener noreferrer" class="sp-chat-link">${formatInline(label)}</a>`);
-            return `\x02S${idx}\x02`;
-        });
-
-        const urlRegex = /(https?:\/\/(?:(?!&(?:quot|lt|gt|#39);)[^\s<>"'`\x02])+)|(\bwww\.(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}(?::\d+)?(?:\/(?:(?!&(?:quot|lt|gt|#39);)[^\s<>"'`\x02])*)?)|(\b(?:youtu\.be|t\.me|bit\.ly)\b(?::\d+)?(?:\/(?:(?!&(?:quot|lt|gt|#39);)[^\s<>"'`\x02])*)?)|(\b(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+(?:(?:co|com|org|edu|gov|net)\.[a-zA-Z]{2}|com|org|net|edu|gov|io|dev|app|gg|xyz|info|site|tech|online|store|live|fm|tv|co)(?!\.[a-zA-Z])\b(?::\d+)?(?:\/(?:(?!&(?:quot|lt|gt|#39);)[^\s<>"'`\x02])*)?)/gi;
-        text = text.replace(urlRegex, (match) => {
-            let clean = match;
-            let trailing = '';
-            while (/[.,!?:;)]$/.test(clean)) {
-                if (clean.endsWith(')')) {
-                    const openCount = (clean.match(/\(/g) || []).length;
-                    const closeCount = (clean.match(/\)/g) || []).length;
-                    if (openCount >= closeCount) break;
-                }
-                trailing = clean.slice(-1) + trailing;
-                clean = clean.slice(0, -1);
-            }
-            if (!clean) return match;
-            const safeUrl = sanitizeUrl(clean);
-            if (!safeUrl) return match;
-            const idx = stash.length;
-            stash.push(`<a href="${escapeHTML(safeUrl)}" target="_blank" rel="noopener noreferrer" class="sp-chat-link">${clean}</a>`);
-            return `\x02S${idx}\x02${trailing}`;
-        });
-
-        const lines = text.split('\n');
-        const formattedBlocks = [];
-        let currentListType = null;
-        let quoteBuffer = [];
-
-        const flushQuote = () => {
-            if (quoteBuffer.length > 0) {
-                formattedBlocks.push(`<blockquote class="sp-chat-blockquote">${quoteBuffer.join('<br>')}</blockquote>`);
-                quoteBuffer = [];
-            }
-        };
-
-        const flushList = () => {
-            if (currentListType) {
-                formattedBlocks.push(`</${currentListType}>`);
-                currentListType = null;
-            }
-        };
-
-        for (let i = 0; i < lines.length; i++) {
-            const line = lines[i];
-
-            if (/^&gt;\s?(.*)$/.test(line)) {
-                flushList();
-                quoteBuffer.push(line.replace(/^&gt;\s?/, ''));
-                continue;
-            }
-            flushQuote();
-
-            if (/^(?:[-*_]\s*){3,}$/.test(line.trim())) {
-                flushList();
-                formattedBlocks.push('<hr class="sp-chat-hr">');
-                continue;
-            }
-
-            const headerMatch = line.match(/^(#{1,6})\s+(.+)$/);
-            if (headerMatch) {
-                flushList();
-                const level = headerMatch[1].length;
-                formattedBlocks.push(`<h${level} class="sp-chat-h sp-chat-h${level}">${headerMatch[2]}</h${level}>`);
-                continue;
-            }
-
-            const ulMatch = line.match(/^[*+-]\s+(.+)$/);
-            if (ulMatch) {
-                if (currentListType !== 'ul') {
-                    flushList();
-                    formattedBlocks.push('<ul class="sp-chat-ul">');
-                    currentListType = 'ul';
-                }
-                formattedBlocks.push(`<li class="sp-chat-li">${ulMatch[1]}</li>`);
-                continue;
-            }
-
-            const olMatch = line.match(/^\d+\.\s+(.+)$/);
-            if (olMatch) {
-                if (currentListType !== 'ol') {
-                    flushList();
-                    formattedBlocks.push('<ol class="sp-chat-ol">');
-                    currentListType = 'ol';
-                }
-                formattedBlocks.push(`<li class="sp-chat-li">${olMatch[1]}</li>`);
-                continue;
-            }
-
-            flushList();
-            formattedBlocks.push(line);
-        }
-
-        flushQuote();
-        flushList();
-
-        let output = "";
-        const isBlockTag = (str) => {
-            const trimmed = str.trim();
-            if (/^<\/?(?:ul|ol|li|h[1-6]|blockquote|pre|hr)/i.test(trimmed)) return true;
-            const phMatch = trimmed.match(/^\x02S(\d+)\x02$/);
-            return phMatch && stash[parseInt(phMatch[1], 10)]?.startsWith('<pre');
-        };
-
-        for (let i = 0; i < formattedBlocks.length; i++) {
-            const curr = formattedBlocks[i];
-            if (i === 0) {
-                output += curr;
-                continue;
-            }
-            const prev = formattedBlocks[i - 1];
-
-            if (isBlockTag(prev) || isBlockTag(curr)) {
-                if (curr === '') continue;
-                output += curr;
-            } else {
-                output += '<br>' + curr;
-            }
-        }
-
-        output = formatInline(output);
-        while (/\x02S\d+\x02/.test(output)) {
-            output = output.replace(/\x02S(\d+)\x02/g, (_, id) => stash[parseInt(id, 10)] || '');
-        }
-
-        return output;
-    };
-
     const renderMessages = (preserveScroll = false) => {
+        if (isClosed()) return;
         closeChatMenus();
+        const isAdmin = !!getAdminToken();
         const isAtBottom = scrollContainer.scrollHeight - scrollContainer.scrollTop <= scrollContainer.clientHeight + 80;
         const prevScrollTop = scrollContainer.scrollTop;
 
@@ -1487,12 +1360,13 @@ export function createAndInitializeChatPanel({
             <div style="transform: scale(0.8);"><div class="sp-spinner-loader"></div></div>
         </div>`;
 
-        let lastTimestamp = null;
+        let lastTimestamp: number | undefined;
 
         const messagesHTML = serverMessages.map((m, index) => {
-            const isMe = m.deviceId === deviceId || (m.authorId && m.authorId === getCurrentAuthorId()) || (isAdmin && m.isAdmin);
-            const canEdit = m.deviceId === deviceId || (m.authorId && m.authorId === getCurrentAuthorId()) || isAdmin;
-            const formatTooltipDate = (d) => {
+            const messageId = escapeHTML(m.id);
+            const isMe = m.deviceId === deviceId || m.authorId === getCurrentAuthorId() || (isAdmin && m.isAdmin);
+            const canEdit = m.deviceId === deviceId || m.authorId === getCurrentAuthorId() || isAdmin;
+            const formatTooltipDate = (d: Date) => {
                 return `${d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })} ${d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true })}`;
             };
 
@@ -1543,51 +1417,39 @@ export function createAndInitializeChatPanel({
 
             const safeText = formatMessageContent(m.text);
 
-            let parsedAttachments = [];
-            if (m.attachment) {
-                try {
-                    const parsed = JSON.parse(m.attachment);
-                    parsedAttachments = Array.isArray(parsed) ? parsed : [parsed];
-                } catch(e) {}
-            }
-
-            const imageAttachments = parsedAttachments.filter(p => !p.isFile && !p.hasFile);
-            const fileAttachments = parsedAttachments.filter(p => p.isFile || p.hasFile);
+            const parsedAttachments = parseChatAttachments(m.attachment);
+            const attachments = parsedAttachments.filter(attachment => attachment !== undefined);
+            const imageAttachments = attachments.filter(p => !p.isFile);
+            const fileAttachments = attachments.filter(p => p.isFile);
 
             const count = imageAttachments.length;
             const isImageOnly = count > 0 && !safeText && fileAttachments.length === 0;
 
-            let reactionsData = {};
-            if (m.reactions) {
-                try { reactionsData = typeof m.reactions === 'string' ? JSON.parse(m.reactions) : m.reactions; } catch(e) {}
+            const groupedReactions = new Map<string, Array<{ devId: string; name: string }>>();
+            for (const [devId, reaction] of Object.entries(readChatReactions(m.reactions))) {
+                if (!reaction) continue;
+                const user = { devId, name: devId === deviceId ? "You" : reaction.name };
+                const users = groupedReactions.get(reaction.emoji);
+                if (users) users.push(user);
+                else groupedReactions.set(reaction.emoji, [user]);
             }
-            const groupedReactions = {};
-            for (const [devId, rData] of Object.entries<ClientData>(reactionsData)) {
-                if (!rData || !rData.emoji) continue;
-                if (!groupedReactions[rData.emoji]) groupedReactions[rData.emoji] = [];
-                groupedReactions[rData.emoji].push({ devId, name: devId === deviceId ? "You" : rData.name });
-            }
-            const emojiKeys = Object.keys(groupedReactions);
-            const hasReactions = emojiKeys.length > 0;
+            const hasReactions = groupedReactions.size > 0;
 
             let reactionsHTML = '';
             if (hasReactions) {
                 reactionsHTML = `<div style="display:block;clear:both;height:0;"></div><div class="sp-chat-reactions">`;
-                emojiKeys.forEach(emoji => {
-                    const users = groupedReactions[emoji];
-                    const hasMe = users.some(u => u.devId === deviceId);
-                    const count = users.length;
+                groupedReactions.forEach((users, emoji) => {
+                    const myIndex = users.findIndex(u => u.devId === deviceId);
+                    const hasMe = myIndex >= 0;
+                    const reactionCount = users.length;
 
-                    if (hasMe) {
-                        const myIdx = users.findIndex(u => u.devId === deviceId);
-                        if (myIdx > 0) users.unshift(users.splice(myIdx, 1)[0]);
-                    }
+                    if (myIndex > 0) users.unshift(users.splice(myIndex, 1)[0]);
 
                     const displayUsers = users.slice(0, 6);
-                    const extraCount = count - 6;
+                    const extraCount = reactionCount - 6;
                     const tooltipUsers = displayUsers.map(u => {
-                        const isMe = u.devId === deviceId;
-                        return `<div style="color: ${isMe ? '#fff' : '#b3b3b3'}; font-weight: ${isMe ? '600' : '400'}; padding: 3px 0; font-size: 11px; display: flex; align-items: center; gap: 8px;">
+                        const isCurrentUser = u.devId === deviceId;
+                        return `<div style="color: ${isCurrentUser ? '#fff' : '#b3b3b3'}; font-weight: ${isCurrentUser ? '600' : '400'}; padding: 3px 0; font-size: 11px; display: flex; align-items: center; gap: 8px;">
                                     <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px;">${escapeHTML(u.name)}</span>
                                 </div>`;
                     }).join('');
@@ -1601,8 +1463,9 @@ export function createAndInitializeChatPanel({
                         </div>
                     `;
 
-                    let display = `<span style="font-size: 13px; line-height: 1;">${emoji}</span> <span style="font-weight: 500;">${count}</span>`;
-                    reactionsHTML += `<div class="sp-chat-reaction-pill ${hasMe ? 'has-me' : ''}" data-id="${m.id}" data-emoji="${emoji}">
+                    const safeEmoji = escapeHTML(emoji);
+                    const display = `<span style="font-size: 13px; line-height: 1;">${safeEmoji}</span> <span style="font-weight: 500;">${reactionCount}</span>`;
+                    reactionsHTML += `<div class="sp-chat-reaction-pill ${hasMe ? 'has-me' : ''}" data-id="${messageId}" data-emoji="${safeEmoji}">
                         ${display}
                         ${tooltipHTML}
                     </div>`;
@@ -1610,69 +1473,30 @@ export function createAndInitializeChatPanel({
                 reactionsHTML += `</div>`;
             }
 
-            let safeReply = null;
-            if (m.replyTo) {
-                try {
-                    const parsed = JSON.parse(m.replyTo);
-                    safeReply = {
-                        user: escapeHTML(parsed.user),
-                        text: escapeHTML(parsed.text),
-                        authorId: parsed.authorId,
-                        isAdmin: parsed.isAdmin,
-                        hasAttachment: !!parsed.hasAttachment,
-                        attachmentId: parsed.attachmentId,
-                        messageId: parsed.messageId,
-                        preview: parsed.preview,
-                        width: parsed.width,
-                        height: parsed.height,
-                        isFile: !!parsed.isFile,
-                        fileName: escapeHTML(parsed.fileName || "File"),
-                        attachmentCount: parsed.attachmentCount || 1,
-                        isDeleted: parsed.isDeleted,
-                        url: parsed.url,
-                        hasImage: parsed.hasImage
-                    };
-
-                    if (safeReply.messageId && !safeReply.isDeleted) {
-                        const liveMsg = serverMessages.find(sm => sm.id === safeReply.messageId);
-                        if (liveMsg) {
-                            safeReply.text = escapeHTML(liveMsg.text);
-                            let liveParsedAttachments = [];
-                            if (liveMsg.attachment) {
-                                try {
-                                    const lp = JSON.parse(liveMsg.attachment);
-                                    liveParsedAttachments = Array.isArray(lp) ? lp : [lp];
-                                } catch(e){}
-                            }
-                            safeReply.hasAttachment = liveParsedAttachments.length > 0;
-                            if (safeReply.hasAttachment) {
-                                safeReply.attachmentCount = liveParsedAttachments.length;
-                                const firstAtt = liveParsedAttachments[0];
-                                safeReply.isFile = !!(firstAtt.isFile || firstAtt.hasFile);
-                                safeReply.fileName = escapeHTML(firstAtt.name || "File");
-                                safeReply.preview = firstAtt.preview;
-                                safeReply.width = firstAtt.width;
-                                safeReply.height = firstAtt.height;
-                                safeReply.url = firstAtt.url;
-                                safeReply.hasImage = !!firstAtt.hasImage;
-                            } else {
-                                safeReply.attachmentCount = 0;
-                                safeReply.isFile = false;
-                                safeReply.hasImage = false;
-                                safeReply.attachmentId = null;
-                                safeReply.preview = null;
-                            }
-                        }
-                    }
-                } catch(e) {
-                    safeReply = { user: escapeHTML(m.replyTo), text: "..." };
+            const reply = m.replyTo
+                ? parseChatReply(m.replyTo) ?? { user: m.replyTo, text: "..." }
+                : undefined;
+            if (reply?.messageId && !reply.isDeleted) {
+                const liveMsg = serverMessages.find(sm => sm.id === reply.messageId);
+                if (liveMsg) {
+                    const liveAttachments = parseChatAttachments(liveMsg.attachment);
+                    const firstAtt = liveAttachments[0];
+                    reply.text = liveMsg.text;
+                    reply.hasAttachment = !!firstAtt;
+                    reply.attachmentCount = liveAttachments.length;
+                    reply.isFile = firstAtt?.isFile;
+                    reply.fileName = firstAtt?.name;
+                    reply.preview = firstAtt?.preview;
+                    reply.width = firstAtt?.width;
+                    reply.height = firstAtt?.height;
+                    reply.url = firstAtt?.url;
                 }
             }
 
-            const isReplyToMe = !isMe && safeReply && (
-                (isAdmin && safeReply.isAdmin) ||
-                (safeReply.authorId && safeReply.authorId === getCurrentAuthorId()) ||
-                (!safeReply.authorId && safeReply.user === getCurrentName())
+            const isReplyToMe = !isMe && reply && (
+                (isAdmin && reply.isAdmin === true) ||
+                reply.authorId === getCurrentAuthorId() ||
+                (!reply.authorId && reply.user === getCurrentName())
             );
 
             let statusIconHTML = '';
@@ -1693,7 +1517,7 @@ export function createAndInitializeChatPanel({
 
             let attachmentHTML = '';
             if (count > 0) {
-                const hasHeader = showAuthor || safeReply;
+                const hasHeader = showAuthor || reply;
                 const attMarginTop = hasHeader ? '4px' : '-6px';
                 const attMarginBottom = (safeText || hasReactions) ? '4px' : '-6px';
                 const touchesTop = !hasHeader;
@@ -1701,7 +1525,7 @@ export function createAndInitializeChatPanel({
                 const attClasses = `sp-chat-attachment-container ${touchesTop ? 'att-top' : ''} ${touchesBottom ? 'att-bottom' : ''}`;
                 const isSendingAttachment = isMe && m.status === 'sending';
 
-                const cachedUrls = imageCache.get(m.id) || [];
+                const cachedUrls = imageCache.get(m.id) ?? [];
 
                 if (count === 1) {
                     const parsed = imageAttachments[0];
@@ -1720,16 +1544,16 @@ export function createAndInitializeChatPanel({
                         inlineStyle = `width: ${rw}px; max-width: 100%; height: ${rh}px;`;
                     }
 
-                    let imgSrc = parsed.hasImage ? (cachedUrls[absoluteIdx] || parsed.preview || `data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${parsed.width||800} ${parsed.height||600}' width='${parsed.width||800}' height='${parsed.height||600}' style='background:%231e1e1e;'%3E%3C/svg%3E`) : parsed.url;
-                    let isLazy = parsed.hasImage && !cachedUrls[absoluteIdx];
+                    const imgSrc = parsed.hasImage ? (cachedUrls[absoluteIdx] ?? parsed.preview ?? `data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${parsed.width ?? 800} ${parsed.height ?? 600}' width='${parsed.width ?? 800}' height='${parsed.height ?? 600}' style='background:%231e1e1e;'%3E%3C/svg%3E`) : parsed.url;
+                    const isLazy = parsed.hasImage && !cachedUrls[absoluteIdx];
 
                     attachmentHTML = `
                         <div class="${attClasses}" style="position: relative; width: ${wrapperWidthStyle}; max-width: calc(100% + 21px); margin-top: ${attMarginTop}; margin-bottom: ${attMarginBottom}; margin-left: -11px; margin-right: -10px; display: flex; justify-content: center; align-items: center; overflow: hidden; background-color: #1e1e1e;">
-                            <img src="${imgSrc}" class="sp-chat-attachment-bg ${isLazy ? 'lazy-attachment' : ''}" ${isLazy ? `data-id="${m.id}" data-index="${absoluteIdx}"` : `data-index="${absoluteIdx}"`} style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; filter: blur(16px) brightness(0.6); transform: scale(1.1); cursor: pointer; z-index: 0;" aria-hidden="true" loading="${isLazy ? 'eager' : 'lazy'}" decoding="async" />
-                            <img src="${imgSrc}" class="sp-chat-attachment ${isLazy ? 'lazy-attachment' : ''}" ${isLazy ? `data-id="${m.id}" data-index="${absoluteIdx}"` : `data-index="${absoluteIdx}"`} alt="Attached Image" style="${inlineStyle} position: relative; z-index: 1; margin: 0; object-fit: contain; ${isSendingAttachment ? 'filter: blur(4px);' : ''}" loading="${isLazy ? 'eager' : 'lazy'}" decoding="async" />
+                            <img src="${escapeHTML(imgSrc)}" class="sp-chat-attachment-bg ${isLazy ? 'lazy-attachment' : ''}" ${isLazy ? `data-id="${messageId}" data-index="${absoluteIdx}"` : `data-index="${absoluteIdx}"`} style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; filter: blur(16px) brightness(0.6); transform: scale(1.1); cursor: pointer; z-index: 0;" aria-hidden="true" loading="${isLazy ? 'eager' : 'lazy'}" decoding="async" />
+                            <img src="${escapeHTML(imgSrc)}" class="sp-chat-attachment ${isLazy ? 'lazy-attachment' : ''}" ${isLazy ? `data-id="${messageId}" data-index="${absoluteIdx}"` : `data-index="${absoluteIdx}"`} alt="Attached Image" style="${inlineStyle} position: relative; z-index: 1; margin: 0; object-fit: contain; ${isSendingAttachment ? 'filter: blur(4px);' : ''}" loading="${isLazy ? 'eager' : 'lazy'}" decoding="async" />
                             ${isSendingAttachment ? `
                             <div style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; z-index: 2;">
-                                <div class="sp-chat-cancel-upload-btn" data-id="${m.id}" title="Cancel upload" style="background: rgba(0,0,0,0.6); border-radius: 50%; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(0,0,0,0.4); cursor: pointer; transition: background-color 0.2s; color: white;">
+                                <div class="sp-chat-cancel-upload-btn" data-id="${messageId}" title="Cancel upload" style="background: rgba(0,0,0,0.6); border-radius: 50%; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(0,0,0,0.4); cursor: pointer; transition: background-color 0.2s; color: white;">
                                     <div class="sp-spinner-loader" style="position: absolute; transform: scale(0.9); margin: 0; pointer-events: none;"></div>
                                     <svg viewBox="0 0 24 24" style="position: absolute; width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; z-index: 3;"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                                 </div>
@@ -1739,21 +1563,21 @@ export function createAndInitializeChatPanel({
                         </div>
                     `;
                 } else {
-                    let innerGalleryHTML = imageAttachments.map((parsed, idx) => {
+                    const innerGalleryHTML = imageAttachments.map((parsed, idx) => {
                         const absoluteIdx = parsedAttachments.indexOf(parsed);
-                        let imgSrc = parsed.hasImage ? (cachedUrls[absoluteIdx] || parsed.preview || `data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${parsed.width||800} ${parsed.height||600}' width='${parsed.width||800}' height='${parsed.height||600}' style='background:%231e1e1e;'%3E%3C/svg%3E`) : parsed.url;
-                        let isLazy = parsed.hasImage && !cachedUrls[absoluteIdx];
+                        const imgSrc = parsed.hasImage ? (cachedUrls[absoluteIdx] ?? parsed.preview ?? `data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${parsed.width ?? 800} ${parsed.height ?? 600}' width='${parsed.width ?? 800}' height='${parsed.height ?? 600}' style='background:%231e1e1e;'%3E%3C/svg%3E`) : parsed.url;
+                        const isLazy = parsed.hasImage && !cachedUrls[absoluteIdx];
 
-                        let boxRatio = ((count === 3 || count === 5) && idx === 0) ? 2 : 1;
-                        let imgRatio = (parsed.width && parsed.height) ? (parsed.width / parsed.height) : 1;
-                        let sizingStyle = imgRatio > boxRatio
+                        const boxRatio = ((count === 3 || count === 5) && idx === 0) ? 2 : 1;
+                        const imgRatio = (parsed.width && parsed.height) ? (parsed.width / parsed.height) : 1;
+                        const sizingStyle = imgRatio > boxRatio
                             ? "height: 100%; width: auto; max-width: none;"
                             : "width: 100%; height: auto; max-height: none;";
 
                         return `
                             <div style="position: relative; display: flex; justify-content: center; align-items: center; overflow: hidden; background-color: #1e1e1e; width: 100%; height: 100%;">
-                                <img src="${imgSrc}" class="sp-chat-attachment-bg ${isLazy ? 'lazy-attachment' : ''}" ${isLazy ? `data-id="${m.id}" data-index="${absoluteIdx}"` : `data-index="${absoluteIdx}"`} style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; filter: blur(16px) brightness(0.6); transform: scale(1.1); cursor: pointer; z-index: 0;" aria-hidden="true" loading="${isLazy ? 'eager' : 'lazy'}" decoding="async" />
-                                <img src="${imgSrc}" class="sp-chat-attachment ${isLazy ? 'lazy-attachment' : ''}" ${isLazy ? `data-id="${m.id}" data-index="${absoluteIdx}"` : `data-index="${absoluteIdx}"`} alt="Attached Image" style="${sizingStyle} position: relative; z-index: 1; margin: 0; flex-shrink: 0; object-fit: unset; ${isSendingAttachment ? 'filter: blur(4px);' : ''}" loading="${isLazy ? 'eager' : 'lazy'}" decoding="async" />
+                                <img src="${escapeHTML(imgSrc)}" class="sp-chat-attachment-bg ${isLazy ? 'lazy-attachment' : ''}" ${isLazy ? `data-id="${messageId}" data-index="${absoluteIdx}"` : `data-index="${absoluteIdx}"`} style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; filter: blur(16px) brightness(0.6); transform: scale(1.1); cursor: pointer; z-index: 0;" aria-hidden="true" loading="${isLazy ? 'eager' : 'lazy'}" decoding="async" />
+                                <img src="${escapeHTML(imgSrc)}" class="sp-chat-attachment ${isLazy ? 'lazy-attachment' : ''}" ${isLazy ? `data-id="${messageId}" data-index="${absoluteIdx}"` : `data-index="${absoluteIdx}"`} alt="Attached Image" style="${sizingStyle} position: relative; z-index: 1; margin: 0; flex-shrink: 0; object-fit: unset; ${isSendingAttachment ? 'filter: blur(4px);' : ''}" loading="${isLazy ? 'eager' : 'lazy'}" decoding="async" />
                             </div>
                         `;
                     }).join('');
@@ -1763,7 +1587,7 @@ export function createAndInitializeChatPanel({
                             ${innerGalleryHTML}
                             ${isSendingAttachment ? `
                             <div style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; z-index: 2;">
-                                <div class="sp-chat-cancel-upload-btn" data-id="${m.id}" title="Cancel upload" style="background: rgba(0,0,0,0.6); border-radius: 50%; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(0,0,0,0.4); cursor: pointer; transition: background-color 0.2s; color: white;">
+                                <div class="sp-chat-cancel-upload-btn" data-id="${messageId}" title="Cancel upload" style="background: rgba(0,0,0,0.6); border-radius: 50%; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(0,0,0,0.4); cursor: pointer; transition: background-color 0.2s; color: white;">
                                     <div class="sp-spinner-loader" style="position: absolute; transform: scale(0.9); margin: 0; pointer-events: none;"></div>
                                     <svg viewBox="0 0 24 24" style="position: absolute; width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; z-index: 3;"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                                 </div>
@@ -1776,23 +1600,23 @@ export function createAndInitializeChatPanel({
             }
 
             if (fileAttachments.length > 0) {
-                const filesHTML = fileAttachments.map((file, fileIdx) => {
+                const filesHTML = fileAttachments.map(file => {
                     const absoluteIdx = parsedAttachments.indexOf(file);
-                    const sizeStr = file.size ? (file.size < 1024 ? `${file.size} B` : file.size < 1048576 ? `${(file.size/1024).toFixed(1)} KB` : `${(file.size/1048576).toFixed(2)} MB`) : 'File';
+                    const sizeStr = file.size !== undefined && file.size > 0 ? (file.size < 1024 ? `${file.size} B` : file.size < 1048576 ? `${(file.size/1024).toFixed(1)} KB` : `${(file.size/1048576).toFixed(2)} MB`) : 'File';
                     const isSendingAttachment = isMe && m.status === 'sending';
 
                     return `
-                        <div class="sp-chat-file-attachment sp-chat-file-dl" data-id="${m.id}" data-index="${absoluteIdx}" style="${isSendingAttachment ? 'opacity: 0.7;' : ''}">
+                        <div class="sp-chat-file-attachment sp-chat-file-dl" data-id="${messageId}" data-index="${absoluteIdx}" style="${isSendingAttachment ? 'opacity: 0.7;' : ''}">
                             <div class="sp-chat-file-icon">
                                 ${isSendingAttachment ? `
-                                    <div class="sp-chat-cancel-upload-btn" data-id="${m.id}" style="position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; cursor: pointer; color: white;" title="Cancel upload">
+                                    <div class="sp-chat-cancel-upload-btn" data-id="${messageId}" style="position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; cursor: pointer; color: white;" title="Cancel upload">
                                         <div class="sp-spinner-loader" style="position: absolute; width:16px;height:16px;border-width:2px;margin:0;transform:scale(0.8);pointer-events:none;"></div>
                                         <svg viewBox="0 0 24 24" style="position: absolute; width: 10px; height: 10px; stroke: currentColor; fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; z-index: 2;"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                                     </div>
                                 ` : '<svg viewBox="0 0 24 24"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline></svg>'}
                             </div>
                             <div class="sp-chat-file-info">
-                                <span class="sp-chat-file-name">${escapeHTML(file.name || 'Attachment')}</span>
+                                <span class="sp-chat-file-name">${escapeHTML(file.name ?? 'Attachment')}</span>
                                 <span class="sp-chat-file-size">${sizeStr}</span>
                             </div>
                         </div>
@@ -1803,15 +1627,15 @@ export function createAndInitializeChatPanel({
 
             return `
                ${dateSeparatorHTML}
-               <div class="sp-chat-msg ${groupWithNext ? 'sp-chat-msg-group' : ''} ${!showAuthor ? 'sp-chat-msg-continued' : ''} ${isMe ? 'sp-chat-msg-me' : ''} ${isImageOnly ? 'image-only-msg' : ''} ${isReplyToMe ? 'sp-chat-msg-mentioned' : ''}" data-id="${m.id}" style="${m.status === 'deleting' ? 'opacity: 0.4; pointer-events: none;' : ''}">
+               <div class="sp-chat-msg ${groupWithNext ? 'sp-chat-msg-group' : ''} ${!showAuthor ? 'sp-chat-msg-continued' : ''} ${isMe ? 'sp-chat-msg-me' : ''} ${isImageOnly ? 'image-only-msg' : ''} ${isReplyToMe ? 'sp-chat-msg-mentioned' : ''}" data-id="${messageId}" style="${m.status === 'deleting' ? 'opacity: 0.4; pointer-events: none;' : ''}">
                   <div class="sp-chat-bubble-wrap" style="position: relative; max-width: 85%; min-width: 60px;">
                      <div class="sp-chat-bubble" style="max-width: 100%; min-width: 100%;">
-                     ${showAuthor ? `<div class="sp-chat-author" style="color: ${authorColor};">${escapeHTML(m.user)}${m.isAdmin ? '' : `<span style="opacity: 0.5; font-size: 0.85em; font-weight: 500; margin-left: 2px;">#${authorTag}</span>`}</div>` : ''}
+                     ${showAuthor ? `<div class="sp-chat-author" style="color: ${authorColor};">${escapeHTML(m.user)}${m.isAdmin ? '' : `<span style="opacity: 0.5; font-size: 0.85em; font-weight: 500; margin-left: 2px;">#${escapeHTML(authorTag)}</span>`}</div>` : ''}
                      ${(() => {
-                         if (!safeReply) return '';
+                         if (!reply) return '';
                          let replyImgHTML = '';
-                         if (safeReply.hasAttachment && safeReply.attachmentId) {
-                             if (safeReply.isFile) {
+                         if (reply.hasAttachment && reply.attachmentId) {
+                             if (reply.isFile) {
                                  replyImgHTML = `
                                      <div style="position: relative; width: 30px; height: 30px; border-radius: 4px; overflow: hidden; display: flex; align-items: center; justify-content: center; background: transparent; flex-shrink: 0; margin-left: -4px;">
                                          <svg viewBox="0 0 24 24" style="width: 18px; height: 18px; stroke: #1db954; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline></svg>
@@ -1820,51 +1644,48 @@ export function createAndInitializeChatPanel({
                               } else {
                                  let replyImgSrc = '';
                                  let replyImgLazy = false;
-                                 let cachedUrl = imageCache.has(safeReply.attachmentId) ? (Array.isArray(imageCache.get(safeReply.attachmentId)) ? imageCache.get(safeReply.attachmentId)[0] : imageCache.get(safeReply.attachmentId)) : null;
+                                 const cachedUrl = imageCache.get(reply.attachmentId)?.[0];
 
                                  if (cachedUrl) {
                                      replyImgSrc = cachedUrl;
-                                 } else if (safeReply.url && !safeReply.url.startsWith('data:')) {
-                                     replyImgSrc = safeReply.url;
+                                 } else if (reply.url && !reply.url.startsWith('data:')) {
+                                     replyImgSrc = reply.url;
                                  } else {
-                                     replyImgSrc = safeReply.preview || `data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30' width='30' height='30' style='background:%231e1e1e;'%3E%3C/svg%3E`;
+                                     replyImgSrc = reply.preview ?? `data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30' width='30' height='30' style='background:%231e1e1e;'%3E%3C/svg%3E`;
                                      replyImgLazy = true;
                                  }
 
-                                 let imgRatio = (safeReply.width && safeReply.height) ? (safeReply.width / safeReply.height) : 1;
-                                 let sizingStyle = imgRatio > 1
+                                 const imgRatio = (reply.width && reply.height) ? (reply.width / reply.height) : 1;
+                                 const sizingStyle = imgRatio > 1
                                      ? "height: 100%; width: auto; max-width: none;"
                                      : "width: 100%; height: auto; max-height: none;";
 
                                  replyImgHTML = `
                                      <div class="sp-chat-reply-img-wrapper">
-                                         <img src="${replyImgSrc}" class="sp-chat-reply-img ${replyImgLazy ? 'lazy-attachment' : ''}" ${replyImgLazy ? `data-id="${safeReply.attachmentId}" data-index="0"` : ''} alt="" style="${sizingStyle} position: relative; z-index: 1; margin: 0; flex-shrink: 0; object-fit: unset;" loading="${replyImgLazy ? 'eager' : 'lazy'}" decoding="async" />
+                                         <img src="${escapeHTML(replyImgSrc)}" class="sp-chat-reply-img ${replyImgLazy ? 'lazy-attachment' : ''}" ${replyImgLazy ? `data-id="${escapeHTML(reply.attachmentId)}" data-index="0"` : ''} alt="" style="${sizingStyle} position: relative; z-index: 1; margin: 0; flex-shrink: 0; object-fit: unset;" loading="${replyImgLazy ? 'eager' : 'lazy'}" decoding="async" />
                                      </div>
                                  `;
                              }
                          }
 
-                         let replyTextContent = (safeReply.text || '').trim();
-                         if (!replyTextContent && safeReply.hasAttachment) {
-                             if (safeReply.attachmentCount > 1) {
-                                 replyTextContent = `${safeReply.attachmentCount} files`;
+                         let replyTextContent = reply.text.trim();
+                         if (!replyTextContent && reply.hasAttachment) {
+                             if ((reply.attachmentCount ?? 1) > 1) {
+                                 replyTextContent = `${reply.attachmentCount} files`;
                              } else {
-                                 replyTextContent = safeReply.isFile ? safeReply.fileName : "Photo";
+                                 replyTextContent = reply.isFile ? reply.fileName ?? "File" : "Photo";
                              }
                          }
-                         if (safeReply.isDeleted) {
-                             replyTextContent = `<span style="font-style: italic;">Deleted message</span>`;
-                         }
 
-                         const replyBaseColor = safeReply.isDeleted ? '#888' : stringToColor(safeReply.authorId, 1, safeReply.isAdmin);
-                         const replyBgColor = safeReply.isDeleted ? 'rgba(136, 136, 136, 0.15)' : stringToColor(safeReply.authorId, 0.15, safeReply.isAdmin);
+                         const replyBaseColor = reply.isDeleted ? '#888' : stringToColor(reply.authorId, 1, reply.isAdmin);
+                         const replyBgColor = reply.isDeleted ? 'rgba(136, 136, 136, 0.15)' : stringToColor(reply.authorId, 0.15, reply.isAdmin);
 
                          return `
-                             <div class="sp-chat-reply-ref" data-reply-id="${safeReply.messageId || safeReply.attachmentId}" data-is-deleted="${safeReply.isDeleted ? 'true' : 'false'}" style="border-left-color: ${replyBaseColor}; background-color: ${replyBgColor}; cursor: ${safeReply.isDeleted ? 'default' : 'pointer'};" title="${safeReply.isDeleted ? '' : 'Go to message'}">
+                             <div class="sp-chat-reply-ref" data-reply-id="${escapeHTML(reply.messageId ?? reply.attachmentId)}" data-is-deleted="${reply.isDeleted ? 'true' : 'false'}" style="border-left-color: ${replyBaseColor}; background-color: ${replyBgColor}; cursor: ${reply.isDeleted ? 'default' : 'pointer'};" title="${reply.isDeleted ? '' : 'Go to message'}">
                                  ${replyImgHTML}
                                  <div class="sp-chat-reply-content">
-                                     <div class="sp-chat-reply-author" style="color: ${replyBaseColor};">${safeReply.user}${safeReply.isAdmin || safeReply.isDeleted ? '' : (safeReply.authorId ? `<span style="opacity: 0.5; font-size: 0.85em; font-weight: 500; margin-left: 2px;">#${getDiscriminator(safeReply.authorId)}</span>` : '')}</div>
-                                     <div class="sp-chat-reply-text">${replyTextContent}</div>
+                                     <div class="sp-chat-reply-author" style="color: ${replyBaseColor};">${escapeHTML(reply.user)}${reply.isAdmin || reply.isDeleted ? '' : (reply.authorId ? `<span style="opacity: 0.5; font-size: 0.85em; font-weight: 500; margin-left: 2px;">#${escapeHTML(getDiscriminator(reply.authorId))}</span>` : '')}</div>
+                                     <div class="sp-chat-reply-text">${reply.isDeleted ? '<span style="font-style: italic;">Deleted message</span>' : escapeHTML(replyTextContent)}</div>
                                  </div>
                              </div>
                          `;
@@ -1874,10 +1695,10 @@ export function createAndInitializeChatPanel({
                      <div style="clear: both;"></div>
                      </div>
                      <div class="sp-chat-quick-react-wrap">
-                         <button class="sp-chat-menu-reaction-btn sp-chat-react-action" data-id="${m.id}" data-emoji="${PRIMARY_REACTION}">${PRIMARY_REACTION}</button>
+                         <button class="sp-chat-menu-reaction-btn sp-chat-react-action" data-id="${messageId}" data-emoji="${PRIMARY_REACTION}">${PRIMARY_REACTION}</button>
                          <div class="sp-chat-quick-react-menu">
                              ${SECONDARY_REACTIONS.map(emoji => `
-                                 <button class="sp-chat-menu-reaction-btn sp-chat-react-action" data-id="${m.id}" data-emoji="${emoji}">${emoji}</button>
+                                 <button class="sp-chat-menu-reaction-btn sp-chat-react-action" data-id="${messageId}" data-emoji="${emoji}">${emoji}</button>
                              `).join('')}
                          </div>
                      </div>
@@ -1889,24 +1710,24 @@ export function createAndInitializeChatPanel({
                       <div class="sp-chat-menu">
                           <div class="sp-chat-menu-reactions">
                               ${CHAT_REACTIONS.map(emoji => `
-                                  <button class="sp-chat-menu-reaction-btn sp-chat-react-action" data-id="${m.id}" data-emoji="${emoji}">${emoji}</button>
+                                  <button class="sp-chat-menu-reaction-btn sp-chat-react-action" data-id="${messageId}" data-emoji="${emoji}">${emoji}</button>
                               `).join('')}
                           </div>
-                          <button class="sp-chat-action-btn reply-btn" data-id="${m.id}">Reply</button>
+                          <button class="sp-chat-action-btn reply-btn" data-id="${messageId}">Reply</button>
                           ${canEdit && m.status !== 'sending' ? `
-                              <button class="sp-chat-action-btn edit-btn" data-id="${m.id}" data-text="${escapeHTML(m.text)}">Edit</button>
+                              <button class="sp-chat-action-btn edit-btn" data-id="${messageId}">Edit</button>
                           ` : ''}
                           ${canEdit ? `
-                              <button class="sp-chat-action-btn del-btn" data-id="${m.id}">Delete</button>
+                              <button class="sp-chat-action-btn del-btn" data-id="${messageId}">Delete</button>
                           ` : ''}
                           ${safeText ? `
-                              <button class="sp-chat-action-btn copy-btn" data-id="${m.id}">Copy text</button>
+                              <button class="sp-chat-action-btn copy-btn" data-id="${messageId}">Copy text</button>
                           ` : ''}
                           ${imageAttachments.length > 0 ? (() => {
                               const firstImageIdx = parsedAttachments.indexOf(imageAttachments[0]);
                               return `
-                                  <button class="sp-chat-action-btn copy-img-btn" data-id="${m.id}" data-index="${firstImageIdx}" style="${imageAttachments.length > 1 ? 'display:none;' : ''}">Copy image</button>
-                                  <button class="sp-chat-action-btn dl-img-btn" data-id="${m.id}" data-index="${firstImageIdx}" style="${imageAttachments.length > 1 ? 'display:none;' : ''}">Download image</button>
+                                  <button class="sp-chat-action-btn copy-img-btn" data-id="${messageId}" data-index="${firstImageIdx}" style="${imageAttachments.length > 1 ? 'display:none;' : ''}">Copy image</button>
+                                  <button class="sp-chat-action-btn dl-img-btn" data-id="${messageId}" data-index="${firstImageIdx}" style="${imageAttachments.length > 1 ? 'display:none;' : ''}">Download image</button>
                               `;
                           })() : ''}
                       </div>
@@ -1926,7 +1747,7 @@ export function createAndInitializeChatPanel({
         } else if (isAtBottom) {
             scrollContainer.scrollTop = scrollContainer.scrollHeight;
             requestAnimationFrame(() => {
-                if (scrollContainer) scrollContainer.scrollTop = scrollContainer.scrollHeight;
+                scrollContainer.scrollTop = scrollContainer.scrollHeight;
             });
         }
 
@@ -1935,34 +1756,28 @@ export function createAndInitializeChatPanel({
                 e.stopPropagation();
                 const msg = serverMessages.find(m => m.id === btn.dataset.id);
                 if (msg) {
-                    let previewData = null; let attWidth = null; let attHeight = null;
-                    let isFile = false; let fileName = "Attachment";
-                    let parsedUrl = null; let hasImage = false;
-                    let attachmentCount = 0;
-                    if (msg.attachment) {
-                        try {
-                            let parsed = JSON.parse(msg.attachment);
-                            let arr = Array.isArray(parsed) ? parsed : [parsed];
-                            attachmentCount = arr.length;
-                            let first = arr[0];
-                            previewData = first.preview; attWidth = first.width; attHeight = first.height;
-                            parsedUrl = first.url; hasImage = first.hasImage;
-                            if (first.isFile || first.hasFile) {
-                                isFile = true;
-                                fileName = first.name || "File";
-                            }
-                        } catch(err) {}
+                    advanceComposer();
+                    if (editingId) {
+                        pendingAttachments = [];
+                        updateAttachBannerUI();
+                        input.value = '';
+                        input.dispatchEvent(new Event('input'));
                     }
+                    const attachments = parseChatAttachments(msg.attachment);
+                    const first = attachments[0];
+                    const { preview, width, height, url, hasImage } = first ?? {};
+                    const isFile = first?.isFile;
+                    const fileName = first?.name ?? "File";
+                    const attachmentCount = attachments.length;
                     replyingTo = {
                         user: msg.user, text: msg.text, authorId: msg.authorId, isAdmin: msg.isAdmin,
-                        hasAttachment: !!msg.attachment, attachmentId: msg.id, messageId: msg.id,
-                        preview: previewData, width: attWidth, height: attHeight, isFile, fileName,
-                        attachmentCount, url: parsedUrl, hasImage
+                        hasAttachment: !!first, attachmentId: msg.id, messageId: msg.id,
+                        preview, width, height, isFile, fileName, attachmentCount, url, hasImage
                     };
                     editingId = null;
 
                     let replyImgHTML = '';
-                    if (msg.attachment) {
+                    if (first) {
                         if (isFile) {
                             replyImgHTML = `
                                 <div style="position: relative; width: 30px; height: 30px; border-radius: 4px; overflow: hidden; display: flex; align-items: center; justify-content: center; background: transparent; flex-shrink: 0; margin-right: 4px;">
@@ -1970,25 +1785,25 @@ export function createAndInitializeChatPanel({
                                 </div>
                             `;
                         } else {
-                            let cachedUrl = imageCache.has(msg.id) ? imageCache.get(msg.id)[0] : null;
-                            let isLazy = hasImage && !cachedUrl;
-                            let replyImgSrc = hasImage ? (cachedUrl || previewData || `data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30' width='30' height='30' style='background:%231e1e1e;'%3E%3C/svg%3E`) : parsedUrl;
+                            const cachedUrl = imageCache.get(msg.id)?.[0];
+                            const isLazy = hasImage && !cachedUrl;
+                            const replyImgSrc = hasImage ? (cachedUrl ?? preview ?? `data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30' width='30' height='30' style='background:%231e1e1e;'%3E%3C/svg%3E`) : url;
 
-                            let imgRatio = (attWidth && attHeight) ? (attWidth / attHeight) : 1;
-                            let sizingStyle = imgRatio > 1
+                            const imgRatio = (width && height) ? (width / height) : 1;
+                            const sizingStyle = imgRatio > 1
                                 ? "height: 100%; width: auto; max-width: none;"
                                 : "width: 100%; height: auto; max-height: none;";
 
                             replyImgHTML = `
                                 <div style="position: relative; width: 30px; height: 30px; border-radius: 4px; overflow: hidden; display: flex; align-items: center; justify-content: center; background-color: #1e1e1e; flex-shrink: 0; margin-right: 8px;">
-                                    <img src="${replyImgSrc}" style="${sizingStyle} position: relative; z-index: 1; margin: 0; flex-shrink: 0; object-fit: unset; ${isLazy ? 'filter: blur(4px);' : ''}" />
+                                    <img src="${escapeHTML(replyImgSrc)}" style="${sizingStyle} position: relative; z-index: 1; margin: 0; flex-shrink: 0; object-fit: unset; ${isLazy ? 'filter: blur(4px);' : ''}" />
                                 </div>
                             `;
                         }
                     }
 
-                    let replyTextContent = (msg.text || '').trim();
-                    if (!replyTextContent && msg.attachment) {
+                    let replyTextContent = msg.text.trim();
+                    if (!replyTextContent && first) {
                         if (attachmentCount > 1) {
                             replyTextContent = `${attachmentCount} files`;
                         } else {
@@ -2000,7 +1815,7 @@ export function createAndInitializeChatPanel({
                         <div style="display: flex; flex-direction: row; align-items: center; overflow: hidden; width: 100%;">
                             ${replyImgHTML}
                             <div style="display: flex; flex-direction: column; overflow: hidden; flex: 1;">
-                                <div style="font-size: 11px; color: #1db954; font-weight: 700; margin-bottom: 1px; line-height: 1.2;">Replying to ${escapeHTML(msg.user)}${msg.isAdmin ? '' : `<span style="opacity: 0.5; font-size: 0.85em; font-weight: 500; margin-left: 2px;">#${getDiscriminator(msg.authorId)}</span>`}</div>
+                                <div style="font-size: 11px; color: #1db954; font-weight: 700; margin-bottom: 1px; line-height: 1.2;">Replying to ${escapeHTML(msg.user)}${msg.isAdmin ? '' : `<span style="opacity: 0.5; font-size: 0.85em; font-weight: 500; margin-left: 2px;">#${escapeHTML(getDiscriminator(msg.authorId))}</span>`}</div>
                                 <div style="font-size: 12px; color: #b3b3b3; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHTML(replyTextContent)}</div>
                             </div>
                         </div>
@@ -2015,96 +1830,61 @@ export function createAndInitializeChatPanel({
         });
 
         msgList.querySelectorAll<HTMLElement>('.edit-btn').forEach(btn => {
-            btn.addEventListener('click', async (e) => {
-                e.stopPropagation();
-                closeChatMenus();
+            const startEdit = async () => {
                 const msg = serverMessages.find(m => m.id === btn.dataset.id);
-
-                let needsFetch = false;
-                if (msg && msg.attachment) {
-                    try {
-                        let arr = JSON.parse(msg.attachment);
-                        if (!Array.isArray(arr)) arr = [arr];
-                        const cachedUrls = imageCache.get(msg.id) || [];
-                        arr.forEach((p, idx) => {
-                            if ((p.hasImage || p.hasFile) && !cachedUrls[idx]) needsFetch = true;
-                        });
-                    } catch(e) {}
-                }
+                if (!msg) return;
+                const revision = advanceComposer();
+                const draft = input.value;
+                const attachment = msg.attachment;
+                const attachments = parseChatAttachments(msg.attachment);
+                const needsFetch = attachments.some((p, idx) => (p?.hasImage === true || p?.hasFile === true) && !imageCache.get(msg.id)?.[idx]);
 
                 if (needsFetch) {
-                    document.body.style.cursor = 'wait';
+                    chatPanel.style.cursor = 'wait';
                     try {
-                        const res = await requestBackend(`${CHAT_API_URL}/attachments?ids=${msg.id}`);
-                        if (res.ok) {
-                            const map = await res.json();
-                            if (map[msg.id]) {
-                                const urls = Array.isArray(map[msg.id]) ? map[msg.id] : [map[msg.id]];
-                                imageCache.set(msg.id, urls);
-                            }
-                        }
-                    } catch(err) {}
-                    document.body.style.cursor = '';
+                        await fetchAttachmentUrls([{ id: msg.id, attachment }]);
+                    } catch {
+                        // The edit can still retain attachments by key.
+                    } finally {
+                        if (revision === composerRevision) chatPanel.style.cursor = '';
+                    }
                 }
+                if (isClosed() || revision !== composerRevision || input.value !== draft) return;
+                const current = serverMessages.find(m => m.id === msg.id);
+                if (!current || current.attachment !== attachment || current.status === 'sending') return;
 
-                editingId = btn.dataset.id;
+                editingId = current.id;
                 replyingTo = null;
-                input.value = btn.dataset.text;
+                input.value = current.text;
                 input.dispatchEvent(new Event('input'));
 
                 let replyImgHTML = '';
-                let replyTextContent = btn.dataset.text;
-                if (msg) {
-                    let previewData = null; let attWidth = null; let attHeight = null;
-                    pendingAttachments = [];
-                    let isFile = false;
-                    let attachmentCount = 0;
-                    let firstFileName = "File";
-                    if (msg.attachment) {
-                        try {
-                            let parsed = JSON.parse(msg.attachment);
-                            let arr = Array.isArray(parsed) ? parsed : [parsed];
-                            attachmentCount = arr.length;
-                            if (arr.length > 0) {
-                                previewData = arr[0].preview; attWidth = arr[0].width; attHeight = arr[0].height;
-                                isFile = arr[0].isFile || arr[0].hasFile;
-                                firstFileName = arr[0].name || "File";
-                            }
+                let replyTextContent = current.text;
+                const first = attachments[0];
+                const cachedUrls = imageCache.get(msg.id);
+                pendingAttachments = attachments.flatMap((p, idx) => {
+                    if (!p) return [];
+                    const url = p.hasImage || p.hasFile ? cachedUrls?.[idx] : p.url;
+                    return p.key || url ? [{ ...p, url }] : [];
+                });
 
-                            const cachedUrls = imageCache.get(msg.id) || [];
-                            pendingAttachments = arr.map((p, idx) => ({
-                                key: p.key,
-                                url: (p.hasImage || p.hasFile) ? cachedUrls[idx] : p.url,
-                                width: p.width,
-                                height: p.height,
-                                preview: p.preview,
-                                isFile: p.isFile || p.hasFile,
-                                name: p.name,
-                                size: p.size,
-                                mime: p.mime
-                            })).filter(a => a.key || a.url);
-                        } catch(e) {}
-
-                        if (isFile) {
+                if (first) {
+                    const isFile = first.isFile;
+                    if (isFile) {
                             replyImgHTML = `<div style="position: relative; width: 30px; height: 30px; border-radius: 4px; overflow: hidden; display: flex; align-items: center; justify-content: center; background: transparent; flex-shrink: 0; margin-right: 4px;"><svg viewBox="0 0 24 24" style="width: 18px; height: 18px; stroke: #1db954; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline></svg></div>`;
-                        } else {
-                            let cachedUrl = imageCache.has(msg.id) ? imageCache.get(msg.id)[0] : null;
-                            let isLazy = !cachedUrl;
-                            let replyImgSrc = cachedUrl || (previewData || `data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30' width='30' height='30' style='background:%231e1e1e;'%3E%3C/svg%3E`);
-                            let imgRatio = (attWidth && attHeight) ? (attWidth / attHeight) : 1;
-                            let sizingStyle = imgRatio > 1 ? "height: 100%; width: auto; max-width: none;" : "width: 100%; height: auto; max-height: none;";
-                            replyImgHTML = `<div style="position: relative; width: 30px; height: 30px; border-radius: 4px; overflow: hidden; display: flex; align-items: center; justify-content: center; background-color: #1e1e1e; flex-shrink: 0; margin-right: 8px;"><img src="${replyImgSrc}" style="${sizingStyle} position: relative; z-index: 1; margin: 0; flex-shrink: 0; object-fit: unset; ${isLazy ? 'filter: blur(4px);' : ''}" /></div>`;
-                        }
+                    } else {
+                        const cachedUrl = cachedUrls?.[0] ?? first.url;
+                        const isLazy = !cachedUrl;
+                        const replyImgSrc = cachedUrl ?? first.preview ?? `data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30' width='30' height='30' style='background:%231e1e1e;'%3E%3C/svg%3E`;
+                        const imgRatio = (first.width && first.height) ? (first.width / first.height) : 1;
+                        const sizingStyle = imgRatio > 1 ? "height: 100%; width: auto; max-width: none;" : "width: 100%; height: auto; max-height: none;";
+                        replyImgHTML = `<div style="position: relative; width: 30px; height: 30px; border-radius: 4px; overflow: hidden; display: flex; align-items: center; justify-content: center; background-color: #1e1e1e; flex-shrink: 0; margin-right: 8px;"><img src="${escapeHTML(replyImgSrc)}" style="${sizingStyle} position: relative; z-index: 1; margin: 0; flex-shrink: 0; object-fit: unset; ${isLazy ? 'filter: blur(4px);' : ''}" /></div>`;
                     }
-                    if (!replyTextContent && msg.attachment) {
-                        if (attachmentCount > 1) {
-                            replyTextContent = `${attachmentCount} files`;
-                        } else {
-                            replyTextContent = isFile ? firstFileName : "Photo";
-                        }
+                    if (!replyTextContent) {
+                        replyTextContent = attachments.length > 1 ? `${attachments.length} files` : isFile ? first.name ?? "File" : "Photo";
                     }
-                    updateAttachBannerUI();
                 }
+                updateAttachBannerUI();
 
                 replyText.innerHTML = `
                     <div style="display: flex; flex-direction: row; align-items: center; overflow: hidden; width: 100%;">
@@ -2117,7 +1897,12 @@ export function createAndInitializeChatPanel({
                 `;
                 replyBanner.style.display = 'flex';
                 input.focus();
-            });
+            };
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                closeChatMenus();
+                void startEdit();
+            }, { signal });
         });
 
         msgList.querySelectorAll<HTMLElement>('.del-btn').forEach(btn => {
@@ -2125,20 +1910,17 @@ export function createAndInitializeChatPanel({
                 e.stopPropagation();
                 closeChatMenus();
                 const msg = serverMessages.find(m => m.id === btn.dataset.id);
-                if (msg && msg.status === 'sending') {
+                if (msg?.status === 'sending') {
+                    msg.status = 'cancelled';
+                    msg.abortController?.abort();
                     if (msg.isNew) {
-                        msg.status = 'cancelled';
-                        if (msg.abortController) msg.abortController.abort();
                         serverMessages = serverMessages.filter(m => m.id !== msg.id);
                         renderMessages(true);
-                        return;
-                    } else {
-                        msg.status = 'cancelled';
-                        if (msg.abortController) msg.abortController.abort();
-                        return;
                     }
+                    return;
                 }
-                messageToDelete = btn.dataset.id;
+                if (!msg) return;
+                messageToDelete = msg.id;
                 delOverlay.style.display = 'flex';
             });
         });
@@ -2148,32 +1930,27 @@ export function createAndInitializeChatPanel({
                 e.stopPropagation();
                 closeChatMenus();
                 const msg = serverMessages.find(m => m.id === btn.dataset.id);
-                if (msg) navigator.clipboard.writeText(msg.text);
+                if (msg) void navigator.clipboard.writeText(msg.text).catch(() => undefined);
             });
         });
 
         msgList.querySelectorAll<HTMLElement>('.sp-chat-dots-btn').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                let menu = (btn.nextElementSibling as HTMLElement);
-                if (!menu || !menu.classList.contains('sp-chat-menu')) {
-                    const openMenu = document.querySelector<HTMLElement>('.sp-chat-menu.show');
-                    if (openMenu && openMenu._sourceActions === btn.closest<HTMLElement>('.sp-chat-actions')) {
-                        menu = openMenu;
-                    }
-                }
+                const actions = btn.closest<HTMLElement>('.sp-chat-actions');
+                if (!actions) return;
+                const menu = findChatMenu(actions);
                 if (!menu) return;
 
-                const isShowing = menu.classList.contains('show');
-
-                closeChatMenus(isShowing ? null : menu);
+                const isShowing = menu === openMenu;
+                closeChatMenus();
 
                 if (!isShowing) {
                     const copyImgBtn = menu.querySelector<HTMLElement>('.copy-img-btn');
                     const dlImgBtn = menu.querySelector<HTMLElement>('.dl-img-btn');
                     if (copyImgBtn && dlImgBtn) {
                         const msgEl = btn.closest<HTMLElement>('.sp-chat-msg');
-                        const gallery = msgEl.querySelector<HTMLElement>('.sp-chat-msg-gallery');
+                        const gallery = msgEl?.querySelector<HTMLElement>('.sp-chat-msg-gallery');
                         if (gallery) {
                             copyImgBtn.style.display = 'none';
                             dlImgBtn.style.display = 'none';
@@ -2183,24 +1960,16 @@ export function createAndInitializeChatPanel({
                         }
                     }
 
-                    menu.style.position = 'fixed';
-                    menu.style.visibility = 'hidden';
-                    menu.classList.add('show');
-                    hasOpenChatMenu = true;
-
-                    menu._sourceActions = btn.closest('.sp-chat-actions');
-                    menu.classList.add('boxsmix-font-scope');
-                    document.body.appendChild(menu);
+                    floatChatMenu(menu, actions);
 
                     const menuRect = menu.getBoundingClientRect();
                     const btnRect = btn.getBoundingClientRect();
                     menu.style.visibility = '';
 
-                    const panel = document.getElementById(CHAT_PANEL_ID);
-                    const panelRect = panel ? panel.getBoundingClientRect() : { bottom: window.innerHeight };
+                    const panelRect = chatPanel.getBoundingClientRect();
 
                     let top = btnRect.bottom + 4;
-                    let left = btnRect.right - menuRect.width;
+                    const left = btnRect.right - menuRect.width;
 
                     if (top + menuRect.height > panelRect.bottom) {
                         top = btnRect.top - menuRect.height - 4;
@@ -2217,8 +1986,6 @@ export function createAndInitializeChatPanel({
                     menu.style.top = top + 'px';
                     menu.style.right = 'auto';
                     menu.style.bottom = 'auto';
-
-                    if (menu._sourceActions) menu._sourceActions.classList.add('active');
                 }
             });
         });
@@ -2228,96 +1995,78 @@ export function createAndInitializeChatPanel({
                 e.stopPropagation();
                 closeChatMenus();
                 const msg = serverMessages.find(m => m.id === btn.dataset.id);
-                if (msg && msg.attachment) {
-                    let imgSrc = msg.attachment;
-                    const idx = parseInt(btn.dataset.index || "0", 10);
-                    if (msg.attachment.startsWith('[') || msg.attachment.startsWith('{')) {
-                        try {
-                            const parsed = JSON.parse(msg.attachment);
-                            const item = Array.isArray(parsed) ? parsed[idx] : parsed;
-                            imgSrc = item.hasImage ? (imageCache.has(msg.id) ? imageCache.get(msg.id)[idx] : '') : item.url;
-                        } catch(err) {}
-                    }
-                    if (imgSrc) {
-                        const img = new Image();
-                        img.crossOrigin = 'anonymous';
-                        img.onload = () => {
-                            const canvas = document.createElement('canvas');
-                            canvas.width = img.width;
-                            canvas.height = img.height;
-                            canvas.getContext('2d').drawImage(img, 0, 0);
-                            canvas.toBlob(async (blob) => {
-                                if (blob) {
-                                    try {
-                                        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-                                    } catch(err) {}
-                                }
-                            }, 'image/png');
-                        };
-                        img.src = imgSrc;
-                    }
-                }
+                if (!msg) return;
+                const imgSrc = getImageUrl(msg, parseInt(btn.dataset.index ?? "0", 10));
+                if (!imgSrc) return;
+                const img = new Image();
+                img.crossOrigin = 'anonymous';
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = img.width;
+                    canvas.height = img.height;
+                    const ctx = canvas.getContext('2d');
+                    if (!ctx) return;
+                    ctx.drawImage(img, 0, 0);
+                    canvas.toBlob((blob) => {
+                        if (blob) void navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]).catch(() => undefined);
+                    }, 'image/png');
+                };
+                img.src = imgSrc;
             });
         });
 
         msgList.querySelectorAll<HTMLElement>('.dl-img-btn').forEach(btn => {
-            btn.addEventListener('click', async (e) => {
-                e.stopPropagation();
-
-                closeChatMenus();
-
+            const downloadImage = async () => {
                 const msg = serverMessages.find(m => m.id === btn.dataset.id);
-                if (msg && msg.attachment) {
-                    let imgSrc = msg.attachment;
-                    const idx = parseInt(btn.dataset.index || "0", 10);
-                    if (msg.attachment.startsWith('[') || msg.attachment.startsWith('{')) {
-                        try {
-                            const parsed = JSON.parse(msg.attachment);
-                            const item = Array.isArray(parsed) ? parsed[idx] : parsed;
-                            imgSrc = item.hasImage ? (imageCache.has(msg.id) ? imageCache.get(msg.id)[idx] : '') : item.url;
-                        } catch(err) {}
-                    }
+                if (!msg) return;
+                const idx = parseInt(btn.dataset.index ?? "0", 10);
+                const imgSrc = getImageUrl(msg, idx);
+                if (!imgSrc) return;
 
-                    if (imgSrc) {
-                        try {
-                            if (window.showSaveFilePicker) {
-                                const response = await request(imgSrc);
-                                const blob = await response.blob();
-                                const fileHandle = await window.showSaveFilePicker({
-                                    suggestedName: `attachment-${msg.id}-${idx}.png`,
-                                    types: [{ description: 'Image', accept: { 'image/png': ['.png'], 'image/jpeg': ['.jpg', '.jpeg'], 'image/webp': ['.webp'] } }]
-                                });
-                                const writable = await fileHandle.createWritable();
-                                await writable.write(blob);
-                                await writable.close();
-                            } else {
-                                const a = document.createElement('a');
-                                a.href = imgSrc;
-                                a.download = `attachment-${msg.id}-${idx}.png`;
-                                document.body.appendChild(a);
-                                a.click();
-                                document.body.removeChild(a);
-                            }
-                        } catch(err) {
-                            if (err.name !== 'AbortError') console.error("Download failed:", err);
-                        }
+                const name = `attachment-${msg.id}-${idx}.png`;
+                try {
+                    if (window.showSaveFilePicker) {
+                        const response = await request(imgSrc);
+                        if (!response.ok) return;
+                        const blob = await response.blob();
+                        const fileHandle = await window.showSaveFilePicker({
+                            suggestedName: name,
+                            types: [{ description: 'Image', accept: { 'image/png': ['.png'], 'image/jpeg': ['.jpg', '.jpeg'], 'image/webp': ['.webp'] } }]
+                        });
+                        const writable = await fileHandle.createWritable();
+                        await writable.write(blob);
+                        await writable.close();
+                    } else {
+                        const link = document.createElement('a');
+                        link.href = imgSrc;
+                        link.download = name;
+                        document.body.appendChild(link);
+                        link.click();
+                        link.remove();
                     }
+                } catch (err) {
+                    if (!isAbortError(err)) console.error("Download failed:", err);
                 }
-            });
+            };
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                closeChatMenus();
+                void downloadImage();
+            }, { signal });
         });
         msgList.querySelectorAll<HTMLElement>('.sp-chat-react-action').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
                 closeChatMenus();
-                toggleReaction(btn.dataset.id, btn.dataset.emoji);
+                void toggleReaction(btn.dataset.id, btn.dataset.emoji);
             });
         });
 
         msgList.querySelectorAll<HTMLElement>('.sp-chat-reaction-pill').forEach(pill => {
             pill.addEventListener('click', (e) => {
                 e.stopPropagation();
-                if ((e.target as HTMLElement).closest<HTMLElement>('.sp-chat-reaction-tooltip')) return;
-                toggleReaction(pill.dataset.id, pill.dataset.emoji);
+                if (e.target instanceof Element && e.target.closest('.sp-chat-reaction-tooltip')) return;
+                void toggleReaction(pill.dataset.id, pill.dataset.emoji);
             });
         });
     };
@@ -2327,7 +2076,7 @@ export function createAndInitializeChatPanel({
         delOverlay.style.display = 'none';
     });
 
-    delYes.addEventListener('click', async () => {
+    const deleteMessage = async () => {
         if (!messageToDelete) return;
         const id = messageToDelete;
         delOverlay.style.display = 'none';
@@ -2343,25 +2092,21 @@ export function createAndInitializeChatPanel({
             const res = await fetchWithRetry(`${CHAT_API_URL}/delete`, {
                 method: 'POST',
                 headers: { ...chatAuthorization, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ id, deviceId, adminToken, authorId: getCurrentAuthorId() })
+                body: JSON.stringify({ id, deviceId, adminToken: getAdminToken(), authorId: getCurrentAuthorId() })
             });
 
             if (res.ok) {
                 serverMessages = serverMessages.filter(m => m.id !== id);
+                imageCache.delete(id);
                 serverMessages.forEach(m => {
                     if (m.replyTo) {
-                        try {
-                            const parsed = JSON.parse(m.replyTo);
-                            if (parsed.messageId === id) {
-                                parsed.user = "Deleted";
-                                parsed.text = "Deleted message";
-                                parsed.hasAttachment = false;
-                                parsed.attachmentId = null;
-                                parsed.preview = null;
-                                parsed.isDeleted = true;
-                                m.replyTo = JSON.stringify(parsed);
-                            }
-                        } catch(e){}
+                        const reply = parseChatReply(m.replyTo);
+                        if (reply?.messageId === id) {
+                            m.replyTo = JSON.stringify({
+                                ...reply, user: "Deleted", text: "Deleted message",
+                                hasAttachment: false, attachmentId: null, preview: null, isDeleted: true
+                            });
+                        }
                     }
                 });
                 renderMessages(true);
@@ -2374,16 +2119,18 @@ export function createAndInitializeChatPanel({
             if (msg) delete msg.status;
             renderMessages(true);
         }
-    });
+    };
+    delYes.addEventListener('click', () => { void deleteMessage(); }, { signal });
 
-    let pollTimer = null;
+    let pollTimer: Timer | undefined;
     let isFetchingMessages = false;
     let currentPollInterval = 10000;
     const MAX_POLL_INTERVAL = 60000;
 
     const scheduleNextPoll = () => {
         if (pollTimer) clearTimeout(pollTimer);
-        pollTimer = setTimeout(fetchMessages, currentPollInterval);
+        if (isClosed()) return;
+        pollTimer = setTimeout(() => { void fetchMessages(); }, currentPollInterval);
     };
 
     const resetPollInterval = () => {
@@ -2394,7 +2141,7 @@ export function createAndInitializeChatPanel({
     };
 
     const fetchMessages = async () => {
-        if (isFetchingMessages) return;
+        if (isClosed() || isFetchingMessages) return;
         if (!document.body.contains(chatPanel)) {
             if (pollTimer) clearTimeout(pollTimer);
             return;
@@ -2408,12 +2155,9 @@ export function createAndInitializeChatPanel({
         isFetchingMessages = true;
 
         try {
-            const headers = {};
-            if (currentETag) {
-                headers['If-None-Match'] = currentETag;
-            }
-
-            const res = await requestBackend(`${CHAT_API_URL}/messages`, { headers });
+            const headers = currentETag ? { 'If-None-Match': currentETag } : undefined;
+            const res = await requestBackend(`${CHAT_API_URL}/messages`, { headers, signal });
+            if (isClosed()) return;
 
             if (res.status === 304) {
                 currentPollInterval = 10000;
@@ -2423,33 +2167,33 @@ export function createAndInitializeChatPanel({
 
             if (!res.ok) return;
 
-            const newETag = res.headers.get('ETag');
-            if (newETag) currentETag = newETag;
+            const msgs = await readChatMessages(res);
+            if (initialFontLoadPromise) {
+                await initialFontLoadPromise;
+                initialFontLoadPromise = null;
+            }
+            if (isClosed()) return;
 
-            const msgs = await res.json();
-            if (!Array.isArray(msgs)) return;
+            currentETag = res.headers.get('ETag');
 
             const oldestInLatest = msgs.length > 0 ? msgs[0].timestamp : 0;
             const validIds = new Set(msgs.map(m => m.id));
-            let changed = false;
-
             const newServerMessages = serverMessages.filter(m => {
                 if (m.status === 'sending') return true;
                 if (m.deviceId === deviceId && (Date.now() - m.timestamp < 120000)) return true;
-                if (m.timestamp >= oldestInLatest && !validIds.has(m.id)) {
-                    changed = true;
-                    return false;
-                }
-                return true;
+                if (m.timestamp < oldestInLatest || validIds.has(m.id)) return true;
+                imageCache.delete(m.id);
+                return false;
             });
+            let changed = newServerMessages.length !== serverMessages.length;
 
-            msgs.forEach(inMsg => {
+            for (const inMsg of msgs) {
                 const idx = newServerMessages.findIndex(m => m.id === inMsg.id);
                 if (idx > -1) {
                     const oldMsg = newServerMessages[idx];
 
                     if (oldMsg.status === 'sending' || oldMsg.status === 'deleting' || oldMsg.status === 'cancelled') {
-                        return;
+                        continue;
                     }
 
                     if (oldMsg.deviceId) inMsg.deviceId = oldMsg.deviceId;
@@ -2459,10 +2203,8 @@ export function createAndInitializeChatPanel({
                         inMsg.pendingReactionUntil = oldMsg.pendingReactionUntil;
                     }
 
-                    if (oldMsg.text !== inMsg.text || oldMsg.edited !== inMsg.edited || oldMsg.attachment !== inMsg.attachment || oldMsg.replyTo !== inMsg.replyTo || oldMsg.reactions !== inMsg.reactions) {
-                        newServerMessages[idx] = inMsg;
-                        changed = true;
-                    } else if (oldMsg.status === 'sent') {
+                    if (oldMsg.status === 'sent' || oldMsg.text !== inMsg.text || oldMsg.edited !== inMsg.edited || oldMsg.attachment !== inMsg.attachment || oldMsg.replyTo !== inMsg.replyTo || oldMsg.reactions !== inMsg.reactions) {
+                        if (oldMsg.attachment !== inMsg.attachment) imageCache.delete(inMsg.id);
                         newServerMessages[idx] = inMsg;
                         changed = true;
                     }
@@ -2470,17 +2212,11 @@ export function createAndInitializeChatPanel({
                     newServerMessages.push(inMsg);
                     changed = true;
                 }
-            });
-
-            if (initialFontLoadPromise) {
-                await initialFontLoadPromise;
-                initialFontLoadPromise = null;
             }
 
             const isFirstLoad = serverMessages.length === 0;
             if (changed || (isFirstLoad && msgs.length > 0)) {
-                newServerMessages.sort((a, b) => a.timestamp - b.timestamp);
-                serverMessages = newServerMessages;
+                serverMessages = sortMessagesByTime(newServerMessages);
                 renderMessages(!isFirstLoad);
                 currentPollInterval = 10000;
             } else {
@@ -2490,31 +2226,29 @@ export function createAndInitializeChatPanel({
             if (!isChatLoaded) {
                 isChatLoaded = true;
                 if (serverMessages.length === 0) renderMessages();
-                if (queuedMessages.length > 0) {
-                    queuedMessages.forEach(q => performSend(q.tempMsg, q.text, q.replyPayload, q.attachmentPayload));
-                    queuedMessages = [];
-                }
+                flushQueuedMessages();
             }
         } catch (e) {
-            console.warn("Failed to fetch chat", e);
-            currentPollInterval = Math.min(currentPollInterval + 10000, MAX_POLL_INTERVAL);
+            if (!isClosed()) {
+                console.warn("Failed to fetch chat", e);
+                currentPollInterval = Math.min(currentPollInterval + 10000, MAX_POLL_INTERVAL);
+            }
         } finally {
             isFetchingMessages = false;
             scheduleNextPoll();
         }
     };
 
-    fetchMessages();
-
     const observer = new MutationObserver((mutations) => {
         mutations.forEach((mutation) => {
             if (mutation.attributeName === 'class' && chatPanel.classList.contains('visible')) {
                 currentPollInterval = 10000;
-                fetchMessages();
+                void fetchMessages();
 
-                let start = performance.now();
-                const forceBottom = (time) => {
-                    if (scrollContainer) scrollContainer.scrollTop = scrollContainer.scrollHeight;
+                const start = performance.now();
+                const forceBottom = (time: number) => {
+                    if (isClosed()) return;
+                    scrollContainer.scrollTop = scrollContainer.scrollHeight;
                     if (time - start < 300) {
                         requestAnimationFrame(forceBottom);
                     }
@@ -2528,36 +2262,43 @@ export function createAndInitializeChatPanel({
     document.addEventListener("visibilitychange", () => {
         if (!document.hidden && chatPanel.classList.contains('visible')) {
             currentPollInterval = 10000;
-            fetchMessages();
+            void fetchMessages();
         }
-    }, { signal: chatPanelAbortController.signal });
+    }, { signal });
 
     const inputContainerObj = chatPanel.querySelector<HTMLElement>('.sp-chat-input-container');
-    const textareaObj = chatPanel.querySelector<HTMLTextAreaElement>('#sp-chat-input');
-    const replyBannerObj = chatPanel.querySelector<HTMLElement>('#sp-chat-reply-banner');
-    const attachBannerObj = chatPanel.querySelector<HTMLElement>('#sp-chat-attach-banner');
     const inputContainerObserver = new ResizeObserver(() => {
         const footer = document.querySelector<HTMLElement>('.boxsmix-settings-footer');
-        if (footer && inputContainerObj && textareaObj) {
-            resizeChatSettingsFooter(footer, inputContainerObj, textareaObj, replyBannerObj, attachBannerObj);
+        if (footer && inputContainerObj) {
+            resizeChatSettingsFooter(footer, inputContainerObj, input, replyBanner, attachBanner);
         }
     });
     if (inputContainerObj) inputContainerObserver.observe(inputContainerObj);
 
+    const refreshProfile = (storage: ChatPanelOptions['storage']) => {
+        if (storage !== localStorage || isClosed()) return;
+        updatePlaceholder();
+        renderMessages(true);
+    };
+
     chatPanel.cleanup = () => {
+        if (isClosed()) return;
+        cleanedUpPanels.add(chatPanel);
+        chatPanelAbortController.abort();
         if (pollTimer) clearTimeout(pollTimer);
         if (attachmentTimer) clearTimeout(attachmentTimer);
         if (scrollStopTimer) clearTimeout(scrollStopTimer);
+        if (jumpBackTimer) clearTimeout(jumpBackTimer);
         observer.disconnect();
-        if (typeof msgListResizeObserver !== 'undefined') msgListResizeObserver.disconnect();
-        if (typeof attachmentObserver !== 'undefined') attachmentObserver.disconnect();
+        msgListResizeObserver.disconnect();
+        attachmentObserver.disconnect();
         inputContainerObserver.disconnect();
+        removeImageViewer?.();
+        if (refreshChatProfile === refreshProfile) refreshChatProfile = undefined;
 
-        document.body.querySelectorAll<HTMLElement>('.sp-chat-menu').forEach(m => {
-            if (m._sourceActions && chatPanel.contains(m._sourceActions)) {
-                m.remove();
-            }
-        });
+        for (const menu of menuOrigins.keys()) menu.remove();
+        menuOrigins.clear();
+        openMenu = null;
 
         const footer = document.querySelector<HTMLElement>('.boxsmix-settings-footer');
         if (footer) {
@@ -2567,15 +2308,18 @@ export function createAndInitializeChatPanel({
                 footer.style.height = '';
             }
         }
-        chatPanelAbortController.abort();
+        flushQueuedMessages();
     };
 
-    chatPanel.addEventListener('mouseenter', resetPollInterval);
-    input.addEventListener('focus', resetPollInterval);
+    chatPanel.addEventListener('mouseenter', resetPollInterval, { signal });
+    input.addEventListener('focus', () => {
+        resetPollInterval();
+        updatePlaceholder();
+    }, { signal });
 
     scrollBottomBtn.addEventListener('click', () => {
         if (jumpBackId) {
-            const el = scrollContainer.querySelector<HTMLElement>(`.sp-chat-msg[data-id="${jumpBackId}"]`);
+            const el = scrollContainer.querySelector<HTMLElement>(`.sp-chat-msg[data-id="${CSS.escape(jumpBackId)}"]`);
             if (el) {
                 el.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 el.classList.remove('sp-chat-msg-highlight');
@@ -2588,7 +2332,7 @@ export function createAndInitializeChatPanel({
         } else {
             scrollContainer.scrollTo({ top: scrollContainer.scrollHeight, behavior: 'smooth' });
         }
-    });
+    }, { signal });
 
     scrollContainer.addEventListener('scroll', () => {
         if (!scrollContainer.classList.contains('sp-is-scrolling')) {
@@ -2601,25 +2345,27 @@ export function createAndInitializeChatPanel({
 
         if (!scrollTicking) {
             window.requestAnimationFrame(() => {
-                if (hasOpenChatMenu) closeChatMenus();
+                if (isClosed()) return;
+                closeChatMenus();
                 updateScrollBtnState();
 
                 if (scrollContainer.scrollTop < 10 && hasMoreMessages && !isFetchingOlder && serverMessages.length > 0) {
                     isFetchingOlder = true;
 
-                    (async () => {
+                    const fetchOlderMessages = async () => {
                         const loadMoreEl = msgList.querySelector<HTMLElement>('#sp-chat-load-more');
-                        let prevHeight = scrollContainer.scrollHeight;
+                        const prevHeight = scrollContainer.scrollHeight;
                         if (loadMoreEl) loadMoreEl.style.display = 'flex';
                         scrollContainer.scrollTop += (scrollContainer.scrollHeight - prevHeight);
 
                         const oldest = serverMessages[0].timestamp;
-                        let newOlder = null;
+                        let newOlder: Array<ChatMessage> = [];
 
                         try {
-                            const res = await requestBackend(`${CHAT_API_URL}/messages?before=${oldest}`);
-                            if (res.ok) {
-                                const olderMsgs = await res.json();
+                            const res = await requestBackend(`${CHAT_API_URL}/messages?before=${oldest}`, { signal });
+                            if (res.ok && !isClosed()) {
+                                const olderMsgs = await readChatMessages(res);
+                                if (isClosed()) return;
                                 if (olderMsgs.length < 40) hasMoreMessages = false;
 
                                 if (olderMsgs.length > 0) {
@@ -2628,48 +2374,47 @@ export function createAndInitializeChatPanel({
                                 }
                             }
                         } catch (e) {
-                            console.error("Failed to load older messages", e);
+                            if (!isClosed()) console.error("Failed to load older messages", e);
+                        } finally {
+                            isFetchingOlder = false;
                         }
-
-                        isFetchingOlder = false;
-
-                        if (newOlder && newOlder.length > 0) {
+                        if (isClosed()) return;
+                        if (newOlder.length > 0) {
                             const currentScrollTop = scrollContainer.scrollTop;
                             const currentScrollHeight = scrollContainer.scrollHeight;
                             renderMessages(true);
                             scrollContainer.scrollTop = currentScrollTop + (scrollContainer.scrollHeight - currentScrollHeight);
                         } else {
                             if (loadMoreEl) {
-                                let prevH = scrollContainer.scrollHeight;
+                                const prevH = scrollContainer.scrollHeight;
                                 loadMoreEl.style.display = 'none';
                                 scrollContainer.scrollTop += (scrollContainer.scrollHeight - prevH);
                             }
                         }
-                    })();
+                    };
+                    void fetchOlderMessages();
                 }
                 scrollTicking = false;
             });
             scrollTicking = true;
         }
-    }, { passive: true, signal: chatPanelAbortController.signal });
+    }, { passive: true, signal });
 
-    const toggleReaction = async (msgId, emoji) => {
+    const toggleReaction = async (msgId: string | undefined, emoji: string | undefined) => {
+        if (!msgId || !emoji) return;
         const msg = serverMessages.find(m => m.id === msgId);
         if (!msg) return;
 
-        let reactionsData = {};
-        if (msg.reactions) {
-            try { reactionsData = typeof msg.reactions === 'string' ? JSON.parse(msg.reactions) : msg.reactions; } catch(e) {}
-        }
+        const reactionsData = readChatReactions(msg.reactions);
 
         const currentReaction = reactionsData[deviceId];
-        const isRemoving = currentReaction && currentReaction.emoji === emoji;
+        const isRemoving = currentReaction?.emoji === emoji;
         const newEmoji = isRemoving ? null : emoji;
 
         if (isRemoving) {
             delete reactionsData[deviceId];
         } else {
-            reactionsData[deviceId] = { emoji: newEmoji, name: getCurrentName() };
+            reactionsData[deviceId] = { emoji, name: getCurrentName() };
         }
 
         const oldReactions = msg.reactions;
@@ -2687,7 +2432,7 @@ export function createAndInitializeChatPanel({
                 body: JSON.stringify({ id: msgId, emoji: newEmoji, deviceId, userName: getCurrentName() })
             });
             if (!res.ok) throw new Error("Failed");
-        } catch(e) {
+        } catch {
             msg.reactions = oldReactions;
             msg.pendingReactionUntil = 0;
             const st = scrollContainer.scrollTop;
@@ -2696,7 +2441,7 @@ export function createAndInitializeChatPanel({
         }
     };
 
-    const performSend = async (tempMsg, text, replyPayload, attachmentPayload) => {
+    const performSend = async ({ tempMsg, text, replyPayload, attachmentPayload }: QueuedMessage) => {
         let delay = 1000;
         let attempts = 0;
 
@@ -2714,10 +2459,10 @@ export function createAndInitializeChatPanel({
                         authorId: tempMsg.authorId,
                         replyTo: replyPayload,
                         attachment: attachmentPayload,
-                        adminToken,
+                        adminToken: getAdminToken(),
                         deviceId
                     }),
-                    signal: tempMsg.abortController ? tempMsg.abortController.signal : undefined
+                    signal: tempMsg.abortController?.signal
                 });
 
                 if (res.ok) {
@@ -2725,9 +2470,14 @@ export function createAndInitializeChatPanel({
 
                     if (attachmentPayload) {
                         try {
-                            const data = await res.json();
-                            tempMsg.attachment = data.attachment ?? null;
-                        } catch(e) {}
+                            const data: unknown = await res.json();
+                            if (isObject(data)) {
+                                if (typeof data.attachment === 'string') tempMsg.attachment = data.attachment;
+                                else if (data.attachment === null) tempMsg.attachment = null;
+                            }
+                        } catch {
+                            // Keep the local attachment until polling returns the server copy.
+                        }
                     }
 
                     renderMessages(true);
@@ -2735,18 +2485,15 @@ export function createAndInitializeChatPanel({
                 }
 
                 if (res.status >= 400 && res.status < 500) {
-                    if (res.status === 429) {
-                        if (typeof showNotification === 'function') showNotification("Rate limit exceeded. Please slow down.", true);
-                        else alert("Rate limit exceeded. Please slow down.");
+                    if (res.status === 429 && !isClosed()) {
+                        showNotification("Rate limit exceeded. Please slow down.", true);
                         if (!input.value && text) {
                             input.value = text;
                             input.dispatchEvent(new Event('input'));
                         }
                         if (attachmentPayload && pendingAttachments.length === 0) {
-                            try {
-                                pendingAttachments = JSON.parse(attachmentPayload);
-                                updateAttachBannerUI();
-                            } catch(e) {}
+                            pendingAttachments = parseChatAttachments(attachmentPayload).filter(p => p !== undefined);
+                            updateAttachBannerUI();
                         }
                     } else {
                         console.error("Server rejected the message:", res.status);
@@ -2754,7 +2501,7 @@ export function createAndInitializeChatPanel({
                     break;
                 }
             } catch (e) {
-                if (e.name === 'AbortError') return;
+                if (isAbortError(e)) return;
                 console.warn(`Send attempt ${attempts} failed due to network issue, retrying in background...`, e);
             }
 
@@ -2770,113 +2517,97 @@ export function createAndInitializeChatPanel({
         }
     };
 
-    const handleSend = async () => {
-        const text = input.value.trim();
-        const msgToEdit = editingId ? serverMessages.find(m => m.id === editingId) : null;
-        if (!text && pendingAttachments.length === 0 && !(msgToEdit && msgToEdit.attachment)) return;
+    const flushQueuedMessages = () => {
+        const queued = queuedMessages;
+        queuedMessages = [];
+        for (const message of queued) void performSend(message);
+    };
 
+    const saveEdit = async (msg: ChatMessage, text: string, attachmentPayload: string | null) => {
+        const previous = { text: msg.text, attachment: msg.attachment, edited: msg.edited, editedAt: msg.editedAt, status: msg.status };
+        const previousUrls = imageCache.get(msg.id);
+        const editController = new AbortController();
+        msg.abortController = editController;
+        msg.text = text;
+        if (attachmentPayload) {
+            imageCache.set(msg.id, pendingAttachments.map(p => p.url));
+            msg.attachment = JSON.stringify(pendingAttachments.map(({ url, ...metadata }) => {
+                if (!url?.startsWith('data:')) return metadata;
+                return metadata.isFile ? { ...metadata, hasFile: true } : { ...metadata, hasImage: true };
+            }));
+        } else {
+            msg.attachment = null;
+            imageCache.delete(msg.id);
+        }
+        msg.status = 'sending';
+        msg.edited = true;
+        msg.editedAt = Date.now();
+        renderMessages(true);
+
+        try {
+            const res = await fetchWithRetry(`${CHAT_API_URL}/edit`, {
+                method: 'POST',
+                headers: { ...chatAuthorization, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: msg.id, text, attachment: attachmentPayload, deviceId, adminToken: getAdminToken(), authorId: getCurrentAuthorId() }),
+                signal: editController.signal
+            });
+            if (!res.ok) throw new Error(`Chat edit returned ${res.status}`);
+
+            const data: unknown = await res.json().catch(() => undefined);
+            if (msg.abortController !== editController) return;
+            if (isObject(data)) {
+                if (typeof data.editedAt === 'number') msg.editedAt = data.editedAt;
+                if (typeof data.attachment === 'string') msg.attachment = data.attachment;
+                else if (data.attachment === null) msg.attachment = null;
+            }
+            msg.status = 'sent';
+        } catch (error) {
+            if (msg.abortController !== editController) return;
+            Object.assign(msg, previous);
+            if (previousUrls) imageCache.set(msg.id, previousUrls);
+            else imageCache.delete(msg.id);
+            if (!isAbortError(error)) console.error("Edit failed", error);
+        } finally {
+            if (msg.abortController === editController) {
+                delete msg.abortController;
+                renderMessages(true);
+            }
+        }
+    };
+
+    const handleSend = () => {
+        const text = input.value.trim();
+        const msgToEdit = editingId ? serverMessages.find(m => m.id === editingId) : undefined;
+        if (isClosed() || (editingId && !msgToEdit) || (!text && pendingAttachments.length === 0)) return;
+
+        advanceComposer();
         input.value = "";
         input.style.height = "40px";
         input.style.overflowY = "hidden";
         sendBtn.disabled = true;
 
         const serverPayloadAttachments = pendingAttachments.map(p => {
-            if (p.url && p.url.startsWith('data:')) return p;
+            if (p.url?.startsWith('data:')) return p;
             return { key: p.key };
         });
         const attachmentPayload = serverPayloadAttachments.length > 0 ? JSON.stringify(serverPayloadAttachments) : null;
 
-        if (editingId) {
-            const msgToEdit = serverMessages.find(m => m.id === editingId);
-            let oldText = "";
-            let oldAttachment = null;
-
-            if (msgToEdit) {
-                oldText = msgToEdit.text;
-                oldAttachment = msgToEdit.attachment;
-                msgToEdit.text = text;
-
-                if (attachmentPayload) {
-                    try {
-                        imageCache.set(editingId, pendingAttachments.map(p => p.url).filter(Boolean));
-                        const parsedArray = JSON.parse(attachmentPayload);
-                        const finalArray = parsedArray.map(p => {
-                            if (p.url && p.url.startsWith('data:')) {
-                                if (p.isFile) return { isFile: true, name: p.name, size: p.size, mime: p.mime, hasFile: true };
-                                return { width: p.width, height: p.height, preview: p.preview, hasImage: true };
-                            }
-                            return p;
-                        });
-                        msgToEdit.attachment = JSON.stringify(finalArray);
-                    } catch(e) {}
-                } else {
-                    msgToEdit.attachment = null;
-                    imageCache.delete(editingId);
-                }
-
-                msgToEdit.status = 'sending';
-                msgToEdit.edited = true;
-                msgToEdit.editedAt = Date.now();
-                msgToEdit.abortController = new AbortController();
-                renderMessages(true);
-            }
-
-            fetchWithRetry(`${CHAT_API_URL}/edit`, {
-                method: 'POST',
-                headers: { ...chatAuthorization, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ id: editingId, text, attachment: attachmentPayload, deviceId, adminToken, authorId: getCurrentAuthorId() }),
-                signal: msgToEdit ? msgToEdit.abortController.signal : undefined
-            }).then(async res => {
-                if (res.ok && msgToEdit) {
-                    msgToEdit.status = 'sent';
-                    try {
-                        const data = await res.json();
-                        if (data.editedAt) msgToEdit.editedAt = data.editedAt;
-                    } catch(err) {}
-                } else if (msgToEdit) {
-                    msgToEdit.text = oldText;
-                    msgToEdit.attachment = oldAttachment;
-                    msgToEdit.status = 'sent';
-                }
-                renderMessages(true);
-            }).catch(e => {
-                if (e.name === 'AbortError') {
-                    if (msgToEdit) {
-                        msgToEdit.text = oldText;
-                        msgToEdit.attachment = oldAttachment;
-                        msgToEdit.status = 'sent';
-                        renderMessages(true);
-                    }
-                    return;
-                }
-                console.error("Edit failed", e);
-                if (msgToEdit) {
-                    msgToEdit.text = oldText;
-                    msgToEdit.attachment = oldAttachment;
-                    msgToEdit.status = 'sent';
-                    renderMessages(true);
-                }
-            });
-
+        if (msgToEdit) {
+            void saveEdit(msgToEdit, text, attachmentPayload);
             editingId = null;
-            replyBanner.style.display = 'none';
-            pendingAttachments = [];
-            updateAttachBannerUI();
         } else {
             const replyPayload = replyingTo ? JSON.stringify(replyingTo) : null;
             const realId = crypto.randomUUID();
 
             if (attachmentPayload) {
-                try {
-                    imageCache.set(realId, pendingAttachments.map(p => p.url).filter(Boolean));
-                } catch(e) {}
+                imageCache.set(realId, pendingAttachments.map(p => p.url));
             }
 
-            const tempMsg = {
+            const tempMsg: ChatMessage = {
                 id: realId,
                 text, user: getCurrentName(), authorId: getCurrentAuthorId(),
                 replyTo: replyPayload, attachment: attachmentPayload, timestamp: Date.now(),
-                deviceId, status: 'sending', isAdmin,
+                deviceId, status: 'sending', isAdmin: !!getAdminToken(),
                 isNew: true,
                 abortController: new AbortController()
             };
@@ -2885,10 +2616,11 @@ export function createAndInitializeChatPanel({
             renderMessages();
             setTimeout(() => { scrollContainer.scrollTop = scrollContainer.scrollHeight; }, 50);
 
+            const queued = { tempMsg, text, replyPayload, attachmentPayload };
             if (isChatLoaded) {
-                performSend(tempMsg, text, replyPayload, attachmentPayload);
+                void performSend(queued);
             } else {
-                queuedMessages.push({ tempMsg, text, replyPayload, attachmentPayload });
+                queuedMessages.push(queued);
             }
         }
 
@@ -2900,7 +2632,7 @@ export function createAndInitializeChatPanel({
         input.focus();
     };
 
-    sendBtn.addEventListener('click', handleSend);
+    sendBtn.addEventListener('click', handleSend, { signal });
 
     input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey) {
@@ -2911,9 +2643,9 @@ export function createAndInitializeChatPanel({
 
     replyText.style.cursor = 'pointer';
     replyText.addEventListener('click', () => {
-        const targetId = editingId || (replyingTo ? replyingTo.messageId : null);
+        const targetId = editingId ?? replyingTo?.messageId;
         if (targetId) {
-            const el = scrollContainer.querySelector<HTMLElement>(`.sp-chat-msg[data-id="${targetId}"]`);
+            const el = scrollContainer.querySelector<HTMLElement>(`.sp-chat-msg[data-id="${CSS.escape(targetId)}"]`);
             if (el) {
                 el.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 el.classList.remove('sp-chat-msg-highlight');
@@ -2924,6 +2656,7 @@ export function createAndInitializeChatPanel({
     });
 
     replyCancel.addEventListener('click', () => {
+        advanceComposer();
         if (editingId) {
             pendingAttachments = [];
             updateAttachBannerUI();
@@ -2935,5 +2668,8 @@ export function createAndInitializeChatPanel({
         input.style.height = "40px";
     });
 
+    refreshChatProfile = refreshProfile;
+    document.body.appendChild(chatPanel);
+    void fetchMessages();
     return chatPanel;
 }

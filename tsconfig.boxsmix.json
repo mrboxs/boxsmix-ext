@@ -9,7 +9,6 @@
 		"useUnknownInCatchVariables": false
 	},
 	"include": [
-		"src/library/chat/panel.ts",
 		"src/library/dedicated-playlists/discovery.ts",
 		"src/library/runtime-globals.d.ts",
 		"src/library/runtime.ts",

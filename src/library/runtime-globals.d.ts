@@ -1,9 +1,5 @@
 import type { ClientData } from '../spotify/host.ts'
-
-type SaveFileType = {
-	description: string
-	accept: Record<string, Array<string>>
-}
+import type {} from '../types/file-system-access.d.ts'
 
 declare global {
 	interface HTMLElement {
@@ -16,7 +12,6 @@ declare global {
 		_activeSubMenuParent?: HTMLElement
 		_submenu?: HTMLElement
 		_dropdown?: HTMLElement
-		_sourceActions?: HTMLElement
 		_tooltip?: HTMLElement
 		_tip?: HTMLElement
 		_triggerBtn?: HTMLElement
@@ -31,9 +26,5 @@ declare global {
 		rspackChunkclient_web?: ClientData
 		webpackChunkclient_web?: ClientData
 		protobuf?: ClientData
-		showSaveFilePicker?(options: {
-			suggestedName: string
-			types?: Array<SaveFileType>
-		}): Promise<FileSystemFileHandle>
 	}
 }
