@@ -79,6 +79,7 @@ import { createLibraryReads } from '../spotify/library-reads.ts';
 import { createCurrentView, getCurrentPlaylistName } from '../spotify/current-view.ts';
 import { createLikedSongs } from './track-sources/liked-songs.ts';
 import { createLocalFilesSource } from './track-sources/local-files.ts';
+import { createSourceNames, stripSortSuffixes } from './track-sources/names.ts';
 import { createPlaylistTrackSources } from './track-sources/playlists.ts';
 import { getWebpackService } from '../spotify/metadata/client.ts';
 import { CACHE_EXPIRE_METADATA } from './metadata/cache.ts';
@@ -384,6 +385,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   });
 
   const { getCurrentUri, isLikedSongsPage, isLocalFilesPage } = createCurrentView(URI, () => Platform.History?.location?.pathname);
+  const { fetchSourceNameAndArtist, fetchCleanSourceNameAndArtist } = createSourceNames({
+    Spicetify, isLikedSongsPage, isLocalFilesPage,
+    getPlaylistMetadata: uri => getFastPlaylistMetadata(uri),
+  });
   const { getPlaylistTracks, getTracksFromFolder } = createPlaylistTrackSources({
     uriApi: URI,
     readPlaylistContents: uri => getRawPlaylistContentsMinimal(uri, 'tracks'),
@@ -1021,56 +1026,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     showNotification,
   });
 
-  const possibleSuffixes = [
-    "\\(Unavailable\\)",
-    "\\(PlayCount\\)",
-    "\\(Popularity\\)",
-    "\\(Monthly Listeners\\)",
-    "\\(ReleaseDate\\)",
-    "\\(True Date\\)",
-    "\\(Artist & Date\\)",
-    "\\(Artist & Release Date\\)",
-
-    "\\(Shuffle\\)",
-    "\\(Deduplicated\\)",
-    "\\(AI Pick\\)", // Strip the suffix from playlists created by older versions.
-    "\\(Energy Wave\\)",
-    "\\(Color\\)",
-    "\\(Genre Filter\\)",
-    "\\(Custom Filter\\)",
-    "\\(Dynamic\\)",
-    "\\(Tempo\\)",
-    "\\(Energy\\)",
-    "\\(Danceability\\)",
-    "\\(Valence\\)",
-    "\\(Acousticness\\)",
-    "\\(Instrumentalness\\)",
-    "\\(Unliked\\)",
-    "\\(Liked Only\\)",
-    "\\(Liked\\)",
-    "\\(Singles & EPs\\)",
-    "\\(Singles\\)",
-    "\\(Albums & EPs\\)",
-    "\\(Albums, EPs & Singles\\)",
-    "\\(Albums & Compilations\\)",
-    "\\(Albums, EPs & Compilations\\)",
-    "\\(Albums\\)",
-    "\\(EPs\\)",
-    "\\(Compilations\\)",
-    "\\(Clean\\)",
-    "\\(Cleaned\\)",
-    "\\(Vibe Blend\\)",
-    "\\(Workout\\)",
-    "\\(Party\\)",
-    "\\(Focus\\)",
-    "\\(Chill\\)",
-    "\\(Late Night Drive\\)",
-    "\\(Morning Coffee\\)",
-    "\\(Gaming\\)",
-    "\\(Rainy\\)",
-    "\\(Pre-Game\\)",
-  ];
-
   const { handleVibeFilter, showVibeFilterModal } = createVibeFilter({
     Spicetify, artistDiscography, storage: localStorage, preferences, convertLocalTracksToSpotify,
     getBatchTrackStats, getArtistImageUrl, fetchSourceNameAndArtist, stripSortSuffixes,
@@ -1252,59 +1207,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
   function getSortTypeInfo(sortType: string) {
     return sortTypeInfo(sortType, preferences.useEnergyWaveShuffle);
-  }
-
-  async function fetchSourceNameAndArtist(uri) {
-    let sourceName = "Source";
-    let artistName = "Unknown Artist";
-    if (!uri) return { sourceName, artistName };
-
-    const maxRetries = 3;
-    let delay = 1000;
-
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
-        try {
-            if (Spicetify.URI.isArtist(uri)) {
-                const res = await Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.queryArtistOverview, { uri, locale: "en", includePrerelease: false });
-                sourceName = res.data?.artistUnion?.profile?.name || "Unknown Artist";
-            } else if (isLikedSongsPage(uri)) {
-                sourceName = "Liked Songs";
-            } else if (isLocalFilesPage(uri)) {
-                sourceName = "Local Files";
-            } else if (Spicetify.URI.isAlbum(uri)) {
-                const res = await Spicetify.GraphQL.Request(Spicetify.GraphQL.Definitions.getAlbum, { uri, locale: "en", offset: 0, limit: 1 });
-                sourceName = res.data?.albumUnion?.name || "Unknown Album";
-                artistName = res.data?.albumUnion?.artists?.items?.[0]?.profile?.name || "Unknown Artist";
-            } else if (Spicetify.URI.isPlaylistV1OrV2(uri)) {
-                const meta = await getFastPlaylistMetadata(uri);
-                sourceName = meta?.name || "Unknown Playlist";
-            }
-            break;
-        } catch (e) {
-            if (attempt === maxRetries) {
-                console.warn("Failed to fetch source name and artist for:", uri, e);
-            } else {
-                console.warn(`[BoxsMix] Fetch source name failed (Attempt ${attempt + 1}/${maxRetries}), retrying in ${delay}ms...`, e.message || e);
-                await wait(delay);
-                delay *= 2;
-            }
-        }
-    }
-
-    return { sourceName, artistName };
-  }
-
-  function stripSortSuffixes(sourceName: string) {
-    let suffixPattern = new RegExp(`\\s*(${possibleSuffixes.join("|")})\\s*`);
-    while (suffixPattern.test(sourceName)) {
-        sourceName = sourceName.replace(suffixPattern, "");
-    }
-    return sourceName;
-  }
-
-  async function fetchCleanSourceNameAndArtist(uri) {
-    const { sourceName, artistName } = await fetchSourceNameAndArtist(uri);
-    return { sourceName: stripSortSuffixes(sourceName), artistName };
   }
 
   async function handleCustomFilter() {
