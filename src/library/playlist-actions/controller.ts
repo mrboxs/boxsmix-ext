@@ -121,7 +121,7 @@ export function createSortAction(deps: SortDependencies) {
 					target.createPlaylist &&
 					direct &&
 					Boolean(ownerId) &&
-					ownerId === user.username
+					ownerId === user?.username
 				pending = sources.getPlaylistTracks(uri.split(':').at(-1) ?? '', {
 					isCancelled: () => cancelled,
 				})

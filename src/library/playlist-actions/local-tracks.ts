@@ -13,8 +13,8 @@ type SearchTrack = {
 	uri: string
 	id: string
 	name: string
-	artists: Array<{ name: string; uri: string; id?: string | null }>
-	album: { id: string | null; name: string; uri: string }
+	artists: Array<{ name: string; uri?: string | null; id?: string | null }>
+	album: { id: string | null; name: string; uri?: string | null }
 	duration_ms: number
 	explicit?: boolean
 	is_playable?: boolean

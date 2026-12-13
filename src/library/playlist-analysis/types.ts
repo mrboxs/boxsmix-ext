@@ -8,7 +8,7 @@ type Artist = { id?: string | null; uri?: string | null; name?: string }
 type Album = {
 	id?: string | null
 	name?: string
-	images?: Array<{ url: string }>
+	images?: Array<{ url?: string | null }>
 }
 
 export type AnalysisTrack = Omit<

@@ -22,7 +22,7 @@ export type ActionTrack = Omit<SortTrack, 'track' | 'artistUris'> &
 			duration_ms?: number
 			external_ids?: { isrc?: string | null }
 			album?: { id?: string | null; name?: string; album_type?: string }
-			artists?: Array<Artist & { name: string }>
+			artists?: Array<Artist>
 			explicit?: boolean
 			trackNumber?: SortTrack['trackNumber']
 			discNumber?: SortTrack['discNumber']

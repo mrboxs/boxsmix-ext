@@ -1,11 +1,5 @@
 {
 	"$schema": "./node_modules/@effect/tsgo/schema.json",
-	"exclude": [
-		"src/extension.ts",
-		"src/library/runtime-globals.d.ts",
-		"src/library/runtime.ts",
-		"tests/library/metadata-and-genres.test.ts"
-	],
 	"compilerOptions": {
 		"target": "ES2022",
 		"jsx": "react-jsx",

@@ -177,7 +177,7 @@ vp run check
 vp test
 ```
 
-`vp run build` produces the standalone `dist/boxsmix.js`. `vp run dev` rebuilds it on source changes. `vp run check` runs formatting, lint, and TypeScript checks, including the library runtime's compatibility configuration for Spotify's dynamic APIs. `vp test` exercises the mixer, queue handoff, and track metadata with mocked player APIs.
+`vp run build` produces the standalone `dist/boxsmix.js`. `vp run dev` rebuilds it on source changes. `vp run check` runs formatting, lint, and strict TypeScript checks for source and tests using `tsconfig.json`. `vp test` exercises the mixer, queue handoff, and track metadata with mocked player APIs.
 
 Include the rebuilt `dist/boxsmix.js` in any PR that changes it. CI compares a fresh build with the checked-in Spicetify Marketplace bundle.
 
@@ -192,7 +192,7 @@ Run the [BoxsMix API](backend/README.md) for chat, shared genres, sort counters,
 - `src/extension.ts` starts the mixer and library tools in Spotify.
 - `src/playback/` contains transition playback and the DJ panel. `src/playlist/` contains playlist tools and their menu.
 - `src/spotify/` contains the Spicetify interfaces, playlist adapters, metadata codecs, and local storage.
-- `src/library/` contains library services and bundled genre data. `src/library/runtime.ts` connects the features to Spicetify. Genre Filter, Vibe Filter, and the playlist source picker have their own folders. Shared dialogs and track previews live in `src/library/ui/`.
+- `src/library/` contains library services and bundled genre data. `src/library/initialize.ts` connects the features to Spicetify, and `src/library/startup.ts` runs the startup sequence. Library playback events and queue prefetch live in `src/library/playback/`. Genre Filter, Vibe Filter, and the playlist source picker have their own folders. Shared dialogs and track previews live in `src/library/ui/`.
 - `backend/` contains the Worker, including chat routing, messages, and attachments under `backend/chat/`. The extension and Worker share metadata types under `shared/api/`.
 - `tests/` mirrors the feature folders.
 

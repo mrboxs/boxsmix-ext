@@ -139,7 +139,7 @@ export type SortDependencies = {
 			typeof createPlaylistContents
 		>['getFastMetadata']
 		getAlbumCover: (uri: string) => Promise<string | undefined>
-		getUser: () => Promise<{ username: string }>
+		getUser: () => Promise<{ username: string } | null | undefined>
 		fetchSourceNameAndArtist: (
 			uri: string
 		) => Promise<{ sourceName: string; artistName: string }>
@@ -155,7 +155,7 @@ export type SortDependencies = {
 	runDedicatedSort: (
 		sortType: string,
 		options: SortOptions
-	) => Promise<unknown> | null
+	) => Promise<unknown> | null | undefined
 	settings: {
 		getTargets: () => {
 			addToQueue: boolean

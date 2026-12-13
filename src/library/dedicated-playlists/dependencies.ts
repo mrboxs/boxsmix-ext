@@ -66,15 +66,16 @@ export type ReleaseAlbum = {
 }
 export type ReleaseSourceTrack = Omit<
 	SortTrack,
-	'track' | 'releaseDate' | 'trackNumber' | 'discNumber'
+	'track' | 'releaseDate' | 'trackNumber' | 'discNumber' | 'artistUris'
 > & {
 	releaseDate?: string | null
 	durationMilis?: number
 	trackNumber?: number
 	discNumber?: number
 	_playCountFromGql?: boolean
+	artistUris?: Array<string | null | undefined>
 	track?: {
-		artists?: Array<{ id?: string; name?: string }>
+		artists?: Array<{ id?: string | null; name?: string }>
 		track_number?: number
 		disc_number?: number
 	}
@@ -85,7 +86,7 @@ type Playability = {
 	isPlayable?: boolean
 	playability?: { playable?: boolean }
 }
-export type GenreCandidate = { uri: string; id?: string } & Playability
+export type GenreCandidate = { uri: string; id?: string | null } & Playability
 export type GenreSearchItem = {
 	item: {
 		data: {
@@ -245,7 +246,7 @@ export type DiscoverySources = {
 		tracks: ReadonlyArray<{ uri: string }>
 	) => Promise<ReadonlySet<string>>
 	getRecentlyPlayedTracks: () => Promise<Array<DiscoveryTrack>>
-	fetchRadioSeed: (uri: string) => Promise<Response | undefined>
+	fetchRadioSeed: (uri: string) => Promise<Response | null | undefined>
 	getRadioContents: (uri: string) => Promise<unknown>
 	getRelatedArtists: (uri: string) => Promise<unknown>
 	getArtistOverview: (uri: string) => Promise<unknown>
@@ -313,10 +314,10 @@ export type DedicatedPlaylistDependencies = {
 		increment: (type: string) => Promise<void>
 	}
 	escapeRegExp: (text: string) => string
-	inferDatePrecision: (date: string | null | undefined) => string
+	inferDatePrecision: (date: string | null | undefined) => string | null
 	isStrictlyEarlierDate: (
 		candidate: string | null,
-		precision: string,
+		precision: string | null,
 		best: string | null,
 		bestPrecision: string | null
 	) => boolean

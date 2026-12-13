@@ -14,10 +14,6 @@ const ignorePatterns = [
 	'**/.vite/**',
 ]
 
-const libraryCompatibilitySources = [
-	'src/library/runtime.ts',
-	'tests/library/metadata-and-genres.test.ts',
-]
 const extensionEntry = 'src/extension.ts'
 const extensionJsxSource = 'spicetify-jsx'
 const extensionJsxRuntime = fileURLToPath(
@@ -148,11 +144,7 @@ export default defineConfig({
 			typeAware: true,
 			typeCheck: true,
 		},
-		ignorePatterns: [
-			...ignorePatterns,
-			...libraryCompatibilitySources,
-			extensionEntry,
-		],
+		ignorePatterns,
 		categories: {
 			correctness: 'error',
 		},
@@ -264,7 +256,6 @@ export default defineConfig({
 			...ignorePatterns,
 			'src/library/chat/panel.ts',
 			'src/library/custom-filter/modal.ts',
-			'src/library/runtime.ts',
 		],
 		endOfLine: 'lf',
 		semi: false,

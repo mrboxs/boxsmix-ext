@@ -58,6 +58,7 @@ const track = { uri: trackUri, albumId, artists: [{ name: 'Artist' }] }
 function setup() {
 	const idb = createBoxsmixCache<BoxsmixStoreValues>()
 	const columns = createExtraColumnMetadataCache()
+	const request = vi.fn<() => Promise<unknown>>()
 	const isLocal = (uri: string) => uri.startsWith('spotify:local:')
 	const Spicetify: BoxsmixHost = {
 		React: {},
@@ -72,7 +73,7 @@ function setup() {
 			isAlbum: () => false,
 			Type: {},
 		},
-		GraphQL: { Definitions: { getAlbum: 'album-query' }, Request: vi.fn() },
+		GraphQL: { Definitions: { getAlbum: 'album-query' }, Request: request },
 		Locale: { getLocale: () => 'en' },
 		Platform: {
 			PlaylistAPI: {},
@@ -82,7 +83,7 @@ function setup() {
 		PopupModal: { display: vi.fn(), hide: vi.fn() },
 		showNotification: vi.fn(),
 	}
-	return { idb, columns, Spicetify, setExtraColMem: columns.set }
+	return { idb, columns, Spicetify, request, setExtraColMem: columns.set }
 }
 
 function entityResponse(
@@ -154,7 +155,7 @@ function genreFetcher(
 }
 
 test('retries failed and omitted genre reads while caching confirmed empty results', async () => {
-	vi.spyOn(console, 'warn').mockImplementation(() => {})
+	vi.spyOn(console, 'warn').mockImplementation(() => undefined)
 	const fetch = vi
 		.fn<MetadataClient['fetch']>()
 		.mockRejectedValueOnce(new Error('Temporary outage'))
@@ -290,12 +291,16 @@ test.each([false, true])(
 test('keeps the Deezer gateway active across intermittent HTTP failures', async () => {
 	vi.useFakeTimers()
 	let requests = 0
-	vi.mocked(requestBackend).mockImplementation(async (url) => {
-		if (!String(url).includes('/providers/deezer')) return Response.json({})
+	vi.mocked(requestBackend).mockImplementation((url) => {
+		if (!String(url).includes('/providers/deezer')) {
+			return Promise.resolve(Response.json({}))
+		}
 		requests++
-		return requests % 2 === 1
-			? new Response(null, { status: 503 })
-			: Response.json({ isNotFound: true })
+		return Promise.resolve(
+			requests % 2 === 1
+				? new Response(null, { status: 503 })
+				: Response.json({ isNotFound: true })
+		)
 	})
 	const fetch = vi
 		.fn<MetadataClient['fetch']>()
@@ -317,25 +322,31 @@ test('keeps the Deezer gateway active across intermittent HTTP failures', async 
 
 const displayPrefetch = { shouldPrefetchDisplayGenres: true }
 
+function deferred<Value>() {
+	let resolve!: (value: Value) => void
+	const promise = new Promise<Value>((complete) => {
+		resolve = complete
+	})
+	return { promise, resolve }
+}
+
 test('prefetches new tracks behind a warm head by track ID when ISRCs are absent', async () => {
 	const { idb, Spicetify } = setup()
 	const providers = createGenreProviders(idb)
 	const sync = vi
 		.spyOn(providers, 'syncReadFromTurso')
-		.mockImplementation(async ({ trackIds }) => {
-			const rows = trackIds.map(
-				(id): [string, { deezer_genres: Array<string> }] => [
-					'spotify:track:' + id,
-					{ deezer_genres: ['techno'] },
-				]
-			)
-			return {
+		.mockImplementation((options) => {
+			const rows = new Map<string, { deezer_genres: Array<string> }>()
+			for (const id of options?.trackIds ?? []) {
+				if (id) rows.set('spotify:track:' + id, { deezer_genres: ['techno'] })
+			}
+			return Promise.resolve({
 				artists: createArtistGenreRead(false, false),
 				tracksByIsrc: new Map(),
-				tracksById: Object.assign(new Map(rows), {
-					_queriedKeys: new Set(rows.map(([uri]) => uri)),
+				tracksById: Object.assign(rows, {
+					_queriedKeys: new Set(rows.keys()),
 				}),
-			}
+			})
 		})
 	const queue = createQueueGenrePrefetch({
 		Spicetify,
@@ -373,15 +384,10 @@ test('an in-flight prefetch cannot warm the queue for a later source selection',
 		artists.queriedIds.add('artist')
 		return { artists, tracksById: new Map(), tracksByIsrc: new Map() }
 	}
-	let finishFirst: () => void
-	const firstResult = new Promise<ReturnType<typeof makeSyncResult>>(
-		(resolve) => {
-			finishFirst = () => resolve(makeSyncResult(false))
-		}
-	)
+	const firstResult = deferred<ReturnType<typeof makeSyncResult>>()
 	const sync = vi
 		.spyOn(providers, 'syncReadFromTurso')
-		.mockReturnValueOnce(firstResult)
+		.mockReturnValueOnce(firstResult.promise)
 		.mockResolvedValue(makeSyncResult(true))
 	let sources: GenreSources = { spotify_artist: true }
 	const queue = createQueueGenrePrefetch({
@@ -400,7 +406,7 @@ test('an in-flight prefetch cannot warm the queue for a later source selection',
 	)
 	sources = { everynoise_artist: true }
 	queue.clearQueueGenrePrefetch()
-	finishFirst()
+	firstResult.resolve(makeSyncResult(false))
 	await beforeReset
 
 	await queue.prefetchQueueTursoCache(queued, displayPrefetch)
@@ -421,19 +427,16 @@ test.each([false, true])(
 			tracksByIsrc: new Map(),
 			tracksById: Object.assign(rows, { _queriedKeys: new Set([trackUri]) }),
 		})
-		let finishFirst: () => void
-		const oldMiss = new Promise<ReturnType<typeof makeResult>>((resolve) => {
-			finishFirst = () => resolve(makeResult(new Map()))
-		})
+		const oldMiss = deferred<ReturnType<typeof makeResult>>()
 		const sync = vi
 			.spyOn(providers, 'syncReadFromTurso')
-			.mockReturnValueOnce(oldMiss)
+			.mockReturnValueOnce(oldMiss.promise)
 			.mockResolvedValue(makeResult(new Map([[trackUri, row]])))
 		const queue = createQueueGenrePrefetch({
 			Spicetify,
 			idb,
 			providers,
-			fetchCoreMetadataBatch: async () => new Map(),
+			fetchCoreMetadataBatch: () => Promise.resolve(new Map()),
 			getBlacklistSources: () => ({}),
 			getDisplaySources: () => ({ deezer: true }),
 		})
@@ -441,7 +444,7 @@ test.each([false, true])(
 		await vi.waitFor(() => expect(sync).toHaveBeenCalledOnce())
 		if (reset) queue.clearQueueGenrePrefetch()
 		await queue.prefetchQueueTursoCache([track], displayPrefetch)
-		finishFirst()
+		oldMiss.resolve(makeResult(new Map()))
 		await old
 		expect(providers.tursoPrefetchedTrackCache.get(trackUri)).toBe(row)
 	}
@@ -458,25 +461,17 @@ test.each([trackUri, secondUri])(
 			tracksByIsrc: Object.assign(rows, { _queriedKeys: new Set([isrc]) }),
 			tracksById: new Map(),
 		})
-		let finishMetadata: () => void
-		const metadata = new Promise<Map<string, { isrc: string }>>((resolve) => {
-			finishMetadata = () => resolve(new Map([[trackUri, { isrc }]]))
-		})
-		let finishLookup: () => void
-		const newerResult = new Promise<ReturnType<typeof makeResult>>(
-			(resolve) => {
-				finishLookup = () => resolve(makeResult(new Map([[isrc, tags]])))
-			}
-		)
+		const metadata = deferred<Map<string, { isrc: string }>>()
+		const newerResult = deferred<ReturnType<typeof makeResult>>()
 		const sync = vi
 			.spyOn(providers, 'syncReadFromTurso')
-			.mockReturnValueOnce(newerResult)
+			.mockReturnValueOnce(newerResult.promise)
 			.mockResolvedValue(makeResult(new Map()))
 		const queue = createQueueGenrePrefetch({
 			Spicetify,
 			idb,
 			providers,
-			fetchCoreMetadataBatch: () => metadata,
+			fetchCoreMetadataBatch: () => metadata.promise,
 			getBlacklistSources: () => ({}),
 			getDisplaySources: () => ({ deezer: true }),
 		})
@@ -487,9 +482,9 @@ test.each([trackUri, secondUri])(
 			displayPrefetch
 		)
 		await vi.waitFor(() => expect(sync).toHaveBeenCalledOnce())
-		finishMetadata()
+		metadata.resolve(new Map([[trackUri, { isrc }]]))
 		await older
-		finishLookup()
+		newerResult.resolve(makeResult(new Map([[isrc, tags]])))
 		await newer
 
 		expect(providers.tursoPrefetchedTrackCache.get(isrc)).toBe(tags)
@@ -505,27 +500,22 @@ test('reserves newly discovered ISRCs before reading the Deezer cache', async ()
 		tracksByIsrc: Object.assign(rows, { _queriedKeys: new Set([isrc]) }),
 		tracksById: new Map(),
 	})
-	let finishOlder: () => void
-	const olderResult = new Promise<ReturnType<typeof makeResult>>((resolve) => {
-		finishOlder = () => resolve(makeResult(new Map()))
-	})
-	let finishCacheRead: () => void
-	const cacheRead = new Promise<Map<string, Array<string>>>((resolve) => {
-		finishCacheRead = () => resolve(new Map())
-	})
+	const olderResult = deferred<ReturnType<typeof makeResult>>()
+	const cacheRead = deferred<Map<string, Array<string>>>()
 	const getMany = vi
 		.spyOn(idb, 'getMany')
 		.mockResolvedValueOnce(new Map())
-		.mockReturnValueOnce(cacheRead)
+		.mockReturnValueOnce(cacheRead.promise)
 	const sync = vi
 		.spyOn(providers, 'syncReadFromTurso')
-		.mockReturnValueOnce(olderResult)
+		.mockReturnValueOnce(olderResult.promise)
 		.mockResolvedValue(makeResult(new Map([[isrc, row]])))
 	const queue = createQueueGenrePrefetch({
 		Spicetify,
 		idb,
 		providers,
-		fetchCoreMetadataBatch: async () => new Map([[secondUri, { isrc }]]),
+		fetchCoreMetadataBatch: () =>
+			Promise.resolve(new Map([[secondUri, { isrc }]])),
 		getBlacklistSources: () => ({}),
 		getDisplaySources: () => ({ deezer: true }),
 	})
@@ -541,9 +531,9 @@ test('reserves newly discovered ISRCs before reading the Deezer cache', async ()
 	await vi.waitFor(() =>
 		expect(getMany).toHaveBeenNthCalledWith(2, 'deezerGenres', [isrc])
 	)
-	finishOlder()
+	olderResult.resolve(makeResult(new Map()))
 	await older
-	finishCacheRead()
+	cacheRead.resolve(new Map())
 	await newer
 
 	expect(providers.tursoPrefetchedTrackCache.get(isrc)).toBe(row)
@@ -567,24 +557,15 @@ test.each(['ISRC', 'track URI'])(
 				tracksById: usesIsrc ? new Map() : tracks,
 			}
 		}
-		let finishOlder: () => void
-		const olderResult = new Promise<ReturnType<typeof makeResult>>(
-			(resolve) => {
-				finishOlder = () => resolve(makeResult(false))
-			}
-		)
-		let finishMetadata: () => void
-		const newerMetadata = new Promise<Map<string, { isrc: string }>>(
-			(resolve) => {
-				finishMetadata = () =>
-					resolve(new Map(usesIsrc ? [[trackUri, { isrc }]] : []))
-			}
-		)
-		const fetchCoreMetadataBatch = vi.fn().mockReturnValue(newerMetadata)
+		const olderResult = deferred<ReturnType<typeof makeResult>>()
+		const newerMetadata = deferred<Map<string, { isrc: string }>>()
+		const fetchCoreMetadataBatch = vi
+			.fn<() => typeof newerMetadata.promise>()
+			.mockReturnValue(newerMetadata.promise)
 		if (!usesIsrc) fetchCoreMetadataBatch.mockResolvedValueOnce(new Map())
 		const sync = vi
 			.spyOn(providers, 'syncReadFromTurso')
-			.mockReturnValueOnce(olderResult)
+			.mockReturnValueOnce(olderResult.promise)
 			.mockResolvedValue(makeResult(true))
 		const queue = createQueueGenrePrefetch({
 			Spicetify,
@@ -603,9 +584,9 @@ test.each(['ISRC', 'track URI'])(
 			[{ uri: trackUri }],
 			displayPrefetch
 		)
-		finishOlder()
+		olderResult.resolve(makeResult(false))
 		await older
-		finishMetadata()
+		newerMetadata.resolve(new Map(usesIsrc ? [[trackUri, { isrc }]] : []))
 		await newer
 
 		expect(providers.tursoPrefetchedTrackCache.get(key)).toBe(row)
@@ -629,24 +610,17 @@ test.each([
 		}),
 		tracksById: new Map(),
 	})
-	let finishOlder: () => void
-	const olderResponse = new Promise<ReturnType<typeof result>>((resolve) => {
-		finishOlder = () => resolve(result(true))
-	})
-	let finishNewer: () => void
-	const newerResponse = new Promise<ReturnType<typeof result>>((resolve) => {
-		finishNewer = () =>
-			resolve(result(false, scenario === 'newer acknowledged miss'))
-	})
+	const olderResponse = deferred<ReturnType<typeof result>>()
+	const newerResponse = deferred<ReturnType<typeof result>>()
 	const sync = vi
 		.spyOn(providers, 'syncReadFromTurso')
-		.mockReturnValueOnce(olderResponse)
-		.mockReturnValueOnce(newerResponse)
+		.mockReturnValueOnce(olderResponse.promise)
+		.mockReturnValueOnce(newerResponse.promise)
 	const queue = createQueueGenrePrefetch({
 		Spicetify,
 		idb,
 		providers,
-		fetchCoreMetadataBatch: async () => new Map(),
+		fetchCoreMetadataBatch: () => Promise.resolve(new Map()),
 		getBlacklistSources: () => ({}),
 		getDisplaySources: () => ({ deezer: true }),
 	})
@@ -657,16 +631,16 @@ test.each([
 	await vi.waitFor(() => expect(sync).toHaveBeenCalledTimes(2))
 
 	if (scenario === 'newer response first') {
-		finishNewer()
+		newerResponse.resolve(result(false))
 		await newer
-		finishOlder()
+		olderResponse.resolve(result(true))
 		await older
 	} else {
-		finishOlder()
+		olderResponse.resolve(result(true))
 		await older
 		expect(providers.tursoPrefetchedTrackCache.has(isrc)).toBe(false)
 		if (scenario === 'sources changed') queue.clearQueueGenrePrefetch()
-		finishNewer()
+		newerResponse.resolve(result(false, scenario === 'newer acknowledged miss'))
 		await newer
 	}
 
@@ -692,20 +666,25 @@ test('prefetch retries an unacknowledged track after its ISRC is corrected', asy
 	const providers = createGenreProviders(idb)
 	const sync = vi
 		.spyOn(providers, 'syncReadFromTurso')
-		.mockImplementation(async ({ trackIsrcs }) => ({
-			artists: createArtistGenreRead(false, false),
-			tracksById: new Map(),
-			tracksByIsrc: Object.assign(new Map(), {
-				_queriedKeys: new Set(
-					trackIsrcs.filter((key) => /^[a-zA-Z0-9]{12}$/.test(key))
-				),
-			}),
-		}))
+		.mockImplementation((options) =>
+			Promise.resolve({
+				artists: createArtistGenreRead(false, false),
+				tracksById: new Map(),
+				tracksByIsrc: Object.assign(new Map(), {
+					_queriedKeys: new Set(
+						(options?.trackIsrcs ?? []).filter(
+							(key): key is string =>
+								typeof key === 'string' && /^[a-zA-Z0-9]{12}$/.test(key)
+						)
+					),
+				}),
+			})
+		)
 	const queue = createQueueGenrePrefetch({
 		Spicetify,
 		idb,
 		providers,
-		fetchCoreMetadataBatch: async () => new Map(),
+		fetchCoreMetadataBatch: () => Promise.resolve(new Map()),
 		getBlacklistSources: () => ({}),
 		getDisplaySources: () => ({ deezer: true }),
 	})
@@ -758,7 +737,7 @@ test.each([false, true])(
 	'caches cold play counts, with native zero = %s',
 	async (nativeZero) => {
 		const fixture = setup()
-		vi.spyOn(console, 'warn').mockImplementation(() => {})
+		vi.spyOn(console, 'warn').mockImplementation(() => undefined)
 		const fetch = vi.fn<MetadataClient['fetch']>().mockResolvedValue(
 			entityResponse(185, {
 				entityUri: trackUri,
@@ -766,7 +745,7 @@ test.each([false, true])(
 			})
 		)
 		const getPlayCountsForAlbum = vi
-			.fn()
+			.fn<Parameters<typeof createPlayCounts>[0]['getPlayCountsForAlbum']>()
 			.mockResolvedValue([{ uri: trackUri, playcount: 42 }])
 		const playCounts = createPlayCounts({
 			...fixture,
@@ -788,7 +767,7 @@ test.each(['single', 'batch'] as const)(
 	async (mode) => {
 		const fixture = setup()
 		fixture.Spicetify.GraphQL.Definitions.getTrack = 'track-query'
-		vi.mocked(fixture.Spicetify.GraphQL.Request).mockResolvedValue({
+		fixture.request.mockResolvedValue({
 			data: { trackUnion: { playcount: 0 } },
 		})
 		const cacheWrite = vi.spyOn(
@@ -797,8 +776,10 @@ test.each(['single', 'batch'] as const)(
 		)
 		const playCounts = createPlayCounts({
 			...fixture,
-			getMetadataClient: () => ({ fetch: async () => entityResponse(185) }),
-			getPlayCountsForAlbum: async () => [],
+			getMetadataClient: () => ({
+				fetch: () => Promise.resolve(entityResponse(185)),
+			}),
+			getPlayCountsForAlbum: () => Promise.resolve([]),
 		})
 		const input = { ...track, id: trackId }
 		const result =
@@ -823,20 +804,18 @@ test.each([false, true])(
 		vi.useFakeTimers()
 		const fixture = setup()
 		const releaseDate = Date.UTC(2017, 3, 2)
-		const request = vi
-			.mocked(fixture.Spicetify.GraphQL.Request)
-			.mockResolvedValue({
-				data: {
-					albumUnion: {
-						date: { isoString: '2017-04-02' },
-						tracksV2: {
-							items: [
-								{ track: { uri: trackUri, trackNumber: 5, discNumber: 2 } },
-							],
-						},
+		fixture.request.mockResolvedValue({
+			data: {
+				albumUnion: {
+					date: { isoString: '2017-04-02' },
+					tracksV2: {
+						items: [
+							{ track: { uri: trackUri, trackNumber: 5, discNumber: 2 } },
+						],
 					},
 				},
-			})
+			},
+		})
 		const albums = createAlbumMetadata(fixture)
 		if (warmAlbum) await albums.getReleaseDatesForAlbum(albumId)
 		const getReleaseDatesForAlbum = vi.fn(albums.getReleaseDatesForAlbum)
@@ -860,17 +839,15 @@ test.each([false, true])(
 			trackNumber: 5,
 		})
 		expect(getReleaseDatesForAlbum).toHaveBeenCalledTimes(warmAlbum ? 0 : 1)
-		expect(request).toHaveBeenCalledTimes(1)
+		expect(fixture.request).toHaveBeenCalledTimes(1)
 	}
 )
 
 test('cleans up the album request after a cancellation callback throws', async () => {
 	vi.useFakeTimers()
-	vi.spyOn(console, 'error').mockImplementation(() => {})
+	vi.spyOn(console, 'error').mockImplementation(() => undefined)
 	const fixture = setup()
-	const request = vi
-		.mocked(fixture.Spicetify.GraphQL.Request)
-		.mockResolvedValue({ data: {} })
+	fixture.request.mockResolvedValue({ data: {} })
 	const albums = createAlbumMetadata(fixture)
 
 	expect(
@@ -879,7 +856,7 @@ test('cleans up the album request after a cancellation callback throws', async (
 		})
 	).toEqual([])
 	expect(await albums.getReleaseDatesForAlbum(albumId)).toBeNull()
-	expect(request).toHaveBeenCalledTimes(1)
+	expect(fixture.request).toHaveBeenCalledTimes(1)
 })
 
 test('resolves the dominant color when a canvas context is unavailable', async () => {
@@ -899,8 +876,8 @@ test('resolves the dominant color when a canvas context is unavailable', async (
 	const colors = createColorMetadata({
 		...fixture,
 		maxAssetAge: 1000,
-		fetchAlbumMetadataBatch: async () => new Map(),
-		fetchWithSpotifyAuth: async () => Response.json({}),
+		fetchAlbumMetadataBatch: () => Promise.resolve(new Map()),
+		fetchWithSpotifyAuth: () => Promise.resolve(Response.json({})),
 	})
 	expect(await colors.getDominantColor('https://images.example/cover')).toEqual(
 		[40, 40, 40]
@@ -921,16 +898,16 @@ test('uses GraphQL for album art when the HTTP response has no usable images', a
 			}
 		}
 	)
-	vi.mocked(fixture.Spicetify.GraphQL.Request).mockResolvedValue({
+	fixture.request.mockResolvedValue({
 		data: { albumUnion: { coverArt: { sources: [{ url: coverUrl }] } } },
 	})
-	const fetchWithSpotifyAuth = vi.fn(async () =>
-		Response.json({ cover_group: { image: [] } })
+	const fetchWithSpotifyAuth = vi.fn(() =>
+		Promise.resolve(Response.json({ cover_group: { image: [] } }))
 	)
 	const colors = createColorMetadata({
 		...fixture,
 		maxAssetAge: 1000,
-		fetchAlbumMetadataBatch: async () => new Map(),
+		fetchAlbumMetadataBatch: () => Promise.resolve(new Map()),
 		fetchWithSpotifyAuth,
 	})
 	expect(await colors.getAlbumColorAnalysis(trackId)).toMatchObject({
@@ -973,37 +950,41 @@ test.each([2, 0])(
 			id: thirdId,
 			uri: thirdUri,
 		}
-		const fetchInternalTrackMetadataHttp = vi.fn(async () => ({
-			...oldItem,
-			trackNumber: originalPosition,
-			popularity: 0,
-			external_ids: { isrc },
-			album: {
-				id: 'original',
-				uri: 'spotify:album:original',
-				name: 'Original',
-				album_type: 'album',
-				release_date: '1998-04-02',
-				release_date_precision: 'day',
-				images: [],
-			},
-		}))
+		const fetchInternalTrackMetadataHttp = vi.fn(() =>
+			Promise.resolve({
+				...oldItem,
+				trackNumber: originalPosition,
+				popularity: 0,
+				external_ids: { isrc },
+				album: {
+					id: 'original',
+					uri: 'spotify:album:original',
+					name: 'Original',
+					album_type: 'album',
+					release_date: '1998-04-02',
+					release_date_precision: 'day',
+					images: [],
+				},
+			})
+		)
 		const fetchPlayCountsBatchNew = vi
-			.fn(
-				async (uris: ReadonlyArray<string>) =>
-					new Map(uris.map((uri) => [uri, 42]))
+			.fn((uris: ReadonlyArray<string>) =>
+				Promise.resolve(new Map(uris.map((uri) => [uri, 42])))
 			)
 			.mockResolvedValueOnce(new Map())
 		const releaseDates = createReleaseDates({
 			...fixture,
-			getReleaseDatesForAlbum: async () => null,
+			getReleaseDatesForAlbum: () => Promise.resolve(null),
 			getCachedAlbumTrack: () => undefined,
 			getCleanTitle: (title) => title,
-			fetchCoreMetadataBatch: async () =>
-				new Map([[thirdUri, { releaseDate: '2005-01-01', isrc }]]),
-			fetchInternalTrackMetadata: async () => null,
+			fetchCoreMetadataBatch: () =>
+				Promise.resolve(
+					new Map([[thirdUri, { releaseDate: '2005-01-01', isrc }]])
+				),
+			fetchInternalTrackMetadata: () => Promise.resolve(null),
 			fetchInternalTrackMetadataHttp,
-			searchTracks: async () => ({ tracks: { items: [oldItem, foundItem] } }),
+			searchTracks: () =>
+				Promise.resolve({ tracks: { items: [oldItem, foundItem] } }),
 			fetchPlayCountsBatchNew,
 		})
 		const expected = {
@@ -1017,10 +998,10 @@ test.each([2, 0])(
 			secondId
 		)
 		expect(fetchPlayCountsBatchNew).toHaveBeenNthCalledWith(2, [trackUri])
-		const cached = cacheWrite.mock.calls.find(
+		const cached: unknown = cacheWrite.mock.calls.find(
 			([store]) => store === 'trueReleaseDates'
 		)?.[2]
-		expect(cached.trackNumber).toBe(originalPosition)
+		expect(cached).toMatchObject({ trackNumber: originalPosition })
 		vi.spyOn(fixture.idb, 'get').mockResolvedValue(cached)
 		vi.spyOn(fixture.idb, 'getMany').mockResolvedValue(
 			new Map([[trackId, cached]])
@@ -1044,11 +1025,12 @@ test.each([false, true])(
 		)
 		const parsed = extractCoreMetadataFromExtKind10(payload, trackId)
 		const expected = explicitType ? 'album' : 'single'
-		const fetchInternalTrackMetadataHttp = async () => null
+		const fetchInternalTrackMetadataHttp = () => Promise.resolve(null)
 
 		const details = createTrackDetails({
 			...fixture,
-			fetchCoreMetadataBatch: async () => new Map([[trackUri, parsed]]),
+			fetchCoreMetadataBatch: () =>
+				Promise.resolve(new Map([[trackUri, { ...parsed, uri: trackUri }]])),
 			fetchInternalTrackMetadataHttp,
 		})
 		const [refreshed] = await details.refreshTrackAlbumInfo([
@@ -1075,13 +1057,16 @@ test.each([false, true])(
 			...fixture,
 			getMetadataClient: () => ({ fetch }),
 			fetchInternalTrackMetadataHttp,
-			fetchWithSpotifyAuth: async () => Response.json({}),
-			getAlbumTracks: async () => [],
+			fetchWithSpotifyAuth: () => Promise.resolve(Response.json({})),
+			getAlbumTracks: () => Promise.resolve([]),
 		})
 		const result = await core.fetchCoreMetadataBatch([trackUri])
 		expect(result.get(trackUri)?.albumType).toBe(expected)
+		const cachedMetadata: unknown = expect.objectContaining({
+			albumType: expected,
+		})
 		expect(cacheWrite).toHaveBeenCalledWith('trackMetadata', [
-			{ key: trackId, val: expect.objectContaining({ albumType: expected }) },
+			{ key: trackId, val: cachedMetadata },
 		])
 	}
 )
@@ -1097,11 +1082,8 @@ test.each([
 		const fixture = setup()
 		vi.stubGlobal(
 			'fetch',
-			vi.fn(async () =>
-				Response.json({
-					popularity: 42,
-					album: { type },
-				})
+			vi.fn(() =>
+				Promise.resolve(Response.json({ popularity: 42, album: { type } }))
 			)
 		)
 		const cacheWrite = vi
@@ -1122,7 +1104,7 @@ test.each([
 			...fixture,
 			...spotify,
 			getMetadataClient: () => ({ fetch: nativeFetch }),
-			getAlbumTracks: async () => [],
+			getAlbumTracks: () => Promise.resolve([]),
 		})
 		const details = createTrackDetails({ ...fixture, ...spotify, ...core })
 		const input = { ...track, albumType: 'ep' }

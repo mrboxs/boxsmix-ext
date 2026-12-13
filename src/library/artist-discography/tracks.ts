@@ -11,10 +11,10 @@ export type ArtistTrack = Omit<SortTrack, 'track' | 'artistUris'> & {
 			id?: string | null
 			name?: string
 			album_type?: string
-			images?: Array<{ url: string }>
+			images?: Array<{ url?: string | null }>
 		}
 		id?: string
-		artists?: Array<{ id?: string | null; uri?: string | null; name: string }>
+		artists?: Array<{ id?: string | null; uri?: string | null; name?: string }>
 		duration_ms?: number
 		explicit?: boolean
 	}

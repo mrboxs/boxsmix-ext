@@ -18,7 +18,7 @@
 		"backend:deploy": "void deploy --platform cloudflare",
 		"backend:dev": "vp dev --host 127.0.0.1 --port 8787 --strictPort",
 		"build": "vp pack",
-		"check": "vp check && tsc -p tsconfig.boxsmix.json",
+		"check": "vp check",
 		"dev": "vp pack --watch",
 		"prepare": "vp config && effect-tsgo patch --typescript --oxlint --tsrs && void prepare",
 		"test": "vp test"

@@ -669,6 +669,25 @@ test('cancel stops the pending source read and resets the menu without writes or
 	expect(fixture.queue).not.toHaveBeenCalled()
 })
 
+test.each([false, true])(
+	'queues sorted tracks without a Spotify profile when playlist creation is %s',
+	async (createPlaylist) => {
+		const fixture = setup()
+		fixture.targets.addToQueue = true
+		fixture.targets.createPlaylist = createPlaylist
+		fixture.deps.playlists.getUser = () => Promise.resolve(null)
+
+		await finish(fixture.runSort('playCount'))
+
+		expect(fixture.confirmModify).not.toHaveBeenCalled()
+		expect(fixture.api.clear).not.toHaveBeenCalled()
+		expect(fixture.queue).toHaveBeenCalledExactlyOnceWith(
+			expect.any(Array),
+			createPlaylist ? 'spotify:playlist:new-1' : sourceUri
+		)
+	}
+)
+
 test('Create New honors folder, privacy, title, description, queue context and navigation settings', async () => {
 	const fixture = setup()
 	fixture.confirmModify.mockResolvedValueOnce('neutral')
