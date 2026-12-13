@@ -278,6 +278,7 @@ export interface Spicetify extends Partial<
 	LocalStorage?: LocalStorageAPI
 	Locale?: { get(key: string, count: number): string | undefined }
 	Player?: {
+		addEventListener?: typeof SpicetifyAPI.Player.addEventListener
 		origin?: PlayerAPI
 		getVolume?(): number
 		setVolume?(volume: number): unknown
