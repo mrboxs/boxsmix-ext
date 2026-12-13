@@ -1,26 +1,20 @@
 import { formatKey, getCamelotKey, getCamelotSortValue } from '../spotify/camelot.ts';
-import { isRecord } from '../spotify/storage.ts';
 import { playlistToolsMenu } from '../playlist/playlist-tools-menu.ts';
-import topTracksCoverUrl from '../../assets/base-covers/top.jpg';
 import { boxsmixApi, requestBackend } from './backend.ts';
 import { createBoxsmixCache } from './cache.ts';
 import { createChatController } from './chat/controller.ts';
 import { getBoxsmixChatIdentity } from './chat/identity.ts';
 import { createAndInitializeChatPanel } from './chat/panel.ts';
-import { startBoxsmixScheduler, wait } from './effects.ts';
-import { showCustomFilterModal } from './custom-filter/modal.ts';
-import { prepareFilterTracks } from './custom-filter/tracks.ts';
+import { fastYield, startBoxsmixScheduler, wait } from './effects.ts';
+import { createCustomFilter } from './custom-filter/controller.ts';
 import type { BoxsmixHost } from '../spotify/host.ts';
 import type { BoxsmixStoreValues, GenreSource } from './models.ts';
-import type { ClientData } from '../spotify/host.ts';
 import { createLikeButtonFeature } from './like-button/controller.ts';
 import { createLikeButtonSpotify } from './like-button/spotify.ts';
 import { createExtraColumns } from './extra-columns/controller.ts';
 import { createExtraColumnMetadataCache } from './extra-columns/metadata-cache.ts';
-import { extraColumnGridStyles } from './extra-columns/styles.ts';
-import { analyzeCurrentView } from './playlist-analysis/controller.ts';
-import { auditCurrentView } from './playlist-audit/controller.ts';
-import type { AuditMode } from './playlist-audit/types.ts';
+import { createPlaylistAnalysis } from './playlist-analysis/entry.ts';
+import { createPlaylistAudit } from './playlist-audit/entry.ts';
 import { createDynamicPlaylists } from './dynamic-playlists/controller.ts';
 import { createDedicatedPlaylists } from './dedicated-playlists/controller.ts';
 import { createTrackDeduplication } from './deduplication/deduplicate.ts';
@@ -29,17 +23,13 @@ import { createArtistDiscography } from './artist-discography/controller.ts';
 import { customCoverKey } from './dedicated-playlists/cover-backup.ts';
 import { generateSpotifyRecommendations } from './dedicated-playlists/discovery.ts';
 import type { ArtistCatalogMetadata } from './artist-discography/catalog.ts';
-import { createSortAction } from './playlist-actions/controller.ts';
+import { createPlaylistActionHandlers } from './playlist-actions/handlers.ts';
+import { createPlaylistServices } from './playlist-actions/services.ts';
 import { createPlaylistCoverWriter, cropCoverToBase64 as toBase64, imageUrlToBase64, isDefaultMosaicCover } from './playlist-actions/covers.ts';
-import type { PlaylistSources, SortMetadata, TrackSorting } from './playlist-actions/dependencies.ts';
-import { createLocalTrackActions } from './playlist-actions/local-tracks.ts';
-import { createPlaylistWrites } from './playlist-actions/playlists.ts';
-import { createPlaylistQueue } from './playlist-actions/queue.ts';
-import { createPlaylistReorder } from './playlist-actions/reorder.ts';
-import { createShuffleAndPlay, getShuffleArtistTracks } from './playlist-actions/shuffle.ts';
+import type { PlaylistSources } from './playlist-actions/dependencies.ts';
 import { shuffleArray } from './shuffle.ts';
 import { getSortTypeInfo as sortTypeInfo } from './playlist-actions/sort-types.ts';
-import { compareNullableNumeric, createStandardSort } from './playlist-actions/standard-sort.ts';
+import { createStandardSort } from './playlist-actions/standard-sort.ts';
 import { createCustomSchedulePicker, SCHEDULER_INTERVAL_MINUTES } from './playlist-schedule.ts';
 import { createSettingsBackupFeature } from './settings-backup/controller.ts';
 import { createNotificationHistory } from './settings-backup/notification-history.ts';
@@ -48,25 +38,28 @@ import { createSettingsStorage } from './settings-backup/storage.ts';
 import { createGenreBlacklist } from './genre-blacklist/controller.ts';
 import { createGenreTags } from './genre-tags/controller.ts';
 import type { GenreMap } from './genre-tags/types.ts';
-import { genreTagStyles } from './genre-tags/tags.ts';
-import { getNowPlayingBarElements, nowPlayingDataStyles } from './now-playing-data/bar.ts';
+import { getNowPlayingBarElements } from './now-playing-data/bar.ts';
 import { createNowPlayingData } from './now-playing-data/controller.ts';
 import { readPlaylistSources } from './playlist-picker/library.ts';
 import { createPlaylistSourcePicker } from './playlist-picker/modal.ts';
+import { addLinkIconSvg, folderIconSvg, plusSvgIcon, removeManualIconSvg, removeSvgIcon, selectAllIconSvg } from './icons.ts';
+import { formatDuration } from './track-format.ts';
+import { FALLBACK_COVER_URI, LOCAL_FILES_COVER_URI, PLACEHOLDER_SVG_DATA_URI } from './ui/artwork.ts';
+import { normalizeDateInputString, parseDateFilterString, setupDatePicker } from './ui/date-input.ts';
+import { createJsonExporter } from './ui/json-export.ts';
+import { installLibraryStyles } from './ui/styles.ts';
+import { escapeHtml, escapeRegExp } from './ui/text.ts';
 import { addHoverEffect, createLibraryDialogs } from './ui/dialogs.ts';
 import { createKeywordInput } from './ui/keywords.ts';
 import { createLibraryNotifications } from './ui/notifications.ts';
 import { createVibeFilter } from './vibe-filter/controller.ts';
-import { VIBE_DEFS } from './vibe-filter/definitions.ts';
-import { calculateTrackVibeScores } from './vibe-filter/scores.ts';
 import { createGenreFilter } from './genre-filter/controller.ts';
 import { createGenreFilterSettings } from './genre-filter/settings.ts';
 import { createTrackPreview } from './ui/track-preview.ts';
 import { createPlaylistReports } from './playlist-actions/reports.ts';
-import { errorMessage } from './playlist-actions/types.ts';
 import { createContextMenuToggle, createShuffleContextMenu } from './menu/context-menu.ts';
 import { createLibraryMenu } from './menu/controller.ts';
-import { getSortArrowSvg, parseAndResizeIcon, settingsIconSvg } from './menu/icons.ts';
+import { parseAndResizeIcon, settingsIconSvg } from './menu/icons.ts';
 import { createMenuItems } from './menu/items.ts';
 import { getNativeMenuTextColor } from './menu/theme.ts';
 import { observeLibraryPage } from './page-observer.ts';
@@ -81,28 +74,23 @@ import { createLikedSongs } from './track-sources/liked-songs.ts';
 import { createLocalFilesSource } from './track-sources/local-files.ts';
 import { createSourceNames, stripSortSuffixes } from './track-sources/names.ts';
 import { createPlaylistTrackSources } from './track-sources/playlists.ts';
-import { getWebpackService } from '../spotify/metadata/client.ts';
 import { CACHE_EXPIRE_METADATA } from './metadata/cache.ts';
 import { createLibraryMetadata } from './metadata/services.ts';
-import { getCleanTitle } from './metadata/track-title.ts';
+import { getCleanTitle, trackVersionPatterns } from './metadata/track-title.ts';
 import { DiagonalGaussianMixture, statistics } from './statistics.ts';
 import { createTasteMatch } from './taste-match/controller.ts';
 import { musicModelGenres } from './taste-match/genres.ts';
-import { VARIOUS_ARTISTS_URI, getPrimaryArtistName, inferDatePrecision, isStrictlyEarlierDate, isTrackItemPlayable } from './metadata/track-utils.ts';
+import { VARIOUS_ARTISTS_URI, getPrimaryArtistName, inferDatePrecision, isStrictlyEarlierDate } from './metadata/track-utils.ts';
 
 export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const chatIdentity = boxsmixApi ? await getBoxsmixChatIdentity(boxsmixApi).catch(() => null) : null;
-  const { React, ReactDOM, URI, GraphQL, Platform } = Spicetify;
+  const { React, URI, GraphQL, Platform } = Spicetify;
   const { PlaylistAPI } = Platform;
+  const getUser = () => Platform.UserAPI.getUser();
 
   const libraryPreferences = createLibraryPreferences();
   const { values: preferences, columnFormats: cfColumnFormats, sortOrder: sortOrderState } = libraryPreferences;
 
-  const STRICT_VERSION_REGEX_STR = "(?:\\(|\\[|-).*?\\b";
-  const STRICT_LIVE_REGEX = new RegExp(STRICT_VERSION_REGEX_STR + "live\\b.*?(?:\\)|\\]|$)", "i");
-  const STRICT_REMIX_REGEX = new RegExp(STRICT_VERSION_REGEX_STR + "remix\\b.*?(?:\\)|\\]|$)", "i");
-  const STRICT_ACOUSTIC_REGEX = new RegExp(STRICT_VERSION_REGEX_STR + "acoustic\\b.*?(?:\\)|\\]|$)", "i");
-  const STRICT_INSTRUMENTAL_REGEX = new RegExp(STRICT_VERSION_REGEX_STR + "instrumental\\b.*?(?:\\)|\\]|$)", "i");
   const toggleContextMenuItem = createContextMenuToggle(() => ({
     React, ReactComponent: Spicetify.ReactComponent,
     ContextMenu: Spicetify.ContextMenu, SVGIcons: Spicetify.SVGIcons,
@@ -118,248 +106,17 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     translateGenreSelectionForGrouping,
   } = genreCatalog;
 
-  const shoutboxCache = new Map();
-
-  const spotifyImageCache = new Map();
-
-  const CACHE_EXPIRE_SHOUTBOX = 60 * 60 * 1000;
+  const spotifyImageCache: Parameters<typeof createTrackPreview>[2] = new Map();
 
   const STATS_URL = `${boxsmixApi}/stats`;
 
   registerLibraryGraphqlDefinitions(GraphQL);
   const { getTopItems, getAllFollowedArtists, getRecentlyPlayedTracks } = createLibraryReads({ GraphQL, Platform });
 
-  const folderIconSvg = `<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" style="color: #b3b3b3;"><path d="M1 4a2 2 0 0 1 2-2h5.155a3 3 0 0 1 2.357 1.158L12.557 6H21a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V4z"></path></svg>`;
-  const PLACEHOLDER_SVG_DATA_URI = `url("data:image/svg+xml,%3csvg viewBox='0 0 24 24' fill='none' xmlns='http://www.w3.org/2000/svg'%3e%3cpath d='M12.5 8.89001V18.5M12.5 8.89001V5.57656C12.5 5.36922 12.5 5.26554 12.5347 5.17733C12.5653 5.09943 12.615 5.03047 12.6792 4.97678C12.752 4.91597 12.8503 4.88318 13.047 4.81761L17.447 3.35095C17.8025 3.23245 17.9803 3.17319 18.1218 3.20872C18.2456 3.23982 18.3529 3.31713 18.4216 3.42479C18.5 3.54779 18.5 3.73516 18.5 4.10989V7.42335C18.5 7.63069 18.5 7.73436 18.4653 7.82258C18.4347 7.90048 18.385 7.96943 18.3208 8.02313C18.248 8.08394 18.1497 8.11672 17.953 8.18229L13.553 9.64896C13.1975 9.76746 13.0197 9.82671 12.8782 9.79119C12.7544 9.76009 12.6471 9.68278 12.5784 9.57512C12.5 9.45212 12.5 9.26475 12.5 8.89001ZM12.5 18.5C12.5 19.8807 10.933 21 9 21C7.067 21 5.5 19.8807 5.5 18.5C5.5 17.1192 7.067 16 9 16C10.933 16 12.5 17.1192 12.5 18.5Z' stroke='%23555' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3e%3c/svg%3e")`;
-  const LOCAL_FILES_COVER_URI = "data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3e%3crect width='24' height='24' fill='%23202D71'/%3e%3cg transform='translate(12, 12) scale(0.5)'%3e%3cpath d='M1 4a2 2 0 0 1 2-2h5.155a3 3 0 0 1 2.598 1.5l.866 1.5H21a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2z' fill='%231DD25D' transform='translate(-12, -12)'/%3e%3c/g%3e%3c/svg%3e";
-  const FALLBACK_COVER_URI = "data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3e%3crect width='24' height='24' fill='%23282828'/%3e%3cg transform='translate(12, 12) scale(0.65) translate(-9, -12)'%3e%3cpath d='m18.07.169c-.148-.106-.333-.169-.532-.169-.111 0-.217.02-.316.055l.006-.002-11.077 3.938c-.361.131-.613.471-.613.869v12.84c-.534-.295-1.169-.469-1.846-.471h-.001c-.043-.002-.093-.003-.143-.003-1.904 0-3.458 1.497-3.549 3.379v.008c.091 1.89 1.645 3.388 3.549 3.388.05 0 .1-.001.15-.003h-.007c.043.002.093.003.143.003 1.904 0 3.458-1.497 3.549-3.379v-12.891l9.23-3.223v8.973c-.534-.294-1.17-.468-1.846-.47h-.001c-.043-.002-.094-.003-.144-.003-1.904 0-3.457 1.498-3.547 3.379v.008c.09 1.89 1.644 3.388 3.548 3.388.051 0 .101-.001.151-.003h-.007c.031.001.068.002.105.002 1.696 0 3.12-1.166 3.513-2.74l.005-.025c.042-.101.068-.217.069-.34v-15.754c0-.31-.153-.585-.388-.752l-.003-.002z' fill='%23b3b3b3'/%3e%3c/g%3e%3c/svg%3e";
-  const barsIcon = `<svg width="18px" height="18px" viewBox="0 0 16 16" fill="currentColor"><path d="M12 2a1 1 0 011 1v10a1 1 0 11-2 0V3a1 1 0 011-1zM8 6a1 1 0 011 1v6a1 1 0 11-2 0V7a1 1 0 011-1zM5 10a1 1 0 00-2 0v3a1 1 0 102 0v-3z"/></svg>`;
-  const myPlaysIcon = `<svg viewBox="0 0 24 24" width="20px" height="20px" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 7C16 9.20914 14.2091 11 12 11C9.79086 11 8 9.20914 8 7C8 4.79086 9.79086 3 12 3C14.2091 3 16 4.79086 16 7Z"></path><path d="M12 14C8.13401 14 5 17.134 5 21H19C19 17.134 15.866 14 12 14Z"></path></svg>`;
-  const listenersIcon = `<svg width="20px" height="20px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 20V18C13 15.2386 10.7614 13 8 13C5.23858 13 3 15.2386 3 18V20H13ZM13 20H21V19C21 16.0545 18.7614 14 16 14C14.5867 14 13.3103 14.6255 12.4009 15.6311M11 7C11 8.65685 9.65685 10 8 10C6.34315 10 5 8.65685 5 7C5 5.34315 6.34315 4 8 4C9.65685 4 11 5.34315 11 7ZM18 9C18 10.1046 17.1046 11 16 11C14.8954 11 14 10.1046 14 9C14 7.89543 14.8954 7 16 7C17.1046 7 18 7.89543 18 9Z"/></svg>`;
-  const minimizeIconSvg = `<svg width="25" height="25" viewBox="0 0 24 24" fill="none" style="margin: -2px -2px -3px;"><path d="M6 15L12 9L18 15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const restoreWindowIconSvg = `<svg width="25" height="25" viewBox="0 0 24 24" fill="none" style="margin: -2px -2px -3px;"><path d="M6 9L12 15L18 9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const addLinkIconSvg = `<svg viewBox="0 0 24 24"><path d="M11.75 3a.75.75 0 0 1 .75.75V11h7.25a.75.75 0 0 1 0 1.5h-7.25v7.25a.75.75 0 0 1-1.5 0V12.5H3.75a.75.75 0 0 1 0-1.5h7.25V3.75a.75.75 0 0 1 .75-.75z"></path></svg>`;
-  const removeManualIconSvg = `<svg role="img" height="16" width="16" viewBox="0 0 16 16" fill="currentColor"><path d="M1.47 1.47a.75.75 0 0 1 1.06 0L8 6.94l5.47-5.47a.75.75 0 1 1 1.06 1.06L9.06 8l5.47 5.47a.75.75 0 1 1-1.06 1.06L8 9.06l-5.47 5.47a.75.75 0 0 1-1.06-1.06L6.94 8 1.47 2.53a.75.75 0 0 1 0-1.06z"></path></svg>`;
-  const externalLinkIconSvg = `<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8.636 3.5a.5.5 0 0 0-.5-.5H1.5A1.5 1.5 0 0 0 0 4.5v10A1.5 1.5 0 0 0 1.5 16h10a1.5 1.5 0 0 0 1.5-1.5V7.864a.5.5 0 0 0-1 0V14.5a.5.5 0 0 1-.5.5h-10a.5.5 0 0 1-.5-.5v-10a.5.5 0 0 1 .5-.5h6.636a.5.5 0 0 0 .5-.5z"/><path d="M16 .5a.5.5 0 0 0-.5-.5h-5a.5.5 0 0 0 0 1h3.793L6.146 9.146a.5.5 0 1 0 .708.708L15 1.707V5.5a.5.5 0 0 0 1 0v-5z"/></svg>`;
-  const thumbsUpIconSvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#888" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"></path></svg>`;
-  const replyIconSvg = `<svg width="13" height="13" viewBox="0 0 52 52" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M32 18l13 13-13 13M45 31H24C15 31 8 24 8 15V6"/></svg>`;
-  const selectAllIconSvg = `<svg viewBox="0 0 24 24" width="18px" height="18px"><path d="M 4 2 C 2.895 2 2 2.895 2 4 L 2 16 C 2 17.105 2.895 18 4 18 L 16 18 C 17.105 18 18 17.105 18 16 L 18 4 C 18 2.895 17.105 2 16 2 L 4 2 z M 4 4 L 16 4 L 16 16 L 4 16 L 4 4 z M 20 6 L 20 20 L 6 20 L 6 22 L 20 22 C 21.105 22 22 21.105 22 20 L 22 6 L 20 6 z M 13.292969 6.2929688 L 9 10.585938 L 6.7070312 8.2929688 L 5.2929688 9.7070312 L 9 13.414062 L 14.707031 7.7070312 L 13.292969 6.2929688 z"/></svg>`;
-  const durationIconSvg = `<svg data-encore-id="icon" role="img" aria-hidden="true" viewBox="0 0 16 16" class="Svg-sc-ytk21e-0 Svg-img-icon-small"><path d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8z"></path><path d="M8 3.25a.75.75 0 0 1 .75.75v3.25H11a.75.75 0 0 1 0 1.5H7.25V4A.75.75 0 0 1 8 3.25z"></path></svg>`;
-
-  const spSpinnerLoaderStyle = `.sp-spinner-loader { border: 2px solid rgba(255, 255, 255, 0.2); border-top: 2px solid #1db954; border-radius: 50%; width: 24px; height: 24px; animation: spSpinnerSpin 1s linear infinite; box-sizing: border-box; display: block; } @keyframes spSpinnerSpin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }`;
-  const warningIcon = `<svg width="20" height="20" viewBox="0 0 24 24" style="vertical-align: -2px; margin-right: 8px; filter: drop-shadow(0 0 5px rgba(255, 193, 7, 0.8));"><circle cx="12" cy="12" r="9" fill="#FFC107"/></svg>`;
-  const plusSvgIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>`;
-  const removeSvgIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
-
-
-  function debounce(func, delay) {
-      let timeout;
-      return function(this: unknown, ...args) {
-          const context = this;
-          clearTimeout(timeout);
-          timeout = setTimeout(() => func.apply(context, args), delay);
-      };
-  }
-
-  const fastYield = () => new Promise<MessageEvent>(resolve => {
-      const channel = new MessageChannel();
-      channel.port1.onmessage = resolve;
-      channel.port2.postMessage(null);
-  });
-
-  function escapeRegExp(string) {
-    return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  }
-
-  function formatDuration(ms) {
-    if (ms === null || ms === undefined || isNaN(ms)) {
-        return "N/A";
-    }
-    const totalSeconds = Math.floor(ms / 1000);
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-    return `${minutes}:${String(seconds).padStart(2, '0')}`;
-  }
-
-  function formatSpotifyDateAdded(timestamp) {
-      if (!timestamp) return "N/A";
-      const date = new Date(timestamp);
-      if (isNaN(date.getTime())) return "N/A";
-      const now = new Date();
-      const diffMs = Math.max(0, now.getTime() - date.getTime());
-
-      const diffSec = Math.floor(diffMs / 1000);
-      const diffMin = Math.floor(diffSec / 60);
-      const diffHour = Math.floor(diffMin / 60);
-      const diffDay = Math.floor(diffHour / 24);
-      const diffWeek = Math.floor(diffDay / 7);
-
-      if (diffSec < 60) return diffSec === 0 ? "Just now" : `${diffSec} second${diffSec === 1 ? '' : 's'} ago`;
-      if (diffMin < 60) return `${diffMin} minute${diffMin === 1 ? '' : 's'} ago`;
-      if (diffHour < 24) return `${diffHour} hour${diffHour === 1 ? '' : 's'} ago`;
-      if (diffDay < 7) return `${diffDay} day${diffDay === 1 ? '' : 's'} ago`;
-      if (diffWeek <= 4) return `${diffWeek} week${diffWeek === 1 ? '' : 's'} ago`;
-
-      const monthShort = date.toLocaleString('en-US', { month: 'short' });
-      return `${monthShort} ${date.getDate()}, ${date.getFullYear()}`;
-  }
-
-
-
-  function normalizeDateInputString(val) {
-    if (!val) return "";
-    const cleanVal = String(val).trim().replace(/\//g, '-');
-    if (/^\d{4}$/.test(cleanVal)) {
-      const y = parseInt(cleanVal, 10);
-      return (y >= 1000 && y <= 9999) ? `${y}` : "";
-    }
-    if (/^\d{4}-\d{1,2}$/.test(cleanVal)) {
-      const [yStr, mStr] = cleanVal.split('-');
-      const y = parseInt(yStr, 10);
-      const m = parseInt(mStr, 10);
-      return (y >= 1000 && y <= 9999 && m >= 1 && m <= 12) ? `${y}-${String(m).padStart(2, '0')}` : "";
-    }
-    if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(cleanVal)) {
-      const [yStr, mStr, dStr] = cleanVal.split('-');
-      const y = parseInt(yStr, 10);
-      const m = parseInt(mStr, 10);
-      const d = parseInt(dStr, 10);
-      const dateObj = new Date(y, m - 1, d);
-      return (dateObj.getFullYear() === y && dateObj.getMonth() === m - 1 && dateObj.getDate() === d)
-        ? `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` : "";
-    }
-    const d = new Date(cleanVal);
-    if (!isNaN(d.getTime()) && d.getFullYear() >= 1000 && d.getFullYear() <= 9999) {
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    }
-    return "";
-  }
-
-  function formatDatePickerValue(val) {
-    const norm = normalizeDateInputString(val);
-    if (!norm) return "";
-    if (/^\d{4}$/.test(norm)) return `${norm}-01-01`;
-    if (/^\d{4}-\d{2}$/.test(norm)) return `${norm}-01`;
-    return norm;
-  }
-
-  function parseDateFilterString(val, isMax = false, isLocal = false) {
-    if (!val) return NaN;
-    const cleanVal = String(val).trim().replace(/\//g, '-');
-    let y, m, d;
-    if (/^\d{4}$/.test(cleanVal)) {
-      y = parseInt(cleanVal, 10);
-      if (y < 1000 || y > 9999) return NaN;
-      m = isMax ? 11 : 0;
-      d = isMax ? 31 : 1;
-    } else if (/^\d{4}-\d{1,2}$/.test(cleanVal)) {
-      const parts = cleanVal.split('-');
-      y = parseInt(parts[0], 10);
-      m = parseInt(parts[1], 10) - 1;
-      if (y < 1000 || y > 9999 || m < 0 || m > 11) return NaN;
-      if (isMax) { m += 1; d = 0; } else { d = 1; }
-    } else if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(cleanVal)) {
-      const parts = cleanVal.split('-');
-      y = parseInt(parts[0], 10);
-      m = parseInt(parts[1], 10) - 1;
-      d = parseInt(parts[2], 10);
-      if (y < 1000 || y > 9999 || m < 0 || m > 11 || d < 1 || d > 31) return NaN;
-    } else {
-      const parsed = new Date(cleanVal);
-      if (isNaN(parsed.getTime())) return NaN;
-      const isISO = /^\d{4}-\d{2}-\d{2}/.test(cleanVal);
-      if (isISO) {
-        y = parsed.getUTCFullYear();
-        m = parsed.getUTCMonth();
-        d = parsed.getUTCDate();
-      } else {
-        y = parsed.getFullYear();
-        m = parsed.getMonth();
-        d = parsed.getDate();
-      }
-      if (y < 1000 || y > 9999) return NaN;
-    }
-    const h = isMax ? 23 : 0, min = isMax ? 59 : 0, s = isMax ? 59 : 0, ms = isMax ? 999 : 0;
-    return isLocal ? new Date(y, m, d, h, min, s, ms).getTime() : Date.UTC(y, m, d, h, min, s, ms);
-  }
-
-  function setupDatePicker(root, inputId, pickerId, btnId) {
-    const input = root.querySelector(`#${inputId}`);
-    const picker = root.querySelector(`#${pickerId}`);
-    const btn = root.querySelector(`#${btnId}`);
-    if (!picker || !input || !btn) return;
-
-    btn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const pVal = formatDatePickerValue(input.value);
-      picker.value = pVal || "";
-      try {
-        picker.showPicker();
-      } catch (err) {
-        console.warn("[BoxsMix] showPicker not supported or element blocked.", err);
-      }
-    });
-
-    picker.addEventListener('change', (e) => {
-      if (e.target.value) {
-        input.value = e.target.value;
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-        input.dispatchEvent(new Event('blur', { bubbles: true }));
-      }
-    });
-  }
-
-  async function exportJsonFile(data, fileName, successNotification = null) {
-    const jsonString = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
-    const blob = new Blob([jsonString], { type: 'application/json' });
-    if (window.showSaveFilePicker) {
-      try {
-        const handle = await window.showSaveFilePicker({
-          suggestedName: fileName,
-          types: [{ description: 'JSON Files', accept: { 'application/json': ['.json'] } }]
-        });
-        const writable = await handle.createWritable();
-        await writable.write(blob);
-        await writable.close();
-        if (successNotification) showNotification(successNotification);
-        return;
-      } catch (err) {
-        if (err.name === 'AbortError') return;
-        console.error('Error saving file:', err);
-        showNotification('Failed to export data.', true);
-        return;
-      }
-    }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    if (successNotification) showNotification(successNotification);
-  }
-
-
-  const HTML_ESCAPE_MAP = {
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#39;'
-  };
-
-  const escapeHtml = (str, fallback = "Unknown") => {
-      if (str == null || str === "") return fallback;
-      return String(str).replace(/[&<>"']/g, c => HTML_ESCAPE_MAP[c]);
-  };
-
   const idb = createBoxsmixCache<BoxsmixStoreValues>();
   const notificationHistory = createNotificationHistory(idb);
   const { showNotification, showDetailedError } = createLibraryNotifications(notificationHistory);
+  const exportJsonFile = createJsonExporter(showNotification);
   const columnMetadataCache = createExtraColumnMetadataCache();
   const libraryMetadata = createLibraryMetadata({ Spicetify, idb, setExtraColMem: columnMetadataCache.set });
   const {
@@ -368,10 +125,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     core: { fetchCoreMetadataBatch, fetchAlbumTrackUrisBatch, fetchInternalTrackMetadata, fetchInternalTrackMetadataBatch },
     artistListeners: { enrichTracksWithArtistMonthlyListeners, sortTracksByArtistMonthlyListeners },
     playCounts: { fetchPlayCountsBatchNew, enrichTracksWithPlayCounts },
-    releaseDates: { getTrackDetailsWithReleaseDate, getTrackDetailsWithReleaseDateForFilter, processReleaseDatesConcurrently, processTrueReleaseDatesConcurrently },
+    releaseDates: { getTrackDetailsWithReleaseDate, processReleaseDatesConcurrently, processTrueReleaseDatesConcurrently },
     trackDetails: { getLikedIsrcsSet, refreshTrackAlbumInfo, fetchPopularityForMultipleTracks },
     audioStats: { getBatchTrackStats },
-    colors: { getCachedDominantColor, getDominantColor, fetchAlbumColorsBatch, getAlbumColorAnalysis },
+    colors: { getCachedDominantColor, getDominantColor },
   } = libraryMetadata;
   const setPlaylistImage = createPlaylistCoverWriter(() => Spicetify.Platform.PlaylistAPI, fetchWithSpotifyAuth);
   const { applyStandardSort, getPlayCountSortValue } = createStandardSort({
@@ -389,7 +146,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     Spicetify, isLikedSongsPage, isLocalFilesPage,
     getPlaylistMetadata: uri => getFastPlaylistMetadata(uri),
   });
-  const { getPlaylistTracks, getTracksFromFolder } = createPlaylistTrackSources({
+  const { getPlaylistTracks, getTracksFromFolder, getPlaylistTracksWithArtists } = createPlaylistTrackSources({
     uriApi: URI,
     readPlaylistContents: uri => getRawPlaylistContentsMinimal(uri, 'tracks'),
     readRootlistItems: async () => (await Platform.RootlistAPI.getContents()).items,
@@ -435,8 +192,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     isLikedSongsPage, isLocalFilesPage, localStorage, removeManualIconSvg, showNotification,
   });
 
-  const { createTrackRowMenu, createTrackImageObserver, getCachedSpotifyImage, createMiniPlayerController } =
-    createTrackPreview(Spicetify, FALLBACK_COVER_URI, spotifyImageCache);
+  const preview = createTrackPreview(Spicetify, FALLBACK_COVER_URI, spotifyImageCache);
+  const { createTrackRowMenu, createTrackImageObserver, getCachedSpotifyImage, cacheSpotifyImage, createMiniPlayerController } = preview;
   const trackDisplay = {
     fallbackCover: FALLBACK_COVER_URI,
     formatDuration,
@@ -462,55 +219,22 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     isLocal: uri => Spicetify.URI.isLocal(uri), getCurrentUri, isLikedSongsPage,
     getCurrentPath: () => Spicetify.Platform.History.location?.pathname, wait, fastYield,
   });
-  const pushPlaylistPath = (path: string) => Platform.History.push(path);
-  const refreshCurrentPlaylist = async () => {
-    const path = Platform.History.location.pathname;
-    Platform.History.push("/library");
-    await wait(500);
-    Platform.History.push(path);
-  };
-  const playlistActions = createPlaylistWrites({
-    api: PlaylistAPI,
-    contents: {
-      fetchAll: (...args) => extraColumns.playlist.fetchAll(...args),
-      invalidate: uri => extraColumns.playlist.invalidate(uri),
-    },
+  const playlistServices = createPlaylistServices({
+    Spicetify, preferences, notify: showNotification,
+    search: async (query, limit) => (await searchTracks(query, limit)).tracks.items,
+    getPlaylistContents: () => extraColumns.playlist,
     clearViewSort: (uri, refresh) => extraColumns.clearPlaylistViewSort(uri, refresh),
-    getRootlist: () => Platform.RootlistAPI,
-    getRootlistRequests: () => Spicetify.CosmosAsync,
-    getPlatformRootlistRequests: () => Platform.CosmosAsync,
+    getPath: () => Platform.History.location.pathname,
+    pushPath: path => Platform.History.push(path),
     setPermission: async (uri, permission) => Platform.PlaylistPermissionsAPI.setBasePermission(uri, permission),
-    getSettings: () => ({
-      privatePlaylist: preferences.createPlaylistPrivate, changeDescriptionOnCreate: preferences.changeDescriptionOnCreate, placeInFolder: preferences.placePlaylistsInFolder,
-      folderName: preferences.boxsmixFolderName, openAfterSort: preferences.openPlaylistAfterSortEnabled,
-    }),
-    isLocal: uri => URI.isLocal(uri),
-    toPlaylistPath: uri => URI.fromString(uri)?.toURLPath(true),
-    pushPath: pushPlaylistPath,
-    decodeDescription: description => {
-      const textArea = document.createElement("textarea");
-      textArea.innerHTML = description;
-      return textArea.value;
-    },
-    notify: showNotification,
   });
+  const { playlists: playlistActions, localTracks, setQueueFromTracks, refreshCurrentPlaylist } = playlistServices;
   const {
     createPlaylist, addTracksToPlaylist, replacePlaylistTracks, replaceManagedPlaylistTracks,
-    removeTracksFromPlaylist, getReplacementTrackUris, writeManagedPlaylistTracks,
+    getReplacementTrackUris, writeManagedPlaylistTracks,
     addPlaylistToLibrary, movePlaylistToTop, navigateToPlaylist,
   } = playlistActions;
-  const localTrackActions = createLocalTrackActions({
-    isLocal: uri => URI.isLocal(uri),
-    search: async (query, limit) => (await searchTracks(query, limit)).tracks.items,
-  });
-  const { convertLocalTracksToSpotify } = localTrackActions;
-  const setQueueFromTracks = createPlaylistQueue({
-    getPlayerAPI: () => Platform.PlayerAPI,
-    player: Spicetify.Player,
-    getEnergyWaveShuffle: () => preferences.useEnergyWaveShuffle,
-    notify: showNotification,
-  });
-
+  const { convertLocalTracksToSpotify } = localTracks;
 
   const artistCatalogReads: Omit<ArtistCatalogMetadata, 'refreshTrackAlbumInfo'> = {
       getCatalogArtistName: async uri => {
@@ -743,7 +467,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       increment: async type => { await requestBackend(`${STATS_URL}/increment?key=${type}`, { method: 'POST' }); },
     },
     escapeRegExp, inferDatePrecision, isStrictlyEarlierDate,
-    versionPatterns: { live: STRICT_LIVE_REGEX, remix: STRICT_REMIX_REGEX, acoustic: STRICT_ACOUSTIC_REGEX, instrumental: STRICT_INSTRUMENTAL_REGEX },
+    versionPatterns: trackVersionPatterns,
   }, generateSpotifyRecommendations);
 
   const playlistSources: PlaylistSources = {
@@ -751,137 +475,25 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     getCurrentUri, isLikedSongsPage, isLocalFilesPage, getPlaylistTracks, getLikedSongs,
     getLocalFilesTracks, getAlbumTracks, getTracksFromFolder,
   };
-  const playlistSortMetadata: SortMetadata = {
-    enrichPlayCounts: enrichTracksWithPlayCounts,
-    fetchPopularity: fetchPopularityForMultipleTracks,
-    getReleaseDates: (tracks, progress) => processReleaseDatesConcurrently(tracks, progress, getTrackDetailsWithReleaseDate),
-    getTrueReleaseDates: processTrueReleaseDatesConcurrently,
-    enrichArtistListeners: enrichTracksWithArtistMonthlyListeners,
-    refreshTrackAlbumInfo, getBatchTrackStats,
-    getAlbumColors: (ids, onProgress) => fetchAlbumColorsBatch(ids, { onProgress }),
-    getAlbumColor: getAlbumColorAnalysis,
-    getTasteGenres: async (tracks, progress) => (await fetchAllTrackGenres(tracks, progress, null, { spotify_track: true })).trackGenreMap,
-    getLikedIsrcsSet, fetchCoreMetadataBatch, getAllFollowedArtists,
-  };
-  const playlistSorting: TrackSorting = {
-    deduplicateTracks, applyStandardSort, getCamelotSortValue, randomizedEnergyWaveSort,
-    energyWaveSort: (tracks, reverse) => energyWaveSort(tracks, 'wave', { reverse }),
-    shuffleArray, evaluateTasteMatch,
-  };
-  const executeShuffleAndPlay = createShuffleAndPlay({
-    sources: playlistSources,
-    getArtistTracks: (uri, progress) => getShuffleArtistTracks(uri, artistCatalogReads, progress),
-    metadata: playlistSortMetadata,
-    sorting: playlistSorting,
-    getSettings: () => ({ useEnergyWaveShuffle: preferences.useEnergyWaveShuffle, energyWaveShuffleLimit: preferences.energyWaveShuffleLimit }),
-    setQueueFromTracks,
-    progress: setPlaylistActionProgress,
-  });
-  const reorderPlaylist = createPlaylistReorder({
-    playlists: playlistActions,
-    isLocal: uri => URI.isLocal(uri),
-    getFastMove: () => {
-      const PlaylistService = getWebpackService("spotify.playlist_esperanto.proto.PlaylistService");
-      if (!PlaylistService) return undefined;
-      const transport = Platform.ProductStateAPI?.productStateApi?.transport || Platform.Transport || Platform.PlayerAPI?._queue?._client?._transport;
-      if (!transport) return undefined;
-      const client = new PlaylistService(transport);
-      return (uri, rows) => client.modify({
-        uri,
-        request: {
-          operation: "move", before: "start", after: "", name: "", playlist: false,
-          uris: [], rows, contents: false, itemId: "", attributesToClear: [], createItemKind: 0,
-        },
-      });
-    },
-    getPath: () => Platform.History.location.pathname,
-    pushPath: pushPlaylistPath,
-    notify: showNotification,
-  });
-  const { showConversionReportModal, showFilterReportModal } = createPlaylistReports({
+  const playlistReports = createPlaylistReports({
     escapeHtml, exportJsonFile, navigateToPlaylist, showNotification, trackDisplay,
     createTrackImageObserver, createTrackRowMenu,
   });
 
-  const handleSortAndCreatePlaylist = createSortAction({
-    sources: playlistSources,
-    metadata: playlistSortMetadata,
-    sorting: playlistSorting,
-    artistDiscography: {
-      ...artistDiscography,
-      prepareTracks: (tracks, options) => artistDiscography.prepareTracks(tracks, options),
-    },
-    playlists: {
-      ...playlistActions,
-      getFastPlaylistMetadata: uri => getFastPlaylistMetadata(uri),
-      getAlbumCover: async uri => {
-        const result = await GraphQL.Request(GraphQL.Definitions.getAlbum, { uri, locale: "en", offset: 0, limit: 1 });
-        return result.data.albumUnion.coverArt.sources[0].url;
+  const { handleSortAndCreatePlaylist, shuffleAndPlay, convertLocalPlaylistToSpotify } =
+    createPlaylistActionHandlers({
+      Spicetify, services: playlistServices, sources: playlistSources, libraryMetadata,
+      getAllFollowedArtists, fetchAllTrackGenres, artistDiscography, artistCatalogReads,
+      sorting: {
+        deduplicateTracks, applyStandardSort, randomizedEnergyWaveSort, evaluateTasteMatch,
+        energyWaveSort: (tracks, reverse) => energyWaveSort(tracks, 'wave', { reverse }),
       },
-      getUser: () => Platform.UserAPI.getUser(),
-      fetchSourceNameAndArtist, stripSortSuffixes, isDefaultMosaicCover,
-      copyCover: async (id, url) => setPlaylistImage(id, await imageUrlToBase64(url)),
-    },
-    reorder: reorderPlaylist,
-    convertLocalTracks: convertLocalTracksToSpotify,
-    setQueueFromTracks,
-    runDedicatedSort: dedicatedPlaylists.runSort,
-    settings: {
-      storage: localStorage,
-      getTargets: () => ({
-        addToQueue: preferences.addToQueueEnabled, createPlaylist: preferences.createPlaylistAfterSort, sortCurrentPlaylist: preferences.sortCurrentPlaylistEnabled,
-        openAfterSort: preferences.openPlaylistAfterSortEnabled, changeTitleOnCreate: preferences.changeTitleOnCreate, changeTitleOnModify: preferences.changeTitleOnModify, changeDescriptionOnModify: preferences.changeDescriptionOnModify, overwriteCustomDescription: preferences.overwriteCustomDescription,
-      }),
-      isReversed: sortType => !!sortOrderState[sortType],
-      getPreserveDateBehavior: () => preferences.preserveDateBehavior,
-      setPreserveDateBehavior: choice => { preferences.preserveDateBehavior = choice; },
-      getLocalFilesHandling: () => preferences.localFilesHandling,
-      getEnergyWaveShuffle: () => preferences.useEnergyWaveShuffle,
-      getColorSortMode: () => preferences.colorSortMode,
-      readTrash: () => {
-        let songs = {};
-        let artists = {};
-        try {
-          const savedSongs = Spicetify.LocalStorage.get("TrashSongList");
-          const savedArtists = Spicetify.LocalStorage.get("TrashArtistList");
-          if (savedSongs) songs = JSON.parse(savedSongs);
-          if (savedArtists) artists = JSON.parse(savedArtists);
-        } catch {
-          try {
-            songs = JSON.parse(localStorage.getItem("TrashSongList") || "{}");
-            artists = JSON.parse(localStorage.getItem("TrashArtistList") || "{}");
-          } catch {}
-        }
-        return { songs, artists };
-      },
-    },
-    ui: {
-      getPath: () => Platform.History.location.pathname,
-      pushPath: pushPlaylistPath,
-      startProcessing, resetButtons, notify: showNotification,
-      setProgress: setPlaylistActionProgress,
-      showLoader: () => menu.showLoader(),
-      confirmModify: showConfirmationModal,
-      confirmDateAdded: showConfirmationModal,
-      warningIcon,
-      selectExclusionSources: () => new Promise((resolve, reject) => {
-        showChangeSourceModal(
-          "Select Playlists to Exclude", fetchUserLibrary(), sources => resolve(sources || []), {
-            isMultiSelect: true,
-            descriptionText: "Tracks in the selected playlists will be removed from your current list.",
-            onCancel: () => resolve([]),
-          }
-        ).catch(reject);
-      }),
-      showFilterReport: showFilterReportModal,
-    },
-  });
-  const convertLocalPlaylistToSpotify = () => localTrackActions.convertLocalPlaylistToSpotify({
-    getLocalFilesTracks, createPlaylist, addTracksToPlaylist, addPlaylistToLibrary,
-    startProcessing, resetButtons, progress: setPlaylistActionProgress,
-    notify: showNotification, showReport: showConversionReportModal,
-  });
-
+      getFastPlaylistMetadata: uri => getFastPlaylistMetadata(uri), getUser,
+      fetchSourceNameAndArtist, setPlaylistImage, runDedicatedSort: dedicatedPlaylists.runSort,
+      preferences: libraryPreferences, storage: localStorage,
+      ui: { startProcessing, resetButtons, setProgress: setPlaylistActionProgress, showLoader: () => menu.showLoader(), notify: showNotification },
+      confirm: showConfirmationModal, fetchUserLibrary, showChangeSourceModal, reports: playlistReports,
+    });
 
   const likeButton = createLikeButtonFeature({
     storage: localStorage,
@@ -1209,443 +821,52 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     return sortTypeInfo(sortType, preferences.useEnergyWaveShuffle);
   }
 
-  async function handleCustomFilter() {
-    startProcessing();
+  const handleCustomFilter = createCustomFilter({
+    Spicetify, sources: playlistSources, getUser, artistDiscography, libraryMetadata, getAllFollowedArtists,
+    deduplicateTracks, getPlayCountSortValue, randomizedEnergyWaveSort, preview,
+    playlistServices, sourceNames: { fetchSourceNameAndArtist, fetchCleanSourceNameAndArtist },
+    preferences: libraryPreferences, storage: localStorage, saveSettings,
+    ui: {
+      startProcessing, resetButtons, setProgress: setPlaylistActionProgress, showNotification,
+      confirmModify: showConfirmationModal, createKeywordTag, setupKeywordInput,
+      setButtonProcessing: (processing) => menu.setProcessing(processing), closeMenus: () => menu.closeIfOpen(),
+    },
+  });
+  const handlePlaylistAudit = createPlaylistAudit({
+    Spicetify, sources: playlistSources, getUser, storage: localStorage, libraryMetadata,
+    getLibraryAPI: () => Spicetify.Platform?.LibraryAPI,
+    getArtistTracks: artistDiscography.getTracks, fetchCleanSourceNameAndArtist,
+    deduplicateTracks, compareDuplicateKeepers, getCachedTrackMetadata: ids => idb.getMany('trackMetadata', ids),
+    playlists: playlistActions, fetchAllPlaylistItems: fetchAllRawPlaylistItems,
+    createMiniPlayer: createMiniPlayerController, getCurrentTrackUri: preview.getCurrentTrackUri, trackDisplay,
+    likes: {
+      isDirectlyLiked: isTrackDirectlyLiked, isIsrcLiked: isTrackRecordingLiked,
+      setTrackLiked: likeButton.library.setMembership, recordChanges: likeButton.library.recordChanges,
+    },
+    ui: {
+      closeMenus: closeAllMenus, showNotification, confirm: showConfirmationModal,
+      startProcessing, resetButtons, setProgress: setPlaylistActionProgress,
+      exportJsonFile, createTrackRowMenu, createTrackImageObserver,
+    },
+  });
 
-    try {
-        const currentUri = getCurrentUri();
-        if (!currentUri) {
-            resetButtons();
-            showNotification("Please select a playlist or artist first");
-            return;
-        }
+  installLibraryStyles();
 
-        let tracks;
-        let isArtistPage = false;
-
-        if (URI.isPlaylistV1OrV2(currentUri)) {
-            const playlistId = currentUri.split(":")[2];
-            tracks = await getPlaylistTracks(playlistId);
-        } else if (URI.isArtist(currentUri)) {
-            tracks = await artistDiscography.getTracks(currentUri);
-            isArtistPage = true;
-        } else if (isLikedSongsPage(currentUri)) {
-            tracks = await getLikedSongs();
-        } else if (isLocalFilesPage(currentUri)) {
-            tracks = await getLocalFilesTracks();
-        } else if (URI.isAlbum(currentUri)) {
-            const albumId = currentUri.split(":")[2];
-            tracks = await getAlbumTracks(albumId);
-        } else {
-            throw new Error('Invalid playlist or artist page');
-        }
-
-        if (!tracks || tracks.length === 0) {
-            throw new Error('No tracks found');
-        }
-
-        if (isArtistPage) {
-            tracks = await artistDiscography.prepareTracks(tracks);
-        }
-
-        const { convertedTracks, unconvertedCount } = await convertLocalTracksToSpotify(
-            tracks,
-            setPlaylistActionProgress,
-            'strict_remove'
-        );
-
-        if (unconvertedCount > 0) {
-            const plural = unconvertedCount === 1 ? "track" : "tracks";
-            showNotification(`${unconvertedCount} local ${plural} not found on Spotify and were skipped.`, 'warning');
-        }
-
-        if (convertedTracks.length === 0) {
-            throw new Error('No tracks found');
-        }
-        tracks = convertedTracks;
-        menu.setProgress("Loading...");
-
-        const setProgress = setPlaylistActionProgress;
-        const tracksWithFeatures = await prepareFilterTracks(tracks, {
-            isArtistPage,
-            isLocalTrack: (uri) => URI.isLocal(uri),
-            setProgress,
-            fetchCoreMetadata: (uris, onProgress) => fetchCoreMetadataBatch(uris, { onProgress }),
-            refreshTrackAlbumInfo,
-            enrichTracksWithPlayCounts,
-            fetchPopularity: fetchPopularityForMultipleTracks,
-            fetchReleaseDates: (tracks, onProgress) =>
-                processReleaseDatesConcurrently(tracks, onProgress, getTrackDetailsWithReleaseDateForFilter),
-            getBatchTrackStats,
-        });
-
-        setProgress("Opening...");
-        await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 15)));
-
-        await showCustomFilterModal(tracksWithFeatures, currentUri, {
-            uri: URI,
-            storage: localStorage,
-            readSpotifyStorage: (key) => Spicetify.LocalStorage.get(key),
-            columnFormats: cfColumnFormats,
-            saveSettings,
-            setProgress,
-            showNotification,
-            isEnergyWaveShuffleEnabled: () => preferences.useEnergyWaveShuffle,
-            metadata: {
-                getLikedSongs,
-                getLikedIsrcsSet,
-                getAllFollowedArtists,
-                getCachedSpotifyImage: (uri) => {
-                    const cached = getCachedSpotifyImage(uri);
-                    return cached === FALLBACK_COVER_URI ? null : cached;
-                },
-                cacheSpotifyImage: (uri, url) => {
-                    spotifyImageCache.set(uri, { ts: Date.now(), data: url });
-                },
-                fetchCoverArt: async (uri) => {
-                    const details = await GraphQL.Request(GraphQL.Definitions.decorateContextTracks, { uris: [uri] });
-                    const track = details?.data?.tracks?.[0];
-                    return { status: track?.response?.status, sources: track?.albumOfTrack?.coverArt?.sources };
-                },
-                fetchPopularity: (tracks) => fetchPopularityForMultipleTracks(tracks, null),
-                getBatchTrackStats,
-                processTrueReleaseDatesConcurrently,
-                deduplicate: (tracks, onePerArtist) =>
-                    deduplicateTracks(tracks, true, false, undefined, onePerArtist ? 'filterOnePerArtist' : 'deduplicateOnly'),
-                getPlayCountSortValue,
-                getCamelotKey,
-                versionPatterns: {
-                    live: STRICT_LIVE_REGEX,
-                    remix: STRICT_REMIX_REGEX,
-                    acoustic: STRICT_ACOUSTIC_REGEX,
-                    instrumental: STRICT_INSTRUMENTAL_REGEX,
-                },
-            },
-            playback: {
-                getCurrentTrackUri: () => Spicetify.Player.data?.item?.uri || null,
-                createMiniPlayerController,
-                randomizedEnergyWaveSort,
-                shuffleArray,
-            },
-            playlists: {
-                fetchSourceNameAndArtist,
-                fetchCleanSourceNameAndArtist,
-                getMetadata: (uri) => PlaylistAPI.getMetadata(uri),
-                getCurrentUsername: async () => (await Platform.UserAPI.getUser()).username,
-                getModifySettings: () => ({ changeTitleOnModify: preferences.changeTitleOnModify, changeDescriptionOnModify: preferences.changeDescriptionOnModify, overwriteCustomDescription: preferences.overwriteCustomDescription }),
-                getSortName: (sortType) => getSortTypeInfo(sortType).fullName,
-                setQueueFromTracks,
-                setAttributes: (uri, attributes) => PlaylistAPI.setAttributes(uri, attributes),
-                replacePlaylistTracks,
-                refreshCurrentPlaylist,
-                createPlaylist,
-                addTracksToPlaylist: (id, uris) => addTracksToPlaylist(id, uris, { knownEmpty: true }),
-                addPlaylistToLibrary,
-                navigateToPlaylist,
-            },
-            ui: {
-                confirmModify: showConfirmationModal,
-                createKeywordTag,
-                setupKeywordInput,
-                setupDatePicker,
-                getSortArrowSvg,
-                setButtonProcessing: menu.setProcessing,
-                resetButtons,
-                closeMenus: menu.closeIfOpen,
-            },
-            format: {
-                escapeHtml,
-                escapeRegExp,
-                duration: formatDuration,
-                key: formatKey,
-                dateAdded: formatSpotifyDateAdded,
-                parseDateFilterString,
-                compareNullableNumeric,
-            },
-        });
-
-    } catch (error) {
-        console.error("Error in custom filter:", error);
-        showNotification(
-            "An error occurred while preparing the custom filter.",
-            true
-        );
-    } finally {
-        resetButtons();
-    }
-  }
-
-
-  function handlePlaylistAudit(mode: AuditMode) {
-    return auditCurrentView(mode, {
-      uri: URI,
-      source: {
-        getCurrentUri,
-        isLikedSongsPage,
-        isLocalFilesPage,
-        getPlaylistTracks,
-        getArtistTracks: (uri, progress) => artistDiscography.getTracks(uri, { progress }),
-        getAlbumTracks,
-        getLikedSongs,
-        getLocalFiles: getLocalFilesTracks,
-        getUser: () => Platform.UserAPI.getUser(),
-        getPlaylistMetadata: (uri) => PlaylistAPI.getMetadata(uri),
-        getSourceName: async (uri) => (await fetchCleanSourceNameAndArtist(uri)).sourceName,
-      },
-      duplicates: {
-        enrichTracksWithPlayCounts,
-        refreshTrackAlbumInfo,
-        fetchPopularity: (tracks, progress, skipNetwork) =>
-          fetchPopularityForMultipleTracks(tracks, progress, 1, skipNetwork),
-        deduplicate: (tracks, isArtistPage, progress) =>
-          deduplicateTracks(tracks, true, isArtistPage, progress, 'deduplicateOnly'),
-        getCachedTrackMetadata: (ids) => idb.getMany('trackMetadata', ids),
-        getCleanTitle,
-        compareKeepers: compareDuplicateKeepers,
-      },
-      playlists: {
-        createPlaylist,
-        addTracksToPlaylist: (id, uris) => addTracksToPlaylist(id, uris, { knownEmpty: true }),
-        getPlaylistTrackUris: async (uri) => {
-          const rows = await fetchAllRawPlaylistItems(uri, null, undefined, { forceRefresh: true, requireComplete: true });
-          return rows.map((row) => row.uri);
-        },
-        addPlaylistToLibrary,
-        navigateToPlaylist,
-        removeTracksFromPlaylist: (uri, rows) => removeTracksFromPlaylist(uri, rows, { notifyOnFailure: false }),
-        resyncPlaylist: async (uri) => {
-          if (typeof PlaylistAPI.resync === 'function') await PlaylistAPI.resync(uri);
-        },
-        unlikeTracksFromLibrary,
-      },
-      playback: {
-        getCurrentTrackUri: () => Spicetify.Player.data?.item?.uri || null,
-        isPlaying: () => Spicetify.Player.isPlaying?.() || false,
-        play: () => Spicetify.Player.play(),
-        pause: () => Spicetify.Player.pause(),
-        subscribe: (listener) => {
-          Spicetify.Player.addEventListener('onplaypause', listener);
-          Spicetify.Player.addEventListener('songchange', listener);
-          return () => {
-            Spicetify.Player.removeEventListener('onplaypause', listener);
-            Spicetify.Player.removeEventListener('songchange', listener);
-          };
-        },
-        createMiniPlayer: createMiniPlayerController,
-      },
-      likes: {
-        isDirectlyLiked: isTrackDirectlyLiked,
-        isIsrcLiked: isTrackRecordingLiked,
-        setTrackLiked: likeButton.library.setMembership,
-      },
-      ui: {
-        showNotification,
-        confirm: showConfirmationModal,
-        startProcessing,
-        resetButtons,
-        setProgress: setPlaylistActionProgress,
-        escapeHtml,
-        exportJsonFile,
-        createTrackRowMenu,
-        createTrackImageObserver,
-      },
-      trackDisplay,
-      isTrackItemPlayable,
-      storage: localStorage,
-    });
-  }
-
-
-
-
-
-
-
-  const CONFIG = {
-    concurrencyLimit: 20,
-    batchDelay: 200,
-    spotify: {
-      retryAttempts: 3,
-      retryDelay: 1000,
-    }
-  };
-
-  function containsYear(str) {
-    return /(?:19|20)\d{2}|\d{2}s|\d{2}th/.test(str);
-  }
-
-  const styleElement = document.createElement("style");
-  styleElement.innerHTML = `
-    ${spSpinnerLoaderStyle}
-    .boxsmix-font-scope,
-    .boxsmix-font-scope * {
-      font-family: 'SpotifyMixUI', sans-serif !important;
-    }
-    .boxsmix-failed-cell {
-      position: relative;
-      cursor: help;
-      text-decoration: underline;
-      text-decoration-style: dotted;
-      text-decoration-color: var(--spice-subtext);
-      text-underline-offset: 2px;
-    }
-    .boxsmix-tooltip {
-      visibility: hidden;
-      width: max-content;
-      max-width: 300px;
-      background-color: #282828;
-      color: #fff;
-      text-align: center;
-      border-radius: 4px;
-      padding: 6px 10px;
-      position: absolute;
-      z-index: 1;
-      bottom: 125%;
-      left: 50%;
-      transform: translateX(-50%);
-      opacity: 0;
-      transition: opacity 0.2s;
-      font-size: 12px;
-      box-shadow: 0 2px 4px rgba(0,0,0,0.2);
-      pointer-events: none;
-      text-decoration: none;
-      white-space: normal;
-      word-wrap: break-word;
-      line-height: 1.4;
-    }
-    .boxsmix-failed-cell:hover .boxsmix-tooltip {
-      visibility: visible;
-      opacity: 1;
-    }
-    .loader {
-      position: relative;
-      width: 8px;
-      height: 8px;
-      border-radius: 5px;
-      background-color: #b3b3b3;
-      color: #b3b3b3;
-      animation: 0.4s linear 0.2s infinite alternate none running loader;
-    }
-
-    .loader::before,
-    .loader::after {
-      content: "";
-      display: inline-block;
-      position: absolute;
-      top: 0px;
-    }
-
-    .loader::before {
-      left: -15px;
-      width: 8px;
-      height: 8px;
-      border-radius: 5px;
-      background-color: #b3b3b3;
-      color: #b3b3b3;
-      animation: 0.4s ease 0s infinite alternate none running loader;
-    }
-
-    .loader::after {
-      left: 15px;
-      width: 8px;
-      height: 8px;
-      border-radius: 5px;
-      background-color: #b3b3b3;
-      color: #b3b3b3;
-      animation: 0.4s ease 0.4s infinite alternate none running loader;
-    }
-
-    @keyframes loader {
-      0% {
-        background-color: #8d8d8d;
-      }
-      50%,
-      100% {
-        background-color: #cccccc;
-      }
-    }
-    .Button-sc-qlcn5g-0.Button-small-buttonTertiary-useBrowserDefaultFocusStyle {
-      cursor: default;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      gap: 5px;
-    }
-${extraColumnGridStyles}
-${nowPlayingDataStyles}
-${genreTagStyles}
-  `;
-  document.head.appendChild(styleElement);
-
-  async function handlePlaylistAnalysis() {
-    closeAllMenus();
-    const getAlbumMetadata = async (uri: string) => {
-        const res = await GraphQL.Request(GraphQL.Definitions.getAlbum, { uri, locale: "en", offset: 0, limit: 1 });
-        return res.data?.albumUnion;
-    };
-    await analyzeCurrentView({
-        uri: URI,
-        getCurrentUri,
-        startProcessing,
-        resetButtons,
-        storage: localStorage,
-        fallbackCover: topTracksCoverUrl,
-        escapeHtml,
-        getCamelotKey,
-        getVibeScores: calculateTrackVibeScores,
-        vibeDefinitions: VIBE_DEFS,
-        showNotification,
-        showSimpleInputModal,
-        showVibeFilter: showVibeFilterModal,
-        source: {
-            isLikedSongsPage,
-            isLocalFilesPage,
-            getPlaylistTracks,
-            getPlaylistDetails: async (uri) => {
-                const meta = await PlaylistAPI.getMetadata(uri);
-                return { name: meta.name, ownerName: meta.owner?.name || meta.owner?.display_name || "", coverImage: meta.images?.[0]?.url || null };
-            },
-            getLikedSongs,
-            getLocalFiles: getLocalFilesTracks,
-            getArtistTracks: (uri, progress) => artistDiscography.getTracks(uri, { progress }),
-            prepareArtistTracks: (tracks, progress) => artistDiscography.prepareTracks(tracks, { sortType: 'analyzeCurrentView', progress }),
-            getArtistName: async (uri) => (await fetchSourceNameAndArtist(uri)).sourceName,
-            getArtistCover: getArtistImageUrl,
-            getAlbumTracks,
-            getAlbumDetails: async (uri) => {
-                const album = await getAlbumMetadata(uri);
-                return { name: album.name, ownerName: album.artists?.items?.[0]?.profile?.name || "", coverImage: album.coverArt?.sources?.[0]?.url || null };
-            },
-            convertLocalTracks: (tracks, progress) => convertLocalTracksToSpotify(tracks, progress, 'strict_remove'),
-        },
-        metadata: {
-            getDominantColor,
-            getReleaseDates: (tracks, progress) => processReleaseDatesConcurrently(tracks, progress, getTrackDetailsWithReleaseDate),
-            getPlayCounts: enrichTracksWithPlayCounts,
-            getAudioStats: getBatchTrackStats,
-            getArtistImages: async (id) => {
-                const res = await GraphQL.Request(GraphQL.Definitions.queryArtistOverview, {
-                    uri: 'spotify:artist:' + id, locale: "en", includePrerelease: false,
-                });
-                return res.data?.artistUnion?.visuals?.avatarImage?.sources;
-            },
-            getAlbumImages: async (id) => (await getAlbumMetadata('spotify:album:' + id))?.coverArt?.sources,
-            getCachedImage: (key) => spotifyImageCache.get(key)?.data,
-            cacheImage: (key, url) => spotifyImageCache.set(key, { ts: Date.now(), data: url }),
-        },
-        genres: libraryGenres.analysis,
-    }, setPlaylistActionProgress);
-  }
+  const handlePlaylistAnalysis = createPlaylistAnalysis({
+    Spicetify, sources: playlistSources, artistDiscography, fetchSourceNameAndArtist, libraryMetadata,
+    getPlaylistTracksWithArtists,
+    imageCache: spotifyImageCache, cacheImage: cacheSpotifyImage, convertLocalTracksToSpotify,
+    storage: localStorage, genres: libraryGenres.analysis, showVibeFilter: showVibeFilterModal,
+    showNotification, showSimpleInputModal, startProcessing, resetButtons,
+    closeMenus: closeAllMenus, setProgress: setPlaylistActionProgress,
+  });
 
   const menuItems = createMenuItems({
     openMixTools: () => {
       closeAllMenus();
       playlistToolsMenu?.open(menu.button);
     },
-    audit: (mode) => {
-      closeAllMenus();
-      return handlePlaylistAudit(mode);
-    },
+    audit: handlePlaylistAudit,
     openVibeFilter: handleVibeFilter,
     openGenreFilter: handleGenreFilter,
     openGenreSettings: () => {
@@ -1678,21 +899,6 @@ ${genreTagStyles}
     closeLikeOverlays: likeButton.closeOverlays,
     closeColumnSelector: extraColumns.closeSelector,
   });
-  async function shuffleAndPlay(uri: string | null, logMessage: string) {
-    startProcessing();
-    try {
-      await executeShuffleAndPlay(uri);
-    } catch (error) {
-      console.error(logMessage, error);
-      const message = isRecord(error) && typeof error.message === 'string'
-        ? error.message
-        : errorMessage(error);
-      showNotification(message, true);
-    } finally {
-      resetButtons();
-    }
-  }
-
   function closeAllMenus() {
     menu.close();
   }
@@ -1703,56 +909,6 @@ ${genreTagStyles}
 
   function resetButtons() {
     menu.resetButtons();
-  }
-
-  async function unlikeTracksFromLibrary(trackUris, updateProgress: (progress: string) => void = () => {}, batchSize = 100) {
-    if (!Spicetify.Platform?.LibraryAPI?.remove) {
-      throw new Error("LibraryAPI.remove is not available in this Spicetify version.");
-    }
-    const validUris = [...new Set<ClientData>(trackUris.filter(u => typeof u === "string" && u.startsWith("spotify:track:"))) ];
-    if (validUris.length === 0) return { unlikedCount: 0, failedCount: 0 };
-
-    let unlikedCount = 0;
-    let failedCount = 0;
-    const MAX_RETRIES = 3;
-    const DELAY_BETWEEN_BATCHES_MS = 50;
-
-    for (let i = 0; i < validUris.length; i += batchSize) {
-      const batch = validUris.slice(i, i + batchSize);
-      let success = false;
-      let attempt = 0;
-      let delayMs = 400;
-
-      while (!success && attempt < MAX_RETRIES) {
-        try {
-          await Spicetify.Platform.LibraryAPI.remove({ uris: batch });
-          success = true;
-        } catch (err) {
-          attempt++;
-          if (attempt >= MAX_RETRIES) {
-            console.warn(`[BoxsMix] Failed to unlike batch of ${batch.length} tracks:`, err);
-            failedCount += batch.length;
-            break;
-          }
-          await wait(delayMs);
-          delayMs *= 2;
-        }
-      }
-
-      if (success) {
-        unlikedCount += batch.length;
-        likeButton.library.recordChanges(batch.map(uri => ({ uri })), false);
-      }
-
-      const pct = Math.floor(((i + batch.length) / validUris.length) * 100);
-      updateProgress(`Unliking ${Math.min(100, pct)}%`);
-
-      if (i + batchSize < validUris.length) {
-        await wait(DELAY_BETWEEN_BATCHES_MS);
-      }
-    }
-
-    return { unlikedCount, failedCount };
   }
 
   function onPageChange() {

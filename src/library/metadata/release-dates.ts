@@ -61,11 +61,17 @@ type ReleaseCandidate = Pick<
 	album?: (NonNullable<TrackCacheData['album']> & { albumType?: string }) | null
 	discNumber?: number
 }
-type DatedTrack<Track> = Omit<
+type DatedTrack<Track extends ReleaseTrack> = Omit<
 	Track,
 	'releaseDate' | 'trackNumber' | 'discNumber'
-> &
-	Pick<ReleaseTrack, 'releaseDate' | 'trackNumber' | 'discNumber'>
+> & {
+	releaseDate?: ColumnDate
+	trackNumber?: Track['trackNumber'] | TrackPosition
+	discNumber?: Track['discNumber'] | TrackPosition
+}
+type ReleaseDateFetcher<Track extends ReleaseTrack> = (
+	track: Track
+) => Promise<Track | DatedTrack<Track>>
 type OriginalReleaseTrack<Track> = Track & {
 	trueReleaseDate: ColumnDate | undefined
 	trueReleaseDatePrecision?: string | null
@@ -828,12 +834,21 @@ export function createReleaseDates({
 		}
 	}
 
+	function processReleaseDatesConcurrently<Track extends ReleaseTrack>(
+		tracks: Array<Track>,
+		updateProgress?: ProgressCallback,
+		fetchFunction?: ReleaseDateFetcher<Track>
+	): Promise<Array<Track | DatedTrack<Track>>>
+	function processReleaseDatesConcurrently<Track extends ReleaseTrack>(
+		tracks: Array<Track>,
+		updateProgress: ProgressCallback | undefined,
+		fetchFunction: ReleaseDateFetcher<Track> | undefined,
+		isCancelled: () => boolean
+	): Promise<Array<Track | DatedTrack<Track> | undefined>>
 	async function processReleaseDatesConcurrently<Track extends ReleaseTrack>(
 		tracks: Array<Track>,
 		updateProgress?: ProgressCallback,
-		fetchFunction: (
-			track: Track
-		) => Promise<Track | DatedTrack<Track>> = getTrackDetailsWithReleaseDate,
+		fetchFunction: ReleaseDateFetcher<Track> = getTrackDetailsWithReleaseDate,
 		isCancelled = () => false
 	) {
 		const trackIds = [
@@ -967,6 +982,15 @@ export function createReleaseDates({
 		return results
 	}
 
+	function processTrueReleaseDatesConcurrently<Track extends ReleaseTrack>(
+		tracks: Array<Track>,
+		updateProgress?: ProgressCallback
+	): Promise<Array<Track | OriginalReleaseTrack<Track>>>
+	function processTrueReleaseDatesConcurrently<Track extends ReleaseTrack>(
+		tracks: Array<Track>,
+		updateProgress: ProgressCallback | undefined,
+		isCancelled: () => boolean
+	): Promise<Array<Track | OriginalReleaseTrack<Track> | undefined>>
 	async function processTrueReleaseDatesConcurrently<
 		Track extends ReleaseTrack,
 	>(

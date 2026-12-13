@@ -132,7 +132,12 @@ function readMetadataServiceClient(
 	if (client) return client
 }
 
-function getMetadataTransport(platform: MetadataHost['Platform']) {
+export function getSpotifyTransport(
+	platform?: Pick<
+		NonNullable<MetadataHost['Platform']>,
+		'ProductStateAPI' | 'PlayerAPI'
+	> & { Transport?: unknown }
+) {
 	const productTransport = platform?.ProductStateAPI?.productStateApi?.transport
 	if (productTransport) return productTransport
 	const transport = platform?.Transport
@@ -233,7 +238,7 @@ export function createSpotifyMetadataClient(Spicetify: MetadataHost) {
 			)
 			if (!MetadataService) return null
 
-			const transport = getMetadataTransport(plat)
+			const transport = getSpotifyTransport(plat)
 			if (!transport) return null
 			metadataServiceClient = new MetadataService(transport)
 		} catch (e) {

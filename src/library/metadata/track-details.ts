@@ -23,8 +23,8 @@ type TrackForDetails = Pick<
 }
 type AlbumInfoFields = Pick<
 	TrackForDetails,
-	'albumType' | 'album_type' | 'releaseDate' | '_hasAccurateType'
->
+	'releaseDate' | '_hasAccurateType'
+> & { albumType: string; album_type: string }
 type PopularityFields = Pick<
 	TrackForDetails,
 	'popularity' | 'releaseDate' | 'albumName' | 'explicit'
@@ -141,10 +141,12 @@ export function createTrackDetails({
 				Spicetify.URI.isLocal(track.uri) ||
 				!track.uri.startsWith('spotify:track:')
 			) {
-				track.albumType = 'album'
-				track.album_type = 'album'
+				const result = Object.assign(track, {
+					albumType: 'album',
+					album_type: 'album',
+				})
 				if (nested?.album) nested.album.album_type = 'album'
-				return track
+				return result
 			}
 
 			const fallbackType =
@@ -193,10 +195,12 @@ export function createTrackDetails({
 				return result
 			}
 
-			track.albumType = fallbackType
-			track.album_type = fallbackType
+			const result = Object.assign(track, {
+				albumType: fallbackType,
+				album_type: fallbackType,
+			})
 			if (nested?.album) nested.album.album_type = fallbackType
-			return track
+			return result
 		})
 	}
 

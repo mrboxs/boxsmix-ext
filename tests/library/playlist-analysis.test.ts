@@ -15,6 +15,7 @@ import {
 	rankAnalysisArtists,
 } from '../../src/library/playlist-analysis/statistics.ts'
 import type { AnalysisTrack } from '../../src/library/playlist-analysis/types.ts'
+import { createPlaylistTrackSources } from '../../src/library/track-sources/playlists.ts'
 
 const artistA = 'spotify:artist:a'
 const artistB = 'spotify:artist:b'
@@ -123,7 +124,14 @@ test('analysis counts repeated rows and keeps partial audio keys separate from f
 test('analysis reports absent statistics for a playlist with only partial metadata', () => {
 	const stats = calculateAnalysisStatistics(
 		1,
-		[{ ...second, releaseDate: 0 }],
+		[
+			{
+				...second,
+				artistUris: [null, artistB],
+				track: { ...second.track, artists: [] },
+				releaseDate: 0,
+			},
+		],
 		[],
 		{
 			second: { tempo: 98, key_raw: 5, mode: 1, camelot: '7B' },
@@ -141,6 +149,56 @@ test('analysis reports absent statistics for a playlist with only partial metada
 		timelinePoints: [],
 		camelotCounts: { '7B': 1 },
 	})
+	expect(
+		rankAnalysisArtists(stats.artistStats, 'playlist', {
+			name: 'Playlist',
+			ownerName: '',
+			coverImage: null,
+		})
+	).toEqual([{ id: 'b', name: 'B', count: 1, totalPlays: 0 }])
+})
+
+test('analysis keeps a comma in a credited artist name across the playlist loader', async () => {
+	const { getPlaylistTracksWithArtists } = createPlaylistTrackSources({
+		uriApi: {
+			isLocal: () => false,
+			isPlaylistV1OrV2: (uri) => uri.startsWith('spotify:playlist:'),
+		},
+		readPlaylistContents: () =>
+			Promise.resolve({
+				items: [
+					{
+						uri: 'spotify:track:second',
+						name: 'Second track',
+						album: {},
+						duration: { milliseconds: 120000 },
+						artists: [
+							{ uri: 'spotify:artist:tyler', name: 'Tyler, The Creator' },
+							{ uri: null, name: '  ' },
+						],
+					},
+				],
+			}),
+		readRootlistItems: () => Promise.resolve([]),
+		notify: vi.fn(),
+	})
+	const tracks = await getPlaylistTracksWithArtists('playlist')
+	const stats = calculateAnalysisStatistics(
+		1,
+		tracks,
+		tracks.map((track) => ({ ...track, playCount: 10 })),
+		{},
+		{ getVibeScores: () => ({}), getCamelotKey: () => null }
+	)
+	expect(
+		rankAnalysisArtists(stats.artistStats, 'playlist', {
+			name: 'Playlist',
+			ownerName: '',
+			coverImage: null,
+		})
+	).toEqual([
+		{ id: 'tyler', name: 'Tyler, The Creator', count: 1, totalPlays: 10 },
+	])
 })
 
 test('metadata progress combines the four fetches and excludes local audio IDs', async () => {

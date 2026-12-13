@@ -748,6 +748,11 @@ export function createTrackPreview(
 		createTrackRowMenu,
 		createTrackImageObserver,
 		getCachedSpotifyImage,
+		getCurrentTrackUri: () =>
+			firstNonempty(Spicetify.Player.data?.item?.uri) ?? null,
+		cacheSpotifyImage: (key: string, url: string) => {
+			spotifyImageCache.set(key, { ts: Date.now(), data: url })
+		},
 		createMiniPlayerController,
 	}
 }

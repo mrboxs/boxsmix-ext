@@ -19,7 +19,10 @@ type RootlistItem = {
 	name?: string
 	items?: ReadonlyArray<RootlistItem | null> | null
 }
-type PlaylistLoadOptions = Partial<SourceLoadOptions> & { silent?: boolean }
+type PlaylistLoadOptions = Partial<SourceLoadOptions> & {
+	silent?: boolean
+	includeArtists?: boolean
+}
 type PlaylistSourceDependencies = {
 	uriApi: Pick<BoxsmixHost['URI'], 'isLocal' | 'isPlaylistV1OrV2'>
 	readPlaylistContents: (uri: string) => Promise<SourceContents>
@@ -29,7 +32,8 @@ type PlaylistSourceDependencies = {
 
 function formatPlaylistTrack(
 	row: TrackSourceRow & { uri: string },
-	isLocal: boolean
+	isLocal: boolean,
+	includeArtists = false
 ) {
 	const { uri, uid, album } = row
 	if (!album || !row.artists || row.duration == null) {
@@ -66,6 +70,12 @@ function formatPlaylistTrack(
 		is_playable: isPlayable,
 		track: {
 			album: { id: album.uri ? album.uri.split(':')[2] : null },
+			...(includeArtists && {
+				artists: artists.map((artist) => ({
+					...artist,
+					name: artist.name ?? '',
+				})),
+			}),
 			name,
 			duration_ms: durationMs,
 			id: isLocal ? uri : uri.split(':')[2],
@@ -119,7 +129,9 @@ export function createPlaylistTrackSources({
 					const local = uriApi.isLocal(row.uri)
 					if (!row.uri.startsWith('spotify:track:') && !local) continue
 					try {
-						tracks.push(formatPlaylistTrack(row, local))
+						tracks.push(
+							formatPlaylistTrack(row, local, options?.includeArtists)
+						)
 					} catch {
 						if (!options?.isCancelled?.() && !options?.silent) {
 							notify('Error processing some tracks. Please try again.', true)
@@ -203,7 +215,13 @@ export function createPlaylistTrackSources({
 		}
 	}
 
-	return { getPlaylistTracks, getTracksFromFolder } satisfies Pick<
+	const sources = {
+		getPlaylistTracks,
+		getTracksFromFolder,
+		getPlaylistTracksWithArtists: (idOrUri: string) =>
+			getPlaylistTracks(idOrUri, { includeArtists: true }),
+	}
+	return sources satisfies Pick<
 		PlaylistSources,
 		'getPlaylistTracks' | 'getTracksFromFolder'
 	>

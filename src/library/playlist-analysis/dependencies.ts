@@ -2,6 +2,7 @@ import type { NumberSettingsDialogOptions } from '../ui/dialog-options.ts'
 import type { VibeScores, VibeSource, VibeTrack } from '../vibe-filter/types.ts'
 import type { BoxsmixHost } from '../../spotify/host.ts'
 import type { ArtistGenreRead } from '../artist-genres.ts'
+import type { ArtistTrack } from '../artist-discography/tracks.ts'
 import type { ProgressCallback } from '../batch.ts'
 import type { AnalysisStorage } from './settings.ts'
 import type {
@@ -38,7 +39,9 @@ export type AnalysisMetadataDependencies = {
 
 export type AnalysisGenreDependencies = {
 	isLocal: (uri: string) => boolean
-	getArtistUris: (track: AnalysisTrack) => Array<string>
+	getArtistUris: (
+		track: AnalysisTrack
+	) => ReadonlyArray<string | null | undefined>
 	variousArtistsUri: string
 	minSpotifyTrackGenreScore: number
 	loadTrackGenreFilter: () => Promise<(name: string) => boolean>
@@ -97,8 +100,6 @@ export type AnalysisModalDependencies = {
 	) => Promise<unknown>
 }
 
-type ArtistSourceTrack = AnalysisTrack & { uri: string }
-
 export type PlaylistAnalysisDependencies = AnalysisModalDependencies & {
 	uri: Pick<BoxsmixHost['URI'], 'isAlbum' | 'isArtist' | 'isPlaylistV1OrV2'>
 	source: {
@@ -111,9 +112,9 @@ export type PlaylistAnalysisDependencies = AnalysisModalDependencies & {
 		getArtistTracks: (
 			uri: string,
 			progress: AnalysisProgress
-		) => Promise<Array<ArtistSourceTrack>>
+		) => Promise<Array<ArtistTrack>>
 		prepareArtistTracks: (
-			tracks: Array<ArtistSourceTrack>,
+			tracks: Array<ArtistTrack>,
 			progress: AnalysisProgress
 		) => Promise<Array<AnalysisTrack>>
 		getArtistName: (uri: string) => Promise<string>

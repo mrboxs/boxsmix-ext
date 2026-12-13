@@ -39,7 +39,9 @@ export type CustomFilterDependencies = FilterActionDependencies & {
 			onePerArtist: boolean
 		) => Promise<{ unique: Array<FilterTrack> }>
 		getPlayCountSortValue: (track: FilterTrack) => number | null
-		getCamelotKey: (features: FilterAudioFeatures | undefined) => string | null
+		getCamelotKey: (
+			features: FilterAudioFeatures | null | undefined
+		) => string | null
 		versionPatterns: {
 			live: RegExp
 			remix: RegExp
@@ -94,14 +96,14 @@ export type CustomFilterDependencies = FilterActionDependencies & {
 		closeMenus: () => void
 	}
 	format: {
-		escapeHtml: (text: string | undefined) => string
+		escapeHtml: (text: string | null | undefined) => string
 		escapeRegExp: (text: string) => string
 		duration: (ms: number | undefined) => string
 		key: (
 			key: number | null,
 			mode: number | null | undefined,
 			format: string,
-			rawCamelot?: string
+			rawCamelot?: string | null
 		) => string
 		dateAdded: (timestamp: string | null | undefined) => string
 		parseDateFilterString: (

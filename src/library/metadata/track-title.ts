@@ -74,3 +74,17 @@ export function getNormalizedTitle(rawTitle: string | null | undefined) {
 		.replace(/\s+/g, ' ')
 		.trim()
 }
+
+const STRICT_VERSION_REGEX_STR = '(?:\\(|\\[|-).*?\\b'
+export const trackVersionPatterns = {
+	live: new RegExp(STRICT_VERSION_REGEX_STR + 'live\\b.*?(?:\\)|\\]|$)', 'i'),
+	remix: new RegExp(STRICT_VERSION_REGEX_STR + 'remix\\b.*?(?:\\)|\\]|$)', 'i'),
+	acoustic: new RegExp(
+		STRICT_VERSION_REGEX_STR + 'acoustic\\b.*?(?:\\)|\\]|$)',
+		'i'
+	),
+	instrumental: new RegExp(
+		STRICT_VERSION_REGEX_STR + 'instrumental\\b.*?(?:\\)|\\]|$)',
+		'i'
+	),
+}

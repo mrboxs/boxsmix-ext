@@ -63,7 +63,7 @@ function readSavedMap(readJson: () => string | null | undefined): Record<string,
 }
 
 function getFeature(track: FilterTrack, key: string) {
-    const features: Record<string, number | string | null | undefined> | undefined = track.features;
+    const features: Record<string, number | string | null | undefined> | null | undefined = track.features;
     return features?.[key];
 }
 
@@ -213,7 +213,7 @@ export async function showCustomFilterModal(
 
         let isTrashed = false;
         if (trashSongsMap[track.uri]) isTrashed = true;
-        if (!isTrashed && track.artistUris?.some(uri => trashArtistsMap[uri])) isTrashed = true;
+        if (!isTrashed && track.artistUris?.some(uri => uri && trashArtistsMap[uri])) isTrashed = true;
         track.isTrashed = isTrashed;
         track.trashedStr = isTrashed ? 'Yes' : 'No';
 
@@ -1131,7 +1131,7 @@ export async function showCustomFilterModal(
                 }
 
                 if (!track.isRemovedByStatus && cfFollowedMode !== 'all') {
-                    const trackArtistIds = track.artistUris?.map(uri => uri.split(':')[2])
+                    const trackArtistIds = track.artistUris?.map(uri => uri?.split(':')[2])
                         ?? track.artists?.map(artist => firstNonempty(artist.id, artist.uri?.split(':')[2]))
                         ?? [];
 
@@ -1142,7 +1142,7 @@ export async function showCustomFilterModal(
 
                 if (!track.isRemovedByStatus && cfRemoveTrashed) {
                     if (trashSongsMap[track.uri]) track.isRemovedByStatus = true;
-                    if (!track.isRemovedByStatus && track.artistUris?.some(uri => trashArtistsMap[uri])) track.isRemovedByStatus = true;
+                    if (!track.isRemovedByStatus && track.artistUris?.some(uri => uri && trashArtistsMap[uri])) track.isRemovedByStatus = true;
                 }
             }
         });
@@ -1972,8 +1972,9 @@ export async function showCustomFilterModal(
 
     const uniqueArtistNames = new Set<string>();
     tracks.forEach(t => {
-        if (t.artists) t.artists.forEach(a => uniqueArtistNames.add(a.name));
-        else if (t.artistName) uniqueArtistNames.add(t.artistName);
+        if (t.artists) {
+            t.artists.forEach(a => { if (a.name) uniqueArtistNames.add(a.name); });
+        } else if (t.artistName) uniqueArtistNames.add(t.artistName);
         else if (t.allArtists) t.allArtists.split(",").forEach(a => uniqueArtistNames.add(a.trim()));
     });
     const autocompleteArtists = Array.from(uniqueArtistNames).filter(Boolean);

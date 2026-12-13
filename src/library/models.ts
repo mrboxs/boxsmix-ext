@@ -52,7 +52,7 @@ export type SortTrack = {
 	allArtists?: string
 	artistUris?: Array<string>
 	albumId?: string
-	albumName?: string
+	albumName?: string | null
 	albumType?: string
 	album_type?: string
 	popularity?: number | null
@@ -62,7 +62,7 @@ export type SortTrack = {
 	trackNumber?: TrackPosition
 	discNumber?: TrackPosition
 	addedAt?: string | null
-	explicit?: boolean
+	explicit?: boolean | null
 	is_playable?: boolean
 	durationMs?: number
 	_hasAccurateType?: boolean

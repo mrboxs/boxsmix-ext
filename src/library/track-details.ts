@@ -17,12 +17,16 @@ type Playability = {
 }
 export type TrackIsrcMetadata = { external_ids?: { isrc?: string | null } }
 
-export type DisplayTrack = Omit<SortTrack, 'track' | 'playcount'> &
+export type DisplayTrack = Omit<
+	SortTrack,
+	'track' | 'playcount' | 'artistUris'
+> &
 	Playability &
 	TrackIsrcMetadata & {
 		albumUri?: string | null
 		album?: Album
 		artists?: Array<Artist>
+		artistUris?: Array<string | null | undefined>
 		durationMilis?: number
 		isrc?: string | null
 		playcount?: number | string | null
