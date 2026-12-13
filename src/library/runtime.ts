@@ -1,4 +1,5 @@
 import { BOXSMIX_ICON } from '../icon.ts';
+import { formatKey, getCamelotKey, getCamelotSortValue } from '../spotify/camelot.ts';
 import { playlistToolsMenu } from '../playlist/playlist-tools-menu.ts';
 import topTracksCoverUrl from '../../assets/base-covers/top.jpg';
 import { boxsmixApi, requestBackend } from './backend.ts';
@@ -223,44 +224,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     const minutes = Math.floor(totalSeconds / 60);
     const seconds = totalSeconds % 60;
     return `${minutes}:${String(seconds).padStart(2, '0')}`;
-  }
-
-  function formatKey(key, mode, format, rawCamelot?) {
-    if (format === 'camelot' && rawCamelot) return rawCamelot;
-    if (key === null || key === -1 || isNaN(key) || mode === null || isNaN(mode)) return '―';
-
-    const pitchClasses = ["C", "C♯/D♭", "D", "D♯/E♭", "E", "F", "F♯/G♭", "G", "G♯/A♭", "A", "A♯/B♭", "B"];
-
-    const camelotMap = [
-        { major: '8B', minor: '5A' }, { major: '3B', minor: '12A' }, { major: '10B', minor: '7A' },
-        { major: '5B', minor: '2A' }, { major: '12B', minor: '9A' }, { major: '7B', minor: '4A' },
-        { major: '2B', minor: '11A' }, { major: '9B', minor: '6A' }, { major: '4B', minor: '1A' },
-        { major: '11B', minor: '8A' }, { major: '6B', minor: '3A' }, { major: '1B', minor: '10A' }
-    ];
-
-    const openKeyMap = [
-        { major: '1d', minor: '10m' }, { major: '8d', minor: '5m' }, { major: '3d', minor: '12m' },
-        { major: '10d', minor: '7m' }, { major: '5d', minor: '2m' }, { major: '12d', minor: '9m' },
-        { major: '7d', minor: '4m' }, { major: '2d', minor: '11m' }, { major: '9d', minor: '6m' },
-        { major: '4d', minor: '1m' }, { major: '11d', minor: '8m' }, { major: '6d', minor: '3m' }
-    ];
-
-    const standardKey = mode === 0 ? `${pitchClasses[key]}m` : pitchClasses[key];
-    const camelotKey = rawCamelot || (mode === 1 ? camelotMap[key].major : camelotMap[key].minor);
-
-    switch (format) {
-        case 'camelot':
-            return camelotKey;
-        case 'openkey':
-            return mode === 1 ? openKeyMap[key].major : openKeyMap[key].minor;
-        case 'full_name':
-            return `${pitchClasses[key]} ${mode === 1 ? 'Major' : 'Minor'}`;
-        case 'standard_camelot':
-             return `${standardKey} (${camelotKey})`;
-        case 'standard':
-        default:
-            return standardKey;
-    }
   }
 
   function formatSpotifyDateAdded(timestamp) {
@@ -3785,34 +3748,6 @@ ${genreTagStyles}
       );
   }
 
-
-  const KEY_TO_CAMELOT_MAP = {
-    "B": "1B", "F♯/G♭": "2B", "C♯/D♭": "3B", "G♯/A♭": "4B", "D♯/E♭": "5B",
-    "A♯/B♭": "6B", "F": "7B", "C": "8B", "G": "9B", "D": "10B", "A": "11B", "E": "12B",
-    "G♯/A♭m": "1A", "D♯/E♭m": "2A", "A♯/B♭m": "3A", "Fm": "4A", "Cm": "5A",
-    "Gm": "6A", "Dm": "7A", "Am": "8A", "Em": "9A", "Bm": "10A", "F♯/G♭m": "11A", "C♯/D♭m": "12A"
-  };
-
-  function getCamelotKey(features) {
-      if (!features) return null;
-      let camelotKey = features.camelot;
-      if (!camelotKey && (features.key_raw !== undefined && features.key_raw !== -1 && features.mode !== undefined)) {
-          const pitchClasses = ["C", "C♯/D♭", "D", "D♯/E♭", "E", "F", "F♯/G♭", "G", "G♯/A♭", "A", "A♯/B♭", "B"];
-          const keyName = pitchClasses[features.key_raw];
-          const modeSuffix = features.mode === 0 ? 'm' : '';
-          camelotKey = KEY_TO_CAMELOT_MAP[keyName + modeSuffix] || KEY_TO_CAMELOT_MAP[keyName] || null;
-      }
-      return camelotKey;
-  }
-
-  function getCamelotSortValue(features) {
-      const camelot = getCamelotKey(features);
-      if (!camelot) return null;
-      const num = parseInt(camelot, 10);
-      if (isNaN(num)) return null;
-      const isB = camelot.slice(-1).toUpperCase() === 'B';
-      return num * 2 + (isB ? 1 : 0);
-  }
 
   function startProcessing(buttonText = null) {
       menuButtons.forEach((btn) => {

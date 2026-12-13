@@ -1,4 +1,5 @@
 import * as Effect from 'effect/Effect'
+import { getCamelotKey } from './camelot.ts'
 import { readField, readVarint } from './protobuf.ts'
 import type { LocalStorageAPI, Spicetify } from './spicetify.ts'
 import { isRecord, readJSON, saveJSON } from './storage.ts'
@@ -22,7 +23,6 @@ const DESCRIPTOR_GENRE = 1
 const MAX_GENRES = 3
 const CAMELOT = /^(?:[1-9]|1[0-2])[AB]$/
 const NOTES = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B']
-const CAMELOT_MAJOR = [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1]
 const decoder = new TextDecoder()
 
 export const isTrackUri = (uri: string) => /^spotify:track:[\da-z]+$/i.test(uri)
@@ -66,12 +66,10 @@ function analyzedAudio(value: unknown): AudioMetadata {
 		return { bpm }
 	}
 	const minor = mode === 0
-	// The A and B rings use the same number for relative minor and major.
-	const relativeMajor = (key + (minor ? 3 : 0)) % NOTES.length
 	return {
 		bpm,
 		key: `${NOTES[key]} ${minor ? 'minor' : 'major'}`,
-		camelot: `${CAMELOT_MAJOR[relativeMajor]}${minor ? 'A' : 'B'}`,
+		camelot: getCamelotKey({ key_raw: key, mode }) ?? undefined,
 	}
 }
 
