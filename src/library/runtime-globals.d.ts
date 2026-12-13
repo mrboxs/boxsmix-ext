@@ -5,14 +5,9 @@ declare global {
 	interface HTMLElement {
 		_cleanup?: () => void
 		_closeImmediate?: () => void
-		_resetHoverState?: () => void
-		_syncFromState?: () => void
 		_updateTag?(name: string, disabled?: boolean): void
 		_anchor?: HTMLElement
-		_activeSubMenuParent?: HTMLElement
-		_submenu?: HTMLElement
 		_dropdown?: HTMLElement
-		_tooltip?: HTMLElement
 		_tip?: HTMLElement
 		_triggerBtn?: HTMLElement
 		cleanup?: () => void
@@ -21,10 +16,6 @@ declare global {
 	}
 
 	interface Window {
-		mainMenuAbortController?: AbortController
-		rspackChunk?: ClientData
-		rspackChunkclient_web?: ClientData
-		webpackChunkclient_web?: ClientData
 		protobuf?: ClientData
 	}
 }

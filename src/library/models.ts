@@ -101,6 +101,6 @@ export type SortMenuItem = {
 	hasInnerPlayButton?: boolean
 	hasSettingsButton?: boolean
 	isSetting?: boolean
-	onClick?(event: MouseEvent): void | Promise<void>
-	onSettingsClick?(event: MouseEvent): void | Promise<void>
+	onClick?: (event: MouseEvent) => void | Promise<void>
+	onSettingsClick?: (event: MouseEvent) => void | Promise<void>
 }

@@ -1,5 +1,5 @@
-import { BOXSMIX_ICON } from '../icon.ts';
 import { formatKey, getCamelotKey, getCamelotSortValue } from '../spotify/camelot.ts';
+import { isRecord } from '../spotify/storage.ts';
 import { playlistToolsMenu } from '../playlist/playlist-tools-menu.ts';
 import topTracksCoverUrl from '../../assets/base-covers/top.jpg';
 import { boxsmixApi, requestBackend } from './backend.ts';
@@ -8,19 +8,16 @@ import { createChatController } from './chat/controller.ts';
 import { getBoxsmixChatIdentity } from './chat/identity.ts';
 import { createAndInitializeChatPanel } from './chat/panel.ts';
 import { request, startBoxsmixScheduler, wait } from './effects.ts';
-import { createPlaylistIconSvg, genreFilterIconSvg, settingsSvg } from './icons.ts';
-import { customFilterIconSvg } from './custom-filter/icons.ts';
 import { showCustomFilterModal } from './custom-filter/modal.ts';
 import { prepareFilterTracks } from './custom-filter/tracks.ts';
 import type { BoxsmixHost } from '../spotify/host.ts';
-import type { BoxsmixStoreValues, GenreSource, SortMenuItem } from './models.ts';
+import type { BoxsmixStoreValues, GenreSource } from './models.ts';
 import type { ClientData } from '../spotify/host.ts';
 import { createLikeButtonFeature } from './like-button/controller.ts';
 import { createLikeButtonSpotify } from './like-button/spotify.ts';
 import { likeWrapperSelector } from './like-button/styles.ts';
 import { createExtraColumns } from './extra-columns/controller.ts';
 import { createExtraColumnMetadataCache } from './extra-columns/metadata-cache.ts';
-import { COLUMN_SELECTOR_ID } from './extra-columns/selector.ts';
 import { extraColumnGridStyles } from './extra-columns/styles.ts';
 import { analyzeCurrentView } from './playlist-analysis/controller.ts';
 import { auditCurrentView } from './playlist-audit/controller.ts';
@@ -41,12 +38,12 @@ import { createPlaylistQueue } from './playlist-actions/queue.ts';
 import { createPlaylistReorder } from './playlist-actions/reorder.ts';
 import { createShuffleAndPlay, getShuffleArtistTracks } from './playlist-actions/shuffle.ts';
 import { shuffleArray } from './shuffle.ts';
-import { GROUPING_SORT_TYPES, getSortTypeInfo as sortTypeInfo } from './playlist-actions/sort-types.ts';
+import { getSortTypeInfo as sortTypeInfo } from './playlist-actions/sort-types.ts';
 import { compareNullableNumeric, createStandardSort } from './playlist-actions/standard-sort.ts';
 import { createCustomSchedulePicker, SCHEDULER_INTERVAL_MINUTES } from './playlist-schedule.ts';
 import { createSettingsBackupFeature } from './settings-backup/controller.ts';
 import { createNotificationHistory } from './settings-backup/notification-history.ts';
-import { createLibraryPreferences, sortReverseKey, STORAGE_KEY_GENRE_FILTER_SOURCES } from './settings-backup/preferences.ts';
+import { createLibraryPreferences, STORAGE_KEY_GENRE_FILTER_SOURCES } from './settings-backup/preferences.ts';
 import { createSettingsStorage } from './settings-backup/storage.ts';
 import { createGenreBlacklist } from './genre-blacklist/controller.ts';
 import { createGenreTags } from './genre-tags/controller.ts';
@@ -65,6 +62,12 @@ import { createGenreFilter } from './genre-filter/controller.ts';
 import { createGenreFilterSettings } from './genre-filter/settings.ts';
 import { createTrackPreview } from './ui/track-preview.ts';
 import { createPlaylistReports } from './playlist-actions/reports.ts';
+import { errorMessage } from './playlist-actions/types.ts';
+import { createContextMenuToggle, createShuffleContextMenu } from './menu/context-menu.ts';
+import { createLibraryMenu } from './menu/controller.ts';
+import { getSortArrowSvg, parseAndResizeIcon, settingsIconSvg } from './menu/icons.ts';
+import { createMenuItems } from './menu/items.ts';
+import { getNativeMenuTextColor } from './menu/theme.ts';
 
 import { createGenreCatalog } from './genres/catalog.ts';
 import { createLibraryGenres } from './genres/services.ts';
@@ -97,15 +100,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const STRICT_REMIX_REGEX = new RegExp(STRICT_VERSION_REGEX_STR + "remix\\b.*?(?:\\)|\\]|$)", "i");
   const STRICT_ACOUSTIC_REGEX = new RegExp(STRICT_VERSION_REGEX_STR + "acoustic\\b.*?(?:\\)|\\]|$)", "i");
   const STRICT_INSTRUMENTAL_REGEX = new RegExp(STRICT_VERSION_REGEX_STR + "instrumental\\b.*?(?:\\)|\\]|$)", "i");
-  let isProcessing = false;
-  let isMenuOpen = false;
-  let areSubMenusCreated = false;
-  let activeSubMenuParent = null;
-  let isAdjustingStyle = false;
-
-  let updateDebounceTimeout;
-
-  let shuffleContextMenuItem = null;
+  const toggleContextMenuItem = createContextMenuToggle(() => ({
+    React, ReactComponent: Spicetify.ReactComponent,
+    ContextMenu: Spicetify.ContextMenu, SVGIcons: Spicetify.SVGIcons,
+  }));
 
   const genreCatalog = createGenreCatalog(preferences);
   const {
@@ -120,7 +118,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const shoutboxCache = new Map();
 
   const spotifyImageCache = new Map();
-  let cachedNativeMenuStyles = null;
 
   const CACHE_EXPIRE_SHOUTBOX = 60 * 60 * 1000;
 
@@ -129,13 +126,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   registerLibraryGraphqlDefinitions(GraphQL);
   const { getTopItems, getAllFollowedArtists, getRecentlyPlayedTracks } = createLibraryReads({ GraphQL, Platform });
 
-  const sortIconSvg = `<svg width="22px" height="22px" viewBox="0 0 24 24" fill="none"><path d="M13 12H21M13 8H21M13 16H21M6 7V17M6 17L3 14M6 17L9 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const quickFiltersIconSvg = `<svg width="22px" height="21px" viewBox="0 0 24 24" fill="none"><path d="M21 6H19M21 12H16M21 18H16M7 20V13.5612C7 13.3532 7 13.2492 6.97958 13.1497C6.96147 13.0615 6.93151 12.9761 6.89052 12.8958C6.84431 12.8054 6.77934 12.7242 6.64939 12.5617L3.35061 8.43826C3.22066 8.27583 3.15569 8.19461 3.10948 8.10417C3.06849 8.02393 3.03853 7.93852 3.02042 7.85026C3 7.75078 3 7.64677 3 7.43875V5.6C3 5.03995 3 4.75992 3.10899 4.54601C3.20487 4.35785 3.35785 4.20487 3.54601 4.10899C3.75992 4 4.03995 4 4.6 4H13.4C13.9601 4 14.2401 4 14.454 4.10899C14.6422 4.20487 14.7951 4.35785 14.891 4.54601C15 4.75992 15 5.03995 15 5.6V7.43875C15 7.64677 15 7.75078 14.9796 7.85026C14.9615 7.93852 14.9315 8.02393 14.8905 8.10417C14.8443 8.19461 14.7793 8.27583 14.6494 8.43826L11.3506 12.5617C11.2207 12.7242 11.1557 12.8054 11.1095 12.8958C11.0685 12.9761 11.0385 13.0615 11.0204 13.1497C11 13.2492 11 13.3532 11 13.5612V17L7 20Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`;
-  const dynamicPlaylistIconSvg = `<svg width="22px" height="21px" viewBox="0 0 24 24" fill="none"><path fill="none" d="M5.06152 12C5.55362 8.05369 8.92001 5 12.9996 5C17.4179 5 20.9996 8.58172 20.9996 13C20.9996 17.4183 17.4179 21 12.9996 21H8M13 13V9M11 3H15M3 15H8M5 18H10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const analyzeIconSvg = `<svg width="22px" height="22px" viewBox="0 0 24 24" fill="none"><path fill="none" d="M3 12H7L9 19L12 5L15 17L17 12H21" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const shuffleIconSvg = `<svg width="22px" height="22px" viewBox="0 0 24 24" fill="none"><path fill="none" d="M18 4L21 7M21 7L18 10M21 7H17C16.0707 7 15.606 7 15.2196 7.07686C13.6329 7.39249 12.3925 8.63288 12.0769 10.2196C12 10.606 12 11.0707 12 12C12 12.9293 12 13.394 11.9231 13.7804C11.6075 15.3671 10.3671 16.6075 8.78036 16.9231C8.39397 17 7.92931 17 7 17H3M18 20L21 17M21 17L18 14M21 17H17C16.0707 17 15.606 17 15.2196 16.9231C15.1457 16.9084 15.0724 16.8917 15 16.873M3 7H7C7.92931 7 8.39397 7 8.78036 7.07686C8.85435 7.09158 8.92758 7.1083 9 7.12698" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const convertToSpotifyIconSvg = `<svg width="22px" height="22px" viewBox="0 0 24 24" fill="none"><path fill="none" d="M12 9.5V15.5M9 12.5H15M8.4 19C5.41766 19 3 16.6044 3 13.6493C3 11.2001 4.8 8.9375 7.5 8.5C8.34694 6.48637 10.3514 5 12.6893 5C15.684 5 18.1317 7.32251 18.3 10.25C19.8893 10.9449 21 12.6503 21 14.4969C21 16.9839 18.9853 19 16.5 19L8.4 19Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const settingsIconSvg = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM12.9 3.06C12.7 3 12.47 3 12 3s-.7 0-.9.06c-.31.09-.57.27-.77.52-.13.16-.21.38-.39.81-.25.62-.94.94-1.57.73l-.57-.19c-.4-.14-.6-.2-.8-.22-.29-.02-.58.05-.83.2-.18.1-.33.25-.63.55-.32.32-.48.48-.58.66-.15.27-.21.58-.18.89.02.21.1.42.27.84.27.66 0 1.41-.6 1.77l-.28.17c-.42.25-.63.38-.79.55-.14.16-.24.34-.3.54-.07.22-.07.47-.07.97 0 .59 0 .89.09 1.14.09.22.22.42.4.58.2.18.47.29 1.02.51.55.22.84.83.65 1.4l-.22.65c-.15.44-.22.67-.23.89-.01.26.05.52.18.75.1.2.27.36.6.7.33.33.5.5.69.6.23.13.49.19.76.18.22-.01.44-.08.89-.23l.52-.17c.64-.21 1.33.11 1.58.73.17.43.26.65.39.81.2.25.46.43.77.52.2.06.43.06.9.06s.7 0 .9-.06c.31-.09.57-.27.77-.52.13-.16.21-.38.39-.81.25-.62.94-.94 1.57-.73l.53.17c.44.15.67.22.89.23.26.01.52-.05.75-.18.2-.1.37-.27.7-.6.33-.33.5-.5.6-.7.13-.23.19-.49.18-.76-.01-.22-.08-.44-.23-.89l-.21-.65c-.19-.57.09-1.18.65-1.4.55-.22.82-.33 1.02-.51.18-.16.31-.36.4-.58.09-.25.09-.55.09-1.14 0-.5 0-.75-.07-.97-.06-.2-.17-.38-.3-.54-.16-.17-.37-.3-.79-.55l-.28-.17c-.6-.36-.86-1.11-.59-1.77.17-.42.25-.63.27-.84.03-.31-.03-.62-.18-.89-.1-.18-.26-.34-.58-.66-.3-.3-.45-.45-.63-.55-.25-.15-.54-.22-.83-.2-.2.01-.4.08-.8.22l-.57.19c-.63.21-1.32-.11-1.57-.73-.18-.43-.26-.65-.39-.81-.2-.25-.46-.43-.77-.52-.21-.06-.44-.06-.91-.06Z"/></svg>`;
   const folderIconSvg = `<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" style="color: #b3b3b3;"><path d="M1 4a2 2 0 0 1 2-2h5.155a3 3 0 0 1 2.357 1.158L12.557 6H21a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V4z"></path></svg>`;
   const PLACEHOLDER_SVG_DATA_URI = `url("data:image/svg+xml,%3csvg viewBox='0 0 24 24' fill='none' xmlns='http://www.w3.org/2000/svg'%3e%3cpath d='M12.5 8.89001V18.5M12.5 8.89001V5.57656C12.5 5.36922 12.5 5.26554 12.5347 5.17733C12.5653 5.09943 12.615 5.03047 12.6792 4.97678C12.752 4.91597 12.8503 4.88318 13.047 4.81761L17.447 3.35095C17.8025 3.23245 17.9803 3.17319 18.1218 3.20872C18.2456 3.23982 18.3529 3.31713 18.4216 3.42479C18.5 3.54779 18.5 3.73516 18.5 4.10989V7.42335C18.5 7.63069 18.5 7.73436 18.4653 7.82258C18.4347 7.90048 18.385 7.96943 18.3208 8.02313C18.248 8.08394 18.1497 8.11672 17.953 8.18229L13.553 9.64896C13.1975 9.76746 13.0197 9.82671 12.8782 9.79119C12.7544 9.76009 12.6471 9.68278 12.5784 9.57512C12.5 9.45212 12.5 9.26475 12.5 8.89001ZM12.5 18.5C12.5 19.8807 10.933 21 9 21C7.067 21 5.5 19.8807 5.5 18.5C5.5 17.1192 7.067 16 9 16C10.933 16 12.5 17.1192 12.5 18.5Z' stroke='%23555' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3e%3c/svg%3e")`;
   const LOCAL_FILES_COVER_URI = "data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3e%3crect width='24' height='24' fill='%23202D71'/%3e%3cg transform='translate(12, 12) scale(0.5)'%3e%3cpath d='M1 4a2 2 0 0 1 2-2h5.155a3 3 0 0 1 2.598 1.5l.866 1.5H21a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2z' fill='%231DD25D' transform='translate(-12, -12)'/%3e%3c/g%3e%3c/svg%3e";
@@ -143,7 +133,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const barsIcon = `<svg width="18px" height="18px" viewBox="0 0 16 16" fill="currentColor"><path d="M12 2a1 1 0 011 1v10a1 1 0 11-2 0V3a1 1 0 011-1zM8 6a1 1 0 011 1v6a1 1 0 11-2 0V7a1 1 0 011-1zM5 10a1 1 0 00-2 0v3a1 1 0 102 0v-3z"/></svg>`;
   const myPlaysIcon = `<svg viewBox="0 0 24 24" width="20px" height="20px" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 7C16 9.20914 14.2091 11 12 11C9.79086 11 8 9.20914 8 7C8 4.79086 9.79086 3 12 3C14.2091 3 16 4.79086 16 7Z"></path><path d="M12 14C8.13401 14 5 17.134 5 21H19C19 17.134 15.866 14 12 14Z"></path></svg>`;
   const listenersIcon = `<svg width="20px" height="20px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 20V18C13 15.2386 10.7614 13 8 13C5.23858 13 3 15.2386 3 18V20H13ZM13 20H21V19C21 16.0545 18.7614 14 16 14C14.5867 14 13.3103 14.6255 12.4009 15.6311M11 7C11 8.65685 9.65685 10 8 10C6.34315 10 5 8.65685 5 7C5 5.34315 6.34315 4 8 4C9.65685 4 11 5.34315 11 7ZM18 9C18 10.1046 17.1046 11 16 11C14.8954 11 14 10.1046 14 9C14 7.89543 14.8954 7 16 7C17.1046 7 18 7.89543 18 9Z"/></svg>`;
-  const innerPlayPlusIconSvg = `<svg width="17px" height="17px" viewBox="0 0 24 24" fill="none"><path d="M6 12H18M12 6V18" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const minimizeIconSvg = `<svg width="25" height="25" viewBox="0 0 24 24" fill="none" style="margin: -2px -2px -3px;"><path d="M6 15L12 9L18 15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const restoreWindowIconSvg = `<svg width="25" height="25" viewBox="0 0 24 24" fill="none" style="margin: -2px -2px -3px;"><path d="M6 9L12 15L18 9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const toastCloseIconSvg = `<svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor"><path d="M1.47 1.47a.75.75 0 0 1 1.06 0L8 6.94l5.47-5.47a.75.75 0 1 1 1.06 1.06L9.06 8l5.47 5.47a.75.75 0 1 1-1.06 1.06L8 9.06l-5.47 5.47a.75.75 0 0 1-1.06-1.06L6.94 8 1.47 2.53a.75.75 0 0 1 0-1.06z"/></svg>`;
@@ -160,42 +149,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const plusSvgIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>`;
   const removeSvgIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
 
-
-  const ICON_PATHS = {
-    sortAsc: "M.998 8.81A.749.749 0 0 1 .47 7.53L7.99 0l7.522 7.53a.75.75 0 1 1-1.06 1.06L8.74 2.87v12.38a.75.75 0 1 1-1.498 0V2.87L1.528 8.59a.751.751 0 0 1-.53.22z",
-    sortDesc: "M.998 7.19A.749.749 0 0 0 .47 8.47L7.99 16l7.522-7.53a.75.75 0 1 0-1.06-1.06L8.74 13.13V.75a.75.75 0 1 0-1.498 0v12.38L1.528 7.41a.749.749 0 0 0-.53-.22z",
-    groupAlbum: "M4 6.1c0-.56 0-.84.109-1.054a1 1 0 0 1 .437-.437C4.76 4.5 5.04 4.5 5.6 4.5h2.8c.56 0 .84 0 1.054.109a1 1 0 0 1 .437.437C10 5.26 10 5.54 10 6.1v2.8c0 .56 0 .84-.109 1.054a1 1 0 0 1-.437.437c-.214.109-.494.109-1.054.109H5.6c-.56 0-.84 0-1.054-.109a1 1 0 0 1-.437-.437C4 9.74 4 9.46 4 8.9V6.1zm9-.1c0-.466 0-.699.076-.883a1 1 0 0 1 .541-.541c.184-.076.417-.076.883-.076h4c.466 0 .699 0 .883.076a1 1 0 0 1 .541.541C20 5.301 20 5.534 20 6s0 .699-.076.883a1 1 0 0 1-.541.541c-.184.076-.417.076-.883.076h-4c-.466 0-.699 0-.883-.076a1 1 0 0 1-.541-.541C13 6.699 13 6.466 13 6zm0 6c0-.466 0-.699.076-.883a1 1 0 0 1 .541-.541c.184-.076.417-.076.883-.076h4c.466 0 .699 0 .883.076a1 1 0 0 1 .541.541c.076.184.076.417.076.883s0 .699-.076.883a1 1 0 0 1-.541.541c-.184.076-.417.076-.883.076h-4c-.466 0-.699 0-.883-.076a1 1 0 0 1-.541-.541C13 12.699 13 12.466 13 12zm0 6c0-.466 0-.699.076-.883a1 1 0 0 1 .541-.541c.184-.076.417-.076.883-.076h4c.466 0 .699 0 .883.076a1 1 0 0 1 .541.541c.076.184.076.417.076.883s0 .699-.076.883a1 1 0 0 1-.541.541c-.184.076-.417.076-.883.076h-4c-.466 0-.699 0-.883-.076a1 1 0 0 1-.541-.541C13 18.699 13 18.466 13 18zm-9-2.9c0-.56 0-.84.109-1.054a1 1 0 0 1 .437-.437C4.76 13.5 5.04 13.5 5.6 13.5h2.8c.56 0 .84 0 1.054.109a1 1 0 0 1 .437.437C10 14.26 10 14.54 10 15.1v2.8c0 .56 0 .84-.109 1.054a1 1 0 0 1-.437.437c-.214.109-.494.109-1.054.109H5.6c-.56 0-.84 0-1.054-.109a1 1 0 0 1-.437-.437C4 18.74 4 18.46 4 17.9v-2.8z",
-    ungroupList: "M8 6L21 6.00078M8 12L21 12.0008M8 18L21 18.0007M3 6.5H4V5.5H3V6.5ZM3 12.5H4V11.5H3V12.5ZM3 18.5H4V17.5H3V18.5Z"
-  };
-
-  function getSortArrowSvg(reverse) {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 16 16");
-    svg.setAttribute("width", "14px");
-    svg.setAttribute("height", "14px");
-    svg.style.fill = 'currentColor';
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", reverse ? ICON_PATHS.sortAsc : ICON_PATHS.sortDesc);
-    svg.appendChild(path);
-    return svg;
-  }
-
-  function getGroupingIconSvg(isGrouped) {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("width", "16px");
-    svg.setAttribute("height", "16px");
-    svg.style.fill = 'none';
-    svg.style.stroke = isGrouped ? '#1ED760' : 'currentColor';
-    svg.setAttribute("stroke-width", "2");
-    svg.setAttribute("stroke-linecap", "round");
-    svg.setAttribute("stroke-linejoin", "round");
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("fill", "none");
-    path.setAttribute("d", isGrouped ? ICON_PATHS.groupAlbum : ICON_PATHS.ungroupList);
-    svg.appendChild(path);
-    return svg;
-  }
 
   function debounce(func, delay) {
       let timeout;
@@ -482,7 +435,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     getCachedSpotifyImage,
   };
 
-  const setPlaylistActionProgress = (message: string) => { mainButton.innerText = message; };
+  const setPlaylistActionProgress = (message: string) => menu.setProgress(message);
   const libraryGenres = createLibraryGenres({
     Spicetify, idb, catalog: genreCatalog, getMetadataClient, fetchCoreMetadataBatch, fetchInternalTrackMetadata,
     getGenreFilterSources, setProgress: setPlaylistActionProgress,
@@ -594,23 +547,16 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     getEnergyWaveShuffle: () => preferences.useEnergyWaveShuffle,
     runSort: (sortType, options) => handleSortAndCreatePlaylist(sortType, options),
     ui: {
-      isProcessing: () => isProcessing,
-      setButtonProcessing: () => setButtonProcessing(true),
-      setProgress: message => { mainButton.innerText = message; },
+      isProcessing: () => menu.isProcessing(),
+      setButtonProcessing: () => menu.setProcessing(true),
+      setProgress: setPlaylistActionProgress,
       resetButtons, showNotification, escapeHtml,
       fallbackCover: FALLBACK_COVER_URI,
       startCatalogLoading: () => {
-        mainButton.innerHTML = '<div class="loader"></div>';
-        setButtonProcessing(true);
+        menu.showLoader();
+        menu.setProcessing(true);
       },
-      clearSortMenus: () => {
-        menuButtons.forEach(btn => {
-          if (btn.tagName.toLowerCase() === 'button' && !(btn as HTMLButtonElement).disabled) {
-            btn.style.backgroundColor = "transparent";
-          }
-        });
-        closeAllMenus();
-      },
+      clearSortMenus: closeAllMenus,
       saveSettings, showSortOptions: showSimpleInputModal, toggleContextMenuItem,
     },
   });
@@ -677,7 +623,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       },
     },
     sorting: {
-      getMenuItems: () => buttonStyles.menuItems,
+      getMenuItems: () => menuItems,
       isSortReversed: sortType => !!sortOrderState[sortType],
       getEnergyWaveShuffleEnabled: () => preferences.useEnergyWaveShuffle,
       getCleanTitle, applyStandardSort, getCamelotSortValue, randomizedEnergyWaveSort, shuffleArray,
@@ -777,7 +723,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     },
     ui: {
       showNotification, showConfirmationModal: options => showConfirmationModal(options), startProcessing, resetButtons, escapeHtml,
-      setProgress: message => { mainButton.innerText = message; },
+      setProgress: setPlaylistActionProgress,
       createKeywordTag, setupKeywordInput, settingsIcon: settingsIconSvg,
       fallbackCover: FALLBACK_COVER_URI, plusIcon: plusSvgIcon, removeIcon: removeSvgIcon,
     },
@@ -906,7 +852,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       pushPath: pushPlaylistPath,
       startProcessing, resetButtons, notify: showNotification,
       setProgress: setPlaylistActionProgress,
-      showLoader: () => { mainButton.innerHTML = '<div class="loader"></div>'; },
+      showLoader: () => menu.showLoader(),
       confirmModify: showConfirmationModal,
       confirmDateAdded: showConfirmationModal,
       warningIcon,
@@ -950,7 +896,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     navigate: path => Platform.History.push(path),
     notify: showNotification,
     closeAllMenus,
-    styleMenu: menu => applyNativeMenuStyles(menu, menuContainer),
+    styleMenu: element => menu.styleMenu(element),
     getMenuTextColor: getNativeMenuTextColor,
     parseMenuIcon: svg => parseAndResizeIcon(svg),
     openLocationSettings: (toggleOptions, save) => showSimpleInputModal({
@@ -1317,7 +1263,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     setQueueFromTracks,
     ui: {
       showConfirmationModal, preventDragCloseModal, escapeHtml, resetButtons, saveSettings, selectAllIconSvg,
-      setButtonProcessing: processing => setButtonProcessing(processing),
+      setButtonProcessing: processing => menu.setProcessing(processing),
       settingsIconSvg, showNotification, setProgress: setPlaylistActionProgress, startProcessing,
     },
   });
@@ -1356,6 +1302,10 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       invalidate: invalidateRawPlaylistItems,
   } = extraColumns.playlist;
 
+  const updateShuffleContextMenu = createShuffleContextMenu(
+    URI, toggleContextMenuItem, () => preferences.showShuffleContextMenu,
+    uri => shuffleAndPlay(uri, "Error from context menu shuffle:"),
+  );
   const settingsBackup = createSettingsBackupFeature({
     storage: localStorage,
     preferences: libraryPreferences,
@@ -1374,12 +1324,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
       notify: showNotification,
       confirm: showConfirmationModal,
       reload: () => location.reload(),
-      closeMenu: () => { if (isMenuOpen) closeAllMenus(); },
+      closeMenu: () => menu.closeIfOpen(),
       updateShuffleContextMenu,
-      resetSubmenus: () => {
-        document.querySelectorAll(".submenu").forEach(submenu => submenu.remove());
-        areSubMenusCreated = false;
-      },
+      resetSubmenus: () => menu.resetSubmenus(),
     },
   });
 
@@ -1399,66 +1346,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     const errorMessage = `${context}: ${error.message}\n${location}`;
     showNotification(errorMessage, true, 8000);
     console.error(`[BoxsMix] ${context}:`, error);
-  }
-
-  function ensureContextMenuCompat() {
-    const orig = Spicetify.ReactComponent?.MenuItem;
-    if (!orig || orig._spPatched || typeof orig !== 'function') return;
-    if (!orig.toString().includes('shouldCloseOnSelect')) return;
-
-    try {
-      const chunk = window.rspackChunk ?? window.webpackChunkclient_web ?? window.rspackChunkclient_web;
-      if (!chunk) return;
-      let req = null;
-      chunk.push([[Symbol()], {}, r => { req = r; return r; }]);
-      if (!req?.m) return;
-
-      let WrapperMenuItem = null;
-      for (const [id, mod] of Object.entries<ClientData>(req.m)) {
-        const s = mod.toString();
-        if (s.includes('dividerBefore') && s.includes('forceV2LeadingIcon')) {
-          const exp = req(id);
-          WrapperMenuItem = exp && Object.values<ClientData>(exp).find(v => typeof v === 'function');
-          if (WrapperMenuItem) break;
-        }
-      }
-      if (!WrapperMenuItem) return;
-
-      const origUseContext = Spicetify.React.useContext;
-      let NativeLegacyMenuItem = null;
-      try {
-        Spicetify.React.useContext = () => false;
-        NativeLegacyMenuItem = WrapperMenuItem({})?.type;
-      } finally {
-        Spicetify.React.useContext = origUseContext;
-      }
-
-      if (typeof NativeLegacyMenuItem === 'function') {
-        const PatchedMenuItem = (props) =>
-          Spicetify.React.createElement(NativeLegacyMenuItem, { ...props, forceV2LeadingIcon: true });
-        Object.assign(PatchedMenuItem, orig);
-        PatchedMenuItem._spPatched = true;
-        Spicetify.ReactComponent.MenuItem = PatchedMenuItem;
-      }
-    } catch (e) {
-      console.warn('[BoxsMix] ContextMenu compatibility shim failed:', e);
-    }
-  }
-
-  function toggleContextMenuItem(condition, currentItem, title, onClick, shouldAdd, iconName, iconSvg = null) {
-      if (condition && !currentItem) {
-          ensureContextMenuCompat();
-          if (iconName && iconSvg && !Spicetify.SVGIcons[iconName]) {
-              Spicetify.SVGIcons[iconName] = iconSvg;
-          }
-          const newItem = new Spicetify.ContextMenu.Item(title, onClick, shouldAdd, iconName);
-          newItem.register();
-          return newItem;
-      } else if (!condition && currentItem) {
-          currentItem.deregister();
-          return null;
-      }
-      return currentItem;
   }
 
   async function prefetchNextTrackData() {
@@ -1626,7 +1513,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
 
         const { convertedTracks, unconvertedCount } = await convertLocalTracksToSpotify(
             tracks,
-            (progress) => { mainButton.innerText = progress; },
+            setPlaylistActionProgress,
             'strict_remove'
         );
 
@@ -1639,9 +1526,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
             throw new Error('No tracks found');
         }
         tracks = convertedTracks;
-        mainButton.innerText = "Loading...";
+        menu.setProgress("Loading...");
 
-        const setProgress = (label: string) => { mainButton.innerText = label; };
+        const setProgress = setPlaylistActionProgress;
         const tracksWithFeatures = await prepareFilterTracks(tracks, {
             isArtistPage,
             isLocalTrack: (uri) => URI.isLocal(uri),
@@ -1725,9 +1612,9 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
                 setupKeywordInput,
                 setupDatePicker,
                 getSortArrowSvg,
-                setButtonProcessing,
+                setButtonProcessing: menu.setProcessing,
                 resetButtons,
-                closeMenus: () => { if (isMenuOpen) closeAllMenus(); },
+                closeMenus: menu.closeIfOpen,
             },
             format: {
                 escapeHtml,
@@ -1819,7 +1706,7 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
         confirm: showConfirmationModal,
         startProcessing,
         resetButtons,
-        setProgress: (label) => { mainButton.innerText = label; },
+        setProgress: setPlaylistActionProgress,
         escapeHtml,
         exportJsonFile,
         createTrackRowMenu,
@@ -2065,1595 +1952,133 @@ ${genreTagStyles}
     });
   }
 
-  const INNER_BUTTON_TOOLTIP_MAP = {
-    playCount: ["Most Played First", "Least Played First"],
-    popularity: ["Most Popular First", "Least Popular First"],
-    artistMonthlyListeners: ["Most Listeners First", "Fewest Listeners First"],
-    releaseDate: ["Newest First", "Oldest First"],
-    trueReleaseDate: ["Newest First", "Oldest First"],
-    artistReleaseDate: ["Artist A–Z · Oldest First", "Artist A–Z · Newest First"],
-    tasteMatch: ["Best Match First", "Lowest Match First"],
-    energyWave: ["Standard Wave (Rise → Dip)", "Inverted Wave (Dip → Rise)"],
-    sortByLiked: ["Liked First", "Unliked First"],
-    averageColor: ["Spectrum: Red → Violet", "Spectrum: Violet → Red"],
-
-    tempo: ["Fastest First (High → Low BPM)", "Slowest First (Low → High BPM)"],
-    energy: ["Highest Energy First", "Lowest Energy First"],
-    danceability: ["Most Danceable First", "Least Danceable First"],
-    valence: ["Happiest First (High → Low)", "Saddest First (Low → High)"],
-    acousticness: ["Most Acoustic First", "Least Acoustic First"],
-    instrumentalness: ["Most Instrumental First", "Least Instrumental First"],
-    key: ["Camelot: 12B → 1A", "Camelot: 1A → 12B"]
-  };
-
-  function getInnerButtonTooltip(sortType, isReverse) {
-    if (GROUPING_SORT_TYPES.has(sortType)) {
-      return isReverse ? "Group by Album: On" : "Group by Album: Off";
-    }
-    const pair = INNER_BUTTON_TOOLTIP_MAP[sortType];
-    return pair ? pair[isReverse ? 1 : 0] : (isReverse ? "Ascending" : "Descending");
-  }
-
-  function removeAllMenuTooltips() {
-    document.querySelectorAll<HTMLElement>('.boxsmix-custom-tooltip').forEach(el => el.remove());
-  }
-
-  function positionMenuTooltip(anchorEl, tooltip) {
-    if (!anchorEl || !tooltip) return;
-    const rect = anchorEl.getBoundingClientRect();
-    const tooltipRect = tooltip.getBoundingClientRect();
-    const margin = 10;
-    const left = Math.max(margin, Math.min(rect.left + (rect.width / 2) - (tooltipRect.width / 2), window.innerWidth - tooltipRect.width - margin));
-    const topAbove = rect.top - tooltipRect.height - 8;
-    tooltip.style.left = `${left}px`;
-    tooltip.style.top = `${topAbove < margin ? rect.bottom + 8 : topAbove}px`;
-  }
-
-  function createMenuTooltip(anchorEl, text) {
-    removeAllMenuTooltips();
-    const tooltip = document.createElement("div");
-    tooltip.className = "boxsmix-custom-tooltip";
-    tooltip.innerText = text;
-    tooltip.style.cssText = `
-      position: fixed;
-      background-color: #282828;
-      color: #fff;
-      padding: 5px 10px;
-      border-radius: 4px;
-      font-size: 12px;
-      box-shadow: 0 4px 8px rgba(0,0,0,0.4);
-      z-index: 10000;
-      pointer-events: none;
-      white-space: nowrap;
-      opacity: 0;
-      transition: opacity 0.2s;
-    `;
-    document.body.appendChild(tooltip);
-    positionMenuTooltip(anchorEl, tooltip);
-    requestAnimationFrame(() => { tooltip.style.opacity = "1"; });
-    return tooltip;
-  }
-
-  function resetSubMenuHoverStates(container) {
-    if (!container) return;
-    container.querySelectorAll('button[data-sp-inner-btn]').forEach(btn => btn._resetHoverState?.());
-    container.querySelectorAll(':scope > button').forEach(btn => {
-      if (!btn.disabled) btn.style.backgroundColor = "transparent";
-    });
-  }
-
-  function createInnerButton(sortType, parentButton, svg) {
-    const innerButton = document.createElement("button");
-    const isGroupingSort = GROUPING_SORT_TYPES.has(sortType);
-
-    innerButton.removeAttribute("title");
-    innerButton.dataset.spInnerBtn = isGroupingSort ? "grouping" : "sort";
-    innerButton.appendChild(svg);
-
-    innerButton.style.cssText = `
-      background-color: transparent;
-      border: none;
-      border-radius: 2px;
-      padding: 0;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      width: 28px;
-      height: 28px;
-      margin-left: 10px;
-      margin-right: -8px;
-      flex-shrink: 0;
-      color: inherit;
-      opacity: 0.46;
-      transition: opacity 0.15s ease;
-    `;
-    svg.style.transition = isGroupingSort ? "stroke 0.15s ease" : "fill 0.15s ease";
-
-    let isRowHovered = false;
-    let isBtnHovered = false;
-
-    const clearTooltip = () => {
-      if (innerButton._tooltip) {
-        innerButton._tooltip.remove();
-        innerButton._tooltip = null;
-      }
+  async function handlePlaylistAnalysis() {
+    closeAllMenus();
+    const getAlbumMetadata = async (uri: string) => {
+        const res = await GraphQL.Request(GraphQL.Definitions.getAlbum, { uri, locale: "en", offset: 0, limit: 1 });
+        return res.data?.albumUnion;
     };
-
-    const syncVisualState = () => {
-      const isActive = !!sortOrderState[sortType];
-      if (isGroupingSort) {
-        svg.style.stroke = (isBtnHovered || isActive) ? "#1ED760" : "currentColor";
-        innerButton.style.opacity = isBtnHovered ? "1" : (isActive ? (isRowHovered ? "0.95" : "0.85") : (isRowHovered ? "0.82" : "0.46"));
-      } else {
-        svg.style.fill = isBtnHovered ? "#1ED760" : "currentColor";
-        innerButton.style.opacity = isBtnHovered ? "1" : (isRowHovered ? "0.82" : "0.46");
-      }
-    };
-
-    const syncFromState = () => {
-      const isReverse = !!sortOrderState[sortType];
-      const path = svg.querySelector("path");
-      if (path) {
-        path.setAttribute("d", isGroupingSort
-          ? (isReverse ? ICON_PATHS.groupAlbum : ICON_PATHS.ungroupList)
-          : (isReverse ? ICON_PATHS.sortAsc : ICON_PATHS.sortDesc));
-      }
-      syncVisualState();
-    };
-
-    const resetHoverState = () => {
-      isRowHovered = false;
-      isBtnHovered = false;
-      clearTooltip();
-      syncVisualState();
-    };
-
-    innerButton._syncFromState = syncFromState;
-    innerButton._resetHoverState = resetHoverState;
-    syncVisualState();
-
-    if (parentButton) {
-      parentButton.addEventListener("mouseenter", () => {
-        isRowHovered = true;
-        syncVisualState();
-      });
-      parentButton.addEventListener("mouseleave", resetHoverState);
-    }
-
-    innerButton.addEventListener("mouseenter", () => {
-      isBtnHovered = true;
-      syncVisualState();
-      innerButton._tooltip = createMenuTooltip(innerButton, getInnerButtonTooltip(sortType, !!sortOrderState[sortType]));
-    });
-
-    innerButton.addEventListener("mouseleave", () => {
-      isBtnHovered = false;
-      syncVisualState();
-      clearTooltip();
-    });
-
-    innerButton.addEventListener("click", (event) => {
-      event.stopPropagation();
-      sortOrderState[sortType] = !sortOrderState[sortType];
-      localStorage.setItem(sortReverseKey(sortType), sortOrderState[sortType]);
-      syncFromState();
-      if (innerButton._tooltip) {
-        innerButton._tooltip.innerText = getInnerButtonTooltip(sortType, !!sortOrderState[sortType]);
-        positionMenuTooltip(innerButton, innerButton._tooltip);
-      }
-    });
-
-    return innerButton;
-  }
-
-  function createInnerPlayButton() {
-    const innerButton = document.createElement("button");
-    innerButton.title = "Shuffle and Add to Queue";
-    innerButton.innerHTML = innerPlayPlusIconSvg;
-
-    const buttonBgColor = "rgba(var(--spice-rgb-selected-row), 0.03)";
-    const buttonHoverBgColor = "rgba(var(--spice-rgb-selected-row), 0.2)";
-
-    innerButton.style.cssText = `
-      color: #ffffffe6;
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-radius: 8px;
-      padding: 0;
-      width: 35px;
-      height: 25px;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      transition: background-color 0.1s ease;
-      margin-left: auto;
-      margin-right: -3px;
-      flex-shrink: 0;
-    `;
-
-    innerButton.style.backgroundColor = buttonBgColor;
-
-    innerButton.addEventListener("mouseenter", () => {
-      innerButton.style.backgroundColor = buttonHoverBgColor;
-    });
-
-    innerButton.addEventListener("mouseleave", () => {
-      innerButton.style.backgroundColor = buttonBgColor;
-    });
-
-    innerButton.addEventListener("click", async (event) => {
-      event.stopPropagation();
-      innerButton.style.backgroundColor = buttonBgColor;
-
-      startProcessing();
-
-      try {
-        await executeShuffleAndPlay(getCurrentUri());
-      } catch (error) {
-        console.error("Error during shuffle and play:", error);
-        showNotification(error.message, true);
-      } finally {
-        resetButtons();
-      }
-    });
-
-    return innerButton;
-  }
-
-  function createInnerSettingsButton(onClickCallback, parentButton = null) {
-    const innerButton = document.createElement("button");
-    innerButton.dataset.spInnerBtn = "settings";
-    innerButton.innerHTML = settingsSvg.replace('<svg', '<svg width="15" height="15" fill="currentColor"');
-
-    innerButton.style.cssText = `
-      background-color: transparent;
-      border: none;
-      border-radius: 2px;
-      padding: 0;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      width: 28px;
-      height: 28px;
-      margin-left: 10px;
-      margin-right: -8px;
-      flex-shrink: 0;
-      color: inherit;
-      opacity: 0.46;
-      transition: opacity 0.15s ease;
-    `;
-
-    let isRowHovered = false;
-    let isBtnHovered = false;
-
-    const clearTooltip = () => {
-      if (innerButton._tooltip) {
-        innerButton._tooltip.remove();
-        innerButton._tooltip = null;
-      }
-    };
-
-    const syncVisualState = () => {
-      innerButton.style.opacity = isBtnHovered ? "1" : (isRowHovered ? "0.82" : "0.46");
-    };
-
-    const resetHoverState = () => {
-      isRowHovered = false;
-      isBtnHovered = false;
-      clearTooltip();
-      syncVisualState();
-    };
-
-    innerButton._syncFromState = syncVisualState;
-    innerButton._resetHoverState = resetHoverState;
-
-    if (parentButton) {
-      parentButton.addEventListener("mouseenter", () => {
-        isRowHovered = true;
-        syncVisualState();
-      });
-      parentButton.addEventListener("mouseleave", resetHoverState);
-    }
-
-    innerButton.addEventListener("mouseenter", () => {
-      isBtnHovered = true;
-      syncVisualState();
-      innerButton._tooltip = createMenuTooltip(innerButton, "Source Settings");
-    });
-
-    innerButton.addEventListener("mouseleave", () => {
-      isBtnHovered = false;
-      syncVisualState();
-      clearTooltip();
-    });
-
-    innerButton.addEventListener("click", (event) => {
-      event.stopPropagation();
-      clearTooltip();
-      if (onClickCallback) onClickCallback(event);
-    });
-
-    return innerButton;
-  }
-
-  const buttonStyles: { main: Record<string, string>; menuItems: Array<SortMenuItem> } = {
-    main: {
-      backgroundColor: "transparent",
-      color: "#FFFFFFB3",
-      clickBackgroundColor: "transparent",
-      disabledBackgroundColor: "rgba(255, 255, 255, 0.25)",
-      disabledColor: "rgba(255, 255, 255, 0.8)",
-    },
-    menuItems: [
-      {
-        text: "BPM & Key",
-        sortType: "playlistMixTools",
-        onClick: () => {
-          closeAllMenus();
-          playlistToolsMenu?.open(mainButton);
-        }
-      },
-      {
-        type: "parent",
-        text: "Sort By",
-        sortType: "sortByParent",
-        children: [
-          { backgroundColor: "transparent", color: "white", text: "Play Count", sortType: "playCount", hasInnerButton: true },
-          { backgroundColor: "transparent", color: "white", text: "Popularity", sortType: "popularity", hasInnerButton: true },
-          { backgroundColor: "transparent", color: "white", text: "Monthly Listeners", sortType: "artistMonthlyListeners", hasInnerButton: true },
-          { type: "divider" },
-          { backgroundColor: "transparent", color: "white", text: "Release Date", sortType: "releaseDate", hasInnerButton: true },
-          { backgroundColor: "transparent", color: "white", text: "True Release Date", sortType: "trueReleaseDate", hasInnerButton: true },
-          { backgroundColor: "transparent", color: "white", text: "Artist & Date", sortType: "artistReleaseDate", hasInnerButton: true },
-          { type: "divider" },
-          { backgroundColor: "transparent", color: "white", text: "Taste Match", sortType: "tasteMatch", hasInnerButton: true },
-          { backgroundColor: "transparent", color: "white", text: "Energy Wave", sortType: "energyWave", hasInnerButton: true },
-          { backgroundColor: "transparent", color: "white", text: "Liked Status", sortType: "sortByLiked", hasInnerButton: true },
-          { backgroundColor: "transparent", color: "white", text: "Album Color", sortType: "averageColor", hasInnerButton: true },
-          { type: "divider" },
-
-          {
-            type: "parent",
-            text: "Audio Features",
-            sortType: "audioFeaturesParent",
-            children: [
-              { backgroundColor: "transparent", color: "white", text: "Tempo (BPM)", sortType: "tempo", hasInnerButton: true },
-              { backgroundColor: "transparent", color: "white", text: "Energy", sortType: "energy", hasInnerButton: true },
-              { backgroundColor: "transparent", color: "white", text: "Danceability", sortType: "danceability", hasInnerButton: true },
-              { backgroundColor: "transparent", color: "white", text: "Valence", sortType: "valence", hasInnerButton: true },
-              { backgroundColor: "transparent", color: "white", text: "Acousticness", sortType: "acousticness", hasInnerButton: true },
-              { backgroundColor: "transparent", color: "white", text: "Instrumentalness", sortType: "instrumentalness", hasInnerButton: true },
-              { backgroundColor: "transparent", color: "white", text: "Key (Camelot)", sortType: "key", hasInnerButton: true },
-            ],
-          },
-        ],
-      },
-      {
-        type: "parent",
-        text: "Quick Filters",
-        sortType: "quickFiltersParent",
-        children: [
-             { backgroundColor: "transparent", color: "white", text: "Remove Duplicates...", sortType: "deduplicateOnly", onClick: async function(event) {
-                event.stopPropagation();
-                closeAllMenus();
-                await handlePlaylistAudit('duplicates');
-             }},
-             { backgroundColor: "transparent", color: "white", text: "Remove Unavailable...", sortType: "unavailableTracks", onClick: async function(event) {
-                event.stopPropagation();
-                closeAllMenus();
-                await handlePlaylistAudit('unavailable');
-             }},
-             { backgroundColor: "transparent", color: "white", text: "One Track per Artist", sortType: "filterOnePerArtist" },
-             ...( (localStorage.getItem("TrashSongList") || (Spicetify.LocalStorage && Spicetify.LocalStorage.get("TrashSongList"))) ? [
-                { backgroundColor: "transparent", color: "white", text: "Remove Trashed", sortType: "removeTrashed" }
-             ] : []),
-             { backgroundColor: "transparent", color: "white", text: "Exclude via Playlist...", sortType: "excludeByPlaylist" },
-             {
-                type: "divider",
-             },
-             { backgroundColor: "transparent", color: "white", text: "Remove Liked", sortType: "filterLiked" },
-             { backgroundColor: "transparent", color: "white", text: "Liked Only", sortType: "keepLiked" },
-             {
-                type: "divider",
-             },
-             {
-                type: "parent",
-                text: "Followed Artists",
-                sortType: "artistStatusParent",
-                children: [
-                    { backgroundColor: "transparent", color: "white", text: "Followed (Any)", sortType: "filterFollowedAny" },
-                    { backgroundColor: "transparent", color: "white", text: "Followed (Main)", sortType: "filterFollowedMain" },
-                    { backgroundColor: "transparent", color: "white", text: "Not Followed", sortType: "removeFollowed" }
-                ]
-             },
-             {
-                type: "parent",
-                text: "Release Type",
-                sortType: "albumTypeFiltersParent",
-                children: [
-                    { backgroundColor: "transparent", color: "white", text: "Albums", sortType: "filterAlbums", hasInnerButton: true },
-                    { backgroundColor: "transparent", color: "white", text: "Albums & EPs", sortType: "filterAlbumsEPs", hasInnerButton: true },
-                    { backgroundColor: "transparent", color: "white", text: "Albums, EPs & Singles", sortType: "filterAlbumsEPsSingles", hasInnerButton: true },
-                    { backgroundColor: "transparent", color: "white", text: "Albums & Compilations", sortType: "filterAlbumsCompilations", hasInnerButton: true },
-                    { backgroundColor: "transparent", color: "white", text: "Albums, EPs & Compilations", sortType: "filterAlbumsEPsCompilations", hasInnerButton: true },
-                    { type: "divider" },
-                    { backgroundColor: "transparent", color: "white", text: "EPs", sortType: "filterEPs" },
-                    { backgroundColor: "transparent", color: "white", text: "Singles", sortType: "filterSingles" },
-                    { backgroundColor: "transparent", color: "white", text: "Singles & EPs", sortType: "filterSinglesEPs" },
-                    { backgroundColor: "transparent", color: "white", text: "Compilations", sortType: "filterCompilations" }
-                ]
-             }
-        ]
-      },
-      {
-        type: "parent",
-        text: "Advanced Filters",
-        sortType: "advancedFiltersParent",
-        children: [
-              {
-                backgroundColor: "transparent",
-                color: "white",
-                text: "Vibe Filter",
-                sortType: "vibeFilter",
-                onClick: async function(event) {
-                    event.stopPropagation();
-                    await handleVibeFilter();
-                }
+    await analyzeCurrentView({
+        uri: URI,
+        getCurrentUri,
+        startProcessing,
+        resetButtons,
+        storage: localStorage,
+        fallbackCover: topTracksCoverUrl,
+        escapeHtml,
+        getCamelotKey,
+        getVibeScores: calculateTrackVibeScores,
+        vibeDefinitions: VIBE_DEFS,
+        showNotification,
+        showSimpleInputModal,
+        showVibeFilter: showVibeFilterModal,
+        source: {
+            isLikedSongsPage,
+            isLocalFilesPage,
+            getPlaylistTracks,
+            getPlaylistDetails: async (uri) => {
+                const meta = await PlaylistAPI.getMetadata(uri);
+                return { name: meta.name, ownerName: meta.owner?.name || meta.owner?.display_name || "", coverImage: meta.images?.[0]?.url || null };
             },
-            {
-                backgroundColor: "transparent",
-                color: "white",
-                text: "Genre Filter",
-                sortType: "genreFilter",
-                hasSettingsButton: true,
-                onSettingsClick: (event) => {
-                    event.stopPropagation();
-                    closeAllMenus();
-                    const currentSources = getGenreFilterSources();
-                    showGenreFilterSettingsModal(currentSources, (newSources) => {
-                        localStorage.setItem(STORAGE_KEY_GENRE_FILTER_SOURCES, JSON.stringify(newSources));
-                        showNotification("Genre Filter sources updated.");
-                    });
-                },
-                onClick: async function(event) {
-                    event.stopPropagation();
-                    await handleGenreFilter();
-                }
+            getLikedSongs,
+            getLocalFiles: getLocalFilesTracks,
+            getArtistTracks: (uri, progress) => artistDiscography.getTracks(uri, { progress }),
+            prepareArtistTracks: (tracks, progress) => artistDiscography.prepareTracks(tracks, { sortType: 'analyzeCurrentView', progress }),
+            getArtistName: async (uri) => (await fetchSourceNameAndArtist(uri)).sourceName,
+            getArtistCover: getArtistImageUrl,
+            getAlbumTracks,
+            getAlbumDetails: async (uri) => {
+                const album = await getAlbumMetadata(uri);
+                return { name: album.name, ownerName: album.artists?.items?.[0]?.profile?.name || "", coverImage: album.coverArt?.sources?.[0]?.url || null };
             },
-            {
-                backgroundColor: "transparent",
-                color: "white",
-                text: "Custom Filter",
-                sortType: "customFilter",
-                onClick: async function(event) {
-                    event.stopPropagation();
-                    await handleCustomFilter();
-                }
-            }
-        ]
-      },
-      {
-        backgroundColor: "transparent",
-        color: "white",
-        text: "Shuffle",
-        sortType: "shuffle",
-        hasInnerPlayButton: true,
-      },
-      {
-        backgroundColor: "transparent",
-        color: "white",
-        text: "Convert to Spotify",
-        sortType: "convertToSpotify",
-        onClick: async function(event) {
-            event.stopPropagation();
-            menuButtons.forEach((btn) => {
-                if (btn.tagName.toLowerCase() === 'button' && !(btn as HTMLButtonElement).disabled) {
-                    btn.style.backgroundColor = "transparent";
-                }
-            });
-            await convertLocalPlaylistToSpotify();
-        }
-      },
-      {
-        type: "divider",
-      },
-      {
-        backgroundColor: "transparent",
-        color: "white",
-        text: "Create Playlist",
-        sortType: "createNewPlaylist",
-        onClick: (event) => {
-          event.stopPropagation();
-          menuButtons.forEach((btn) => {
-            if (btn.tagName.toLowerCase() === 'button' && !(btn as HTMLButtonElement).disabled) {
-                btn.style.backgroundColor = "transparent";
-            }
-          });
-          closeAllMenus();
-          dedicatedPlaylists.showWindow();
+            convertLocalTracks: (tracks, progress) => convertLocalTracksToSpotify(tracks, progress, 'strict_remove'),
         },
-      },
-      {
-        backgroundColor: "transparent",
-        color: "white",
-        text: "Dynamic Playlists",
-        sortType: "dynamicPlaylists",
-        onClick: (event) => {
-          event.stopPropagation();
-          menuButtons.forEach((btn) => {
-            if (btn.tagName.toLowerCase() === 'button' && !(btn as HTMLButtonElement).disabled) {
-                btn.style.backgroundColor = "transparent";
-            }
-          });
-          closeAllMenus();
-          dynamicPlaylists.showWindow();
+        metadata: {
+            getDominantColor,
+            getReleaseDates: (tracks, progress) => processReleaseDatesConcurrently(tracks, progress, getTrackDetailsWithReleaseDate),
+            getPlayCounts: enrichTracksWithPlayCounts,
+            getAudioStats: getBatchTrackStats,
+            getArtistImages: async (id) => {
+                const res = await GraphQL.Request(GraphQL.Definitions.queryArtistOverview, {
+                    uri: 'spotify:artist:' + id, locale: "en", includePrerelease: false,
+                });
+                return res.data?.artistUnion?.visuals?.avatarImage?.sources;
+            },
+            getAlbumImages: async (id) => (await getAlbumMetadata('spotify:album:' + id))?.coverArt?.sources,
+            getCachedImage: (key) => spotifyImageCache.get(key)?.data,
+            cacheImage: (key, url) => spotifyImageCache.set(key, { ts: Date.now(), data: url }),
         },
-      },
-      {
-        type: "divider",
-      },
-      {
-        backgroundColor: "transparent",
-        color: "white",
-        text: "Analyze Playlist",
-        sortType: "analyzeCurrentView",
-        onClick: async function(event) {
-            event.stopPropagation();
-            closeAllMenus();
-            const getAlbumMetadata = async (uri: string) => {
-                const res = await GraphQL.Request(GraphQL.Definitions.getAlbum, { uri, locale: "en", offset: 0, limit: 1 });
-                return res.data?.albumUnion;
-            };
-            await analyzeCurrentView({
-                uri: URI,
-                getCurrentUri,
-                startProcessing,
-                resetButtons,
-                storage: localStorage,
-                fallbackCover: topTracksCoverUrl,
-                escapeHtml,
-                getCamelotKey,
-                getVibeScores: calculateTrackVibeScores,
-                vibeDefinitions: VIBE_DEFS,
-                showNotification,
-                showSimpleInputModal,
-                showVibeFilter: showVibeFilterModal,
-                source: {
-                    isLikedSongsPage,
-                    isLocalFilesPage,
-                    getPlaylistTracks,
-                    getPlaylistDetails: async (uri) => {
-                        const meta = await PlaylistAPI.getMetadata(uri);
-                        return { name: meta.name, ownerName: meta.owner?.name || meta.owner?.display_name || "", coverImage: meta.images?.[0]?.url || null };
-                    },
-                    getLikedSongs,
-                    getLocalFiles: getLocalFilesTracks,
-                    getArtistTracks: (uri, progress) => artistDiscography.getTracks(uri, { progress }),
-                    prepareArtistTracks: (tracks, progress) => artistDiscography.prepareTracks(tracks, { sortType: 'analyzeCurrentView', progress }),
-                    getArtistName: async (uri) => (await fetchSourceNameAndArtist(uri)).sourceName,
-                    getArtistCover: getArtistImageUrl,
-                    getAlbumTracks,
-                    getAlbumDetails: async (uri) => {
-                        const album = await getAlbumMetadata(uri);
-                        return { name: album.name, ownerName: album.artists?.items?.[0]?.profile?.name || "", coverImage: album.coverArt?.sources?.[0]?.url || null };
-                    },
-                    convertLocalTracks: (tracks, progress) => convertLocalTracksToSpotify(tracks, progress, 'strict_remove'),
-                },
-                metadata: {
-                    getDominantColor,
-                    getReleaseDates: (tracks, progress) => processReleaseDatesConcurrently(tracks, progress, getTrackDetailsWithReleaseDate),
-                    getPlayCounts: enrichTracksWithPlayCounts,
-                    getAudioStats: getBatchTrackStats,
-                    getArtistImages: async (id) => {
-                        const res = await GraphQL.Request(GraphQL.Definitions.queryArtistOverview, {
-                            uri: 'spotify:artist:' + id, locale: "en", includePrerelease: false,
-                        });
-                        return res.data?.artistUnion?.visuals?.avatarImage?.sources;
-                    },
-                    getAlbumImages: async (id) => (await getAlbumMetadata('spotify:album:' + id))?.coverArt?.sources,
-                    getCachedImage: (key) => spotifyImageCache.get(key)?.data,
-                    cacheImage: (key, url) => spotifyImageCache.set(key, { ts: Date.now(), data: url }),
-                },
-                genres: libraryGenres.analysis,
-            }, (message) => { mainButton.innerText = message; });
-        }
-      },
-      {
-        type: "divider",
-      },
-      {
-        backgroundColor: "transparent",
-        color: "white",
-        text: "Settings",
-        isSetting: true,
-        onClick: (event) => {
-            event.stopPropagation();
-            settingsBackup.showSettingsModal();
-        }
-      },
-    ],
-  };
-
-  const buttonContainer = document.createElement("div");
-  buttonContainer.style.position = "relative";
-  buttonContainer.style.display = "inline-block";
-  buttonContainer.style.width = "100px";
-  const mainButton = document.createElement("button");
-  mainButton.title = "BoxsMix";
-  mainButton.className = "Button-sc-qlcn5g-0 Button-small-buttonTertiary-useBrowserDefaultFocusStyle";
-  mainButton.innerText = "BoxsMix";
-  mainButton.style.backgroundColor = buttonStyles.main.backgroundColor;
-  mainButton.style.color = 'var(--boxsmix-text-color)';
-  mainButton.style.borderRadius = "16px";
-  mainButton.style.border = "none";
-  mainButton.style.padding = "4px 10px";
-  mainButton.style.fontWeight = "400";
-  mainButton.style.fontSize = "14px";
-  mainButton.style.height = "30px";
-  mainButton.style.overflow = "hidden";
-  mainButton.style.width = "auto";
-  mainButton.style.minWidth = "100px";
-  mainButton.style.display = "flex";
-  mainButton.style.justifyContent = "center";
-  mainButton.style.alignItems = "center";
-  mainButton.style.alignSelf = "center";
-  mainButton.style.verticalAlign = "middle";
-  mainButton.style.transition = "min-width 0.2s ease, background-color 0.1s ease, color 0.1s ease";
-
-  const tempDiv = document.createElement("div");
-  tempDiv.innerHTML = BOXSMIX_ICON.trim();
-  const svgElement = (tempDiv.firstElementChild as HTMLElement);
-  svgElement.style.position = "relative";
-  svgElement.style.marginLeft = "6px";
-  mainButton.appendChild(svgElement);
-
-  const originalFontSize = "14px";
-  const originalLineHeight = "normal";
-  mainButton.style.lineHeight = originalLineHeight;
-
-  const buttonTextObserver = new MutationObserver(() => {
-      if (isAdjustingStyle) return;
-      isAdjustingStyle = true;
-
-      if (mainButton.querySelector<HTMLElement>('.loader')) {
-          mainButton.style.fontSize = originalFontSize;
-          mainButton.style.lineHeight = originalLineHeight;
-          requestAnimationFrame(() => { isAdjustingStyle = false; });
-          return;
-      }
-
-      mainButton.style.fontSize = originalFontSize;
-      mainButton.style.lineHeight = originalLineHeight;
-
-      requestAnimationFrame(() => {
-          if (mainButton.scrollHeight > mainButton.clientHeight) {
-              mainButton.style.fontSize = "13px";
-              mainButton.style.lineHeight = "1.0";
-          }
-
-          isAdjustingStyle = false;
-      });
-  });
-
-  buttonTextObserver.observe(mainButton, {
-      childList: true,
-      characterData: true,
-      subtree: true
-  });
-
-  mainButton.addEventListener("mouseenter", () => {
-    mainButton.style.cursor = "pointer";
-    if (!isProcessing && !isMenuOpen) {
-      mainButton.style.filter = "brightness(1.5)";
-    }
-  });
-
-  mainButton.addEventListener("mouseleave", () => {
-    mainButton.style.cursor = "pointer";
-    if (!isProcessing) {
-      mainButton.style.filter = "brightness(1)";
-    }
-  });
-
-  function getNativeMenuTextColor() {
-    try {
-      const liveBtn = document.querySelector<HTMLButtonElement>('ul[role="menu"]:not(.boxsmix-font-scope) button, .main-contextMenu-menu:not(.boxsmix-font-scope) button');
-      if (liveBtn) {
-        const liveColor = window.getComputedStyle(liveBtn).color;
-        if (liveColor && liveColor !== 'rgba(0, 0, 0, 0)' && liveColor !== 'transparent' && liveColor !== 'rgb(179, 179, 179)') {
-          return liveColor;
-        }
-      }
-
-      const bodyStyles = window.getComputedStyle(document.body);
-      const spiceText = bodyStyles.getPropertyValue('--spice-text').trim();
-      if (spiceText) {
-        const lower = spiceText.toLowerCase();
-        if (lower === '#ffffff' || lower === '#fff' || lower === 'rgb(255, 255, 255)') {
-          return 'rgba(255, 255, 255, 0.9)';
-        }
-        return spiceText;
-      }
-
-      const textBase = bodyStyles.getPropertyValue('--text-base').trim();
-      if (textBase) {
-        return textBase;
-      }
-    } catch (e) {}
-
-    return 'rgba(255, 255, 255, 0.9)';
+        genres: libraryGenres.analysis,
+    }, setPlaylistActionProgress);
   }
 
-
-  function getNativeTertiaryButtonColor() {
-    const rgbaToSolidRgb = (colorStr) => {
-      const match = colorStr.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
-      if (!match) return colorStr;
-
-      const a = match[4] !== undefined ? parseFloat(match[4]) : 1;
-      if (a === 1) return colorStr;
-
-      const r = parseInt(match[1], 10);
-      const g = parseInt(match[2], 10);
-      const b = parseInt(match[3], 10);
-      const bg = 24;
-
-      const newR = Math.round((1 - a) * bg + a * r);
-      const newG = Math.round((1 - a) * bg + a * g);
-      const newB = Math.round((1 - a) * bg + a * b);
-
-      return `rgb(${newR}, ${newG}, ${newB})`;
-    };
-
-    const existingSortBtn = document.querySelector<HTMLElement>('.x-sortBox-sortDropdown');
-    if (existingSortBtn) {
-      let color = window.getComputedStyle(existingSortBtn).color;
-      const opacity = parseFloat(window.getComputedStyle(existingSortBtn).opacity || "1");
-      if (opacity < 1 && color.startsWith('rgb(')) {
-           const rgbVals = color.match(/\d+/g);
-           if (rgbVals && rgbVals.length >= 3) {
-               color = `rgba(${rgbVals[0]}, ${rgbVals[1]}, ${rgbVals[2]}, ${opacity})`;
-           }
-      }
-      if (color && color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') {
-        return rgbaToSolidRgb(color);
-      }
-    }
-
-    const existingSearchIcon = document.querySelector<HTMLElement>('.x-filterBox-expandButton');
-    if (existingSearchIcon) {
-      let color = window.getComputedStyle(existingSearchIcon).color;
-      if (color && color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') {
-        return rgbaToSolidRgb(color);
-      }
-    }
-
-    const tempBtn = document.createElement('button');
-    tempBtn.className = 'x-sortBox-sortDropdown';
-    tempBtn.style.cssText = 'position: absolute; top: -9999px; left: -9999px; visibility: hidden; color: var(--spice-subtext, #b3b3b3);';
-    document.body.appendChild(tempBtn);
-
-    let textColor = window.getComputedStyle(tempBtn).color;
-    document.body.removeChild(tempBtn);
-
-    if (!textColor || textColor === 'rgba(0, 0, 0, 0)' || textColor === 'transparent') {
-        textColor = '#b3b3b3';
-    }
-
-    return rgbaToSolidRgb(textColor);
-  }
-
-  const menuContainer = document.createElement("div");
-  menuContainer.setAttribute("role", "menu");
-  menuContainer.classList.add('main-contextMenu-menu', 'encore-dark-theme', 'encore-layout-themes', 'boxsmix-font-scope');
-  menuContainer.style.position = "fixed";
-  menuContainer.style.display = "none";
-  menuContainer.style.flexDirection = "column";
-  menuContainer.style.zIndex = "2000";
-  menuContainer.style.padding = "4px 4px";
-  menuContainer.style.transform = "translateX(-50%)";
-  menuContainer.style.borderRadius = "4px";
-  menuContainer.style.boxShadow = "0 16px 24px rgba(var(--spice-rgb-shadow), .3), 0 6px 8px rgba(var(--spice-rgb-shadow), .2)";
-  menuContainer.style.backdropFilter = "blur(8px)";
-  applyNativeMenuStyles(menuContainer);
-
-  const parseAndResizeIcon = (svgString) => {
-    const tempDiv = document.createElement("div");
-    tempDiv.innerHTML = svgString.trim();
-    const icon = tempDiv.firstElementChild;
-    if (icon && icon.tagName.toLowerCase() === 'svg') {
-      const w = icon.getAttribute('width');
-      const h = icon.getAttribute('height');
-      if (w) icon.setAttribute('width', `${parseFloat(w) - 1}${w.includes('px') ? 'px' : ''}`);
-      if (h) icon.setAttribute('height', `${parseFloat(h) - 1}${h.includes('px') ? 'px' : ''}`);
-    }
-    return icon;
-  };
-
-  const menuButtons = buttonStyles.menuItems.map((style) => {
-    if (style.type === "divider") {
-      const divider = document.createElement("hr");
-      divider.style.cssText = `
-        width: 100%;
-        border: none;
-        height: 1px;
-        background-color: rgba(255, 255, 255, 0.1);
-        margin: 0 auto;
-      `;
-      return divider;
-    }
-
-    if (style.type === "parent") {
-      const parentButton = document.createElement("button");
-      parentButton.style.backgroundColor = "transparent";
-      parentButton.style.color = '#ffffffe6';
-      parentButton.style.border = "none";
-      parentButton.style.borderRadius = "2px";
-      parentButton.style.margin = "0";
-      parentButton.style.padding = "4px 10px 4px 8px";
-      parentButton.style.fontWeight = "400";
-      parentButton.style.fontSize = "0.875rem";
-      parentButton.style.height = "39px";
-      parentButton.style.width = "auto";
-      parentButton.style.minWidth = "183px";
-      parentButton.style.whiteSpace = "nowrap";
-      parentButton.style.textAlign = "center";
-      parentButton.style.opacity = "0";
-      parentButton.style.transform = "translateY(-10px)";
-      parentButton.style.position = "relative";
-      parentButton.style.display = "flex";
-      parentButton.style.alignItems = "center";
-      parentButton.style.justifyContent = "space-between";
-      parentButton.dataset.isParent = 'true';
-      parentButton.dataset.sortType = style.sortType;
-
-      const leftContainer = document.createElement("div");
-      leftContainer.style.display = "flex";
-      leftContainer.style.alignItems = "center";
-      leftContainer.style.gap = "10px";
-
-      let iconSvgString;
-      if (style.text === "Quick Filters") {
-        iconSvgString = quickFiltersIconSvg;
-      } else if (style.text === "Advanced Filters") {
-        iconSvgString = genreFilterIconSvg;
-      } else {
-        iconSvgString = sortIconSvg;
-      }
-
-      const icon = parseAndResizeIcon(iconSvgString);
-      if (icon) leftContainer.appendChild(icon);
-
-      const buttonTextSpan = document.createElement("span");
-      buttonTextSpan.innerText = style.text;
-      leftContainer.appendChild(buttonTextSpan);
-      parentButton.appendChild(leftContainer);
-
-      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.setAttribute("viewBox", "0 0 16 16");
-      svg.setAttribute("width", "16px");
-      svg.setAttribute("height", "16px");
-      svg.style.fill = 'var(--boxsmix-icon-color)';
-      svg.style.transform = "translateX(2px)";
-
-      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      path.setAttribute("d", "M6 14l6-6-6-6v12z");
-
-      svg.appendChild(path);
-      parentButton.appendChild(svg);
-
-      parentButton.addEventListener("mouseenter", () => {
-        if (!parentButton.disabled) {
-          if (activeSubMenuParent && activeSubMenuParent !== parentButton) {
-            hideSubMenuRecursive(activeSubMenuParent);
-          }
-          parentButton.style.backgroundColor = "rgba(var(--spice-rgb-selected-row), 0.1)";
-          activeSubMenuParent = parentButton;
-          showSubMenu(parentButton);
-        }
-      });
-
-      parentButton.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        return false;
-      });
-
-      return parentButton;
-    } else {
-      const button = document.createElement("button");
-      button.style.backgroundColor = "transparent";
-      button.style.color = '#ffffffe6';
-      button.style.border = "none";
-      button.style.borderRadius = "2px";
-      button.style.margin = "0";
-      button.style.padding = "4px 10px 4px 8px";
-      button.style.fontWeight = "400";
-      button.style.fontSize = "0.875rem";
-      button.style.height = "39px";
-      button.style.width = "auto";
-      button.style.minWidth = "183px";
-      button.style.whiteSpace = "nowrap";
-      button.style.textAlign = "left";
-      button.style.opacity = "0";
-      button.style.transform = "translateY(-10px)";
-      button.style.position = "relative";
-      button.style.display = "flex";
-      button.style.alignItems = "center";
-      button.style.justifyContent = "flex-start";
-      button.style.gap = "10px";
-
-      button.addEventListener("mouseenter", () => {
-        button.style.backgroundColor = "rgba(var(--spice-rgb-selected-row), 0.1)";
-        if (activeSubMenuParent) {
-          hideSubMenuRecursive(activeSubMenuParent);
-          activeSubMenuParent = null;
-        }
-      });
-
-      button.addEventListener("mouseleave", () => {
-        if (!button.disabled) {
-          button.style.backgroundColor = "transparent";
-        }
-      });
-
-      let iconSvgString;
-      if (style.text === "Create Playlist") {
-        iconSvgString = createPlaylistIconSvg;
-      } else if (style.text === "Dynamic Playlists") {
-        iconSvgString = dynamicPlaylistIconSvg;
-      } else if (style.text === "Genre Filter") {
-        iconSvgString = genreFilterIconSvg;
-      } else if (style.text === "Custom Filter") {
-        iconSvgString = customFilterIconSvg;
-      } else if (style.text === "Shuffle") {
-        iconSvgString = shuffleIconSvg;
-      } else if (style.text === "Convert to Spotify") {
-        iconSvgString = convertToSpotifyIconSvg;
-      } else if (style.sortType === "analyzeCurrentView") {
-        iconSvgString = analyzeIconSvg;
-      } else if (style.isSetting) {
-        iconSvgString = settingsIconSvg;
-      } else {
-        iconSvgString = sortIconSvg;
-      }
-
-      const icon = parseAndResizeIcon(iconSvgString);
-      if (icon) button.appendChild(icon);
-
-      const buttonTextSpan = document.createElement("span");
-      buttonTextSpan.innerText = style.text;
-      button.appendChild(buttonTextSpan);
-
-      if (style.hasInnerPlayButton) {
-        const innerPlayButton = createInnerPlayButton();
-        button.appendChild(innerPlayButton);
-      }
-
-      if (style.hasSettingsButton) {
-        const innerSettingsButton = createInnerSettingsButton(style.onSettingsClick, button);
-        button.appendChild(innerSettingsButton);
-      }
-
-      button.addEventListener("click", async (event) => {
-        event.stopPropagation();
-        if (style.isSetting) {
-            button.style.backgroundColor = "transparent";
-        }
-        if (style.onClick) {
-          await style.onClick(event);
-        } else {
-          menuButtons.forEach((btn) => {
-              if (btn.tagName.toLowerCase() === "button" && !(btn as HTMLButtonElement).disabled) {
-                  btn.style.backgroundColor = "transparent";
-              }
-          });
-          await handleSortAndCreatePlaylist(style.sortType);
-        }
-        closeAllMenus();
-      });
-
-      return button;
-    }
-  });
-
-  menuButtons.forEach(button => menuContainer.appendChild(button));
-
-  function toggleMenu() {
-    isMenuOpen = !isMenuOpen;
-    if (isMenuOpen) {
-      if (!areSubMenusCreated) {
-        const processMenuItems = (buttons, itemConfigs) => {
-            buttons.forEach(button => {
-                const sortType = button.dataset.sortType;
-                if (sortType) {
-                    const style = itemConfigs.find(item => item.sortType === sortType);
-                    if (style && style.type === 'parent' && style.children) {
-                        let width = '155px';
-                        if (style.sortType === 'quickFiltersParent') width = '170px';
-                        else if (style.sortType === 'albumTypeFiltersParent') width = '185px';
-
-                        const subMenu = createSubMenu(style.children, width);
-                        document.body.appendChild(subMenu);
-                        button._submenu = subMenu;
-
-                        const subMenuParentButtons = Array.from(subMenu.querySelectorAll<HTMLButtonElement>('button[data-is-parent]'));
-                        processMenuItems(subMenuParentButtons, style.children);
-                    }
-                }
-            });
-        };
-        processMenuItems(menuButtons, buttonStyles.menuItems);
-        areSubMenusCreated = true;
-      }
-
-      applyNativeMenuStyles(menuContainer);
-      document.querySelectorAll<HTMLElement>('.submenu').forEach(sm => applyNativeMenuStyles(sm, menuContainer));
-
-      const isLocalPage = isLocalFilesPage(getCurrentUri());
-      const currentUriForAnalysis = getCurrentUri();
-
-      menuButtons.forEach((button, index) => {
-          const style = buttonStyles.menuItems[index];
-          let shouldShow;
-
-          if (isLocalPage) {
-              shouldShow = true;
-          } else {
-              shouldShow = style.sortType !== 'convertToSpotify';
-          }
-
-          if (style.sortType === 'playlistMixTools') {
-              shouldShow = !!(playlistToolsMenu && currentUriForAnalysis && URI.isPlaylistV1OrV2(currentUriForAnalysis));
-          }
-
-          button.style.display = shouldShow ? (style.type === 'divider' ? 'block' : 'flex') : 'none';
-
-          if (style.sortType === 'analyzeCurrentView') {
-              const span = button.querySelector('span');
-              const isPlaylist = currentUriForAnalysis && (URI.isPlaylistV1OrV2(currentUriForAnalysis) || isLikedSongsPage(currentUriForAnalysis) || isLocalFilesPage(currentUriForAnalysis));
-              const isArtist = currentUriForAnalysis && URI.isArtist(currentUriForAnalysis);
-              const isAlbum = currentUriForAnalysis && URI.isAlbum(currentUriForAnalysis);
-
-              let targetText = "Analyze Current View";
-              if (isPlaylist) targetText = "Analyze Playlist";
-              else if (isArtist) targetText = "Analyze Artist";
-              else if (isAlbum) targetText = "Analyze Album";
-
-              if (span) {
-                  span.innerText = targetText;
-              } else {
-                  button.innerText = targetText;
-              }
-
-              if (isPlaylist || isArtist || isAlbum) {
-                  button.style.opacity = "1";
-                  button.style.pointerEvents = "auto";
-              } else {
-                  button.style.opacity = "0.4";
-                  button.style.pointerEvents = "none";
-              }
-          }
-
-          if (style.type === 'parent' && button._submenu) {
-              const subMenuItems = Array.from((button._submenu.children as HTMLCollectionOf<HTMLElement>));
-              const subItemConfigs = style.children;
-
-              subMenuItems.forEach((subItem, subIndex) => {
-                  const subStyle = subItemConfigs[subIndex];
-                  let shouldShowSub = true;
-
-                  subItem.style.display = shouldShowSub ? (subStyle && subStyle.type === 'divider' ? 'block' : 'flex') : 'none';
-              });
-          }
-      });
-
-      applyCurrentThemeColors();
-      const buttonRect = mainButton.getBoundingClientRect();
-      const { bottom: headerBottom } = getHeaderInfo();
-
-      if (buttonRect.bottom <= headerBottom) {
-        isMenuOpen = false;
-        return;
-      }
-
-      menuContainer.style.top = '0px';
-      menuContainer.style.left = '0px';
-      menuContainer.style.transform = 'none';
-      menuContainer.style.display = 'flex';
-      document.body.appendChild(menuContainer);
-
-      checkAndUpdateMenuPosition();
-
-      menuButtons.forEach((button) => {
-        button.style.opacity = "1";
-        button.style.transform = "translateY(0)";
-      });
-
-      menuPositionObserver.observe(document.body, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['style', 'class']
-      });
-
-      if (window.mainMenuAbortController) window.mainMenuAbortController.abort();
-      window.mainMenuAbortController = new AbortController();
-      const signal = window.mainMenuAbortController.signal;
-
-      const isTargetInsideMenu = (target) => !!(target && (mainButton.contains(target) || menuContainer.contains(target) || target.closest('.submenu')));
-      const handleOutsideInteraction = (event) => {
-        if (isMenuOpen && !isTargetInsideMenu(event.target)) {
-          closeAllMenus();
-        }
-      };
-
-      document.addEventListener("pointerdown", handleOutsideInteraction, { signal });
-      document.addEventListener("contextmenu", handleOutsideInteraction, { signal });
-      document.addEventListener("click", handleOutsideInteraction, { signal });
-      document.addEventListener("keydown", (event) => {
-        if (isMenuOpen && event.key === "Escape") {
-          closeAllMenus();
-          mainButton.focus();
-        }
-      }, { signal });
-
-      window.addEventListener('blur', closeAllMenus, { signal });
-      window.addEventListener('resize', closeAllMenus, { signal });
-      window.addEventListener('wheel', preventScroll, { passive: false, signal });
-      window.addEventListener('touchmove', preventScroll, { passive: false, signal });
-
-    } else {
+  const menuItems = createMenuItems({
+    openMixTools: () => {
       closeAllMenus();
+      playlistToolsMenu?.open(menu.button);
+    },
+    audit: (mode) => {
+      closeAllMenus();
+      return handlePlaylistAudit(mode);
+    },
+    openVibeFilter: handleVibeFilter,
+    openGenreFilter: handleGenreFilter,
+    openGenreSettings: () => {
+      closeAllMenus();
+      showGenreFilterSettingsModal(getGenreFilterSources(), (sources) => {
+        localStorage.setItem(STORAGE_KEY_GENRE_FILTER_SOURCES, JSON.stringify(sources));
+        showNotification("Genre Filter sources updated.");
+      });
+    },
+    openCustomFilter: handleCustomFilter,
+    convertToSpotify: convertLocalPlaylistToSpotify,
+    createPlaylist: () => {
+      closeAllMenus();
+      dedicatedPlaylists.showWindow();
+    },
+    openDynamicPlaylists: () => {
+      closeAllMenus();
+      dynamicPlaylists.showWindow();
+    },
+    analyze: handlePlaylistAnalysis,
+    openSettings: () => { settingsBackup.showSettingsModal(); },
+  }, Boolean(localStorage.getItem("TrashSongList") || (Spicetify.LocalStorage && Spicetify.LocalStorage.get("TrashSongList"))));
+
+  const menu = createLibraryMenu({
+    items: menuItems, sortOrder: sortOrderState, uri: URI,
+    getCurrentUri, isLikedSongsPage, isLocalFilesPage,
+    runSort: handleSortAndCreatePlaylist,
+    shuffleAndQueue: () => shuffleAndPlay(getCurrentUri(), "Error during shuffle and play:"),
+    confirm: showConfirmationModal,
+    closeLikeOverlays: likeButton.closeOverlays,
+    closeColumnSelector: extraColumns.closeSelector,
+  });
+  async function shuffleAndPlay(uri: string | null, logMessage: string) {
+    startProcessing();
+    try {
+      await executeShuffleAndPlay(uri);
+    } catch (error) {
+      console.error(logMessage, error);
+      const message = isRecord(error) && typeof error.message === 'string'
+        ? error.message
+        : errorMessage(error);
+      showNotification(message, true);
+    } finally {
+      resetButtons();
     }
   }
 
   function closeAllMenus() {
-    isMenuOpen = false;
-    menuContainer.style.display = "none";
-    if (menuContainer.parentElement === document.body) {
-      document.body.removeChild(menuContainer);
-    }
-
-    if (activeSubMenuParent) {
-      activeSubMenuParent.style.backgroundColor = "transparent";
-      activeSubMenuParent = null;
-    }
-    hideAllSubMenus();
-    removeAllMenuTooltips();
-    resetSubMenuHoverStates(menuContainer);
-    likeButton.closeOverlays();
-
-    mainButton.style.filter = "brightness(1)";
-
-    menuPositionObserver.disconnect();
-
-    if (window.mainMenuAbortController) {
-      window.mainMenuAbortController.abort();
-      window.mainMenuAbortController = null;
-    }
-
-    extraColumns.closeSelector();
+    menu.close();
   }
 
-  function hideSubMenuRecursive(parentBtn) {
-    if (parentBtn._submenu) {
-        const wasVisible = parentBtn._submenu.style.display !== 'none';
-        parentBtn._submenu.style.display = 'none';
-        if (wasVisible) {
-            removeAllMenuTooltips();
-            resetSubMenuHoverStates(parentBtn._submenu);
-        }
-        if (parentBtn._submenu._activeSubMenuParent) {
-            hideSubMenuRecursive(parentBtn._submenu._activeSubMenuParent);
-            parentBtn._submenu._activeSubMenuParent = null;
-        }
-    }
-    parentBtn.style.backgroundColor = "transparent";
+  function startProcessing(buttonText?: string | null) {
+    menu.startProcessing(buttonText);
   }
 
-  function preventScroll(e) {
-    if (e.target.closest('.main-contextMenu-menu') || e.target.closest(`#${COLUMN_SELECTOR_ID}`)) {
-        return;
-    }
-    e.preventDefault();
+  function resetButtons() {
+    menu.resetButtons();
   }
-
-  function hideAllSubMenus() {
-    removeAllMenuTooltips();
-    document.querySelectorAll<HTMLElement>('.submenu').forEach(sm => {
-      sm.style.display = 'none';
-      resetSubMenuHoverStates(sm);
-      if (sm._activeSubMenuParent) {
-        sm._activeSubMenuParent.style.backgroundColor = 'transparent';
-        sm._activeSubMenuParent = null;
-      }
-    });
-  }
-
-  function createSubMenu(items, width = "155px") {
-    const subMenu = document.createElement("div");
-    subMenu.classList.add("submenu", "main-contextMenu-menu", "encore-dark-theme", "encore-layout-themes", "boxsmix-font-scope");
-    subMenu.setAttribute("role", "menu");
-    subMenu.style.position = "fixed";
-    subMenu.style.display = "none";
-    subMenu.style.flexDirection = "column";
-    subMenu.style.zIndex = "2001";
-    subMenu.style.padding = "4px";
-    subMenu.style.borderRadius = "4px";
-    subMenu.style.boxShadow = "0 16px 24px rgba(var(--spice-rgb-shadow), .3), 0 6px 8px rgba(var(--spice-rgb-shadow), .2)";
-    subMenu.style.backdropFilter = "blur(8px)";
-    applyNativeMenuStyles(subMenu, menuContainer);
-
-    subMenu._activeSubMenuParent = null;
-
-    items.forEach((item) => {
-      if (item.type === "divider") {
-        const divider = document.createElement("hr");
-        divider.style.cssText = `
-          width: 100%;
-          border: none;
-          height: 1px;
-          background-color: rgba(255, 255, 255, 0.1);
-          margin: 0;
-        `;
-        subMenu.appendChild(divider);
-        return;
-      }
-
-      if (item.type === "title") {
-        const titleElement = document.createElement("div");
-        titleElement.innerText = item.text;
-        titleElement.style.cssText = `
-          color: #878787;
-          font-size: 0.600rem;
-          font-weight: 700;
-          letter-spacing: .08em;
-          line-height: 16px;
-          text-transform: uppercase;
-          padding: 8px 12px 4px;
-          pointer-events: none;
-          margin-left: -2px;
-        `;
-        subMenu.appendChild(titleElement);
-        return;
-      }
-
-      if (item.type === "parent") {
-        const parentButton = document.createElement("button");
-        parentButton.style.cssText = `
-          background-color: transparent;
-          color: #ffffffe6;
-          border: none;
-          border-radius: 2px;
-          margin: 0;
-          padding: 0 10px;
-          font-weight: 400;
-          font-size: 0.875rem;
-          height: 32px;
-          width: auto;
-          min-width: ${width};
-          white-space: nowrap;
-          text-align: left;
-          position: relative;
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-        `;
-        parentButton.dataset.isParent = 'true';
-        parentButton.dataset.sortType = item.sortType;
-
-        const buttonTextSpan = document.createElement("span");
-        buttonTextSpan.innerText = item.text;
-        parentButton.appendChild(buttonTextSpan);
-
-        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        svg.setAttribute("viewBox", "0 0 16 16");
-        svg.setAttribute("width", "16px");
-        svg.setAttribute("height", "16px");
-        svg.style.fill = 'var(--boxsmix-icon-color)';
-        svg.style.transform = "translateX(2px)";
-
-        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        path.setAttribute("d", "M6 14l6-6-6-6v12z");
-
-        svg.appendChild(path);
-        parentButton.appendChild(svg);
-
-        parentButton.addEventListener("mouseenter", () => {
-          if (!parentButton.disabled) {
-            if (subMenu._activeSubMenuParent && subMenu._activeSubMenuParent !== parentButton) {
-              hideSubMenuRecursive(subMenu._activeSubMenuParent);
-            }
-            parentButton.style.backgroundColor = "rgba(var(--spice-rgb-selected-row), 0.1)";
-            subMenu._activeSubMenuParent = parentButton;
-            showSubMenu(parentButton);
-          }
-        });
-
-        parentButton.addEventListener("click", (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          return false;
-        });
-
-        subMenu.appendChild(parentButton);
-        return;
-      }
-
-      const button = document.createElement("button");
-      button.style.backgroundColor = item.backgroundColor;
-      button.style.color = '#ffffffe6';
-      button.style.border = "none";
-      button.style.borderRadius = "2px";
-      button.style.margin = "0";
-      button.style.padding = "0 10px";
-      button.style.fontWeight = "400";
-      button.style.fontSize = "0.875rem";
-      button.style.height = "32px";
-      button.style.width = "auto";
-      button.style.minWidth = width;
-      button.style.whiteSpace = "nowrap";
-      button.style.textAlign = "center";
-      button.style.position = "relative";
-      button.style.display = "flex";
-      button.style.alignItems = "center";
-      button.style.justifyContent = "space-between";
-      button.innerText = item.text;
-
-      button.addEventListener("mouseenter", () => {
-        if (!button.disabled) {
-          button.style.backgroundColor = "rgba(var(--spice-rgb-selected-row), 0.1)";
-          if (subMenu._activeSubMenuParent) {
-            hideSubMenuRecursive(subMenu._activeSubMenuParent);
-            subMenu._activeSubMenuParent = null;
-          }
-        }
-      });
-
-      button.addEventListener("mouseleave", () => {
-        button.style.backgroundColor = item.backgroundColor;
-      });
-
-      if (item.hasInnerButton) {
-        const isGrouping = GROUPING_SORT_TYPES.has(item.sortType);
-        const svg = isGrouping
-            ? getGroupingIconSvg(sortOrderState[item.sortType])
-            : getSortArrowSvg(sortOrderState[item.sortType]);
-
-        const innerButton = createInnerButton(item.sortType, button, svg);
-        button.appendChild(innerButton);
-      }
-
-      if (item.hasSettingsButton) {
-        const innerSettingsButton = createInnerSettingsButton(item.onSettingsClick, button);
-        button.appendChild(innerSettingsButton);
-      }
-
-      button.addEventListener("click", async (event) => {
-        event.stopPropagation();
-        if (item.onClick) {
-          await item.onClick(event);
-        } else {
-          await handleSortAndCreatePlaylist(item.sortType);
-        }
-        closeAllMenus();
-      });
-
-      button.dataset.action = item.sortType;
-      subMenu.appendChild(button);
-    });
-
-    return subMenu;
-  }
-
-  function showSubMenu(parentButton) {
-    const parentMenu = parentButton.parentElement;
-    if (parentMenu) {
-        parentMenu.querySelectorAll('button[data-is-parent]').forEach(siblingParent => {
-            if (siblingParent !== parentButton) {
-                hideSubMenuRecursive(siblingParent);
-            }
-        });
-    }
-
-    const subMenu = parentButton._submenu;
-    if (!subMenu) return;
-
-    subMenu.querySelectorAll('button[data-sp-inner-btn]').forEach(btn => btn._syncFromState?.());
-    const sourceMenu = parentButton.closest('.main-contextMenu-menu') || menuContainer;
-    applyNativeMenuStyles(subMenu, sourceMenu);
-
-    const dpr = window.devicePixelRatio || 1;
-    const wasHidden = subMenu.style.display !== 'flex';
-    if (wasHidden) {
-        subMenu.style.visibility = 'hidden';
-        subMenu.style.width = '';
-        subMenu.style.display = 'flex';
-    } else if (subMenu._snappedDpr !== dpr) {
-        subMenu.style.width = '';
-    }
-
-    if (wasHidden || subMenu._snappedDpr !== dpr) {
-        const snappedWidth = Math.ceil(subMenu.getBoundingClientRect().width * dpr) / dpr;
-        subMenu.style.width = `${snappedWidth}px`;
-        subMenu._snappedDpr = dpr;
-    }
-
-    const subMenuRect = subMenu.getBoundingClientRect();
-    const subMenuHeight = subMenuRect.height;
-    const subMenuWidth = subMenuRect.width;
-
-    const parentRect = parentButton.getBoundingClientRect();
-    const viewportHeight = window.innerHeight;
-    const viewportWidth = window.innerWidth;
-    const margin = 8;
-
-    let finalTop;
-    let finalLeft;
-
-    const spaceRight = viewportWidth - parentRect.right;
-    const spaceLeft = parentRect.left;
-
-    if (spaceRight >= subMenuWidth + margin) {
-        finalLeft = parentRect.right;
-    } else if (spaceLeft >= subMenuWidth + margin) {
-        finalLeft = parentRect.left - subMenuWidth;
-    } else {
-        finalLeft = (spaceRight > spaceLeft)
-            ? viewportWidth - subMenuWidth - margin
-            : margin;
-    }
-    const topAlignedTop = parentRect.top;
-    if ((topAlignedTop + subMenuHeight) <= (viewportHeight - margin)) {
-        finalTop = topAlignedTop;
-    } else {
-        const centerAlignedTop = parentRect.top + (parentRect.height / 2) - (subMenuHeight / 2);
-        if (centerAlignedTop >= margin && (centerAlignedTop + subMenuHeight) <= (viewportHeight - margin)) {
-            finalTop = centerAlignedTop;
-        } else {
-            finalTop = parentRect.bottom - subMenuHeight;
-        }
-    }
-
-    finalTop = Math.max(margin, Math.min(finalTop, viewportHeight - subMenuHeight - margin));
-
-    const snappedLeftVal = Math.round(finalLeft * dpr) / dpr;
-    const snappedTopVal = Math.round(finalTop * dpr) / dpr;
-    if (Math.abs((parseFloat(subMenu.style.left) || 0) - snappedLeftVal) > 0.01 || !subMenu.style.left) {
-        subMenu.style.left = `${snappedLeftVal}px`;
-    }
-    if (Math.abs((parseFloat(subMenu.style.top) || 0) - snappedTopVal) > 0.01 || !subMenu.style.top) {
-        subMenu.style.top = `${snappedTopVal}px`;
-    }
-    if (subMenu.style.visibility !== 'visible') subMenu.style.visibility = 'visible';
-  }
-
-  let setButtonProcessing = (processing) => {
-    isProcessing = processing;
-    if (processing) {
-      mainButton.style.cursor = "default";
-      mainButton.style.backgroundColor = buttonStyles.main.disabledBackgroundColor;
-      mainButton.style.color = buttonStyles.main.disabledColor;
-      svgElement.style.fill = buttonStyles.main.disabledColor;
-      menuButtons.forEach((button) => ((button as HTMLButtonElement).disabled = true));
-    } else {
-      mainButton.style.cursor = "pointer";
-      const nativeColor = getNativeTertiaryButtonColor();
-      mainButton.style.backgroundColor = buttonStyles.main.backgroundColor;
-      mainButton.style.color = nativeColor;
-      svgElement.style.fill = nativeColor;
-      menuButtons.forEach((button) => ((button as HTMLButtonElement).disabled = false));
-    }
-  };
-
-  const container = document.createElement("div");
-  document.body.appendChild(container);
-
-  mainButton.addEventListener("click", async (event) => {
-    event.stopPropagation();
-    playlistToolsMenu?.close();
-    if (isProcessing) {
-      const confirmed = await showConfirmationModal({
-        title: "Stop and Reload Spotify?",
-        description: "This will stop the current BoxsMix operation and reload Spotify. Unsaved changes may be lost.",
-        confirmText: "Confirm",
-        cancelText: "Cancel",
-      });
-
-      if (confirmed === 'confirm') {
-        closeAllMenus();
-        mainButton.style.backgroundColor = buttonStyles.main.backgroundColor;
-        mainButton.innerText = "Stopping...";
-        setButtonProcessing(false);
-        location.reload();
-      }
-      return;
-    }
-
-    if (!isMenuOpen) {
-      mainButton.style.filter = "brightness(1)";
-      toggleMenu();
-    } else {
-      closeAllMenus();
-    }
-  });
-
-  function getHeaderInfo() {
-    const header = document.querySelector<HTMLElement>('[data-testid="topbar"]');
-    if (!header) return { height: 0, bottom: 0 };
-    const headerRect = header.getBoundingClientRect();
-    return {
-        height: headerRect.height,
-        bottom: headerRect.bottom
-    };
-  }
-
-  function checkAndUpdateMenuPosition() {
-    if (!isMenuOpen) return;
-
-    const buttonRect = mainButton.getBoundingClientRect();
-    if (buttonRect.width === 0 && buttonRect.height === 0) return;
-
-    const { bottom: headerBottom } = getHeaderInfo();
-    const menuHeight = menuContainer.offsetHeight;
-    const menuWidth = menuContainer.offsetWidth;
-
-    if (buttonRect.bottom <= headerBottom) {
-        closeAllMenus();
-        return;
-    }
-
-    const spaceBelow = window.innerHeight - buttonRect.bottom;
-    const usableSpaceAbove = buttonRect.top - headerBottom;
-
-    let topPosition;
-    let leftPosition;
-
-    if (spaceBelow >= menuHeight + 8) {
-        topPosition = buttonRect.bottom + 8;
-        leftPosition = buttonRect.right - menuWidth;
-    }
-    else if (usableSpaceAbove >= menuHeight + 8) {
-        topPosition = buttonRect.top - menuHeight - 8;
-        leftPosition = buttonRect.right - menuWidth;
-    }
-    else {
-        topPosition = Math.max(headerBottom + 8, (window.innerHeight - menuHeight) / 2);
-        leftPosition = Math.max(8, buttonRect.left - menuWidth - 8);
-
-        if (leftPosition + menuWidth < 20 || topPosition + menuHeight > window.innerHeight) {
-            closeAllMenus();
-            return;
-        }
-    }
-
-    menuContainer.style.top = `${topPosition}px`;
-    menuContainer.style.left = `${leftPosition}px`;
-    menuContainer.style.transform = "none";
-
-    if (activeSubMenuParent) {
-        showSubMenu(activeSubMenuParent);
-    }
-  }
-
-  window.addEventListener("scroll", checkAndUpdateMenuPosition, true);
-  window.addEventListener("resize", checkAndUpdateMenuPosition);
-  const menuPositionObserver = new MutationObserver((mutations) => {
-    const isInternalOnly = mutations.every(m => {
-      if (m.type === "attributes") {
-        return m.target?.nodeType === 1 && !!((m.target as HTMLElement).closest?.('.boxsmix-font-scope') || (m.target as HTMLElement).classList.contains('boxsmix-custom-tooltip'));
-      }
-      if (m.type === "childList") {
-        const nodes = [...m.addedNodes, ...m.removedNodes];
-        return nodes.length > 0 && nodes.every(n => n.nodeType === 1 && ((n as HTMLElement).classList.contains("boxsmix-custom-tooltip") || (n as HTMLElement).classList.contains("boxsmix-font-scope")));
-      }
-      return false;
-    });
-    if (!isInternalOnly) checkAndUpdateMenuPosition();
-  });
 
   async function unlikeTracksFromLibrary(trackUris, updateProgress: (progress: string) => void = () => {}, batchSize = 100) {
     if (!Spicetify.Platform?.LibraryAPI?.remove) {
@@ -3710,399 +2135,9 @@ ${genreTagStyles}
     return url.startsWith("spotify:mosaic:") || url.includes("mosaic.scdn.co") || url.includes("ab67616d");
   }
 
-  function shouldShowShufflePlayOption(uris) {
-    if (uris.length !== 1) {
-        return false;
-    }
-    const uri = Spicetify.URI.fromString(uris[0]);
-    switch (uri.type) {
-        case Spicetify.URI.Type.PLAYLIST:
-        case Spicetify.URI.Type.PLAYLIST_V2:
-        case Spicetify.URI.Type.ALBUM:
-        case Spicetify.URI.Type.ARTIST:
-        case Spicetify.URI.Type.COLLECTION:
-            return true;
-    }
-    return false;
-  }
-
-  function updateShuffleContextMenu() {
-      shuffleContextMenuItem = toggleContextMenuItem(
-          preferences.showShuffleContextMenu,
-          shuffleContextMenuItem,
-          "Shuffle & Play",
-          async (uris) => {
-              startProcessing();
-              try {
-                  await executeShuffleAndPlay(uris[0]);
-              } catch (error) {
-                  console.error("Error from context menu shuffle:", error);
-                  showNotification(error.message, true);
-              } finally {
-                  resetButtons();
-              }
-          },
-          shouldShowShufflePlayOption,
-          "shuffle",
-          shuffleIconSvg
-      );
-  }
-
-
-  function startProcessing(buttonText = null) {
-      menuButtons.forEach((btn) => {
-          if (btn.tagName.toLowerCase() === 'button') {
-              btn.style.backgroundColor = "transparent";
-          }
-      });
-      setButtonProcessing(true);
-      if (buttonText) {
-          mainButton.innerText = buttonText;
-      } else {
-          mainButton.innerHTML = '<div class="loader"></div>';
-      }
-      closeAllMenus();
-  }
-
-  function resetButtons() {
-    setButtonProcessing(false);
-    mainButton.innerText = "BoxsMix";
-    mainButton.appendChild(svgElement);
-    applyCurrentThemeColors();
-    mainButton.style.filter = "brightness(1)";
-  }
-
-  function insertButton() {
-    const currentUri = getCurrentUri();
-    if (!currentUri) {
-      if (mainButton.parentElement) mainButton.remove();
-      return;
-    }
-
-    const mainView = document.querySelector("main") || document.querySelector(".main-view-container");
-    if (!mainView) {
-      if (mainButton.parentElement) mainButton.remove();
-      return;
-    }
-
-    if (mainButton.parentElement && !mainView.contains(mainButton.parentElement)) {
-      mainButton.remove();
-    }
-
-    let inserted = false;
-
-    if (URI.isPlaylistV1OrV2(currentUri) || isLikedSongsPage(currentUri) || isLocalFilesPage(currentUri)) {
-      const legacyContainer = mainView.querySelector<HTMLElement>(".playlist-playlist-searchBoxContainer, .playlist-playlist-searchBoxContainerFlexCenter");
-      if (legacyContainer) {
-        if (!legacyContainer.contains(mainButton)) {
-          mainButton.style.marginLeft = "";
-          mainButton.style.marginRight = "";
-          legacyContainer.firstChild ? legacyContainer.insertBefore(mainButton, legacyContainer.firstChild) : legacyContainer.appendChild(mainButton);
-        }
-        return;
-      }
-
-      const actionBar = mainView.querySelector<HTMLElement>('[data-testid="action-bar-row"]') || mainView.querySelector<HTMLElement>('[data-testid="action-bar"]');
-      if (actionBar) {
-        const searchBox = actionBar.querySelector<HTMLElement>('[role="search"], button[aria-label*="Search in playlist" i], [data-testid="search-input"], .x-filterBox-expandButton');
-        const rawSortBtn = actionBar.querySelector<HTMLElement>('[role="combobox"], .x-sortBox-sortDropdown, [data-sortbox-label="true"]');
-        const sortBtn = rawSortBtn ? (rawSortBtn.closest<HTMLElement>('button, [role="combobox"]') || rawSortBtn) : null;
-
-        const searchTarget = searchBox ? (searchBox.closest<HTMLElement>('[role="search"]') || searchBox) : null;
-        const target = searchTarget || sortBtn;
-
-        if (target && target.parentElement) {
-          if (!target.parentElement.contains(mainButton) || mainButton.nextElementSibling !== target) {
-            mainButton.style.marginLeft = "";
-            mainButton.style.marginRight = "";
-            mainButton.style.alignSelf = "center";
-            target.parentElement.insertBefore(mainButton, target);
-          }
-          inserted = true;
-          return;
-        }
-      }
-
-      if (isLocalFilesPage(currentUri)) {
-        const legacyBar = mainView.querySelector<HTMLElement>(".main-actionBar-ActionBarRow");
-        if (legacyBar) {
-          const controlsContainer = legacyBar.querySelector<HTMLElement>("div:last-child");
-          if (controlsContainer && !controlsContainer.contains(mainButton)) {
-            mainButton.style.marginLeft = "";
-            mainButton.style.marginRight = "8px";
-            controlsContainer.firstChild ? controlsContainer.insertBefore(mainButton, controlsContainer.firstChild) : controlsContainer.appendChild(mainButton);
-            return;
-          }
-        }
-      }
-
-      if (actionBar) {
-        if (!actionBar.contains(mainButton)) {
-          mainButton.style.marginLeft = "auto";
-          mainButton.style.marginRight = "16px";
-          actionBar.appendChild(mainButton);
-        }
-        inserted = true;
-        return;
-      }
-    } else if (URI.isArtist(currentUri)) {
-      const legacyBar = mainView.querySelector<HTMLElement>(".main-actionBar-ActionBarRow");
-      if (legacyBar) {
-        if (!legacyBar.contains(mainButton)) {
-          mainButton.style.marginLeft = "auto";
-          mainButton.style.marginRight = "31px";
-          legacyBar.appendChild(mainButton);
-        }
-        return;
-      }
-
-      const actionBar = mainView.querySelector<HTMLElement>('[data-testid="action-bar-row"]') || mainView.querySelector<HTMLElement>('[data-testid="action-bar"]');
-      if (actionBar) {
-        if (!actionBar.contains(mainButton)) {
-          mainButton.style.marginLeft = "auto";
-          mainButton.style.marginRight = "16px";
-          actionBar.appendChild(mainButton);
-        }
-        inserted = true;
-        return;
-      }
-    } else if (URI.isAlbum(currentUri)) {
-      const listButton = mainView.querySelector<HTMLElement>(".x-sortBox-sortDropdown");
-      if (listButton && listButton.parentElement) {
-        const container = listButton.parentElement;
-        if (!container.contains(mainButton)) {
-          mainButton.style.marginLeft = "";
-          mainButton.style.marginRight = "";
-          mainButton.style.alignSelf = "center";
-          container.insertBefore(mainButton, listButton);
-        }
-        return;
-      }
-
-      const actionBar = mainView.querySelector<HTMLElement>('[data-testid="action-bar-row"]') || mainView.querySelector<HTMLElement>('[data-testid="action-bar"]');
-      if (actionBar) {
-        const rawSortCombobox = actionBar.querySelector<HTMLElement>('[role="combobox"], .x-sortBox-sortDropdown, [data-sortbox-label="true"]');
-        const sortCombobox = rawSortCombobox ? (rawSortCombobox.closest<HTMLElement>('button, [role="combobox"]') || rawSortCombobox) : null;
-        if (sortCombobox && sortCombobox.parentElement) {
-          const parentContainer = sortCombobox.parentElement;
-          const parentDisplay = window.getComputedStyle(parentContainer).display;
-          if (parentDisplay !== 'flex' && parentDisplay !== 'inline-flex') {
-            parentContainer.style.display = 'flex';
-            parentContainer.style.alignItems = 'center';
-            parentContainer.style.gap = '8px';
-          }
-          if (!parentContainer.contains(mainButton) || mainButton.nextElementSibling !== sortCombobox) {
-            mainButton.style.marginLeft = "";
-            mainButton.style.marginRight = "";
-            mainButton.style.alignSelf = "center";
-            parentContainer.insertBefore(mainButton, sortCombobox);
-          }
-          inserted = true;
-          return;
-        }
-      }
-
-      const legacyBar = mainView.querySelector<HTMLElement>(".main-actionBar-ActionBarRow");
-      if (legacyBar) {
-        if (!legacyBar.contains(mainButton)) {
-          mainButton.style.marginLeft = "auto";
-          mainButton.style.marginRight = "31px";
-          legacyBar.appendChild(mainButton);
-        }
-        return;
-      }
-
-      if (actionBar) {
-        if (!actionBar.contains(mainButton)) {
-          mainButton.style.marginLeft = "auto";
-          mainButton.style.marginRight = "16px";
-          actionBar.appendChild(mainButton);
-        }
-        inserted = true;
-        return;
-      }
-    } else {
-      if (mainButton.parentElement) mainButton.remove();
-      return;
-    }
-
-    if (!inserted) {
-      setTimeout(() => {
-        const currentUriNow = getCurrentUri();
-        if (currentUriNow === currentUri) insertButton();
-      }, 100);
-    }
-  }
-
-  function extractMenuStyles(comp) {
-    let bg = comp?.backgroundColor;
-    if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') {
-      const bodyStyle = window.getComputedStyle(document.body);
-      const parseColor = (val) => {
-        if (!val) return '';
-        const trimmed = val.trim();
-        return (!trimmed.startsWith('#') && !trimmed.startsWith('rgb') && !trimmed.startsWith('hsl') && /^[0-9a-fA-F]{3,8}$/.test(trimmed)) ? `#${trimmed}` : trimmed;
-      };
-      bg = parseColor(bodyStyle.getPropertyValue('--spice-card'))
-        || parseColor(bodyStyle.getPropertyValue('--spice-main-elevated'))
-        || parseColor(bodyStyle.getPropertyValue('--background-elevated-base'))
-        || '#282828';
-    }
-    return {
-      backgroundColor: bg,
-      backgroundImage: comp?.backgroundImage && comp.backgroundImage !== 'none' ? comp.backgroundImage : '',
-      backdropFilter: comp?.backdropFilter || comp?.webkitBackdropFilter || '',
-      borderRadius: comp?.borderRadius ?? '',
-      boxShadow: comp?.boxShadow && comp.boxShadow !== 'none' ? comp.boxShadow : '',
-      borderTopWidth: comp?.borderTopWidth ?? '',
-      borderTopStyle: comp?.borderTopStyle ?? '',
-      borderTopColor: comp?.borderTopColor ?? '',
-      borderRightWidth: comp?.borderRightWidth ?? '',
-      borderRightStyle: comp?.borderRightStyle ?? '',
-      borderRightColor: comp?.borderRightColor ?? '',
-      borderBottomWidth: comp?.borderBottomWidth ?? '',
-      borderBottomStyle: comp?.borderBottomStyle ?? '',
-      borderBottomColor: comp?.borderBottomColor ?? '',
-      borderLeftWidth: comp?.borderLeftWidth ?? '',
-      borderLeftStyle: comp?.borderLeftStyle ?? '',
-      borderLeftColor: comp?.borderLeftColor ?? ''
-    };
-  }
-
-
-  function getNativeMenuStyles() {
-    if (cachedNativeMenuStyles) return cachedNativeMenuStyles;
-
-    const liveMenu = document.querySelector<HTMLElement>('.main-contextMenu-menu:not(.boxsmix-font-scope), ul[role="menu"]:not(.boxsmix-font-scope)');
-    if (liveMenu) {
-      const comp = window.getComputedStyle(liveMenu);
-      if (comp.backgroundColor && comp.backgroundColor !== 'transparent' && comp.backgroundColor !== 'rgba(0, 0, 0, 0)') {
-        cachedNativeMenuStyles = extractMenuStyles(comp);
-        return cachedNativeMenuStyles;
-      }
-    }
-
-    let wrapper = null;
-    try {
-      wrapper = document.createElement('div');
-      wrapper.style.cssText = 'position: fixed; top: -9999px; left: -9999px; visibility: hidden; pointer-events: none; z-index: -9999;';
-
-      const tippy = document.createElement('div');
-      tippy.className = 'main-contextMenu-tippy';
-
-      const menu = document.createElement('div');
-      menu.className = 'main-contextMenu-menu encore-dark-theme encore-layout-themes';
-      menu.setAttribute('role', 'menu');
-
-      const ul = document.createElement('ul');
-      ul.className = 'main-contextMenu-menu';
-      ul.setAttribute('role', 'menu');
-      menu.appendChild(ul);
-
-      tippy.appendChild(menu);
-      wrapper.appendChild(tippy);
-      document.body.appendChild(wrapper);
-
-      let comp = window.getComputedStyle(menu);
-      if (!comp.backgroundColor || comp.backgroundColor === 'transparent' || comp.backgroundColor === 'rgba(0, 0, 0, 0)') {
-        const ulComp = window.getComputedStyle(ul);
-        if (ulComp.backgroundColor && ulComp.backgroundColor !== 'transparent' && ulComp.backgroundColor !== 'rgba(0, 0, 0, 0)') {
-          comp = ulComp;
-        }
-      }
-      cachedNativeMenuStyles = extractMenuStyles(comp);
-      return cachedNativeMenuStyles;
-    } catch (e) {
-      return null;
-    } finally {
-      if (wrapper?.parentNode) wrapper.parentNode.removeChild(wrapper);
-    }
-  }
-
-  function applyNativeMenuStyles(targetMenu, sourceElement = null) {
-    if (!targetMenu) return;
-    let styles = null;
-    if (sourceElement && sourceElement !== targetMenu && sourceElement.isConnected) {
-      const comp = window.getComputedStyle(sourceElement);
-      if (comp.backgroundColor && comp.backgroundColor !== 'transparent' && comp.backgroundColor !== 'rgba(0, 0, 0, 0)') {
-        styles = extractMenuStyles(comp);
-      }
-    }
-    if (!styles) styles = getNativeMenuStyles();
-    if (!styles) return;
-
-    if (styles.backgroundColor && styles.backgroundColor !== 'transparent' && styles.backgroundColor !== 'rgba(0, 0, 0, 0)') {
-      targetMenu.style.backgroundColor = styles.backgroundColor;
-    }
-    if (styles.backgroundImage) {
-      targetMenu.style.backgroundImage = styles.backgroundImage;
-    }
-    if (styles.backdropFilter && styles.backdropFilter !== 'none') {
-      targetMenu.style.backdropFilter = styles.backdropFilter;
-      targetMenu.style.webkitBackdropFilter = styles.backdropFilter;
-    } else {
-      targetMenu.style.backdropFilter = "blur(8px)";
-      targetMenu.style.webkitBackdropFilter = "blur(8px)";
-    }
-    if (styles.borderRadius && styles.borderRadius !== '0px') {
-      targetMenu.style.borderRadius = styles.borderRadius;
-    }
-    if (styles.boxShadow) {
-      targetMenu.style.boxShadow = styles.boxShadow;
-    } else {
-      targetMenu.style.boxShadow = "0 16px 24px rgba(var(--spice-rgb-shadow), .3), 0 6px 8px rgba(var(--spice-rgb-shadow), .2)";
-    }
-    if (styles.borderTopWidth && styles.borderTopWidth !== '0px' && styles.borderTopStyle !== 'none') {
-      targetMenu.style.borderTop = `${styles.borderTopWidth} ${styles.borderTopStyle} ${styles.borderTopColor}`;
-      targetMenu.style.borderRight = `${styles.borderRightWidth} ${styles.borderRightStyle} ${styles.borderRightColor}`;
-      targetMenu.style.borderBottom = `${styles.borderBottomWidth} ${styles.borderBottomStyle} ${styles.borderBottomColor}`;
-      targetMenu.style.borderLeft = `${styles.borderLeftWidth} ${styles.borderLeftStyle} ${styles.borderLeftColor}`;
-    } else {
-      targetMenu.style.border = 'none';
-    }
-  }
-
-  function applyCurrentThemeColors(elementToUpdate = null) {
-    requestAnimationFrame(() => {
-        if (!elementToUpdate) {
-            const nativeButtonColor = getNativeTertiaryButtonColor();
-            if (mainButton && !isProcessing) {
-                mainButton.style.color = nativeButtonColor;
-                if (svgElement) svgElement.style.fill = nativeButtonColor;
-            }
-        }
-
-        const allMenus = new Set([menuContainer, ...document.querySelectorAll<HTMLElement>('.main-contextMenu-menu.boxsmix-font-scope')]);
-        const nativeMenuColor = getNativeMenuTextColor();
-
-        allMenus.forEach(menu => {
-            applyNativeMenuStyles(menu, menuContainer);
-            const childButtons = menu.querySelectorAll('button');
-            childButtons.forEach(button => {
-                button.style.color = nativeMenuColor;
-            });
-
-            const childIcons = menu.querySelectorAll('svg');
-            childIcons.forEach(svg => {
-                if (!svg.style) return;
-                const isStrokeOnly = svg.style.fill === 'none' || svg.getAttribute('fill') === 'none';
-                if (isStrokeOnly) {
-                    if (svg.style.stroke && svg.style.stroke !== 'rgb(30, 215, 96)') {
-                        svg.style.stroke = 'currentColor';
-                    }
-                    return;
-                }
-                if (svg.style.fill !== 'rgb(30, 215, 96)') {
-                    svg.style.fill = nativeMenuColor;
-                }
-            });
-        });
-    });
-  }
-
   function onPageChange() {
     likeButton.onPageChange();
-    insertButton();
+    menu.mount();
     genreTags.updateArtistPageGenres();
     extraColumns.onPageChange();
   }
@@ -4165,6 +2200,7 @@ ${genreTagStyles}
 
                   if (
                       testId === 'action-bar-row' ||
+                      testId === 'action-bar' ||
                       testId === 'entity-header' ||
                       testId === 'adaptiveEntityTitle' ||
                       (node as HTMLElement).getAttribute?.('role') === 'grid' ||
@@ -4177,7 +2213,7 @@ ${genreTagStyles}
                   }
 
                   if ((node as HTMLElement).querySelector) {
-                      if ((node as HTMLElement).querySelector<HTMLElement>('.main-trackList-indexable, .main-actionBar-ActionBarRow, .playlist-playlist-searchBoxContainer, .playlist-playlist-searchBoxContainerFlexCenter, .x-sortBox-sortDropdown, [data-testid="action-bar-row"], [data-testid="entity-header"], [data-testid="adaptiveEntityTitle"], .main-entityHeader-container, .main-entityHeader-headerText, [role="grid"], [data-testid^="now-playing-widget"], [role="combobox"], [role="search"]')) {
+                      if ((node as HTMLElement).querySelector<HTMLElement>('.main-trackList-indexable, .main-actionBar-ActionBarRow, .playlist-playlist-searchBoxContainer, .playlist-playlist-searchBoxContainerFlexCenter, .x-sortBox-sortDropdown, [data-testid="action-bar-row"], [data-testid="action-bar"], [data-testid="entity-header"], [data-testid="adaptiveEntityTitle"], .main-entityHeader-container, .main-entityHeader-headerText, [role="grid"], [data-testid^="now-playing-widget"], [role="combobox"], [role="search"]')) {
                           shouldTrigger = true;
                       }
                   }
@@ -4201,22 +2237,10 @@ ${genreTagStyles}
 
   Spicetify.Platform.History.listen(onPageChange);
 
-  const themeObserver = new MutationObserver(() => {
-    requestAnimationFrame(() => {
-      cachedNativeMenuStyles = null;
-      applyCurrentThemeColors();
-    });
-  });
-
-  themeObserver.observe(document.body, {
-    attributes: true,
-    attributeFilter: ['class'],
-  });
-
   const startupInterval = setInterval(() => {
     if (Spicetify.Player?.data) {
       clearInterval(startupInterval);
-      applyCurrentThemeColors();
+      menu.refreshTheme();
     }
   }, 100);
 
