@@ -54,6 +54,7 @@ import { readPlaylistSources } from './playlist-picker/library.ts';
 import { createPlaylistSourcePicker } from './playlist-picker/modal.ts';
 import { addHoverEffect, createLibraryDialogs } from './ui/dialogs.ts';
 import { createKeywordInput } from './ui/keywords.ts';
+import { createLibraryNotifications } from './ui/notifications.ts';
 import { createVibeFilter } from './vibe-filter/controller.ts';
 import { VIBE_DEFS } from './vibe-filter/definitions.ts';
 import { calculateTrackVibeScores } from './vibe-filter/scores.ts';
@@ -135,7 +136,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   const listenersIcon = `<svg width="20px" height="20px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 20V18C13 15.2386 10.7614 13 8 13C5.23858 13 3 15.2386 3 18V20H13ZM13 20H21V19C21 16.0545 18.7614 14 16 14C14.5867 14 13.3103 14.6255 12.4009 15.6311M11 7C11 8.65685 9.65685 10 8 10C6.34315 10 5 8.65685 5 7C5 5.34315 6.34315 4 8 4C9.65685 4 11 5.34315 11 7ZM18 9C18 10.1046 17.1046 11 16 11C14.8954 11 14 10.1046 14 9C14 7.89543 14.8954 7 16 7C17.1046 7 18 7.89543 18 9Z"/></svg>`;
   const minimizeIconSvg = `<svg width="25" height="25" viewBox="0 0 24 24" fill="none" style="margin: -2px -2px -3px;"><path d="M6 15L12 9L18 15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const restoreWindowIconSvg = `<svg width="25" height="25" viewBox="0 0 24 24" fill="none" style="margin: -2px -2px -3px;"><path d="M6 9L12 15L18 9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  const toastCloseIconSvg = `<svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor"><path d="M1.47 1.47a.75.75 0 0 1 1.06 0L8 6.94l5.47-5.47a.75.75 0 1 1 1.06 1.06L9.06 8l5.47 5.47a.75.75 0 1 1-1.06 1.06L8 9.06l-5.47 5.47a.75.75 0 0 1-1.06-1.06L6.94 8 1.47 2.53a.75.75 0 0 1 0-1.06z"/></svg>`;
   const addLinkIconSvg = `<svg viewBox="0 0 24 24"><path d="M11.75 3a.75.75 0 0 1 .75.75V11h7.25a.75.75 0 0 1 0 1.5h-7.25v7.25a.75.75 0 0 1-1.5 0V12.5H3.75a.75.75 0 0 1 0-1.5h7.25V3.75a.75.75 0 0 1 .75-.75z"></path></svg>`;
   const removeManualIconSvg = `<svg role="img" height="16" width="16" viewBox="0 0 16 16" fill="currentColor"><path d="M1.47 1.47a.75.75 0 0 1 1.06 0L8 6.94l5.47-5.47a.75.75 0 1 1 1.06 1.06L9.06 8l5.47 5.47a.75.75 0 1 1-1.06 1.06L8 9.06l-5.47 5.47a.75.75 0 0 1-1.06-1.06L6.94 8 1.47 2.53a.75.75 0 0 1 0-1.06z"></path></svg>`;
   const externalLinkIconSvg = `<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8.636 3.5a.5.5 0 0 0-.5-.5H1.5A1.5 1.5 0 0 0 0 4.5v10A1.5 1.5 0 0 0 1.5 16h10a1.5 1.5 0 0 0 1.5-1.5V7.864a.5.5 0 0 0-1 0V14.5a.5.5 0 0 1-.5.5h-10a.5.5 0 0 1-.5-.5v-10a.5.5 0 0 1 .5-.5h6.636a.5.5 0 0 0 .5-.5z"/><path d="M16 .5a.5.5 0 0 0-.5-.5h-5a.5.5 0 0 0 0 1h3.793L6.146 9.146a.5.5 0 1 0 .708.708L15 1.707V5.5a.5.5 0 0 0 1 0v-5z"/></svg>`;
@@ -356,6 +356,8 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
   };
 
   const idb = createBoxsmixCache<BoxsmixStoreValues>();
+  const notificationHistory = createNotificationHistory(idb);
+  const { showNotification, showDetailedError } = createLibraryNotifications(notificationHistory);
   const columnMetadataCache = createExtraColumnMetadataCache();
   const libraryMetadata = createLibraryMetadata({ Spicetify, idb, setExtraColMem: columnMetadataCache.set });
   const {
@@ -407,7 +409,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     storage: window.localStorage,
     spicetifyStorage: Spicetify.LocalStorage,
   });
-  const notificationHistory = createNotificationHistory(idb);
 
   const { preventDragCloseModal, showSimpleInputModal, showConfirmationModal } = createLibraryDialogs(Spicetify, escapeHtml);
   const genreFilterSettings = createGenreFilterSettings(localStorage, showSimpleInputModal);
@@ -1018,161 +1019,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     showNotification,
   });
 
-  const notificationStyles = document.createElement('style');
-  notificationStyles.innerHTML = `
-      #boxsmix-notifications-wrapper { position: fixed; bottom: 108px; left: 0; z-index: 2147483647; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 0; pointer-events: none; height: 75vh; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 15%); mask-image: linear-gradient(to bottom, transparent 0%, black 15%); }
-      .sp-notification-section { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; width: 100%; transition: margin-top 0.2s ease; flex-shrink: 0; }
-      .sp-notification-divider { height: 1px; background: rgba(255, 255, 255, 0.15); width: 100%; margin: 0; opacity: 0; visibility: hidden; max-width: 450px; transition: opacity 0.1s ease, margin 0.1s ease, visibility 0.1s ease; pointer-events: none; flex-shrink: 0; }
-      .boxsmix-notification-toast { position: relative; background-color: #fff; color: #000; padding: 14px 24px 14px 20px; border-radius: 0 8px 8px 0; box-shadow: 4px 4px 12px rgba(0,0,0,0.3); font-family: 'SpotifyMixUI', sans-serif; font-size: 16px; font-weight: 500; opacity: 0; transform: translateX(-100%); transition: opacity 0.3s cubic-bezier(0.25, 0.8, 0.25, 1), transform 0.35s cubic-bezier(0.1, 0.9, 0.2, 1), margin-bottom 0.25s ease, max-height 0.25s ease; pointer-events: auto; cursor: pointer; max-width: 450px; text-align: left; border-left: 10px solid #1db954; word-wrap: break-word; }
-      .boxsmix-notification-toast:hover { filter: brightness(0.95); }
-      .sp-toast-close { position: absolute; top: 4px; right: 4px; width: 14px; height: 14px; opacity: 0; cursor: pointer; transition: opacity 0.2s ease; display: flex; align-items: center; justify-content: center; }
-      .boxsmix-notification-toast:hover .sp-toast-close { opacity: 0.5; }
-      .sp-toast-close:hover { opacity: 1 !important; }
-      .boxsmix-notification-toast.visible { opacity: 1; transform: translateX(0); }
-      .boxsmix-notification-toast.sp-error { background-color: #e91429; color: white; border-left: 10px solid #8a0c18; }
-      .boxsmix-notification-toast.sp-warning { background-color: #FFC107; color: #000; border-left: 10px solid #ff7600; }
-      .boxsmix-notification-toast.sp-sticky { background-color: #2e77d0; color: white; border-left: 10px solid #16457a; }
-      .boxsmix-notification-toast.hiding { opacity: 0; transform: translateX(-100%); pointer-events: none; transition: transform 0.35s ease, opacity 0.3s ease; }
-  `;
-
-  document.head.appendChild(notificationStyles);
-
-  let notificationContainer = document.getElementById('boxsmix-notifications-wrapper');
-  let normalNotificationContainer, stickyNotificationContainer, notificationDivider;
-
-  if (!notificationContainer) {
-      notificationContainer = document.createElement('div');
-      notificationContainer.id = 'boxsmix-notifications-wrapper';
-      document.body.appendChild(notificationContainer);
-  }
-
-  if (!notificationContainer.querySelector<HTMLElement>('.sp-notification-section')) {
-      notificationContainer.innerHTML = '';
-      normalNotificationContainer = document.createElement('div');
-      normalNotificationContainer.className = 'sp-notification-section';
-
-      notificationDivider = document.createElement('div');
-      notificationDivider.className = 'sp-notification-divider';
-
-      stickyNotificationContainer = document.createElement('div');
-      stickyNotificationContainer.className = 'sp-notification-section';
-
-      notificationContainer.appendChild(normalNotificationContainer);
-      notificationContainer.appendChild(notificationDivider);
-      notificationContainer.appendChild(stickyNotificationContainer);
-  } else {
-      normalNotificationContainer = notificationContainer.children[0];
-      notificationDivider = notificationContainer.children[1];
-      stickyNotificationContainer = notificationContainer.children[2];
-  }
-
-  function showNotification(text, typeOrIsError: boolean | string = false, duration = 5000) {
-      let type = 'info';
-      if (typeof typeOrIsError === 'boolean') {
-          type = typeOrIsError ? 'error' : 'info';
-      } else if (typeof typeOrIsError === 'string') {
-          type = typeOrIsError;
-      } else if (typeof typeOrIsError === 'number') {
-          duration = typeOrIsError;
-      }
-
-      const isSticky = type === 'sticky';
-      if (isSticky && arguments.length < 3) duration = 0;
-
-      notificationHistory.record(text, type);
-
-      const container = isSticky ? stickyNotificationContainer : normalNotificationContainer;
-      const toast = document.createElement('div');
-      toast.className = 'boxsmix-notification-toast';
-
-      if (type === 'error') toast.classList.add('sp-error');
-      else if (type === 'warning') toast.classList.add('sp-warning');
-      else if (type === 'sticky') toast.classList.add('sp-sticky');
-
-      const textSpan = document.createElement('span');
-      textSpan.innerText = text;
-      toast.appendChild(textSpan);
-
-      if (isSticky) {
-          toast.ondblclick = () => removeToast(toast);
-          toast.title = "Double-click or click the 'x' to dismiss";
-
-          const closeBtn = document.createElement('div');
-          closeBtn.className = 'sp-toast-close';
-          closeBtn.innerHTML = toastCloseIconSvg;
-          closeBtn.onclick = (e) => {
-              e.stopPropagation();
-              removeToast(toast);
-          };
-          toast.appendChild(closeBtn);
-      } else {
-          toast.onclick = () => removeToast(toast);
-          if (duration === 0) {
-              toast.title = "Click to dismiss";
-          }
-      }
-
-      container.appendChild(toast);
-      updateDivider();
-
-      setTimeout(() => {
-          toast.classList.add('visible');
-      }, 50);
-
-      let autoDismiss;
-      if (duration > 0) {
-          const startCountdown = () => {
-              if (!autoDismiss) {
-                  autoDismiss = setTimeout(() => removeToast(toast), duration);
-              }
-          };
-
-          const attachInteractionListeners = () => {
-              const interactionEvents = ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'];
-              const onInteract = () => {
-                  interactionEvents.forEach(e => document.removeEventListener(e, onInteract));
-                  startCountdown();
-              };
-              interactionEvents.forEach(e => document.addEventListener(e, onInteract));
-          };
-
-          if (document.hasFocus()) {
-              attachInteractionListeners();
-          } else {
-              const onFocus = () => {
-                  window.removeEventListener('focus', onFocus);
-                  attachInteractionListeners();
-              };
-              window.addEventListener('focus', onFocus);
-          }
-      }
-
-      function removeToast(element) {
-          if (!element || element.classList.contains('hiding')) return;
-          if (autoDismiss) clearTimeout(autoDismiss);
-          element.classList.remove('visible');
-          element.classList.add('hiding');
-          setTimeout(() => {
-              if (element.parentNode) element.parentNode.removeChild(element);
-              updateDivider();
-          }, 400);
-      }
-
-      function updateDivider() {
-          const hasNormal = normalNotificationContainer.children.length > 0;
-          const hasSticky = stickyNotificationContainer.children.length > 0;
-          if (hasNormal && hasSticky) notificationDivider.classList.add('visible');
-          else notificationDivider.classList.remove('visible');
-      }
-
-      return {
-          update: (newText) => { textSpan.innerText = newText; },
-          remove: () => removeToast(toast),
-          element: toast
-      };
-  }
-
-
   const possibleSuffixes = [
     "\\(Unavailable\\)",
     "\\(PlayCount\\)",
@@ -1334,19 +1180,6 @@ export async function runBoxsmix(Spicetify: BoxsmixHost) {
     settingsBackup.saveSettings();
   }
 
-
-  function showDetailedError(error, context) {
-    let location = "unknown location";
-    if (error.stack) {
-        const stackLines = error.stack.split('\n');
-        if (stackLines.length > 1) {
-            location = stackLines[1].trim();
-        }
-    }
-    const errorMessage = `${context}: ${error.message}\n${location}`;
-    showNotification(errorMessage, true, 8000);
-    console.error(`[BoxsMix] ${context}:`, error);
-  }
 
   async function prefetchNextTrackData() {
       if (!Spicetify.Platform?.PlayerAPI?.getQueue) return;
