@@ -15,6 +15,9 @@ export const DEFAULT_SETTINGS = {
 	engine: 'auto' as 'auto' | 'native' | 'fade',
 	fadeSec: 6,
 	smartEntry: true,
+	manualQueue: true,
+	autoplay: true,
+	replanQueue: true,
 	fallbackFade: true,
 }
 

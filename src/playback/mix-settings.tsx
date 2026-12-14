@@ -185,6 +185,24 @@ export function MixSettings({
 						}}
 					/>
 					<SettingSwitch
+						setting="manualQueue"
+						label="Beat-match manual queue"
+						checked={settings.manualQueue}
+						onToggle={actions.setToggle}
+					/>
+					<SettingSwitch
+						setting="autoplay"
+						label="Beat-match Spotify Autoplay"
+						checked={settings.autoplay}
+						onToggle={actions.setToggle}
+					/>
+					<SettingSwitch
+						setting="replanQueue"
+						label="Replan mixes when the queue changes"
+						checked={settings.replanQueue}
+						onToggle={actions.setToggle}
+					/>
+					<SettingSwitch
 						setting="fallbackFade"
 						label="Fade songs beat-match can’t mix"
 						checked={settings.fallbackFade}
