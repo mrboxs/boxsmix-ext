@@ -9,16 +9,29 @@ export const STORAGE_KEY_ARTIST_KEYWORDS = 'boxsmix-artist-keywords'
 
 export type FilterStorage = Pick<Storage, 'getItem' | 'setItem'>
 
+function readKeywords(raw: string | null): Set<string> {
+	if (!raw) return new Set()
+	try {
+		const saved: unknown = JSON.parse(raw)
+		if (Array.isArray(saved)) {
+			return new Set(
+				saved.filter(
+					(value: unknown): value is string => typeof value === 'string'
+				)
+			)
+		}
+	} catch {
+		return new Set()
+	}
+	return new Set()
+}
+
 export function loadKeywords(storage: FilterStorage) {
-	const titleAlbum = storage.getItem(STORAGE_KEY_TITLE_ALBUM_KEYWORDS)
-	const artist = storage.getItem(STORAGE_KEY_ARTIST_KEYWORDS)
 	return {
-		titleAlbumKeywords: new Set<string>(
-			titleAlbum ? (JSON.parse(titleAlbum) as Array<string>) : []
+		titleAlbumKeywords: readKeywords(
+			storage.getItem(STORAGE_KEY_TITLE_ALBUM_KEYWORDS)
 		),
-		artistKeywords: new Set<string>(
-			artist ? (JSON.parse(artist) as Array<string>) : []
-		),
+		artistKeywords: readKeywords(storage.getItem(STORAGE_KEY_ARTIST_KEYWORDS)),
 	}
 }
 

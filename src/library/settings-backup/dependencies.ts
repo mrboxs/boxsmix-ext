@@ -1,6 +1,5 @@
 import type { SingleInputDialogOptions } from '../ui/dialog-options.ts'
 import type { createArtistDiscography } from '../artist-discography/controller.ts'
-import type { createChatController } from '../chat/controller.ts'
 import type { createDedicatedPlaylists } from '../dedicated-playlists/controller.ts'
 import type { createDynamicPlaylists } from '../dynamic-playlists/controller.ts'
 import type { createExtraColumns } from '../extra-columns/controller.ts'
@@ -24,15 +23,6 @@ export type SettingsModalDependencies = {
 		| 'menuSetting'
 		| 'discographySettings'
 		| 'notificationSetting'
-	>
-	chatController: Pick<
-		ReturnType<typeof createChatController>,
-		| 'closeWithSettings'
-		| 'removeImmediately'
-		| 'hasDraft'
-		| 'restore'
-		| 'reveal'
-		| 'toggle'
 	>
 	extraColumns: Pick<
 		ReturnType<typeof createExtraColumns>,
@@ -79,10 +69,6 @@ export type SettingsBackupDependencies = Omit<
 	preferences: ReturnType<typeof createLibraryPreferences>
 	artistDiscography: LoadAndSave &
 		Pick<ReturnType<typeof createArtistDiscography>, 'updateContextMenu'>
-	chatController: Pick<
-		ReturnType<typeof createChatController>,
-		'loadVisibility' | 'saveVisibility'
-	>
 	dedicatedPlaylists: LoadAndSave &
 		Pick<
 			ReturnType<typeof createDedicatedPlaylists>,

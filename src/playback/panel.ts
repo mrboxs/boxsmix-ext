@@ -1,8 +1,7 @@
-import type { ReactElement } from 'react'
 import { BOXSMIX_ICON } from '../icon.ts'
 import type { ReadySpicetify } from '../spotify/spicetify.ts'
 import type { ToggleKey } from '../spotify/storage.ts'
-import { createTrackMetadata } from '../spotify/track-metadata.ts'
+import type { createTrackMetadata } from '../spotify/track-metadata.ts'
 import { readDeck } from './dj-view.tsx'
 import { formatTime, mixAt, mixLength } from './mixer.ts'
 import type { Mixer } from './mixer.ts'
@@ -11,7 +10,9 @@ import type { PanelActions } from './panel-view.tsx'
 import styles from './panel.module.css'
 import playbarStyles from './playbar.module.css'
 import { RecentMixes } from './recent-mixes.tsx'
+import { createRenderer } from './renderer.ts'
 import { readTransitionControls } from './transition-view.tsx'
+import { createVinyl } from './vinyl.tsx'
 
 const BAR_SELECTORS = [
 	'[data-testid="playback-progressbar"]',
@@ -19,32 +20,6 @@ const BAR_SELECTORS = [
 	'.playback-bar [data-testid="progress-bar"]',
 	'.playback-bar .progress-bar',
 ]
-
-type PopupReactDOM = {
-	createRoot?: NonNullable<ReadySpicetify['ReactDOM']>['createRoot']
-	render?: (view: ReactElement, container: HTMLElement) => void
-	unmountComponentAtNode?: (container: HTMLElement) => void
-}
-
-function createPopupRenderer(
-	reactDom: PopupReactDOM | undefined,
-	container: HTMLElement
-) {
-	if (typeof reactDom?.createRoot === 'function') {
-		return reactDom.createRoot(container)
-	}
-	const render = reactDom?.render
-	const unmount = reactDom?.unmountComponentAtNode
-	if (typeof render !== 'function' || typeof unmount !== 'function') return
-	return {
-		render(view: ReactElement) {
-			render(view, container)
-		},
-		unmount() {
-			unmount(container)
-		},
-	}
-}
 
 function handleDialogKeys(dialog: HTMLElement, event: KeyboardEvent) {
 	if (event.key === 'Escape') {
@@ -75,9 +50,14 @@ function handleDialogKeys(dialog: HTMLElement, event: KeyboardEvent) {
 	}
 }
 
-export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
+export function mountPanel(
+	spicetify: ReadySpicetify,
+	mixer: Mixer,
+	lookupMetadata: ReturnType<typeof createTrackMetadata>
+) {
 	const { settings } = mixer
-	const lookupMetadata = createTrackMetadata(spicetify)
+	const syncVinyl = createVinyl(spicetify, mixer)
+
 	let marker: HTMLDivElement | undefined
 	let positionedBar: HTMLElement | undefined
 
@@ -151,6 +131,7 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 
 	function syncPlaybar() {
 		button.dataset.enabled = String(settings.enabled)
+		syncVinyl()
 		paintMarker()
 	}
 
@@ -183,7 +164,7 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 		const root = document.createElement('div')
 		root.className = `boxsmix ${styles.panel}`
 		const react = spicetify.React
-		const renderer = react && createPopupRenderer(spicetify.ReactDOM, root)
+		const renderer = react && createRenderer(spicetify.ReactDOM, root)
 		if (!react || !renderer) {
 			spicetify.showNotification?.('Boxsmix panel is still loading')
 			return
@@ -200,6 +181,10 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 		const actions: PanelActions = {
 			setToggle(key, value) {
 				toggle(key, value)
+				refresh()
+			},
+			setNotification(mode) {
+				mixer.setNotification(mode)
 				refresh()
 			},
 			setEngine(engine) {
@@ -280,8 +265,10 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 	}
 
 	mountButton()
+	syncVinyl()
 	setInterval(() => {
 		mountButton()
+		syncVinyl()
 		paintMarker()
 	}, 500)
 }

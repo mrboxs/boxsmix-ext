@@ -1,40 +1,32 @@
 import boxsmixPackage from '../../../package.json' with { type: 'json' }
-import { request } from '../effects.ts'
+import { updateCommits } from '../../../shared/api/updates.ts'
+import { requestUpdate } from './update-feed.ts'
 import { closeModalIcon20Svg } from '../icons.ts'
 import {
 	bindOverlayClose,
 	removeSettingsOverlay,
 	requireControl,
 } from './dialog-dom.ts'
-import type { SettingsOverlay } from './dialog-dom.ts'
-import { STORAGE_KEY_LAST_VERSION } from './preferences.ts'
-import type { SettingsStorage } from './storage.ts'
+import { escapeHtml } from '../ui/text.ts'
+import { createUpdateCenter } from './update-center.ts'
 
-type UpdateCommit = {
-	commit: { message: string; author: { date: string } }
-	html_url: string
-	sha: string
-}
+type UpdateCommit = NonNullable<ReturnType<typeof updateCommits>>[number]
 
-export function createUpdateHistory(
-	storage: SettingsStorage,
-	escapeHtml: (text: string, fallback?: string) => string
-) {
-	let hasNewUpdate = false
+function createUpdateHistory() {
+	const center = createUpdateCenter()
 	let cachedCommits: Array<UpdateCommit> | null = null
 	let lastCommitFetch = 0
 
-	async function show() {
+	async function show(view: 'center' | 'history' = 'center') {
 		removeSettingsOverlay('boxsmix-update-history-overlay')
 
-		const VERSION_CHECK_URL =
-			'https://api.github.com/repos/mrboxs/boxsmix-ext/releases/latest'
-
-		const overlay: SettingsOverlay = document.createElement('div')
+		const dialogTitle = view === 'history' ? 'Update History' : 'Update Center'
+		const overlay = document.createElement('dialog')
+		overlay.setAttribute('aria-label', dialogTitle)
 		overlay.id = 'boxsmix-update-history-overlay'
 		overlay.className = 'boxsmix-font-scope'
 		overlay.style.cssText = `
-          position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+          margin: 0; padding: 0; border: none; max-width: none; max-height: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
           background-color: rgba(0, 0, 0, 0.7); z-index: 3000;
           display: flex; justify-content: center; align-items: center;
           backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
@@ -54,7 +46,7 @@ export function createUpdateHistory(
           height: 75vh;
           flex-shrink: 0 !important;
           border-radius: 24px;
-          overflow: hidden;\x20
+          overflow: hidden;
           background-color: #181818 !important;
           color: var(--spice-text, #ffffff);
           border: 1px solid #282828;
@@ -74,14 +66,18 @@ export function createUpdateHistory(
               .uh-subtitle { font-size: 13px; color: #1ed760; font-weight: 600; margin-left: 10px; background: rgba(30,215,96,0.1); padding: 2px 8px; border-radius: 12px; }
               .uh-close-btn { background: transparent; border: none; color: #b3b3b3; cursor: pointer; display: flex; align-items: center; padding: 0; transition: color 0.2s; }
               .uh-close-btn:hover { color: #ffffff; }
-              .uh-body { padding: 24px 32px; flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #555 transparent; }
+              .uh-body { padding: 0 32px 24px; flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #555 transparent; }
               .uh-body::-webkit-scrollbar { width: 8px; }
               .uh-body::-webkit-scrollbar-thumb { background-color: #555; border-radius: 4px; border: 2px solid #181818; }
-              .uh-update-banner { background: rgba(30, 215, 96, 0.15); border: 1px solid #1ed760; border-radius: 8px; padding: 12px 16px; margin: 20px 32px 0; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; flex-wrap: wrap; gap: 10px; }
-              .uh-update-text { color: white; font-size: 14px; font-weight: 500; }
-              .uh-update-text span { color: #1ed760; font-weight: 700; }
-              .uh-restart-btn { background: #1ed760; color: black; border: none; border-radius: 16px; padding: 6px 16px; font-weight: 700; font-size: 12px; cursor: pointer; text-transform: uppercase; transition: transform 0.1s, filter 0.2s; }
-              .uh-restart-btn:hover { filter: brightness(1.1); transform: scale(1.04); }
+              .uh-update-banner { display:grid; gap:12px; padding:18px 0; border-bottom:1px solid #333; color:#ccc; font-size:14px; line-height:1.5; }
+              .uh-update-banner strong { color:white; font-size:16px; }
+              .uh-actions { display:flex; align-items:center; flex-wrap:wrap; gap:12px; }
+              .uh-update-banner a { color:#1ed760; }
+              .uh-actions button { background:transparent; color:white; font-weight:600; border:1px solid #888; border-radius:24px; padding:7px 15px; cursor:pointer; }
+              .uh-actions button:disabled { opacity:.55; cursor:wait; }
+              .uh-actions #reload-release { background:#1ed760; color:black; border-color:transparent; }
+              #release-help:empty { display:none; }
+              .uh-update-banner code { font-family:monospace; color:white; }
               .timeline-container { position: relative; padding-left: 20px; border-left: 2px solid #333; margin-top: 10px; margin-left: 10px; padding-bottom: 20px; }
               .commit-item { position: relative; margin-bottom: 30px; }
               .commit-item::before { content: ''; position: absolute; left: -27px; top: 4px; width: 12px; height: 12px; background: #555; border-radius: 50%; box-shadow: 0 0 0 4px #181818; transition: background 0.3s; }
@@ -102,7 +98,7 @@ export function createUpdateHistory(
 \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
           <div class="uh-header">
               <div style="display: flex; align-items: center;">
-                  <h2 class="uh-title">Update History</h2>
+                  <h2 class="uh-title">${dialogTitle}</h2>
                   <span class="uh-subtitle">v${boxsmixPackage.version}</span>
               </div>
               <button class="uh-close-btn" id="closeUhModalX" aria-label="Close">
@@ -110,12 +106,15 @@ export function createUpdateHistory(
               </button>
           </div>
 
-          <div id="uh-banner-container"></div>
 \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
-          <div class="uh-body" id="uh-body-content">
+          <div class="uh-body">
+              <div id="uh-banner-container"></div>
+              <h3>Recent changes on master</h3>
+              <div id="uh-body-content">
               <div class="loader-container">
                   <div class="loader"></div>
-                  <span>Fetching latest updates...</span>
+                  <span>Loading changes…</span>
+              </div>
               </div>
           </div>
       `
@@ -123,12 +122,18 @@ export function createUpdateHistory(
 		document.body.appendChild(overlay)
 		overlay.appendChild(modalContainer)
 
-		const { signal } = bindOverlayClose(
+		overlay.showModal()
+		const { signal, close } = bindOverlayClose(
 			overlay,
 			requireControl(shadowRoot, '#closeUhModalX')
 		)
+		overlay.addEventListener('cancel', close, { signal })
+		signal.addEventListener('abort', () => overlay.close(), { once: true })
 		const bodyContent = requireControl(shadowRoot, '#uh-body-content')
-		const bannerContainer = requireControl(shadowRoot, '#uh-banner-container')
+		const bannerContainer = requireControl<HTMLElement>(
+			shadowRoot,
+			'#uh-banner-container'
+		)
 
 		let serverTimeOffset = 0
 
@@ -148,33 +153,7 @@ export function createUpdateHistory(
 			return `${diffDay} days ago`
 		}
 
-		const checkVersion = async () => {
-			try {
-				const res = await request(VERSION_CHECK_URL)
-				if (!res.ok) return
-				const data = (await res.json()) as { tag_name?: unknown } | null
-				const releaseVersion =
-					typeof data?.tag_name === 'string'
-						? /^v?(\d+\.\d+\.\d+)$/.exec(data.tag_name)?.[1]
-						: undefined
-				if (signal.aborted || !overlay.isConnected) return
-				if (
-					releaseVersion &&
-					releaseVersion.localeCompare(boxsmixPackage.version, 'en', {
-						numeric: true,
-					}) > 0
-				) {
-					bannerContainer.innerHTML = `
-                      <div class="uh-update-banner">
-                          <span class="uh-update-text">A new version <span>(v${releaseVersion})</span> is available!</span>
-                          <a class="uh-restart-btn" href="https://github.com/mrboxs/boxsmix-ext/releases/latest" target="_blank" rel="noopener noreferrer">View release</a>
-                      </div>
-                  `
-				}
-			} catch (e) {
-				console.warn('Failed to check for Boxsmix updates:', e)
-			}
-		}
+		if (view === 'center') center.mount(bannerContainer, signal)
 
 		const renderCommits = (commits: Array<UpdateCommit> | null) => {
 			if (!commits || commits.length === 0) {
@@ -222,7 +201,7 @@ export function createUpdateHistory(
 													: ''
 											}
                       <div class="commit-footer">
-                          <a href="${c.html_url}" target="_blank" class="commit-hash" title="View commit on GitHub">${c.sha.substring(0, 7)}</a>
+                          <a href="https://github.com/mrboxs/boxsmix-ext/commit/${c.sha}" target="_blank" class="commit-hash" title="View commit on GitHub">${c.sha.substring(0, 7)}</a>
                       </div>
                   </div>
               `
@@ -242,15 +221,12 @@ export function createUpdateHistory(
 		}
 
 		const now = Date.now()
-		void checkVersion()
 
 		if (cachedCommits && now - lastCommitFetch < 5 * 60 * 1000) {
 			renderCommits(cachedCommits)
 		} else {
 			try {
-				const response = await request(
-					'https://api.github.com/repos/mrboxs/boxsmix-ext/commits?sha=master&path=dist%2Fboxsmix.js&per_page=15'
-				)
+				const response = await requestUpdate('history')
 				if (!response.ok) throw new Error('Failed to fetch')
 
 				const serverDateStr = response.headers.get('Date')
@@ -259,11 +235,22 @@ export function createUpdateHistory(
 					serverTimeOffset = serverTime - Date.now()
 				}
 
-				const data = (await response.json()) as Array<UpdateCommit> | null
-				cachedCommits = data
+				const data = updateCommits(await response.json())
+				if (!data) throw new Error('Invalid history')
+				const stale = response.headers.has('X-Boxsmix-Stale')
+				// The Worker controls freshness for shared results.
+				cachedCommits =
+					response.url.startsWith('https://api.github.com/') && !stale
+						? data
+						: null
 				lastCommitFetch = now
 				if (signal.aborted || !overlay.isConnected) return
 				renderCommits(data)
+				if (stale) {
+					bodyContent.prepend(
+						'Showing cached changes. Check again later for newer commits.'
+					)
+				}
 			} catch (error) {
 				console.error('Failed to fetch update history:', error)
 				if (signal.aborted || !overlay.isConnected) return
@@ -278,20 +265,13 @@ export function createUpdateHistory(
 	}
 
 	return {
-		get hasNewUpdate() {
-			return hasNewUpdate
+		get availableVersion() {
+			return center.availableVersion
 		},
-		load() {
-			if (
-				storage.getItem(STORAGE_KEY_LAST_VERSION) !== boxsmixPackage.version
-			) {
-				hasNewUpdate = true
-			}
-		},
-		markSeen() {
-			hasNewUpdate = false
-			storage.setItem(STORAGE_KEY_LAST_VERSION, boxsmixPackage.version)
-		},
+		load: center.start,
+		bind: center.bind,
 		show,
 	}
 }
+
+export const updateHistory = createUpdateHistory()

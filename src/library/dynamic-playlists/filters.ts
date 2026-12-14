@@ -152,7 +152,9 @@ export async function applyJobFilters(
 		filteredTracks = filteredTracks.filter((track) => {
 			let trackArtistIds: Array<string> = []
 			if (track.artistUris && Array.isArray(track.artistUris)) {
-				trackArtistIds = track.artistUris.map((u) => u.split(':')[2])
+				trackArtistIds = track.artistUris.flatMap(
+					(uri) => uri?.split(':')[2] ?? []
+				)
 			} else if (track.artists && Array.isArray(track.artists)) {
 				trackArtistIds = track.artists.flatMap(
 					(artist) => firstNonempty(artist.id, artist.uri?.split(':')[2]) ?? []

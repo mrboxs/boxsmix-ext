@@ -3,14 +3,13 @@ import { showBackupRestoreModal } from './backup-modal.ts'
 import { getValidRuntimeSettingsKeysSet } from './backup-schema.ts'
 import type { SettingsBackupDependencies } from './dependencies.ts'
 import { SETTINGS_OVERLAY_ID, openSettingsModal } from './settings-modal.ts'
-import { createUpdateHistory } from './update-history.ts'
+import { updateHistory } from './update-history.ts'
 
 export function createSettingsBackupFeature(deps: SettingsBackupDependencies) {
 	const {
 		storage,
 		preferences,
 		artistDiscography,
-		chatController,
 		dedicatedPlaylists,
 		dynamicPlaylists,
 		extraColumns,
@@ -20,7 +19,6 @@ export function createSettingsBackupFeature(deps: SettingsBackupDependencies) {
 		nowPlayingData,
 		ui,
 	} = deps
-	const updateHistory = createUpdateHistory(storage, ui.escapeHtml)
 
 	async function hydrateSettings() {
 		try {
@@ -36,7 +34,6 @@ export function createSettingsBackupFeature(deps: SettingsBackupDependencies) {
 		preferences.load(storage)
 		updateHistory.load()
 		dedicatedPlaylists.loadSettings()
-		chatController.loadVisibility()
 		likeButton.loadSettings()
 		artistDiscography.loadSettings()
 		genreTags.loadSettings()
@@ -65,7 +62,6 @@ export function createSettingsBackupFeature(deps: SettingsBackupDependencies) {
 		extraColumns.saveSettings()
 		preferences.save(storage)
 		dedicatedPlaylists.saveSettings()
-		chatController.saveVisibility()
 		likeButton.saveSettings()
 		nowPlayingData.saveSettings()
 		artistDiscography.saveSettings()
@@ -114,7 +110,6 @@ export function createSettingsBackupFeature(deps: SettingsBackupDependencies) {
 			{ ...deps, preferences: preferences.values },
 			{
 				saveSettings,
-				updateHistory,
 				showBackup: () =>
 					showBackupRestoreModal({
 						getBackup: () => window.BoxsmixSyncUtils ?? backup,

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import {
 	FADE_LENGTH_OPTIONS,
 	isEngine,
+	notificationMode,
 	MIX_BAR_OPTIONS,
 } from '../spotify/storage.ts'
 import type { Settings, ToggleKey } from '../spotify/storage.ts'
@@ -30,7 +31,7 @@ const tempoOptions = [
 
 export type SettingsActions = Pick<
 	Mixer,
-	'setToggle' | 'setEngine' | 'setNumber' | 'resetSettings'
+	'setNotification' | 'setToggle' | 'setEngine' | 'setNumber' | 'resetSettings'
 >
 
 type SettingSwitchProps = {
@@ -67,7 +68,10 @@ function SettingSwitch({
 }
 
 type SettingSelectProps = {
-	setting: 'engine' | Parameters<SettingsActions['setNumber']>[0]
+	setting:
+		| 'notification'
+		| 'engine'
+		| Parameters<SettingsActions['setNumber']>[0]
 	label: string
 	value: string | number
 	options: ReadonlyArray<readonly [string | number, string]>
@@ -138,16 +142,27 @@ export function MixSettings({
 						checked={settings.enabled}
 						onToggle={actions.setToggle}
 					/>
-					<SettingSwitch
-						setting="notify"
-						label="Notify me when a mix starts"
-						checked={settings.notify}
-						onToggle={actions.setToggle}
+					<SettingSelect
+						setting="notification"
+						label="Mix notification"
+						value={notificationMode(settings)}
+						options={[
+							['toast', 'Toast'],
+							['island', 'Dynamic Island'],
+							['off', 'Off'],
+						]}
+						onSelect={actions.setNotification}
 					/>
 					<SettingSwitch
 						setting="marker"
 						label="Mark the next mix on the seek bar"
 						checked={settings.marker}
+						onToggle={actions.setToggle}
+					/>
+					<SettingSwitch
+						setting="vinyl"
+						label="Vinyl Mode"
+						checked={settings.vinyl}
 						onToggle={actions.setToggle}
 					/>
 				</div>

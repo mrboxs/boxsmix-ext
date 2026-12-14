@@ -1,3 +1,4 @@
+import { PITCH_CLASS_NAMES } from '../camelot.ts'
 import { protoTextDecoder, toUint8Array } from './binary.ts'
 
 function formatAudioAttributesV2(
@@ -32,21 +33,6 @@ function formatAudioAttributesV2(
 		BB: 10,
 		B: 11,
 	}
-	const pitchClasses = [
-		'C',
-		'C♯/D♭',
-		'D',
-		'D♯/E♭',
-		'E',
-		'F',
-		'F♯/G♭',
-		'G',
-		'G♯/A♭',
-		'A',
-		'A♯/B♭',
-		'B',
-	]
-
 	let keyRaw = -1
 	let mode = -1
 	if (typeof keyStr === 'string' && keyStr.length > 0) {
@@ -67,7 +53,7 @@ function formatAudioAttributesV2(
 
 	let keyString = 'Undefined'
 	if (keyRaw !== -1) {
-		keyString = pitchClasses[keyRaw]
+		keyString = PITCH_CLASS_NAMES[keyRaw]
 		if (mode === 0) keyString += 'm'
 	}
 

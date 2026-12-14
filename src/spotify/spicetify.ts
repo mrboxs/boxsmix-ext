@@ -6,6 +6,7 @@ export interface Track {
 	name?: string
 	duration?: number | { milliseconds: number }
 	artists?: Array<{ name?: string }>
+	album?: { uri?: string; images?: Array<{ url?: string }> }
 	provider?: string
 	metadata?: Record<string, string>
 }
@@ -278,6 +279,7 @@ export interface Spicetify extends Partial<
 	LocalStorage?: LocalStorageAPI
 	Locale?: { get(key: string, count: number): string | undefined }
 	Player?: {
+		addEventListener?: typeof SpicetifyAPI.Player.addEventListener
 		origin?: PlayerAPI
 		getVolume?(): number
 		setVolume?(volume: number): unknown

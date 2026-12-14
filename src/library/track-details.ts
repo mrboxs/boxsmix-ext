@@ -7,7 +7,7 @@ type Album = {
 	uri?: string | null
 	name?: string
 	album_type?: string
-	release_date?: string | null
+	release_date?: string | number | null
 	images?: Array<{ url?: string | null }>
 }
 type Playability = {
@@ -19,17 +19,17 @@ export type TrackIsrcMetadata = { external_ids?: { isrc?: string | null } }
 
 export type DisplayTrack = Omit<
 	SortTrack,
-	'track' | 'releaseDate' | 'playcount'
+	'track' | 'playcount' | 'artistUris'
 > &
 	Playability &
 	TrackIsrcMetadata & {
 		albumUri?: string | null
 		album?: Album
 		artists?: Array<Artist>
+		artistUris?: Array<string | null | undefined>
 		durationMilis?: number
 		isrc?: string | null
 		playcount?: number | string | null
-		releaseDate?: string | number | null
 		track?: Playability &
 			TrackIsrcMetadata & {
 				album?: Album
@@ -41,7 +41,7 @@ export type DisplayTrack = Omit<
 	}
 
 export function hasUnavailablePlayback(
-	track: Playability & { track?: Playability }
+	track: Playability & { track?: Playability | null }
 ) {
 	return (
 		track.isPlayable === false ||

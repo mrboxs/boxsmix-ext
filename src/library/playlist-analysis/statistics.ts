@@ -38,6 +38,31 @@ const featureKeys = [
 	'liveness',
 ] as const
 
+function nonblank(value: string | null | undefined) {
+	return value?.trim() ? value : undefined
+}
+
+function getArtistCredits(track: AnalysisTrack, primaryName: string) {
+	let credits = track.artists?.length ? track.artists : track.track?.artists
+	if (!credits?.length) {
+		const names = track.allArtists?.split(', ')
+		credits = track.artistUris?.map((uri, index) => ({
+			uri,
+			name: names?.[index],
+		}))
+	}
+	const artists = credits?.flatMap(({ id, uri, name }) => {
+		const displayName = nonblank(name)
+		const artistId = firstNonempty(
+			nonblank(id),
+			nonblank(uri?.split(':')[2]),
+			displayName
+		)
+		return artistId ? [{ id: artistId, name: displayName ?? primaryName }] : []
+	})
+	return artists?.length ? artists : [{ id: primaryName, name: primaryName }]
+}
+
 export function calculateAnalysisStatistics(
 	trackCount: number,
 	tracksWithDates: ReadonlyArray<AnalysisTrack>,
@@ -93,31 +118,18 @@ export function calculateAnalysisStatistics(
 		const audio = id ? audioStats[id] : undefined
 		const title = firstNonempty(track.songTitle, track.name) ?? 'Unknown Track'
 		const artist =
-			firstNonempty(track.artistName, track.artists?.[0]?.name) ??
+			nonblank(track.artistName) ??
+			nonblank(track.artists?.[0]?.name) ??
 			'Unknown Artist'
-
-		let artists = track.artists?.length ? track.artists : track.track?.artists
-		if (!artists?.length) {
-			const names = track.allArtists ? track.allArtists.split(', ') : [artist]
-			artists = track.artistUris?.length
-				? track.artistUris.map((uri, index) => ({
-						id: uri.split(':')[2],
-						uri,
-						name: names[index] || artist,
-					}))
-				: [{ name: artist, id: artist }]
-		}
 
 		const plays = (id ? playsById.get(id) : undefined) ?? 0
 		if (plays > 0) {
 			totalPlayCount += plays
 			validPlays.push(plays)
 		}
-		for (const credit of artists) {
-			const artistId =
-				firstNonempty(credit.id, credit.uri?.split(':')[2]) ?? credit.name
+		for (const { id: artistId, name } of getArtistCredits(track, artist)) {
 			const entry = artistStats.get(artistId) ?? {
-				name: credit.name,
+				name,
 				count: 0,
 				totalPlays: 0,
 				id: artistId,

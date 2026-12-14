@@ -1,4 +1,4 @@
-export function firstNonempty<Value extends number | string>(
+export function firstNonempty<Value extends number | string | Date>(
 	...values: Array<Value | null | undefined>
 ) {
 	return values.find((value): value is Value => Boolean(value))
@@ -163,4 +163,43 @@ export function formatReleaseDate(rawDate: unknown, format = 'YYYY-MM-DD') {
 		default:
 			return `${year}-${monthNumeric}-${dayNumeric}`
 	}
+}
+
+export function formatDuration(ms: number | string | null | undefined) {
+	if (ms == null) return 'N/A'
+	const duration = Number(ms)
+	if (Number.isNaN(duration)) return 'N/A'
+	const totalSeconds = Math.floor(duration / 1000)
+	const minutes = Math.floor(totalSeconds / 60)
+	const seconds = totalSeconds % 60
+	return `${minutes}:${String(seconds).padStart(2, '0')}`
+}
+
+export function formatSpotifyDateAdded(
+	timestamp: string | number | Date | null | undefined
+) {
+	if (!timestamp) return 'N/A'
+	const date = new Date(timestamp)
+	if (Number.isNaN(date.getTime())) return 'N/A'
+	const now = new Date()
+	const diffMs = Math.max(0, now.getTime() - date.getTime())
+
+	const diffSec = Math.floor(diffMs / 1000)
+	const diffMin = Math.floor(diffSec / 60)
+	const diffHour = Math.floor(diffMin / 60)
+	const diffDay = Math.floor(diffHour / 24)
+	const diffWeek = Math.floor(diffDay / 7)
+
+	if (diffSec < 60) {
+		return diffSec === 0
+			? 'Just now'
+			: `${diffSec} second${diffSec === 1 ? '' : 's'} ago`
+	}
+	if (diffMin < 60) return `${diffMin} minute${diffMin === 1 ? '' : 's'} ago`
+	if (diffHour < 24) return `${diffHour} hour${diffHour === 1 ? '' : 's'} ago`
+	if (diffDay < 7) return `${diffDay} day${diffDay === 1 ? '' : 's'} ago`
+	if (diffWeek <= 4) return `${diffWeek} week${diffWeek === 1 ? '' : 's'} ago`
+
+	const monthShort = date.toLocaleString('en-US', { month: 'short' })
+	return `${monthShort} ${date.getDate()}, ${date.getFullYear()}`
 }

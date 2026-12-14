@@ -26,7 +26,9 @@ export async function createAnalysisGenres(
 		if (track.uri && services.isLocal(track.uri)) return []
 		return services
 			.getArtistUris(track)
-			.filter((uri) => uri !== services.variousArtistsUri)
+			.filter((uri): uri is string =>
+				Boolean(uri && uri !== services.variousArtistsUri)
+			)
 			.map((uri) => uri.split(':')[2])
 			.filter(Boolean)
 	}

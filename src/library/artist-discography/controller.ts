@@ -20,6 +20,7 @@ import type {
 	ArtistTrack,
 	DiscographyProgress,
 	DiscographyTrackMetadata,
+	TrackVersionDetails,
 } from './tracks.ts'
 
 type ContextMenuItem = { deregister: () => void }
@@ -133,7 +134,10 @@ export function createArtistDiscography(deps: DiscographyDependencies) {
 				deps.getEnergyWaveShuffle
 			)
 		},
-		keepsTrackVersions: (candidate: ArtistTrack, existing: ArtistTrack) =>
+		keepsTrackVersions: (
+			candidate: TrackVersionDetails,
+			existing: TrackVersionDetails
+		) =>
 			keepsArtistVersions(candidate, existing, preferences.deduplicationMode),
 		async chooseTarget(artistUri: string, progress: DiscographyProgress) {
 			if (!preferences.warnAboutDuplicates) return null

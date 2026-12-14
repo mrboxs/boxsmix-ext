@@ -1,4 +1,3 @@
-import type { ReadableStream as WorkerReadableStream } from '@cloudflare/workers-types'
 import { readFileSync, readdirSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import type { SQLInputValue, StatementSync } from 'node:sqlite'
@@ -14,12 +13,6 @@ import {
 	trackSpotifyArtistGenres,
 } from '../../src/library/artist-genres.ts'
 import { isRecord } from '../../src/spotify/storage.ts'
-
-const owner = 'a'.repeat(64)
-const guest = 'b'.repeat(64)
-const messageId = '00000000-0000-4000-8000-000000000001'
-const otherId = '00000000-0000-4000-8000-000000000002'
-const attachment = JSON.stringify([{ url: 'data:image/png;base64,AA==' }])
 
 function setup() {
 	const sqlite = new DatabaseSync(':memory:')
@@ -60,31 +53,14 @@ function setup() {
 				})),
 		}
 	}
-	const objects = new Set<string>()
 	const env = {
 		DB: {
 			prepare,
 			batch: <Row>(statements: Array<PreparedStatement>) =>
 				Promise.all(statements.map((statement) => statement.all<Row>())),
 		},
-		ATTACHMENTS: {
-			put: vi.fn((key: string) => {
-				objects.add(key)
-				return Promise.resolve()
-			}),
-			delete: vi.fn((keys: Array<string>) => {
-				for (const key of keys) objects.delete(key)
-				return Promise.resolve()
-			}),
-			get: vi.fn<BackendEnv['ATTACHMENTS']['get']>(() => Promise.resolve(null)),
-		},
-		CHAT_ADMIN_PASSWORD: 'test-admin-password',
 	} satisfies BackendEnv
-	const call = (
-		path: string,
-		payload?: Record<string, unknown>,
-		token = owner
-	) =>
+	const call = (path: string, payload?: Record<string, unknown>) =>
 		worker.fetch(
 			new Request(
 				'https://boxsmix.test' + path,
@@ -92,13 +68,13 @@ function setup() {
 					? undefined
 					: {
 							method: 'POST',
-							headers: { Authorization: 'Bearer ' + token },
+
 							body: JSON.stringify(payload),
 						}
 			),
 			env
 		)
-	return { call, env, sqlite, beforeQuery, objects }
+	return { call, sqlite, beforeQuery }
 }
 
 afterEach(() => {
@@ -106,36 +82,17 @@ afterEach(() => {
 	vi.restoreAllMocks()
 })
 
-test('shares the admin password budget across auth, sends, edits, and deletes', async () => {
-	const { call, env } = setup()
-	const message = { id: messageId, text: 'Original' }
-	expect((await call('/chat/send', message)).status).toBe(200)
-	for (let i = 0; i < 3; i++) {
-		expect((await call('/chat/auth', { password: 'wrong' })).status).toBe(403)
-	}
+test('retired messaging routes and storage are absent after migration', async () => {
+	const { call, sqlite } = setup()
+	expect((await call('/chat/messages')).status).toBe(404)
+	expect((await call('/chat/send', {})).status).toBe(404)
 	expect(
-		(await call('/chat/edit', { ...message, adminToken: 'wrong' }, guest))
-			.status
-	).toBe(403)
-	expect(
-		(
-			await call('/chat/send', {
-				...message,
-				id: otherId,
-				adminToken: env.CHAT_ADMIN_PASSWORD,
-			})
-		).status
-	).toBe(200)
-	const blocked = await call(
-		'/chat/delete',
-		{ id: messageId, adminToken: env.CHAT_ADMIN_PASSWORD },
-		guest
-	)
-	expect(blocked.status).toBe(429)
-	expect(blocked.headers.get('Retry-After')).toBe('60')
-	expect(
-		(await call('/chat/delete', { id: messageId, adminToken: null })).status
-	).toBe(200)
+		sqlite
+			.prepare(
+				"SELECT name FROM sqlite_schema WHERE name GLOB 'chat_*' OR name GLOB 'messages*'"
+			)
+			.all()
+	).toEqual([])
 })
 
 test('increments the live global quota when a request crosses a minute boundary', async () => {
@@ -300,118 +257,65 @@ test.each([
 	expect(fetchProvider).not.toHaveBeenCalled()
 })
 
-test('serves the uploaded attachment while its message references it', async () => {
-	const { call, env, objects } = setup()
-	expect((await call('/chat/send', { id: messageId, attachment })).status).toBe(
-		200
-	)
-	const [key] = objects
-	const filePath = '/chat/file/' + key
-	const attachmentPath = '/chat/attachments?ids=' + messageId
-	const urls = await call(attachmentPath)
-	expect(urls.status).toBe(200)
-	expect(await urls.json()).toEqual({
-		[messageId]: ['https://boxsmix.test' + filePath],
-	})
+test('shares stable release metadata and backs off after a failed refresh', async () => {
+	const { call, sqlite } = setup()
+	const digest = 'sha256:' + 'a'.repeat(64)
+	const release = {
+		tag_name: 'v1.0.0',
+		assets: [{ name: 'boxsmix.js', state: 'uploaded', digest }],
+	}
+	const fetcher = vi
+		.fn()
+		.mockResolvedValueOnce(
+			Response.json({ ...release, author: { login: 'owner' } })
+		)
+		.mockResolvedValueOnce(new Response(null, { status: 429 }))
+	vi.stubGlobal('fetch', fetcher)
+	const path = '/updates/latest'
+	expect(await (await call(path)).json()).toEqual(release)
+	expect(await (await call(path + '?nocache=1')).json()).toEqual(release)
+	expect(fetcher).toHaveBeenCalledTimes(1)
+	sqlite.exec('UPDATE update_cache SET next_check=0,fetched_at=fetched_at-301')
+	const stale = await call(path)
+	expect(stale.headers.get('X-Boxsmix-Stale')).toBe('1')
+	expect(await stale.json()).toEqual(release)
+	expect((await call(path)).status).toBe(200)
+	sqlite.exec('UPDATE update_cache SET fetched_at=fetched_at-86400')
+	expect((await call(path)).status).toBe(503)
+	expect(fetcher).toHaveBeenCalledTimes(2)
+})
 
-	const body = new ReadableStream<Uint8Array>({
-		start(controller) {
-			controller.enqueue(Uint8Array.of(0))
-			controller.close()
+test('limits cold refreshes and rejects invalid GitHub data without caching it as a release', async () => {
+	const { call } = setup()
+	const fetcher = vi.fn(() =>
+		Promise.resolve(Response.json({ tag_name: 'v2.0.0', prerelease: true }))
+	)
+	vi.stubGlobal('fetch', fetcher)
+	const results = await Promise.all([
+		call('/updates/latest'),
+		call('/updates/latest'),
+	])
+	expect(results.map((r) => r.status)).toEqual([503, 503])
+	expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+test('only returns the fields used by history and keeps its cache separate from releases', async () => {
+	const { call } = setup()
+	const row = {
+		sha: 'b'.repeat(40),
+		commit: {
+			message: 'Fix track sorting',
+			author: { date: '2026-10-01T00:00:00Z' },
 		},
-	})
-	env.ATTACHMENTS.get.mockResolvedValueOnce({
-		body: body as typeof body & WorkerReadableStream,
-		writeHttpMetadata(headers) {
-			headers.set('Content-Type', 'image/png')
-		},
-	})
-	const file = await call(filePath)
-	expect(file.status).toBe(200)
-	expect(file.headers.get('Content-Type')).toBe('image/png')
-	expect(file.headers.get('Content-Security-Policy')).toBe(
-		"default-src 'none'; sandbox"
+	}
+	const fetcher = vi.fn(() =>
+		Promise.resolve(
+			Response.json([{ ...row, html_url: 'https://example.org/' }])
+		)
 	)
-	expect(new Uint8Array(await file.arrayBuffer())).toEqual(Uint8Array.of(0))
-
-	expect((await call('/chat/delete', { id: messageId })).status).toBe(200)
-	expect(await (await call(attachmentPath)).json()).toEqual({})
-	expect((await call(filePath)).status).toBe(404)
-	expect(env.ATTACHMENTS.get).toHaveBeenCalledExactlyOnceWith(key)
-})
-
-test('recovers an unlinked upload after D1 returns and leaves linked attachments intact', async () => {
-	const { call, env, sqlite, beforeQuery, objects } = setup()
-	vi.spyOn(console, 'error').mockImplementation(() => undefined)
-	expect((await call('/chat/send', { id: messageId, attachment })).status).toBe(
-		200
-	)
-	const [linked] = objects
-	env.ATTACHMENTS.put.mockImplementationOnce((key) => {
-		expect(
-			sqlite
-				.prepare(
-					'SELECT delete_after FROM chat_attachment_cleanup WHERE key = ?'
-				)
-				.get(key)?.delete_after
-		).toBeGreaterThan(0)
-		objects.add(key)
-		beforeQuery.mockRejectedValue(new Error('D1 unavailable'))
-		return Promise.resolve()
-	})
-	expect((await call('/chat/send', { id: otherId, attachment })).status).toBe(
-		502
-	)
-	const orphan = env.ATTACHMENTS.put.mock.lastCall?.[0]
-	beforeQuery.mockReset()
-	await worker.scheduled(null, env)
-	expect(objects).toEqual(new Set([linked, orphan]))
-	sqlite.exec('UPDATE chat_attachment_cleanup SET delete_after = unixepoch()')
-	await worker.scheduled(null, env)
-	expect(objects).toEqual(new Set([linked]))
-	expect(
-		sqlite.prepare('SELECT key FROM chat_attachment_cleanup').all()
-	).toEqual([])
-	const edited = await call('/chat/edit', { id: messageId, attachment })
-	expect(edited.status).toBe(200)
-	const replacement = env.ATTACHMENTS.put.mock.lastCall?.[0]
-	expect(objects).toEqual(new Set([replacement]))
-})
-
-test('an upload already reclaimed by cron cannot be linked by a late message write', async () => {
-	const { call, env, sqlite, objects } = setup()
-	env.ATTACHMENTS.put.mockImplementationOnce(async (key) => {
-		objects.add(key)
-		sqlite.exec('UPDATE chat_attachment_cleanup SET delete_after = unixepoch()')
-		await worker.scheduled(null, env)
-	})
-	expect((await call('/chat/send', { id: messageId, attachment })).status).toBe(
-		409
-	)
-	expect(sqlite.prepare('SELECT * FROM messages').all()).toEqual([])
-	expect(objects.size).toBe(0)
-})
-
-test('an in-flight reaction cannot modify a replacement with the same message ID', async () => {
-	const { call, beforeQuery, sqlite } = setup()
-	const send = (text: string) => call('/chat/send', { id: messageId, text })
-	const react = (emoji: string, token: string) =>
-		call('/chat/react', { id: messageId, emoji }, token)
-	expect((await send('Original')).status).toBe(200)
-	beforeQuery.mockImplementation(async (sql) => {
-		if (!sql.startsWith('UPDATE messages SET data = json_set')) return
-		beforeQuery.mockReset()
-		expect((await call('/chat/delete', { id: messageId })).status).toBe(200)
-		expect((await send('Replacement')).status).toBe(200)
-	})
-	expect((await react('👍', guest)).status).toBe(404)
-	const reactions = await Promise.all([react('👍', guest), react('👋', owner)])
-	expect(reactions.map(({ status }) => status)).toEqual([200, 200])
-	expect(
-		sqlite
-			.prepare(
-				"SELECT json_extract(value, '$.emoji') AS emoji FROM messages, json_each(data, '$.reactions') ORDER BY emoji"
-			)
-			.all()
-	).toEqual([{ emoji: '👋' }, { emoji: '👍' }])
+	vi.stubGlobal('fetch', fetcher)
+	expect(await (await call('/updates/history')).json()).toEqual([row])
+	expect(await (await call('/updates/history')).json()).toEqual([row])
+	expect(fetcher).toHaveBeenCalledTimes(1)
+	expect((await call('/updates/latest')).status).toBe(503)
 })

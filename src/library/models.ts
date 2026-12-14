@@ -3,19 +3,23 @@ import type { BoxsmixStore } from './cache.ts'
 import type { NotificationHistoryEntry } from './settings-backup/notification-history.ts'
 import type { ClientData } from '../spotify/host.ts'
 
+export type TrackPosition = number | string
+
 type ReleaseDate = {
-	date: string | null
-	precision?: string
+	date: string | number | Date | null
+	precision?: string | null
 	albumName?: string
-	trackNumber?: number
-	discNumber?: number
+	trackNumber?: TrackPosition
+	discNumber?: TrackPosition
 	albumId?: string
 }
 
 type KnownStoreValues = {
 	playCounts: number | 'N/A'
-	releaseDates: ReleaseDate
-	trueReleaseDates: ReleaseDate
+	releaseDates: ReleaseDate | NonNullable<ReleaseDate['date']>
+	trueReleaseDates: Omit<ReleaseDate, 'date'> & {
+		date: ReleaseDate['date'] | undefined
+	}
 	artistMonthlyListeners: number
 	generatedCovers: string
 	jobHistory: Array<string>
@@ -48,17 +52,17 @@ export type SortTrack = {
 	allArtists?: string
 	artistUris?: Array<string>
 	albumId?: string
-	albumName?: string
+	albumName?: string | null
 	albumType?: string
 	album_type?: string
 	popularity?: number | null
 	playCount?: number | string
 	playcount?: number
-	releaseDate?: string | null
-	trackNumber?: number
-	discNumber?: number
+	releaseDate?: ReleaseDate['date']
+	trackNumber?: TrackPosition
+	discNumber?: TrackPosition
 	addedAt?: string | null
-	explicit?: boolean
+	explicit?: boolean | null
 	is_playable?: boolean
 	durationMs?: number
 	_hasAccurateType?: boolean
@@ -97,6 +101,6 @@ export type SortMenuItem = {
 	hasInnerPlayButton?: boolean
 	hasSettingsButton?: boolean
 	isSetting?: boolean
-	onClick?(event: MouseEvent): void | Promise<void>
-	onSettingsClick?(event: MouseEvent): void | Promise<void>
+	onClick?: (event: MouseEvent) => void | Promise<void>
+	onSettingsClick?: (event: MouseEvent) => void | Promise<void>
 }

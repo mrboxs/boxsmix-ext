@@ -13,17 +13,17 @@ type ReleaseTrack = {
 	uri: string
 	name?: string
 	duration_ms?: number
-	artists: Array<{ id?: string; name?: string }>
+	artists: Array<{ id?: string | null; name?: string }>
 	albumId: string
 	disc_number: number
 	track_number: number
 	releaseDate: string
-	releaseDatePrecision: string
+	releaseDatePrecision: string | null
 	album: {
 		id: string
 		name: string
 		release_date: string
-		release_date_precision: string
+		release_date_precision: string | null
 		album_type: string
 		total_tracks: number
 	}
@@ -32,7 +32,7 @@ type ReleaseTrack = {
 	_earliestGroupDate?: string
 	_earliestGroupPrecision?: string
 	_effectiveReleaseDate?: string | null
-	_effectiveReleasePrecision?: string
+	_effectiveReleasePrecision?: string | null
 }
 
 function getRecordingKey(track: ReleaseTrack) {
@@ -299,8 +299,8 @@ export async function generateFollowedReleasesChronological(
 
 						tracks = tracks.filter((t) => {
 							const trackArtistIds = (t.artistUris ?? [])
-								.map((uri) => uri.split(':')[2])
-								.filter(Boolean)
+								.map((uri) => uri?.split(':')[2])
+								.filter((id): id is string => Boolean(id))
 							return trackArtistIds.some((id) => followedArtistIds.has(id))
 						})
 
@@ -402,7 +402,7 @@ export async function generateFollowedReleasesChronological(
 				const artists =
 					t.track?.artists ??
 					(t.artistUris ?? []).map((u, idx) => ({
-						id: u.split(':')[2],
+						id: u?.split(':')[2],
 						name:
 							firstNonempty((t.allArtists ?? '').split(', ')[idx]) ?? 'Unknown',
 					}))

@@ -14,37 +14,6 @@ const ignorePatterns = [
 	'**/.vite/**',
 ]
 
-const libraryCompatibilitySources = [
-	'src/library/chat/panel.ts',
-	'src/library/custom-filter/modal.ts',
-	'src/library/genre-filter/controller.ts',
-	'src/library/genre-filter/settings.ts',
-	'src/library/genres/catalog.ts',
-	'src/library/genres/native-track.ts',
-	'src/library/genres/providers.ts',
-	'src/library/genres/queue-prefetch.ts',
-	'src/library/genres/track-genres.ts',
-	'src/library/metadata/album.ts',
-	'src/library/metadata/artist-listeners.ts',
-	'src/library/metadata/audio-stats.ts',
-	'src/library/metadata/colors.ts',
-	'src/library/metadata/core.ts',
-	'src/library/metadata/play-counts.ts',
-	'src/library/metadata/release-dates.ts',
-	'src/library/metadata/track-details.ts',
-	'src/library/metadata/track-utils.ts',
-	'src/library/playlist-actions/reports.ts',
-	'src/library/playlist-picker/library.ts',
-	'src/library/playlist-picker/modal.ts',
-	'src/library/runtime.ts',
-	'src/library/ui/dialogs.ts',
-	'src/library/ui/keywords.ts',
-	'src/library/ui/track-preview.ts',
-	'src/library/vibe-filter/controller.ts',
-	'src/spotify/metadata/client.ts',
-	'src/spotify/metadata/entities.ts',
-	'tests/library/metadata-and-genres.test.ts',
-]
 const extensionEntry = 'src/extension.ts'
 const extensionJsxSource = 'spicetify-jsx'
 const extensionJsxRuntime = fileURLToPath(
@@ -175,12 +144,7 @@ export default defineConfig({
 			typeAware: true,
 			typeCheck: true,
 		},
-		ignorePatterns: [
-			...ignorePatterns,
-			...libraryCompatibilitySources,
-			'src/library/dedicated-playlists/discovery.ts',
-			extensionEntry,
-		],
+		ignorePatterns,
 		categories: {
 			correctness: 'error',
 		},
@@ -288,12 +252,7 @@ export default defineConfig({
 		},
 	},
 	fmt: {
-		ignorePatterns: [
-			...ignorePatterns,
-			'src/library/chat/panel.ts',
-			'src/library/custom-filter/modal.ts',
-			'src/library/runtime.ts',
-		],
+		ignorePatterns: [...ignorePatterns, 'src/library/custom-filter/modal.ts'],
 		endOfLine: 'lf',
 		semi: false,
 		singleQuote: true,

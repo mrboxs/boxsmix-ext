@@ -1,4 +1,5 @@
 import type { createExtraColumnBatchReads } from './batch-metadata.ts'
+import type { TrackPosition } from '../models.ts'
 import { firstNonempty } from '../track-format.ts'
 import type {
 	PlaylistContents,
@@ -17,8 +18,8 @@ import type { ExtraColumnType } from './settings.ts'
 type DateValue = {
 	ts: number
 	albumName: string
-	discNumber: number
-	trackNumber: number
+	discNumber: TrackPosition
+	trackNumber: TrackPosition
 }
 type SortValue = number | ColumnAudioStats | DateValue | null
 export type SortValues = Map<string, SortValue>
@@ -343,8 +344,8 @@ export function createColumnSortValues(
 						? l.albumName
 								.toLowerCase()
 								.localeCompare(r.albumName.toLowerCase()) ||
-							l.discNumber - r.discNumber ||
-							l.trackNumber - r.trackNumber
+							Number(l.discNumber) - Number(r.discNumber) ||
+							Number(l.trackNumber) - Number(r.trackNumber)
 						: 0)
 				)
 			}

@@ -5,7 +5,7 @@ export default defineConfig({
 	target: 'cloudflare',
 	inference: {
 		appType: 'void',
-		bindings: { db: 'DB', storage: 'ATTACHMENTS' },
+		bindings: { db: 'DB' },
 	},
 	worker: {
 		compatibility_date: '2026-12-04',
@@ -23,9 +23,6 @@ export default defineConfig({
 				database_id: 'e770ce65-de19-471a-ae74-aef80f106882',
 				migrations_dir: 'backend/db/migrations',
 			},
-		],
-		r2_buckets: [
-			{ binding: 'ATTACHMENTS', bucket_name: 'boxsmix-chat-attachments' },
 		],
 	},
 })

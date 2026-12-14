@@ -1,34 +1,36 @@
-import type { GenreSources } from '../models.ts'
+import { isRecord } from '../../spotify/storage.ts'
+import type { GenreSource, GenreSources } from '../models.ts'
 import {
 	DEFAULT_GENRE_FILTER_SOURCES,
 	STORAGE_KEY_GENRE_FILTER_SOURCES,
 } from '../settings-backup/preferences.ts'
 import type { SettingsStorage } from '../settings-backup/storage.ts'
-import type { createLibraryDialogs } from '../ui/dialogs.ts'
+import type { SimpleInputDialogOptions } from '../ui/dialog-options.ts'
+
+const sourceKeys = Object.keys(
+	DEFAULT_GENRE_FILTER_SOURCES
+) as Array<GenreSource>
 
 export function createGenreFilterSettings(
 	localStorage: Pick<SettingsStorage, 'getItem'>,
-	showSimpleInputModal: ReturnType<
-		typeof createLibraryDialogs
-	>['showSimpleInputModal']
+	showSimpleInputModal: (
+		options: Extract<SimpleInputDialogOptions, { mode: 'toggles' }>
+	) => void
 ) {
 	function getGenreFilterSources(): GenreSources {
+		const sources = { ...DEFAULT_GENRE_FILTER_SOURCES }
 		try {
-			const parsed = JSON.parse(
-				localStorage.getItem(STORAGE_KEY_GENRE_FILTER_SOURCES) || 'null'
+			const parsed: unknown = JSON.parse(
+				localStorage.getItem(STORAGE_KEY_GENRE_FILTER_SOURCES) ?? 'null'
 			)
-			if (parsed && typeof parsed === 'object') {
-				return Object.fromEntries(
-					Object.entries(DEFAULT_GENRE_FILTER_SOURCES).map(
-						([source, fallback]) => [
-							source,
-							typeof parsed[source] === 'boolean' ? parsed[source] : fallback,
-						]
-					)
-				)
+			if (isRecord(parsed)) {
+				for (const source of sourceKeys) {
+					const value = parsed[source]
+					if (typeof value === 'boolean') sources[source] = value
+				}
 			}
-		} catch (e) {}
-		return { ...DEFAULT_GENRE_FILTER_SOURCES }
+		} catch {}
+		return sources
 	}
 
 	function showGenreFilterSettingsModal(
@@ -73,7 +75,7 @@ export function createGenreFilterSettings(
 						'May significantly increase processing time for tracks not cached in the cloud.',
 				},
 			],
-			onSave: (results, saveBtn, closeModal) => {
+			onSave: (results, _saveButton, closeModal) => {
 				onSave(results)
 				closeModal()
 			},

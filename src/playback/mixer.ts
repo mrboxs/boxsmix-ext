@@ -214,6 +214,12 @@ export function createMixer(spicetify: ReadySpicetify) {
 		PlaybackAPI: playback,
 	} = spicetify.Platform
 	const { LocalStorage, Player } = spicetify
+	let showIsland: ((plan: Plan) => boolean) | undefined
+	function notifyMix(plan: Plan, message: string) {
+		if (!settings.notify) return
+		if (settings.island && showIsland?.(plan)) return
+		showNotification(message)
+	}
 	function showNotification(message: string, isError = false) {
 		try {
 			if (spicetify.showNotification) {
@@ -715,16 +721,16 @@ export function createMixer(spicetify: ReadySpicetify) {
 								),
 						queue:
 							localMix?.queue ??
-							[latest.item, ...queue.slice(0, 150)].map(
-								({ uri, uid, name, duration, artists, provider }) => ({
-									uri,
-									uid,
-									name,
-									duration,
-									artists,
-									provider,
-								})
-							),
+							[latest.item, ...queue.slice(0, 150)].map((track) => ({
+								uri: track.uri,
+								uid: track.uid,
+								name: track.name,
+								duration: track.duration,
+								artists: track.artists,
+								provider: track.provider,
+								album: track.album,
+								metadata: track.metadata,
+							})),
 						index: localMix?.index ?? 0,
 						pendingIndex: null,
 						firedAt: 0,
@@ -906,9 +912,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 		storage.save('restoreVol', { v: volume, at: Date.now() })
 		volumeRecoveryPending = true
-		if (settings.notify) {
-			showNotification(`🎚️ Fading into ${next.to.name ?? 'the next song'}`)
-		}
+		notifyMix(next, `🎚️ Fading into ${next.to.name ?? 'the next song'}`)
 	}
 
 	function applyGain(active: Fade, gain: number) {
@@ -1747,7 +1751,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			const beat = active.plan.overlap.isBeatmatched
 				? ` · beat-matched${Math.abs(change) > 0.1 ? ` (${signedPercent(change)} tempo)` : ''}`
 				: ''
-			if (settings.notify) showNotification(`🎧 Mixing into ${name}${beat}`)
+			notifyMix(active.plan, `🎧 Mixing into ${name}${beat}`)
 		}
 		if (sinceFire < 1500) return
 		if (!active.confirmed) {
@@ -1858,7 +1862,8 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 	}
 
-	function start() {
+	function start(island?: (plan: Plan) => boolean) {
+		showIsland = island
 		installControls()
 		const recovery = storage.pendingRestore
 		if (recovery) restoreVolume(recovery.v, true)
@@ -1897,6 +1902,12 @@ export function createMixer(spicetify: ReadySpicetify) {
 		if (key === 'beatOnly' || key === 'smartEntry' || key === 'fallbackFade') {
 			replan()
 		}
+	}
+
+	function setNotification(mode: string) {
+		settings.notify = mode !== 'off'
+		settings.island = mode === 'island'
+		storage.save('v2', settings)
 	}
 
 	function setEngine(engine: Engine) {
@@ -1998,6 +2009,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		mixing,
 		resetSettings,
 		setToggle,
+		setNotification,
 		setEngine,
 		setNumber,
 		canMixNow,

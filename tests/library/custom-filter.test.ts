@@ -50,6 +50,17 @@ test('Custom Filter reads existing keyword arrays and writes them under the save
 	)
 })
 
+test('malformed saved keywords leave the other field intact', () => {
+	const { titleAlbumKeywords, artistKeywords } = loadKeywords(
+		memoryStorage({
+			'boxsmix-title-album-keywords': '{',
+			'boxsmix-artist-keywords': '["Artist",17,null,"Artist"]',
+		})
+	)
+	expect([...titleAlbumKeywords]).toEqual([])
+	expect([...artistKeywords]).toEqual(['Artist'])
+})
+
 test('deduplication hides only the discarded row when both rows share a track URI', () => {
 	const uri = 'spotify:track:same'
 	const discarded = { uri, uid: 'row-1', isRemovedByStatus: false }
@@ -96,6 +107,11 @@ test('an older column layout keeps its order and visibility and gains new column
 	expect(
 		createDefaultColumnLayout().find(({ id }) => id === 'playCount')?.visible
 	).toBe(true)
+})
+
+test('malformed saved column layout restores the defaults', () => {
+	const storage = memoryStorage({ 'boxsmix-column-layout': '{' })
+	expect(loadColumnLayout(storage)).toEqual(createDefaultColumnLayout())
 })
 
 test('metadata preparation merges by URI, preserves playlist row IDs, and skips local audio lookups', async () => {

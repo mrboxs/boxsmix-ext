@@ -9,7 +9,6 @@ import type { SettingsStorage } from './storage.ts'
 
 export type BackupOptions = {
 	includePresets?: boolean
-	includeCredentials?: boolean
 	includeJobs?: boolean
 	includeHistory?: boolean
 	excludeDefaults?: boolean
@@ -53,14 +52,12 @@ type ImportedBackup = {
 
 function selectedCategories({
 	includePresets = true,
-	includeCredentials = true,
 	includeJobs = true,
 	includeHistory = false,
 }: BackupOptions): IncludedCategories {
 	return {
 		core: true,
 		presets: Boolean(includePresets),
-		credentials: Boolean(includeCredentials),
 		jobs: Boolean(includeJobs),
 		history: Boolean(includeHistory),
 	}

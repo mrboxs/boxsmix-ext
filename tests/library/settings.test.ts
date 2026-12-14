@@ -1,5 +1,4 @@
 import { expect, test, vi } from 'vite-plus/test'
-import { getBoxsmixChatIdentity } from '../../src/library/chat/identity.ts'
 import { hydrateLibrarySettings } from '../../src/library/settings.ts'
 
 const analysisKey = 'boxsmix-analysis-genre-sources'
@@ -46,23 +45,13 @@ function setup() {
 	return { disk, storage, cache, hydrate }
 }
 
-test('chat identities remain stable per API origin across settings hydration and restart', async () => {
+test('migrates valid settings only and drops obsolete values', async () => {
 	const { disk, storage, hydrate } = setup()
-	const api = 'https://boxsmix.example'
-	const otherApi = 'https://other.example'
-	const identity = await getBoxsmixChatIdentity(api, storage)
-	const otherIdentity = await getBoxsmixChatIdentity(otherApi, storage)
-	expect(otherIdentity.id).not.toBe(identity.id)
-
 	await expect(hydrate()).resolves.toEqual({ [analysisKey]: analysisValue })
 	expect(storage.getItem(analysisKey)).toBeNull()
 	expect(storage.getItem('boxsmix-obsolete-setting')).toBeNull()
 	expect([...disk]).toEqual([[analysisKey, analysisValue]])
 	await expect(hydrate()).resolves.toEqual({ [analysisKey]: analysisValue })
-	await expect(getBoxsmixChatIdentity(api, storage)).resolves.toEqual(identity)
-	await expect(getBoxsmixChatIdentity(otherApi, storage)).resolves.toEqual(
-		otherIdentity
-	)
 })
 
 test('a failed settings migration keeps the legacy values available for a retry', async () => {

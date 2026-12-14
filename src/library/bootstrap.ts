@@ -26,12 +26,12 @@ const waitForSpicetify = Effect.gen(function* () {
 	}
 })
 
-export function startBoxsmix(runBoxsmix: (host: BoxsmixHost) => Promise<void>) {
+export function startBoxsmix(initialize: (host: BoxsmixHost) => Promise<void>) {
 	if (window.__BOXSMIX_LIBRARY_ACTIVE__) return
 	window.__BOXSMIX_LIBRARY_ACTIVE__ = true
 	Effect.runFork(
 		waitForSpicetify.pipe(
-			Effect.flatMap((host) => attempt(() => runBoxsmix(host))),
+			Effect.flatMap((host) => attempt(() => initialize(host))),
 			Effect.catch((error) =>
 				Effect.sync(() => {
 					console.error('[BoxsMix] Initialization failed:', error.cause)

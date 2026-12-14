@@ -1409,7 +1409,7 @@ export function createColumnMetadata(deps: ColumnMetadataDependencies) {
 													espOk && fetchPC.includes(id)
 												)
 												const val = r?.playCount ?? 'N/A'
-												if (val !== 'N/A') {
+												if (typeof val === 'number') {
 													await setCachedPlayCount(id, val)
 												} else setExtraColMem('playCounts', id, 'N/A')
 												paintFromMemForIds([id], (t) => t === 'playCount')

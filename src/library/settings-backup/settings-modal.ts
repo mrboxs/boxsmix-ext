@@ -1,30 +1,28 @@
-import { CHAT_IMAGE_VIEWER_ID, syncChatSettingsFooter } from '../chat/layout.ts'
+import { notificationMode } from '../../spotify/storage.ts'
 import { DATE_ADDED_WARNING_KEYS } from '../playlist-actions/date-added.ts'
 import type { SettingsModalDependencies } from './dependencies.ts'
 import { removeSettingsOverlay, requireControl } from './dialog-dom.ts'
 import type { SettingsOverlay } from './dialog-dom.ts'
 import { bindNotificationHistory } from './notification-history.ts'
 import { renderSettingsMarkup } from './settings-markup.ts'
-import type { createUpdateHistory } from './update-history.ts'
+import { updateHistory } from './update-history.ts'
 
 export const SETTINGS_OVERLAY_ID = 'boxsmix-settings-overlay'
 
 type SettingsModalActions = {
 	saveSettings: () => void
 	showBackup: () => void
-	updateHistory: ReturnType<typeof createUpdateHistory>
 }
 
 export function openSettingsModal(
 	deps: SettingsModalDependencies,
-	{ saveSettings, updateHistory, showBackup }: SettingsModalActions
+	{ saveSettings, showBackup }: SettingsModalActions
 ) {
 	const {
 		preferences,
 		storage,
 		notificationHistory,
 		artistDiscography,
-		chatController,
 		extraColumns,
 		genreBlacklist,
 		genreTags,
@@ -72,35 +70,30 @@ export function openSettingsModal(
     `
 
 	const shadowRoot = modalContainer.attachShadow({ mode: 'open' })
-	shadowRoot.innerHTML = renderSettingsMarkup(deps, updateHistory.hasNewUpdate)
+	shadowRoot.innerHTML = renderSettingsMarkup(deps)
 
 	const closeModal = () => {
 		if (signal.aborted) return
 		events.abort()
 		overlay.style.opacity = '0'
 		overlay.style.pointerEvents = 'none'
-		chatController.closeWithSettings(() => overlay.remove())
+		setTimeout(() => overlay.remove(), 200)
 	}
 
 	overlay._cleanup = () => {
 		events.abort()
-		chatController.removeImmediately()
 	}
 
 	overlay.addEventListener(
 		'click',
 		(event) => {
-			if (event.target === overlay && !chatController.hasDraft()) closeModal()
+			if (event.target === overlay) closeModal()
 		},
 		{ signal }
 	)
 
 	document.body.appendChild(overlay)
 	overlay.appendChild(modalContainer)
-
-	syncChatSettingsFooter(
-		shadowRoot.querySelector<HTMLElement>('.boxsmix-settings-footer')
-	)
 
 	const scrollContainerForTooltips = shadowRoot.querySelector<HTMLElement>(
 		'.sp-settings-main-section'
@@ -128,22 +121,11 @@ export function openSettingsModal(
 			})
 		})
 
-	const liveChatBtn = requireControl<HTMLButtonElement>(
-		shadowRoot,
-		'#liveChatBtn'
-	)
-	chatController.restore(liveChatBtn)
-
 	requestAnimationFrame(() => {
 		requestAnimationFrame(() => {
 			if (signal.aborted) return
 			overlay.style.opacity = '1'
-			chatController.reveal()
 		})
-	})
-
-	liveChatBtn.addEventListener('click', () => {
-		chatController.toggle()
 	})
 
 	ui.closeMenu()
@@ -166,16 +148,12 @@ export function openSettingsModal(
 		?.addEventListener('click', () => {
 			showBackup()
 		})
-	const versionTagBtn =
-		shadowRoot.querySelector<HTMLElement>('#boxsmixVersionTag')
-	if (versionTagBtn) {
-		versionTagBtn.addEventListener('click', () => {
-			updateHistory.markSeen()
-			const dot = shadowRoot.querySelector<HTMLElement>('#boxsmixVersionDot')
-			if (dot) dot.remove()
-			void updateHistory.show()
-		})
-	}
+	const versionTagBtn = requireControl<HTMLButtonElement>(
+		shadowRoot,
+		'#boxsmixVersionTag'
+	)
+	updateHistory.bind(versionTagBtn, signal)
+	versionTagBtn.addEventListener('click', () => void updateHistory.show())
 
 	const showShuffleContextMenuToggle = requireControl<HTMLInputElement>(
 		shadowRoot,
@@ -271,6 +249,32 @@ export function openSettingsModal(
 	)
 	genreBlacklist.bindSettings(shadowRoot)
 	nowPlayingData.bindSettings(shadowRoot)
+	const vinyl = requireControl<HTMLInputElement>(shadowRoot, '#vinylModeToggle')
+	const notification = requireControl<HTMLSelectElement>(
+		shadowRoot,
+		'#mixNotification'
+	)
+	notification.addEventListener('change', () =>
+		window.__boxsmix?.setNotification(notification.value)
+	)
+	function syncMixSettings() {
+		notification.disabled = !window.__boxsmix
+		if (window.__boxsmix) {
+			notification.value = notificationMode(window.__boxsmix.settings)
+		}
+		vinyl.disabled = !window.__boxsmix
+		vinyl.checked = window.__boxsmix?.settings.vinyl ?? false
+	}
+	syncMixSettings()
+	if (vinyl.disabled) {
+		window.addEventListener('boxsmix-mixer-ready', syncMixSettings, {
+			once: true,
+			signal,
+		})
+	}
+	vinyl.addEventListener('change', () => {
+		window.__boxsmix?.setToggle('vinyl', vinyl.checked)
+	})
 	likeButton.bindSettings(shadowRoot)
 	const useEnergyWaveShuffleToggle = requireControl<HTMLInputElement>(
 		shadowRoot,
@@ -618,7 +622,6 @@ export function openSettingsModal(
 			).some((el) => el !== modalContainer)
 			if (
 				otherModals ||
-				document.getElementById(CHAT_IMAGE_VIEWER_ID) ||
 				document.getElementById('boxsmix-extra-cols-overlay')
 			) {
 				return

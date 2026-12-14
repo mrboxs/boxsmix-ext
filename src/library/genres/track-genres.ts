@@ -1,13 +1,21 @@
-import type { BoxsmixHost, ClientData } from '../../spotify/host.ts'
+import { isArray } from 'effect/Array'
+import type { BoxsmixHost } from '../../spotify/host.ts'
+import { isRecord } from '../../spotify/storage.ts'
 import {
 	readTrackSpotifyArtistGenres,
 	restoreSpotifyArtistGenres,
 	trackSpotifyArtistGenres,
 } from '../artist-genres.ts'
+import type { ArtistGenreRead } from '../artist-genres.ts'
 import { boxsmixApi } from '../backend.ts'
+import type { GenreTag } from '../dynamic-playlists/types.ts'
 import { wait } from '../effects.ts'
+import type { ColumnDate } from '../extra-columns/dependencies.ts'
+import type { GenreTrack } from '../genre-tags/types.ts'
 import type { LibraryMetadataCache } from '../metadata/cache.ts'
+import type { TrackCacheData } from '../metadata/track-utils.ts'
 import type { GenreSources } from '../models.ts'
+import { firstNonempty } from '../track-format.ts'
 import type { createGenreCatalog } from './catalog.ts'
 import { SPOTIFY_TRACK_GENRE_MIN_SCORE } from './native-track.ts'
 import type { createNativeTrackGenres } from './native-track.ts'
@@ -16,7 +24,30 @@ import {
 	CACHE_EXPIRE_GENRES,
 	DEEZER_GATEWAY_URL,
 } from './providers.ts'
-import type { createGenreProviders } from './providers.ts'
+import type { createGenreProviders, TrackGenreCacheRow } from './providers.ts'
+
+type GenreTrackInput = Pick<GenreTrack, 'uri' | 'artists' | 'external_ids'> & {
+	artistUris?: ReadonlyArray<string | null | undefined> | null
+	releaseDate?: ColumnDate
+	track?: unknown
+}
+type GenreMetadata = {
+	artists?: ReadonlyArray<unknown> | null
+	album?: Pick<NonNullable<TrackCacheData['album']>, 'release_date'> | null
+	external_ids?: TrackCacheData['external_ids']
+	error?: unknown
+}
+type ExternalGenreTrack = {
+	uri: string
+	isrc: string | null
+	originalTrack: GenreTrackInput
+}
+type ScoredGenre = GenreTag & { score?: number }
+type GenreFetchResult = {
+	trackGenreMap: Map<string, Array<ScoredGenre>>
+	rawTrackGenres: Map<string, TrackGenreCacheRow>
+	deezerIncomplete: boolean
+}
 
 type TrackGenreDependencies = {
 	Spicetify: Pick<BoxsmixHost, 'URI'>
@@ -34,15 +65,14 @@ type TrackGenreDependencies = {
 		typeof createNativeTrackGenres
 	>['fetchNativeSpotifyTrackGenresBatch']
 	fetchCoreMetadataBatch: (
-		uris: Array<string>,
-		options?: { requireFull?: boolean }
-	) => Promise<ReadonlyMap<string, ClientData>>
-	fetchInternalTrackMetadata: (trackId: string) => Promise<ClientData>
+		uris: ReadonlyArray<string>
+	) => Promise<ReadonlyMap<string, { isrc?: string | null }>>
+	fetchInternalTrackMetadata: (
+		trackId: string
+	) => Promise<GenreMetadata | null | undefined>
 	getGenreFilterSources: () => GenreSources
 	setProgress: (message: string) => void
 }
-
-const SPOTIFY_TRACK_GENRES_WORKING = true
 
 export function createTrackGenres({
 	Spicetify,
@@ -76,11 +106,11 @@ export function createTrackGenres({
 	} = catalog
 
 	async function fetchAllTrackGenres(
-		tracks,
-		updateProgressCallback = null,
-		onGenresReadyCallback = null,
-		requestedSources = null
-	) {
+		tracks: ReadonlyArray<GenreTrackInput> | null | undefined,
+		updateProgressCallback: ((message: string) => void) | null = null,
+		onGenresReadyCallback: ((result: GenreFetchResult) => void) | null = null,
+		requestedSources: GenreSources | null = null
+	): Promise<GenreFetchResult> {
 		if (!tracks || tracks.length === 0) {
 			return {
 				trackGenreMap: new Map(),
@@ -90,65 +120,42 @@ export function createTrackGenres({
 		}
 
 		let deezerIncomplete = false
-		let reqSources
-		if (requestedSources) {
-			reqSources = { ...requestedSources }
-		} else {
-			reqSources = getGenreFilterSources()
-			if (!SPOTIFY_TRACK_GENRES_WORKING) {
-				reqSources.spotify_artist = true
-
-				reqSources.deezer = true
-				reqSources.everynoise_artist = true
-			}
-		}
-		reqSources.apple_music = reqSources.deezer
-
-		const needsExternal = reqSources.deezer || reqSources.apple_music
+		const reqSources = { ...(requestedSources ?? getGenreFilterSources()) }
+		const needsExternal = Boolean(reqSources.deezer)
 		const needsTurso =
 			needsExternal || Boolean(boxsmixApi && reqSources.spotify_artist)
 
-		const updateProgress = (msg) => {
-			if (updateProgressCallback) updateProgressCallback(msg)
-			else setProgress(msg)
-		}
+		const updateProgress = updateProgressCallback ?? setProgress
 
 		if (sessionGenreCache.size > 30000) {
 			sessionGenreCache.clear()
 		}
 
-		const cleanArtistId = (val) => {
-			if (!val || typeof val !== 'string') return null
-			if (
-				Spicetify?.URI?.isLocal
-					? Spicetify.URI.isLocal(val)
-					: val.startsWith('spotify:local:')
-			)
+		const cleanArtistId = (val: unknown) => {
+			if (typeof val !== 'string' || !val || Spicetify.URI.isLocal(val)) {
 				return null
+			}
 			return val.includes(':') ? val.split(':').pop() : val
 		}
 
-		const getTrackArtistIds = (t) => {
-			const ids = []
-			if (t.artistUris && Array.isArray(t.artistUris)) {
+		const getTrackArtistIds = (t: GenreTrackInput) => {
+			const ids: Array<string> = []
+			if (isArray(t.artistUris)) {
 				t.artistUris.forEach((uri) => {
 					const id = cleanArtistId(uri)
 					if (id) ids.push(id)
 				})
 			}
-			if (ids.length === 0 && t.artists && Array.isArray(t.artists)) {
+			if (ids.length === 0 && isArray<typeof t.artists>(t.artists)) {
 				t.artists.forEach((a) => {
-					const id = cleanArtistId(a.id || a.uri)
+					const id = cleanArtistId(firstNonempty(a.id) ?? a.uri)
 					if (id) ids.push(id)
 				})
 			}
-			if (
-				ids.length === 0 &&
-				t.track?.artists &&
-				Array.isArray(t.track.artists)
-			) {
-				t.track.artists.forEach((a) => {
-					const id = cleanArtistId(a.id || a.uri)
+			const nested = t.track as TrackCacheData | null | undefined
+			if (ids.length === 0 && isArray(nested?.artists)) {
+				nested.artists.forEach((a) => {
+					const id = cleanArtistId(firstNonempty(a.id) ?? a.uri)
 					if (id) ids.push(id)
 				})
 			}
@@ -158,46 +165,11 @@ export function createTrackGenres({
 		const trackInfoList = tracks.map((t) => {
 			const isLocal = Spicetify.URI.isLocal(t.uri)
 			const artistIds = isLocal ? [] : getTrackArtistIds(t)
-			const primaryArtistName = (
-				t.artistName ||
-				t.artists?.[0]?.name ||
-				t.track?.artists?.[0]?.name ||
-				''
-			).trim()
-			const namesLower = new Set<ClientData>()
-			if (primaryArtistName && primaryArtistName !== 'Unknown Artist')
-				namesLower.add(primaryArtistName.toLowerCase())
-			const rawArtists = t.artists?.length
-				? t.artists
-				: t.track?.artists?.length
-					? t.track.artists
-					: []
-			rawArtists.forEach((a) => {
-				const n = a?.name?.trim()?.toLowerCase()
-				if (n && n !== 'unknown artist') namesLower.add(n)
-			})
-			if (t.allArtists) {
-				t.allArtists.split(', ').forEach((n) => {
-					const trimmed = n.trim().toLowerCase()
-					if (trimmed && trimmed !== 'unknown artist') namesLower.add(trimmed)
-				})
-			}
-			const trackId = isLocal
-				? null
-				: t.trackId ||
-					(t.uri?.startsWith('spotify:track:') ? t.uri.split(':')[2] : null)
-			return {
-				isLocal,
-				artistIds,
-				primaryArtistId: artistIds[0] || null,
-				primaryArtistName,
-				artistNamesLower: Array.from(namesLower),
-				trackId,
-			}
+			return { isLocal, artistIds }
 		})
 
-		const flattenAudioFeatures = (data) => {
-			if (data && data.audio_features) {
+		const flattenAudioFeatures = (data: TrackGenreCacheRow) => {
+			if (data.audio_features) {
 				Object.assign(data, data.audio_features)
 			}
 			return data
@@ -210,7 +182,7 @@ export function createTrackGenres({
 			spArtist: reqSources.spotify_artist ? 15 : 0,
 
 			native: reqSources.spotify_track ? 35 : 0,
-			ext: needsTurso || needsExternal ? 40 : 0,
+			ext: needsTurso ? 40 : 0,
 		}
 		const totalBranchWeight =
 			branchWeights.en +
@@ -218,12 +190,15 @@ export function createTrackGenres({
 				branchWeights.native +
 				branchWeights.ext || 1
 		const branchProgress = { en: 0, spArtist: 0, native: 0, ext: 0 }
-		const activeBranches = Object.keys(branchWeights).filter(
-			(k) => branchWeights[k] > 0
-		)
+		type Branch = keyof typeof branchWeights
+		const activeBranches = (
+			['en', 'spArtist', 'native', 'ext'] as const
+		).filter((k) => branchWeights[k] > 0)
 		let lastReportedText = ''
-		let soloStartTime = null
-		let soloTimer = null
+		const soloProgress: {
+			startedAt: number | null
+			timer?: ReturnType<typeof setTimeout>
+		} = { startedAt: null }
 		let isCheckingTurso = needsTurso
 		const tursoSafetyTimer = needsTurso
 			? setTimeout(() => {
@@ -231,17 +206,12 @@ export function createTrackGenres({
 				}, 10000)
 			: null
 
-		const getSlowSourceLabel = (branchKey) => {
+		const getSlowSourceLabel = (branchKey: Branch) => {
 			if (branchKey === 'en') return 'EveryNoise'
 			if (branchKey === 'spArtist') return 'Spotify Artist'
 
 			if (branchKey === 'native') return 'Spotify Track'
-			if (branchKey === 'ext') {
-				if (reqSources.deezer || reqSources.apple_music) return 'Deezer'
-
-				return 'External'
-			}
-			return ''
+			return needsExternal ? 'Deezer' : 'External'
 		}
 
 		const calcOverall = () =>
@@ -251,7 +221,7 @@ export function createTrackGenres({
 				branchProgress.ext * branchWeights.ext) /
 			totalBranchWeight
 
-		const notifyProgress = (branch, pct) => {
+		const notifyProgress = (branch: Branch, pct: number) => {
 			branchProgress[branch] = Math.max(0, Math.min(100, pct))
 			if (isCheckingTurso) return
 
@@ -261,9 +231,9 @@ export function createTrackGenres({
 				let prefix = ''
 
 				if (unfinished.length === 1 && activeBranches.length > 1) {
-					if (!soloStartTime) {
-						soloStartTime = Date.now()
-						soloTimer = setTimeout(() => {
+					if (!soloProgress.startedAt) {
+						soloProgress.startedAt = Date.now()
+						soloProgress.timer = setTimeout(() => {
 							const currentUnfinished = activeBranches.filter(
 								(k) => branchProgress[k] < 100
 							)
@@ -276,15 +246,13 @@ export function createTrackGenres({
 								}
 							}
 						}, 15000)
-					} else if (Date.now() - soloStartTime >= 15000) {
+					} else if (Date.now() - soloProgress.startedAt >= 15000) {
 						prefix = `${getSlowSourceLabel(unfinished[0])} `
 					}
 				} else if (unfinished.length > 1) {
-					soloStartTime = null
-					if (soloTimer) {
-						clearTimeout(soloTimer)
-						soloTimer = null
-					}
+					soloProgress.startedAt = null
+					clearTimeout(soloProgress.timer)
+					soloProgress.timer = undefined
 				}
 
 				const textToReport = `${prefix}${rounded}%`
@@ -305,86 +273,61 @@ export function createTrackGenres({
 			}
 
 			try {
-				const allPlaylistArtistIdsSet = new Set<ClientData>()
-				const primaryArtistEntryMap = new Map()
-				for (let i = 0; i < trackInfoList.length; i++) {
-					const info = trackInfoList[i]
-					if (info.isLocal) continue
-					if (reqSources.everynoise_artist || reqSources.spotify_artist) {
-						info.artistIds.forEach((id) => allPlaylistArtistIdsSet.add(id))
-					}
-				}
-				const allPlaylistArtistIds = Array.from(allPlaylistArtistIdsSet)
-				const primaryArtistEntries = Array.from(primaryArtistEntryMap.values())
+				const allPlaylistArtistIds = [
+					...new Set(trackInfoList.flatMap((info) => info.artistIds)),
+				]
 
-				let preFetchedArtistTurso = null
-				const enabledArtistCount =
-					(reqSources.everynoise_artist ? 1 : 0) +
-					(reqSources.spotify_artist ? 1 : 0) +
-					0
+				let preFetchedArtistTurso: ArtistGenreRead | null = null
 				if (
-					enabledArtistCount >= 2 &&
-					(allPlaylistArtistIds.length > 0 || primaryArtistEntries.length > 0)
+					reqSources.everynoise_artist &&
+					reqSources.spotify_artist &&
+					allPlaylistArtistIds.length > 0
 				) {
 					await Promise.all([
-						reqSources.everynoise_artist && allPlaylistArtistIds.length > 0
-							? (async () => {
-									const missingMem = allPlaylistArtistIds.filter(
-										(id) => !everyNoiseCache.has(id)
-									)
-									if (missingMem.length > 0) {
-										const cached = await idb.getMany(
-											'everyNoiseArtistTags',
-											missingMem,
-											CACHE_EXPIRE_EVERYNOISE
-										)
-										cached.forEach((val, key) => {
-											if (val !== null && val !== undefined)
-												everyNoiseCache.set(key, val)
-										})
-									}
-								})()
-							: Promise.resolve(),
-						reqSources.spotify_artist && allPlaylistArtistIds.length > 0
-							? (async () => {
-									const missingMem = allPlaylistArtistIds.filter(
-										(id) => !artistGenreCache.has(id)
-									)
-									if (missingMem.length > 0) {
-										const cached = await idb.getMany(
-											'artistGenres',
-											missingMem,
-											CACHE_EXPIRE_GENRES
-										)
-										restoreSpotifyArtistGenres(artistGenreCache, cached)
-									}
-								})()
-							: Promise.resolve(),
-						Promise.resolve(),
+						(async () => {
+							const missingMem = allPlaylistArtistIds.filter(
+								(id) => !everyNoiseCache.has(id)
+							)
+							if (missingMem.length > 0) {
+								const cached = await idb.getMany(
+									'everyNoiseArtistTags',
+									missingMem,
+									CACHE_EXPIRE_EVERYNOISE
+								)
+								cached.forEach((val, key) => {
+									if (Array.isArray(val)) everyNoiseCache.set(key, val)
+								})
+							}
+						})(),
+						(async () => {
+							const missingMem = allPlaylistArtistIds.filter(
+								(id) => !artistGenreCache.has(id)
+							)
+							if (missingMem.length > 0) {
+								const cached = await idb.getMany(
+									'artistGenres',
+									missingMem,
+									CACHE_EXPIRE_GENRES
+								)
+								restoreSpotifyArtistGenres(artistGenreCache, cached)
+							}
+						})(),
 					])
-					const missingEnIds = reqSources.everynoise_artist
-						? allPlaylistArtistIds.filter(
-								(id) =>
-									!everyNoiseCache.has(id) && !pendingEveryNoiseFetches.has(id)
-							)
-						: []
-					const missingSpIds = reqSources.spotify_artist
-						? allPlaylistArtistIds.filter(
-								(id) =>
-									!artistGenreCache.has(id) &&
-									!pendingSpotifyArtistFetches.has(id)
-							)
-						: []
+					const missingEnIds = allPlaylistArtistIds.filter(
+						(id) =>
+							!everyNoiseCache.has(id) && !pendingEveryNoiseFetches.has(id)
+					)
+					const missingSpIds = allPlaylistArtistIds.filter(
+						(id) =>
+							!artistGenreCache.has(id) && !pendingSpotifyArtistFetches.has(id)
+					)
 
-					const nonEmptyCount =
-						(missingEnIds.length > 0 ? 1 : 0) +
-						(missingSpIds.length > 0 ? 1 : 0)
-					if (nonEmptyCount >= 2) {
+					if (missingEnIds.length > 0 && missingSpIds.length > 0) {
 						preFetchedArtistTurso = await getArtistGenresFromTurso(
 							[...new Set([...missingEnIds, ...missingSpIds])],
 							{
-								includeEveryNoise: missingEnIds.length > 0,
-								includeSpotify: missingSpIds.length > 0,
+								includeEveryNoise: true,
+								includeSpotify: true,
 							}
 						)
 					}
@@ -397,7 +340,7 @@ export function createTrackGenres({
 								(p) => notifyProgress('en', p),
 								preFetchedArtistTurso
 							)
-								.catch(() => {})
+								.catch(() => undefined)
 								.finally(() => notifyProgress('en', 100))
 						: (notifyProgress('en', 100), Promise.resolve()),
 					reqSources.spotify_artist
@@ -405,11 +348,11 @@ export function createTrackGenres({
 								allPlaylistArtistIds,
 								preFetchedArtistTurso
 							)
-								.catch(() => {})
+								.catch(() => undefined)
 								.finally(() => notifyProgress('spArtist', 100))
 						: (notifyProgress('spArtist', 100), Promise.resolve()),
 				])
-			} catch (err) {
+			} catch {
 				notifyProgress('en', 100)
 				notifyProgress('spArtist', 100)
 			}
@@ -418,31 +361,29 @@ export function createTrackGenres({
 		const runNativeTrackBranch = async () => {
 			if (!reqSources.spotify_track) {
 				notifyProgress('native', 100)
-				return new Map()
+				return null
 			}
 
 			try {
-				const resultMap = new Map() as Map<string, ClientData> & {
-					_scoresMap?: Map<string, ClientData>
-				}
-				const scoresMap = new Map()
-				resultMap._scoresMap = scoresMap
-				const urisToFetch = []
+				const genres = new Map<string, ReadonlyArray<string>>()
+				const scores = new Map<string, Record<string, number>>()
+				const urisToFetch: Array<string> = []
 
 				tracks.forEach((t) => {
 					if (
 						Spicetify.URI.isLocal(t.uri) ||
 						!t.uri.startsWith('spotify:track:')
-					)
+					) {
 						return
+					}
 					const cachedSession = sessionGenreCache.get(t.uri)
 					if (
 						cachedSession &&
 						Array.isArray(cachedSession.spotify_track_genres) &&
 						cachedSession._spotify_track_genre_scores
 					) {
-						resultMap.set(t.uri, cachedSession.spotify_track_genres)
-						scoresMap.set(t.uri, cachedSession._spotify_track_genre_scores)
+						genres.set(t.uri, cachedSession.spotify_track_genres)
+						scores.set(t.uri, cachedSession._spotify_track_genre_scores)
 					} else {
 						urisToFetch.push(t.uri)
 					}
@@ -451,7 +392,7 @@ export function createTrackGenres({
 				const uniqueUris = [...new Set(urisToFetch)]
 				if (uniqueUris.length === 0) {
 					notifyProgress('native', 100)
-					return resultMap
+					return { genres, scores }
 				}
 
 				const BATCH_SIZE = 1000
@@ -474,8 +415,8 @@ export function createTrackGenres({
 							)
 						})
 
-						const finalNative = []
-						const trackScores = {}
+						const finalNative: Array<string> = []
+						const trackScores: Record<string, number> = {}
 						validNative.forEach((g) => {
 							if (g.score >= SPOTIFY_TRACK_GENRE_MIN_SCORE) {
 								finalNative.push(g.name)
@@ -483,8 +424,8 @@ export function createTrackGenres({
 							}
 						})
 
-						resultMap.set(uri, finalNative)
-						scoresMap.set(uri, trackScores)
+						genres.set(uri, finalNative)
+						scores.set(uri, trackScores)
 					})
 
 					processed += batch.length
@@ -496,33 +437,33 @@ export function createTrackGenres({
 				}
 
 				notifyProgress('native', 100)
-				return resultMap
-			} catch (err) {
+				return { genres, scores }
+			} catch {
 				notifyProgress('native', 100)
-				return new Map()
+				return null
 			}
 		}
 
 		const runExternalPipelineBranch = async () => {
-			if (!needsTurso && !needsExternal) {
+			if (!needsTurso) {
 				notifyProgress('ext', 100)
-				return new Map()
+				return null
 			}
 
 			try {
 				const trackUris = tracks.map((t) => t.uri)
-				const finalGenresMap = new Map()
-				const urisNotInSession = []
-				const missingUris = []
+				const finalGenresMap = new Map<string, TrackGenreCacheRow>()
+				const urisNotInSession: Array<string> = []
+				const missingUris = new Set<string>()
 				const todayInDays = Math.floor(Date.now() / 86400000)
 
-				const isStaleByAge = (cached) => {
+				const isStaleByAge = (cached: TrackGenreCacheRow) => {
 					const daysSinceLastUpdate = cached.updated_at
-						? todayInDays - cached.updated_at
+						? todayInDays - Number(cached.updated_at)
 						: 9999
 					if (!cached.release_date) return false
-					const daysSinceRelease = todayInDays - cached.release_date
-					let refetchCooldown = daysSinceRelease <= 5 ? 2 : 5
+					const daysSinceRelease = todayInDays - Number(cached.release_date)
+					const refetchCooldown = daysSinceRelease <= 5 ? 2 : 5
 					if (daysSinceLastUpdate < refetchCooldown) return false
 					if (daysSinceRelease < 30) return true
 					const allGenresEmpty =
@@ -532,40 +473,41 @@ export function createTrackGenres({
 					if (
 						allGenresEmpty &&
 						(daysSinceLastUpdate > 180 || daysSinceRelease < 70)
-					)
+					) {
 						return true
+					}
 					let sourceCount = 0
-					if (cached.spotify_artist_genres?.length > 0) sourceCount++
-					if (cached.deezer_genres?.length > 0) sourceCount++
-					if (cached.apple_music_genres?.length > 0) sourceCount++
+					if (cached.spotify_artist_genres?.length) sourceCount++
+					if (cached.deezer_genres?.length) sourceCount++
+					if (cached.apple_music_genres?.length) sourceCount++
 					return sourceCount === 1 && daysSinceRelease < 40
 				}
 
-				const isDataStale = (cached) => {
-					if (!cached) return true
-
+				const isDataStale = (cached: TrackGenreCacheRow) => {
 					if (
 						reqSources.deezer &&
 						!cached.deezer_genres?.length &&
 						!cached._deezer_checked
-					)
+					) {
 						return true
+					}
 					return needsExternal ? isStaleByAge(cached) : false
 				}
 
 				trackUris.forEach((uri) => {
 					const cached = sessionGenreCache.get(uri)
-					if (cached && cached._turso_checked) {
+					if (cached?._turso_checked) {
 						if (!isDataStale(cached)) finalGenresMap.set(uri, cached)
-						else missingUris.push(uri)
+						else missingUris.add(uri)
 					} else {
 						urisNotInSession.push(uri)
 					}
 				})
 
-				let cachedGenresByUri = new Map()
+				let cachedGenresByUri: ReadonlyMap<string, TrackGenreCacheRow> =
+					new Map()
 				try {
-					if (urisNotInSession.length > 0 && needsTurso) {
+					if (urisNotInSession.length > 0) {
 						cachedGenresByUri = await getGenresFromTurso(
 							urisNotInSession,
 							'ids'
@@ -585,80 +527,57 @@ export function createTrackGenres({
 				}
 
 				urisNotInSession.forEach((uri) => {
-					let cached = cachedGenresByUri.get(uri)
-					if (cached) cached = flattenAudioFeatures(cached)
-					if (!cached || isDataStale(cached)) {
-						missingUris.push(uri)
+					const cached = cachedGenresByUri.get(uri)
+					if (!cached || isDataStale(flattenAudioFeatures(cached))) {
+						missingUris.add(uri)
 					} else {
 						finalGenresMap.set(uri, cached)
 					}
 				})
 
-				const tracksToFetch = tracks.filter((t) => missingUris.includes(t.uri))
-				const tracksWithIsrcs = []
+				const tracksToFetch = tracks.filter((t) => missingUris.has(t.uri))
+				const tracksWithIsrcs: Array<ExternalGenreTrack> = []
 
-				if (tracksToFetch.length > 0) {
-					if (needsTurso) {
-						const CHUNK_SIZE = 500
-						let processedCount = 0
-						for (let i = 0; i < tracksToFetch.length; i += CHUNK_SIZE) {
-							const chunk = tracksToFetch.slice(i, i + CHUNK_SIZE)
-							const chunkUris = chunk.map((t) => t.uri)
-							try {
-								const fetchedMetaMap = await fetchCoreMetadataBatch(chunkUris)
-								chunk.forEach((t) => {
-									const meta = fetchedMetaMap.get(t.uri)
-									tracksWithIsrcs.push({
-										uri: t.uri,
-										isrc: meta?.isrc || null,
-										details: null,
-										originalTrack: t,
-									})
-								})
-							} catch (error) {
-								chunk.forEach((t) =>
-									tracksWithIsrcs.push({
-										uri: t.uri,
-										isrc: null,
-										details: null,
-										originalTrack: t,
-									})
-								)
-							}
-							processedCount += chunk.length
-							notifyProgress(
-								'ext',
-								Math.round((processedCount / tracksToFetch.length) * 20)
-							)
-						}
-					} else {
-						tracksToFetch.forEach((t) =>
-							tracksWithIsrcs.push({
-								uri: t.uri,
-								isrc: null,
-								details: null,
-								originalTrack: t,
-							})
+				const CHUNK_SIZE = 500
+				for (let i = 0; i < tracksToFetch.length; i += CHUNK_SIZE) {
+					const chunk = tracksToFetch.slice(i, i + CHUNK_SIZE)
+					let metadata:
+						| Awaited<ReturnType<typeof fetchCoreMetadataBatch>>
+						| undefined
+					try {
+						metadata = await fetchCoreMetadataBatch(
+							chunk.map((track) => track.uri)
 						)
+					} catch {}
+					for (const track of chunk) {
+						tracksWithIsrcs.push({
+							uri: track.uri,
+							isrc: firstNonempty(metadata?.get(track.uri)?.isrc) ?? null,
+							originalTrack: track,
+						})
 					}
+					notifyProgress(
+						'ext',
+						Math.round(((i + chunk.length) / tracksToFetch.length) * 20)
+					)
 				}
 
 				const isrcsToCheck = [
-					...new Set(tracksWithIsrcs.map((t) => t.isrc).filter(Boolean)),
+					...new Set(tracksWithIsrcs.flatMap((t) => (t.isrc ? [t.isrc] : []))),
 				]
-				const cachedGenresByIsrc = new Map()
-				const isrcsNotInSession = []
+				const cachedGenresByIsrc = new Map<string, TrackGenreCacheRow>()
+				const isrcsNotInSession: Array<string> = []
 
 				isrcsToCheck.forEach((isrc) => {
 					const cachedByIsrc = sessionGenreCache.get(isrc)
-					if (cachedByIsrc && cachedByIsrc._turso_checked) {
+					if (cachedByIsrc?._turso_checked) {
 						cachedGenresByIsrc.set(isrc, cachedByIsrc)
 					} else {
 						isrcsNotInSession.push(isrc)
 					}
 				})
 
-				if (isrcsNotInSession.length > 0 && needsTurso) {
+				if (isrcsNotInSession.length > 0) {
 					const tursoResults = await getGenresFromTurso(
 						isrcsNotInSession,
 						'isrcs'
@@ -679,39 +598,37 @@ export function createTrackGenres({
 					})
 				}
 
-				const tracksNeedingExternalFetch = []
+				const tracksNeedingExternalFetch: Array<ExternalGenreTrack> = []
 
 				tracksWithIsrcs.forEach((item) => {
 					const { uri, isrc } = item
-					if (isrc && cachedGenresByIsrc.has(isrc)) {
-						const cached = cachedGenresByIsrc.get(isrc)
-						if (!isDataStale(cached)) {
-							finalGenresMap.set(uri, cached)
-							return
-						}
+					const cached = isrc ? cachedGenresByIsrc.get(isrc) : undefined
+					if (cached && !isDataStale(cached)) {
+						finalGenresMap.set(uri, cached)
+						return
 					}
 					tracksNeedingExternalFetch.push(item)
 				})
 
 				const fetchSingleTrackGenresExternal = async (
-					trackUri,
-					preFetchedTrackDetails = null,
-					deezerGatewayUrl = null,
-					existingData = null
-				) => {
+					trackUri: string,
+					preFetchedTrackDetails: GenreMetadata | null,
+					deezerGatewayUrl: string | null,
+					existingData: TrackGenreCacheRow | undefined
+				): Promise<TrackGenreCacheRow> => {
 					const spotifyGenres = readTrackSpotifyArtistGenres(
 						existingData?.spotify_artist_genres
 					)
 					let deezerChecked = existingData?._deezer_checked === true
-					let deezer_genres = existingData?.deezer_genres || []
+					let deezer_genres = existingData?.deezer_genres ?? []
 					const trackDetails = Spicetify.URI.isLocal(trackUri)
 						? null
-						: preFetchedTrackDetails ||
-							(await fetchInternalTrackMetadata(trackUri.split(':')[2]))
+						: (preFetchedTrackDetails ??
+							(await fetchInternalTrackMetadata(trackUri.split(':')[2])))
 					if (
 						!trackDetails ||
 						trackDetails.error ||
-						!trackDetails?.artists?.length
+						!trackDetails.artists?.length
 					) {
 						return {
 							isrc: null,
@@ -725,15 +642,16 @@ export function createTrackGenres({
 						}
 					}
 
-					const isrc = trackDetails.external_ids?.isrc || null
+					const isrc = firstNonempty(trackDetails.external_ids?.isrc) ?? null
 					if (reqSources.deezer && !deezerChecked && isrc && deezerGatewayUrl) {
 						deezer_genres = await getDeezerGenres(isrc, deezerGatewayUrl)
 						deezerChecked = true
 					}
 
-					const apple_music_genres = existingData?.apple_music_genres || []
+					const apple_music_genres = existingData?.apple_music_genres ?? []
 					const releaseDateStr = trackDetails.album?.release_date
-					let releaseDateInDays = existingData?.release_date || null
+					let releaseDateInDays =
+						firstNonempty(existingData?.release_date) ?? null
 					if (releaseDateStr) {
 						const dateObj = new Date(releaseDateStr)
 						if (!isNaN(dateObj.getTime())) {
@@ -758,43 +676,37 @@ export function createTrackGenres({
 					let fetchedCount = 0
 					const sharedQueue = [...tracksNeedingExternalFetch]
 
-					const processItemResult = async (item, gatewayUrl = null) => {
+					const processItemResult = async (
+						item: ExternalGenreTrack,
+						gatewayUrl: string | null
+					) => {
+						const session = sessionGenreCache.get(item.uri)
 						const existingData =
-							cachedGenresByUri.get(item.uri) ||
-							cachedGenresByIsrc.get(item.isrc) ||
-							(sessionGenreCache.get(item.uri)?._turso_checked
-								? sessionGenreCache.get(item.uri)
-								: null)
+							cachedGenresByUri.get(item.uri) ??
+							(item.isrc ? cachedGenresByIsrc.get(item.isrc) : undefined) ??
+							(session?._turso_checked ? session : undefined)
 						if (existingData && isStaleByAge(existingData)) {
 							existingData._deezer_checked = false
 						}
 
-						let synthDetails = item.details
-						if (!synthDetails && item.originalTrack) {
-							const trk = item.originalTrack
-							let artistsArr = trk.artists || trk.track?.artists || []
-							if (artistsArr.length === 0 && trk.artistUris) {
-								const fallbacks = trk.allArtists
-									? trk.allArtists.split(', ')
-									: [trk.artistName]
-								artistsArr = trk.artistUris.map((u, idx) => ({
-									uri: u,
-									id: u ? u.split(':')[2] : null,
-									name: fallbacks[idx] || trk.artistName || 'Unknown Artist',
-								}))
-							}
-							if (artistsArr.length > 0) {
-								synthDetails = {
-									name: trk.songTitle || trk.name || '',
-									artists: artistsArr,
+						const track = item.originalTrack
+						const nested = track.track as TrackCacheData | null | undefined
+						const artists = track.artists ?? nested?.artists ?? []
+						const artistDetails =
+							artists.length > 0 ? artists : track.artistUris
+						const synthDetails = artistDetails?.length
+							? {
+									artists: artistDetails,
 									album: {
 										release_date:
-											trk.releaseDate || trk.track?.album?.release_date || null,
+											firstNonempty(
+												track.releaseDate,
+												nested?.album?.release_date
+											) ?? null,
 									},
 									external_ids: { isrc: item.isrc },
 								}
-							}
-						}
+							: null
 
 						const result = await fetchSingleTrackGenresExternal(
 							item.uri,
@@ -802,7 +714,7 @@ export function createTrackGenres({
 							gatewayUrl,
 							existingData
 						)
-						if (!result.isrc) result.isrc = item.isrc
+						result.isrc ??= item.isrc
 						if (
 							reqSources.deezer &&
 							!gatewayUrl &&
@@ -817,169 +729,120 @@ export function createTrackGenres({
 						)
 					}
 
-					if (reqSources.deezer || reqSources.apple_music) {
-						const gateways = [
-							{
-								url: DEEZER_GATEWAY_URL,
-								active: true,
-								failures: 0,
-								rateLimitedUntil: 0,
-							},
-						]
-
-						for (let i = gateways.length - 1; i > 0; i--) {
-							const j = Math.floor(Math.random() * (i + 1))
-							;[gateways[i], gateways[j]] = [gateways[j], gateways[i]]
-						}
-
-						const WORKERS_PER_GATEWAY = 3
-						const startGatewayWorkers = (gateway) => {
-							const workers = []
-							for (let i = 0; i < WORKERS_PER_GATEWAY; i++) {
-								workers.push(async () => {
-									while (sharedQueue.length > 0 && gateway.active) {
-										if (gateway.rateLimitedUntil > Date.now()) {
-											const waitTime = gateway.rateLimitedUntil - Date.now()
-											if (waitTime > 0)
-												await wait(waitTime + Math.random() * 500)
-										}
-
-										if (sharedQueue.length === 0 || !gateway.active) break
-										const item = sharedQueue.shift()
-										if (!item) break
-
-										try {
-											if (await processItemResult(item, gateway.url))
-												gateway.failures = 0
-											fetchedCount++
-											notifyProgress(
-												'ext',
-												20 + Math.round((fetchedCount / totalToFetch) * 80)
-											)
-											await wait(250)
-										} catch (error) {
-											const msg = error.message || ''
-											const shouldBackOff =
-												msg.includes('Rate Limit') ||
-												msg.includes('Quota') ||
-												msg.includes('429') ||
-												msg.includes('HTTP 5')
-											if (
-												!shouldBackOff &&
-												!msg.includes('Gateway') &&
-												!msg.includes('Network')
-											) {
-												fetchedCount++
-												continue
-											}
-
-											gateway.failures++
-											sharedQueue.push(item)
-											if (gateway.failures >= 10) {
-												gateway.active = false
-												break
-											}
-											if (shouldBackOff) {
-												const newLimit =
-													Date.now() + 5000 + Math.random() * 3000
-												if (newLimit > gateway.rateLimitedUntil)
-													gateway.rateLimitedUntil = newLimit
-											} else {
-												await wait(1000)
-											}
-										}
-									}
-								})
+					let gatewayActive = true
+					let failures = 0
+					let rateLimitedUntil = 0
+					const canFetch = () => gatewayActive && sharedQueue.length > 0
+					const worker = async () => {
+						while (canFetch()) {
+							if (rateLimitedUntil > Date.now()) {
+								const waitTime = rateLimitedUntil - Date.now()
+								if (waitTime > 0) await wait(waitTime + Math.random() * 500)
 							}
-							return Promise.all(workers.map((w) => w()))
-						}
 
-						await Promise.all(gateways.map((gw) => startGatewayWorkers(gw)))
+							if (!canFetch()) break
+							const item = sharedQueue.shift()
+							if (!item) break
 
-						if (sharedQueue.length > 0) {
-							for (const item of sharedQueue) {
-								try {
-									await processItemResult(item, null)
-								} catch (e) {
-								} finally {
+							try {
+								if (await processItemResult(item, DEEZER_GATEWAY_URL)) {
+									failures = 0
+								}
+								fetchedCount++
+								notifyProgress(
+									'ext',
+									20 + Math.round((fetchedCount / totalToFetch) * 80)
+								)
+								await wait(250)
+							} catch (error) {
+								const msg =
+									isRecord(error) && typeof error.message === 'string'
+										? error.message
+										: ''
+								const shouldBackOff =
+									msg.includes('Rate Limit') ||
+									msg.includes('Quota') ||
+									msg.includes('429') ||
+									msg.includes('HTTP 5')
+								if (
+									!shouldBackOff &&
+									!msg.includes('Gateway') &&
+									!msg.includes('Network')
+								) {
 									fetchedCount++
-									notifyProgress(
-										'ext',
-										20 + Math.round((fetchedCount / totalToFetch) * 80)
+									continue
+								}
+
+								failures++
+								sharedQueue.push(item)
+								if (failures >= 10) {
+									gatewayActive = false
+									break
+								}
+								if (shouldBackOff) {
+									rateLimitedUntil = Math.max(
+										rateLimitedUntil,
+										Date.now() + 5000 + Math.random() * 3000
 									)
+								} else {
+									await wait(1000)
 								}
 							}
 						}
-					} else {
-						const totalConcurrency = 3
-						let currentIndex = 0
+					}
 
-						const worker = async () => {
-							while (currentIndex < sharedQueue.length) {
-								const item = sharedQueue[currentIndex++]
-								if (!item) continue
-								try {
-									await processItemResult(item, null)
-								} catch (e) {
-								} finally {
-									fetchedCount++
-									notifyProgress(
-										'ext',
-										20 + Math.round((fetchedCount / totalToFetch) * 80)
-									)
-								}
-							}
+					await Promise.all(Array.from({ length: 3 }, worker))
+					for (const item of sharedQueue) {
+						try {
+							await processItemResult(item, null)
+						} catch {
+						} finally {
+							fetchedCount++
+							notifyProgress(
+								'ext',
+								20 + Math.round((fetchedCount / totalToFetch) * 80)
+							)
 						}
-
-						const workers = Array(
-							Math.min(totalConcurrency, sharedQueue.length)
-						)
-							.fill(null)
-							.map(() => worker())
-						await Promise.all(workers)
 					}
 				}
 
 				notifyProgress('ext', 100)
 				return finalGenresMap
-			} catch (err) {
+			} catch {
 				if (tursoSafetyTimer) clearTimeout(tursoSafetyTimer)
 				isCheckingTurso = false
 				notifyProgress('ext', 100)
-				return new Map()
+				return null
 			}
 		}
 
-		const [, nativeTrackMap, externalMap] = await Promise.all([
+		const [, nativeTracks, externalMap] = await Promise.all([
 			runArtistBranches(),
 			runNativeTrackBranch(),
 			runExternalPipelineBranch(),
 		])
 
-		const finalGenresMap = new Map()
-		const trackGenreMap = new Map()
-		const nativeScoresByUri = (
-			nativeTrackMap as Map<string, Array<string>> & {
-				_scoresMap?: Map<string, ClientData>
-			}
-		)._scoresMap
+		const finalGenresMap = new Map<string, TrackGenreCacheRow>()
+		const trackGenreMap = new Map<string, Array<ScoredGenre>>()
 
 		tracks.forEach((track, idx) => {
 			const uri = track.uri
 			const info = trackInfoList[idx]
 			const isLocal = info.isLocal
+			const nested = track.track as TrackCacheData | null | undefined
 
-			const sessionPrev = sessionGenreCache.get(uri) || null
-			const extData = externalMap.get(uri) || sessionPrev || {}
+			const sessionPrev = sessionGenreCache.get(uri)
+			const extData: TrackGenreCacheRow =
+				externalMap?.get(uri) ?? sessionPrev ?? {}
 
 			const nativeGenres = isLocal
 				? []
-				: (nativeTrackMap.get(uri) ??
+				: (nativeTracks?.genres.get(uri) ??
 					sessionPrev?.spotify_track_genres ??
 					(reqSources.spotify_track ? [] : undefined))
 			const nativeScores = isLocal
 				? null
-				: (nativeScoresByUri?.get(uri) ??
+				: (nativeTracks?.scores.get(uri) ??
 					sessionPrev?._spotify_track_genre_scores ??
 					null)
 
@@ -990,11 +853,11 @@ export function createTrackGenres({
 
 			let enGenres = isLocal
 				? []
-				: extData.everynoise_artist_genres ||
-					sessionPrev?.everynoise_artist_genres ||
-					[]
+				: (extData.everynoise_artist_genres ??
+					sessionPrev?.everynoise_artist_genres ??
+					[])
 			if (reqSources.everynoise_artist && !isLocal) {
-				const enSet = new Set<ClientData>()
+				const enSet = new Set<string>()
 				trackArtistIds.forEach((id) => {
 					const fromCache = everyNoiseCache.get(id)
 					if (Array.isArray(fromCache)) fromCache.forEach((g) => enSet.add(g))
@@ -1004,9 +867,9 @@ export function createTrackGenres({
 
 			let spArtistGenres = isLocal
 				? []
-				: extData.spotify_artist_genres ||
-					sessionPrev?.spotify_artist_genres ||
-					[]
+				: (extData.spotify_artist_genres ??
+					sessionPrev?.spotify_artist_genres ??
+					[])
 			if (reqSources.spotify_artist && !isLocal) {
 				spArtistGenres = trackSpotifyArtistGenres(
 					trackArtistIds,
@@ -1016,7 +879,7 @@ export function createTrackGenres({
 			}
 
 			let parsedReleaseDate =
-				extData.release_date || sessionPrev?.release_date || null
+				firstNonempty(extData.release_date, sessionPrev?.release_date) ?? null
 			if (!parsedReleaseDate && track.releaseDate) {
 				const ms = new Date(track.releaseDate).getTime()
 				if (!isNaN(ms)) parsedReleaseDate = Math.floor(ms / 86400000)
@@ -1024,36 +887,39 @@ export function createTrackGenres({
 
 			const sharedRecord = {
 				isrc:
-					extData.isrc ||
-					sessionPrev?.isrc ||
-					track.track?.external_ids?.isrc ||
-					track.external_ids?.isrc ||
-					null,
+					firstNonempty(
+						extData.isrc,
+						sessionPrev?.isrc,
+						nested?.external_ids?.isrc,
+						track.external_ids?.isrc
+					) ?? null,
 				spotify_artist_genres: spArtistGenres,
 
 				deezer_genres:
-					extData.deezer_genres || sessionPrev?.deezer_genres || [],
+					extData.deezer_genres ?? sessionPrev?.deezer_genres ?? [],
 				apple_music_genres:
-					extData.apple_music_genres || sessionPrev?.apple_music_genres || [],
+					extData.apple_music_genres ?? sessionPrev?.apple_music_genres ?? [],
 				everynoise_artist_genres: enGenres,
 				release_date: parsedReleaseDate,
-				_turso_checked: Boolean(
-					extData._turso_checked || sessionPrev?._turso_checked
-				),
+				_turso_checked:
+					Boolean(extData._turso_checked) ||
+					Boolean(sessionPrev?._turso_checked),
 
 				_deezer_checked:
 					extData._deezer_checked ?? sessionPrev?._deezer_checked ?? false,
-				_sp_artist_checked: Boolean(
-					extData._sp_artist_checked ||
-					sessionPrev?._sp_artist_checked ||
-					(reqSources.spotify_artist &&
+				_sp_artist_checked:
+					Boolean(extData._sp_artist_checked) ||
+					Boolean(sessionPrev?._sp_artist_checked) ||
+					Boolean(
+						reqSources.spotify_artist &&
 						trackArtistIds.length > 0 &&
-						trackArtistIds.every((id) => artistGenreCache.has(id)))
-				),
+						trackArtistIds.every((id) => artistGenreCache.has(id))
+					),
 				_everynoise_checked:
-					reqSources.everynoise_artist ||
-					extData._everynoise_checked ||
-					sessionPrev?._everynoise_checked,
+					Boolean(reqSources.everynoise_artist) ||
+					Boolean(extData._everynoise_checked)
+						? true
+						: sessionPrev?._everynoise_checked,
 			}
 
 			const trackRecord = {
@@ -1067,60 +933,57 @@ export function createTrackGenres({
 				sessionGenreCache.set(sharedRecord.isrc, sharedRecord)
 			}
 
-			const combined = []
-			if (reqSources.spotify_track && nativeGenres?.length)
+			const combined: Array<GenreTag> = []
+			if (reqSources.spotify_track && nativeGenres?.length) {
 				combined.push(
 					...nativeGenres.map((g) => ({ name: g, source: 'spotify_track' }))
 				)
+			}
 
-			if (reqSources.spotify_artist)
+			if (reqSources.spotify_artist) {
 				combined.push(
 					...trackRecord.spotify_artist_genres.map((g) => ({
 						name: g,
 						source: 'spotify',
 					}))
 				)
+			}
 
-			if (reqSources.deezer)
+			if (reqSources.deezer) {
 				combined.push(
 					...trackRecord.deezer_genres.map((g) => ({
 						name: g,
 						source: 'deezer',
 					}))
 				)
-			if (reqSources.apple_music)
 				combined.push(
 					...trackRecord.apple_music_genres.map((g) => ({
 						name: g,
 						source: 'apple_music',
 					}))
 				)
-			if (reqSources.everynoise_artist)
+			}
+			if (reqSources.everynoise_artist) {
 				combined.push(
 					...enGenres.map((g) => ({ name: g, source: 'everynoise' }))
 				)
+			}
 
-			const mappedAndNormalized = mapAndNormalizeGenres(combined)
-			const finalUnique = Array.from(
-				new Set(mappedAndNormalized.map((g) => JSON.stringify(g)))
-			).map((s) => JSON.parse(s))
+			const finalGenres: Array<ScoredGenre> = mapAndNormalizeGenres(combined)
 			if (nativeScores) {
-				const rawEntries = Object.entries<ClientData>(nativeScores).map(
+				const rawEntries = Object.entries(nativeScores).map(
 					([name, score]) => ({ name, score })
 				)
-				finalUnique.forEach((g) => {
+				finalGenres.forEach((g) => {
 					if (g.source === 'spotify_track') {
 						g.score = resolveMappedGenreScore(g.name, rawEntries)
 					}
 				})
 			}
-			trackGenreMap.set(uri, finalUnique)
+			trackGenreMap.set(uri, finalGenres)
 		})
 
-		if (soloTimer) {
-			clearTimeout(soloTimer)
-			soloTimer = null
-		}
+		clearTimeout(soloProgress.timer)
 
 		updateProgress('Ready')
 

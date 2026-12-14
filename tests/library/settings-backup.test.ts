@@ -126,11 +126,11 @@ test.each([
 			'boxsmix-global-playlist-counts': '{"top":4}',
 			'boxsmix-chat-identity:https://boxsmix.example': 'local-identity',
 			'spotify-native-setting': 'local-data',
-			'sp-chat-custom-name': 'Sample Listener',
 		})
 		expect(storage.getItem('boxsmix-open-playlist-after-sort')).toBeNull()
 		expect(dynamicPlaylists.restoreHistory).not.toHaveBeenCalled()
-		expect(onRestore).toHaveBeenCalledExactlyOnceWith(8)
+		expect(storage.getItem('sp-chat-custom-name')).toBeNull()
+		expect(onRestore).toHaveBeenCalledExactlyOnceWith(7)
 	}
 )
 
@@ -181,7 +181,6 @@ test('v2 category choices gate resets, covers and rolling history', async () => 
 		includedCategories: {
 			core: false,
 			presets: true,
-			credentials: false,
 			jobs: true,
 			history: true,
 		},
@@ -237,7 +236,6 @@ test('exports v2 with the legacy defaults and option boundaries', async () => {
 			'boxsmix-popularity-reverse': 'true',
 			'boxsmix-color-sort-mode': 'undefined',
 			'boxsmix-history-migrated-v1': 'true',
-			'sp-chat-custom-name': 'Sample Listener',
 		})
 	createExtraColumnsSettings(storage).load()
 	saveNowPlayingSettings(storage, loadNowPlayingSettings(storage))
@@ -249,14 +247,12 @@ test('exports v2 with the legacy defaults and option boundaries', async () => {
 		includedCategories: {
 			core: true,
 			presets: true,
-			credentials: true,
 			jobs: true,
 			history: false,
 		},
 		settings: {
 			'boxsmix-add-to-queue': 'true',
 			'boxsmix-popularity-reverse': 'true',
-			'sp-chat-custom-name': 'Sample Listener',
 		},
 		generatedCovers: {
 			custom_image_top: 'previous cover',
@@ -265,7 +261,6 @@ test('exports v2 with the legacy defaults and option boundaries', async () => {
 	})
 	const full = await backup.exportAllSettings({
 		includePresets: false,
-		includeCredentials: false,
 		includeJobs: false,
 		includeHistory: true,
 		excludeDefaults: false,
@@ -276,7 +271,6 @@ test('exports v2 with the legacy defaults and option boundaries', async () => {
 		[EXTRA_COLUMNS_CONFIG_KEY]: storage.getItem(EXTRA_COLUMNS_CONFIG_KEY),
 		[NOW_PLAYING_CONFIG_KEY]: storage.getItem(NOW_PLAYING_CONFIG_KEY),
 	})
-	expect(full.settings).not.toHaveProperty('sp-chat-custom-name')
 	expect(full.settings).not.toHaveProperty('boxsmix-color-sort-mode')
 	expect(full.generatedCovers).toBeUndefined()
 	expect(full.jobHistory).toEqual({ recent: ['spotify:track:other'] })
@@ -311,8 +305,12 @@ test('hydrates allowed keys, retains failed saves for the session and does not r
 	const disk = memoryStorage({
 		'boxsmix-popularity-reverse': 'true',
 		'boxsmix-obsolete': 'discard',
+		'boxsmix-chat-admin-token:https://boxsmix.example': 'discard',
+		'boxsmix-chat-panel-visible': 'true',
+		'sp-chat-custom-name': 'discard',
 	})
 	const browser = memoryStorage({
+		'sp-chat-custom-name': 'Old display name',
 		'boxsmix-playCount-reverse': 'true',
 		'boxsmix-history-migrated-v1': 'true',
 		'boxsmix-chat-identity:https://boxsmix.example': 'local-identity',
@@ -354,10 +352,16 @@ test('hydrates allowed keys, retains failed saves for the session and does not r
 	})
 	expect(storage.getItem('boxsmix-history-migrated-v1')).toBe('true')
 	expect(browser.getItem('boxsmix-playCount-reverse')).toBeNull()
-	expect(browser.getItem('boxsmix-chat-identity:https://boxsmix.example')).toBe(
-		'local-identity'
-	)
+	expect(browser.getItem('sp-chat-custom-name')).toBeNull()
+	expect(
+		browser.getItem('boxsmix-chat-identity:https://boxsmix.example')
+	).toBeNull()
 	expect(disk.getItem('boxsmix-obsolete')).toBeNull()
+	expect(
+		disk.getItem('boxsmix-chat-admin-token:https://boxsmix.example')
+	).toBeNull()
+	expect(disk.getItem('boxsmix-chat-panel-visible')).toBeNull()
+	expect(disk.getItem('sp-chat-custom-name')).toBeNull()
 	const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 	save.mockRejectedValueOnce(diskError)
 	storage.setItem('boxsmix-add-to-queue', true)

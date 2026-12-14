@@ -2,21 +2,61 @@ import {
 	decodeAudioFeaturesResponse,
 	encodeAudioFeaturesRequest,
 } from '../../spotify/extended-metadata.ts'
-import type { BoxsmixHost, ClientData } from '../../spotify/host.ts'
 import { parseAudioAttributesV2Buffer } from '../../spotify/metadata/audio.ts'
 import type { createSpotifyMetadataClient } from '../../spotify/metadata/client.ts'
+import type { ProgressCallback } from '../batch.ts'
 import { fetchMetadataWithTimeout, wait } from '../effects.ts'
+import type { ColumnAudioStats } from '../extra-columns/dependencies.ts'
+import { firstNonempty } from '../track-format.ts'
 import { CACHE_EXPIRE_METADATA, getAudioStatsCacheKey } from './cache.ts'
 import type { LibraryMetadataCache, SetColumnMetadata } from './cache.ts'
+import { getMetadataItems, hasMetadataEntity } from './core.ts'
 
 type AudioStatsDependencies = {
-	Spicetify: BoxsmixHost
-	idb: LibraryMetadataCache
+	Spicetify: { Platform: unknown }
+	idb: Pick<LibraryMetadataCache, 'getMany'> &
+		Partial<Pick<LibraryMetadataCache, 'setMany'>>
 	setExtraColMem: SetColumnMetadata
 } & Pick<
 	ReturnType<typeof createSpotifyMetadataClient>,
 	'getMetadataClient' | 'fetchWithSpotifyAuth'
 >
+
+type AudioStatsPlatform = {
+	version: string
+	PlatformData: { app_platform: string }
+	ProductStateAPI: {
+		getValues(): PromiseLike<{
+			country?: string | null
+			catalogue?: string | null
+		}>
+	}
+}
+type AudioFeatureField =
+	| 'danceability'
+	| 'energy'
+	| 'loudness'
+	| 'speechiness'
+	| 'acousticness'
+	| 'instrumentalness'
+	| 'liveness'
+	| 'valence'
+	| 'tempo'
+type AudioFeatures = Partial<
+	Record<AudioFeatureField | 'key' | 'mode', number | null>
+> & {
+	id?: string
+}
+type AudioStats = ColumnAudioStats &
+	Partial<Record<AudioFeatureField | 'popularity', number | null>> & {
+		releaseDate?: null
+	}
+type CachedAudioStats = AudioStats & { stats?: AudioStats | null }
+type AudioStatsCacheEntry = { key: string; val: { stats: AudioStats } }
+
+function asPercentage(value: number | null | undefined) {
+	return value == null ? null : Math.round(100 * value)
+}
 
 export function createAudioStats({
 	Spicetify,
@@ -25,19 +65,25 @@ export function createAudioStats({
 	getMetadataClient,
 	fetchWithSpotifyAuth,
 }: AudioStatsDependencies) {
-	async function fetchInternalAudioFeaturesBatch(trackIds) {
-		if (!trackIds || trackIds.length === 0) return {}
+	async function fetchInternalAudioFeaturesBatch(
+		trackIds: ReadonlyArray<string | null | undefined> | null | undefined
+	) {
+		const results: Partial<
+			Record<string, ReturnType<typeof parseAudioAttributesV2Buffer>>
+		> = {}
+		if (!trackIds?.length) return results
 
-		const uniqueIds = [...new Set<ClientData>(trackIds.filter(Boolean))]
-		const results = {}
-		const missingIds = []
+		const uniqueIds = [
+			...new Set(trackIds.filter((id): id is string => Boolean(id))),
+		]
+		const missingIds: Array<string> = []
 
 		const client = getMetadataClient()
 		if (client) {
 			const ESP_BATCH_SIZE = 500
 			for (let i = 0; i < uniqueIds.length; i += ESP_BATCH_SIZE) {
 				const batchIds = uniqueIds.slice(i, i + ESP_BATCH_SIZE)
-				const resolved = new Set<ClientData>()
+				const resolved = new Set<string>()
 				try {
 					const response = await fetchMetadataWithTimeout(client, {
 						extensionQuery: [
@@ -47,27 +93,15 @@ export function createAudioStats({
 							},
 						],
 					})
-					const ext =
-						response?.extension?.find((e) => e.extensionKind === 222) ||
-						response?.extension?.[0]
-					if (ext?.entityExtension) {
-						for (const item of ext.entityExtension) {
-							const status = item?.header?.statusCode
-							if (
-								(status !== undefined && status !== 200) ||
-								item?.header?.isEmpty ||
-								!item?.extensionData?.value ||
-								!item?.entityUri
-							)
-								continue
-							const parsed = parseAudioAttributesV2Buffer(
-								item.extensionData.value
-							)
-							if (parsed) {
-								const tid = item.entityUri.split(':')[2]
-								results[tid] = parsed
-								resolved.add(tid)
-							}
+					for (const item of getMetadataItems(response, 222)) {
+						if (!hasMetadataEntity(item)) continue
+						const parsed = parseAudioAttributesV2Buffer(
+							item.extensionData.value
+						)
+						if (parsed) {
+							const tid = item.entityUri.split(':')[2]
+							results[tid] = parsed
+							resolved.add(tid)
 						}
 					}
 				} catch (e) {
@@ -87,10 +121,11 @@ export function createAudioStats({
 		if (missingIds.length === 0) return results
 
 		try {
-			const { ProductStateAPI, PlatformData } = Spicetify.Platform
+			const platform = Spicetify.Platform as AudioStatsPlatform
+			const { ProductStateAPI, PlatformData } = platform
 			const productState = await ProductStateAPI.getValues()
-			const country = productState.country || 'US'
-			const catalogue = productState.catalogue || 'premium'
+			const country = firstNonempty(productState.country) ?? 'US'
+			const catalogue = firstNonempty(productState.catalogue) ?? 'premium'
 
 			const taskId = new Uint8Array(16)
 			crypto.getRandomValues(taskId)
@@ -111,7 +146,7 @@ export function createAudioStats({
 						body: buffer,
 						headers: {
 							'Content-Type': 'application/protobuf',
-							'Spotify-App-Version': Spicetify.Platform.version,
+							'Spotify-App-Version': platform.version,
 							'App-Platform': PlatformData.app_platform,
 						},
 					},
@@ -124,8 +159,9 @@ export function createAudioStats({
 				)
 				for (const { trackUri, attributes } of tracks) {
 					const trackId = trackUri.split(':')[2]
-					if (trackId)
+					if (trackId) {
 						results[trackId] = parseAudioAttributesV2Buffer(attributes, true)
+					}
 				}
 			}
 			return results
@@ -136,8 +172,8 @@ export function createAudioStats({
 	}
 
 	async function getBatchTrackStats(
-		trackIds,
-		updateProgress: (progress: number) => void = () => {},
+		trackIds: ReadonlyArray<string>,
+		updateProgress: ProgressCallback | null = null,
 		isCancelled = () => false
 	) {
 		if (trackIds.length === 0) return {}
@@ -146,14 +182,14 @@ export function createAudioStats({
 		const cachedDataMap = await idb.getMany('aiData', cacheKeys)
 		if (isCancelled()) return {}
 
-		const results = {}
-		const missingIds = []
+		const results: Partial<Record<string, AudioStats>> = {}
+		const missingIds: Array<string> = []
 		const now = Date.now()
 
 		trackIds.forEach((id, index) => {
 			const key = cacheKeys[index]
-			const cached = cachedDataMap.get(key)
-			const stats = cached ? cached.stats || cached : null
+			const cached = cachedDataMap.get(key) as CachedAudioStats | undefined
+			const stats = cached?.stats ?? cached
 
 			const hasFull =
 				stats &&
@@ -168,7 +204,7 @@ export function createAudioStats({
 				stats.key_raw !== undefined &&
 				stats.key_raw !== -1 &&
 				stats.tempo &&
-				now - (stats._partialTs || 0) < CACHE_EXPIRE_METADATA
+				now - (firstNonempty(stats._partialTs) ?? 0) < CACHE_EXPIRE_METADATA
 
 			if (hasFull || hasRecentPartial) {
 				setExtraColMem('audioStats', id, stats)
@@ -179,7 +215,7 @@ export function createAudioStats({
 		})
 
 		if (missingIds.length === 0) {
-			if (updateProgress) updateProgress(100)
+			updateProgress?.(100)
 			return results
 		}
 
@@ -210,8 +246,8 @@ export function createAudioStats({
 					const url = `https://spclient.wg.spotify.com/audio-attributes/v1/audio-features/${id}`
 					const res = await fetchWithSpotifyAuth(url, {}, 10000)
 					if (!res || !res.ok) return { id, features: null, success: false }
-					const features = await res.json()
-					if (features && features.id) {
+					const features = (await res.json()) as AudioFeatures | null
+					if (features?.id) {
 						return { id, features, success: true }
 					}
 				} catch {}
@@ -219,52 +255,29 @@ export function createAudioStats({
 			})
 
 			const batchResults = await Promise.all(batchPromises)
-			const idsNeedingInternal = []
-			const entriesToSave = []
+			const idsNeedingInternal: Array<string> = []
+			const entriesToSave: Array<AudioStatsCacheEntry> = []
 
 			for (const res of batchResults) {
 				if (res.success && res.features) {
 					const features = res.features
-					const stats = {
-						danceability:
-							features.danceability !== null &&
-							features.danceability !== undefined
-								? Math.round(100 * features.danceability)
-								: null,
-						energy:
-							features.energy !== null && features.energy !== undefined
-								? Math.round(100 * features.energy)
-								: null,
+					const stats: AudioStats = {
+						danceability: asPercentage(features.danceability),
+						energy: asPercentage(features.energy),
 						key_raw: features.key ?? -1,
 						mode: features.mode ?? -1,
 						key:
 							features.key === -1 || features.key === undefined
 								? 'Undefined'
-								: pitchClasses[features.key],
+								: features.key === null
+									? undefined
+									: pitchClasses[features.key],
 						loudness: features.loudness ?? null,
-						speechiness:
-							features.speechiness !== null &&
-							features.speechiness !== undefined
-								? Math.round(100 * features.speechiness)
-								: null,
-						acousticness:
-							features.acousticness !== null &&
-							features.acousticness !== undefined
-								? Math.round(100 * features.acousticness)
-								: null,
-						instrumentalness:
-							features.instrumentalness !== null &&
-							features.instrumentalness !== undefined
-								? Math.round(100 * features.instrumentalness)
-								: null,
-						liveness:
-							features.liveness !== null && features.liveness !== undefined
-								? Math.round(100 * features.liveness)
-								: null,
-						valence:
-							features.valence !== null && features.valence !== undefined
-								? Math.round(100 * features.valence)
-								: null,
+						speechiness: asPercentage(features.speechiness),
+						acousticness: asPercentage(features.acousticness),
+						instrumentalness: asPercentage(features.instrumentalness),
+						liveness: asPercentage(features.liveness),
+						valence: asPercentage(features.valence),
 						tempo: features.tempo ? Math.round(features.tempo) : null,
 						popularity: null,
 						releaseDate: null,
@@ -285,53 +298,56 @@ export function createAudioStats({
 				}
 			}
 
-			if (idb.setMany && entriesToSave.length > 0)
+			if (idb.setMany && entriesToSave.length > 0) {
 				await idb.setMany('aiData', entriesToSave)
+			}
 			if (isCancelled()) break
 
 			if (idsNeedingInternal.length > 0) {
 				try {
 					const internalData =
 						await fetchInternalAudioFeaturesBatch(idsNeedingInternal)
-					const internalEntriesToSave = []
+					const internalEntriesToSave: Array<AudioStatsCacheEntry> = []
 					const partialNow = Date.now()
 					for (const id of idsNeedingInternal) {
-						if (internalData[id]) {
-							if (results[id]) {
-								if (internalData[id].key_raw !== -1) {
-									results[id].key_raw = internalData[id].key_raw
-									results[id].mode = internalData[id].mode
-									results[id].key = internalData[id].key
-									results[id].camelot = internalData[id].camelot
+						const internal = internalData[id]
+						if (internal) {
+							let stats = results[id]
+							if (stats) {
+								if (internal.key_raw !== -1) {
+									stats.key_raw = internal.key_raw
+									stats.mode = internal.mode
+									stats.key = internal.key
+									stats.camelot = internal.camelot
 								}
-								if (internalData[id].tempo)
-									results[id].tempo = internalData[id].tempo
+								if (internal.tempo) stats.tempo = internal.tempo
 							} else {
-								results[id] = {
-									...internalData[id],
+								stats = {
+									...internal,
 									_partialFallback: true,
 									_partialTs: partialNow,
 								}
+								results[id] = stats
 							}
-							setExtraColMem('audioStats', id, results[id])
+							setExtraColMem('audioStats', id, stats)
 							internalEntriesToSave.push({
 								key: getAudioStatsCacheKey(id),
-								val: { stats: results[id] },
+								val: { stats },
 							})
 						}
 					}
-					if (idb.setMany && internalEntriesToSave.length > 0)
+					if (idb.setMany && internalEntriesToSave.length > 0) {
 						await idb.setMany('aiData', internalEntriesToSave)
+					}
 				} catch (e) {
 					console.warn('Secondary internal fetch failed for audio features', e)
 				}
 			}
 
 			tracksProcessed += batchIds.length
-			if (updateProgress)
-				updateProgress(
-					Math.min(100, Math.floor((tracksProcessed / missingIds.length) * 100))
-				)
+			updateProgress?.(
+				Math.min(100, Math.floor((tracksProcessed / missingIds.length) * 100))
+			)
 
 			if (i + BATCH_SIZE < missingIds.length && !isCancelled()) {
 				await wait(50)

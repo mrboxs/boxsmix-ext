@@ -78,7 +78,7 @@ export type DynamicJob = {
 	pendingReplacement?: PendingPlaylistReplacement
 }
 
-type Artist = { id?: string; uri?: string; name?: string }
+type Artist = { id?: string | null; uri?: string | null; name?: string }
 
 type AudioSortField =
 	| 'tempo'
@@ -92,12 +92,12 @@ export type AudioStats = Partial<
 	Record<AudioSortField | 'key_raw' | 'mode', number | null>
 > & { camelot?: string | null }
 
-export type DynamicTrack = Omit<SortTrack, 'track' | 'releaseDate'> &
+export type DynamicTrack = Omit<SortTrack, 'track' | 'artistUris'> &
 	AudioStats & {
 		durationMilis?: number
-		releaseDate?: string | number | null
 		artists?: Array<Artist>
-		track?: { duration_ms?: number; external_ids?: { isrc?: string } }
+		artistUris?: Array<string | null | undefined>
+		track?: { duration_ms?: number; external_ids?: { isrc?: string | null } }
 		_isUnmatchedLocal?: boolean
 		features?: AudioStats | null
 		genres?: ReadonlyArray<GenreTag>

@@ -16,20 +16,25 @@ export type FilterAudioFeatures = Partial<
 		| 'mode',
 		number | null
 	>
-> & { key?: string; camelot?: string }
+> & { key?: string | null; camelot?: string | null }
 
-export type FilterTrack = Omit<SortTrack, 'playcount' | 'trackId' | 'track'> & {
+export type FilterTrack = Omit<
+	SortTrack,
+	'playcount' | 'trackId' | 'track' | 'artistUris' | 'albumId'
+> & {
 	playcount?: number | 'N/A'
 	trackId?: string | null
 	track?: {
-		album?: { id?: string; name?: string; album_type?: string }
-		external_ids?: { isrc?: string }
+		album?: { id?: string | null; name?: string; album_type?: string }
+		external_ids?: { isrc?: string | null }
 		duration_ms?: number
 	}
-	album?: { id?: string; name?: string }
-	artists?: Array<{ id?: string; uri?: string; name: string }>
+	album?: { id?: string | null; name?: string }
+	albumId?: string | null
+	artists?: Array<{ id?: string | null; uri?: string | null; name?: string }>
+	artistUris?: Array<string | null | undefined>
 	durationMilis?: number
-	features?: FilterAudioFeatures
+	features?: FilterAudioFeatures | null
 }
 
 export type FilterTrackRow = FilterTrack & {

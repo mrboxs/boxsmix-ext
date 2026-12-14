@@ -1,3 +1,4 @@
+import { isRecord } from '../../spotify/storage.ts'
 import type { FilterStorage } from './settings.ts'
 
 export const STORAGE_KEY_COLUMN_LAYOUT = 'boxsmix-column-layout'
@@ -65,7 +66,9 @@ const defaultColumns: ReadonlyArray<FilterColumn> = [
 	{ id: 'actions', label: 'Filter', locked: true, visible: true },
 ]
 
-const supportedIds = new Set(defaultColumns.map((column) => column.id))
+const defaultColumnsById = new Map(
+	defaultColumns.map((column) => [column.id, column])
+)
 
 export function createDefaultColumnLayout() {
 	return defaultColumns.map((column) => ({ ...column }))
@@ -74,13 +77,28 @@ export function createDefaultColumnLayout() {
 export function loadColumnLayout(storage: FilterStorage) {
 	const rawLayout = storage.getItem(STORAGE_KEY_COLUMN_LAYOUT)
 	if (!rawLayout) return createDefaultColumnLayout()
-	const saved = JSON.parse(rawLayout) as Array<FilterColumn | null> | null
+	let saved: unknown
+	try {
+		saved = JSON.parse(rawLayout)
+	} catch {
+		return createDefaultColumnLayout()
+	}
 	if (!Array.isArray(saved)) return createDefaultColumnLayout()
 
-	const layout = saved.filter(
-		(column): column is FilterColumn =>
-			column !== null && supportedIds.has(column.id)
-	)
+	const layout = saved.flatMap((column: unknown) => {
+		if (!isRecord(column) || typeof column.id !== 'string') return []
+		const defaults = defaultColumnsById.get(column.id)
+		if (!defaults) return []
+		const { label, locked, visible } = column
+		return [
+			{
+				...defaults,
+				label: typeof label === 'string' ? label : defaults.label,
+				locked: typeof locked === 'boolean' ? locked : defaults.locked,
+				visible: typeof visible === 'boolean' ? visible : defaults.visible,
+			},
+		]
+	})
 	const existingIds = new Set(layout.map((column) => column.id))
 	for (const column of defaultColumns) {
 		if (existingIds.has(column.id)) continue

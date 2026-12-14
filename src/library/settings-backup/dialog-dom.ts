@@ -1,4 +1,4 @@
-export type SettingsOverlay = HTMLDivElement & { _cleanup?: () => void }
+export type SettingsOverlay = HTMLElement & { _cleanup?: () => void }
 
 export function removeSettingsOverlay(id: string) {
 	const existing = document.querySelector<SettingsOverlay>(`#${id}`)

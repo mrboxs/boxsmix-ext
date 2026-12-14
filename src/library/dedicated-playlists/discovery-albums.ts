@@ -24,9 +24,9 @@ function getAlbumId(track: Candidate) {
 	return firstNonempty(track.album?.id, track.album?.uri?.split(':')[2])
 }
 
-function shouldExcludeAlbum(
+export function shouldExcludeAlbum(
 	likedUris: Iterable<string>,
-	{ strict, likedMetadata }: LikedAlbumFilter
+	{ strict, likedMetadata }: Pick<LikedAlbumFilter, 'strict' | 'likedMetadata'>
 ) {
 	let firstLikedUri: string | undefined
 	for (const uri of likedUris) {

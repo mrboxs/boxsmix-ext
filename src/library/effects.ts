@@ -28,6 +28,13 @@ export const browserDelay = (ms: number) =>
 
 export const wait = (ms: number) => Effect.runPromise(browserDelay(ms))
 
+export const fastYield = () =>
+	new Promise<MessageEvent>((resolve) => {
+		const channel = new MessageChannel()
+		channel.port1.onmessage = resolve
+		channel.port2.postMessage(null)
+	})
+
 export function fetchMetadataWithTimeout<Query, Result>(
 	client: { fetch(query: Query): PromiseLike<Result> },
 	query: Query,

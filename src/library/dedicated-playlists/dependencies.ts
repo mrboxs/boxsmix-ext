@@ -1,5 +1,8 @@
-import type { ClientData } from '../../spotify/host.ts'
+import type { ColumnAudioStats } from '../extra-columns/dependencies.ts'
 import type { GenreCatalog } from '../genre-tags/types.ts'
+import type { CoreTrackMetadata } from '../metadata/core.ts'
+import type { createTrackDetails } from '../metadata/track-details.ts'
+import type { TrackCacheData } from '../metadata/track-utils.ts'
 import type { ConfirmationOptions, SortTrack } from '../models.ts'
 import type { CustomSchedulePicker } from '../playlist-schedule.ts'
 import type { DedicatedPreferences, DedicatedStorage } from './settings.ts'
@@ -61,11 +64,18 @@ export type ReleaseAlbum = {
 	type?: string
 	date?: AlbumDate | null
 }
-export type ReleaseSourceTrack = Omit<SortTrack, 'track'> & {
+export type ReleaseSourceTrack = Omit<
+	SortTrack,
+	'track' | 'releaseDate' | 'trackNumber' | 'discNumber' | 'artistUris'
+> & {
+	releaseDate?: string | null
 	durationMilis?: number
+	trackNumber?: number
+	discNumber?: number
 	_playCountFromGql?: boolean
+	artistUris?: Array<string | null | undefined>
 	track?: {
-		artists?: Array<{ id?: string; name?: string }>
+		artists?: Array<{ id?: string | null; name?: string }>
 		track_number?: number
 		disc_number?: number
 	}
@@ -76,7 +86,7 @@ type Playability = {
 	isPlayable?: boolean
 	playability?: { playable?: boolean }
 }
-export type GenreCandidate = { uri: string; id?: string } & Playability
+export type GenreCandidate = { uri: string; id?: string | null } & Playability
 export type GenreSearchItem = {
 	item: {
 		data: {
@@ -191,30 +201,55 @@ export type DedicatedUi = {
 	removeIcon: string
 }
 
-export type DiscoverySources = {
-	getTopItems: (
-		type: 'tracks' | 'artists',
-		range: TopTimeRange,
-		limit: number
-	) => Promise<Array<ClientData>>
-	getLikedSongs: () => Promise<
-		Array<
-			SortTrack & {
-				name: string
-				artistUris: Array<string>
-				isrc?: string
-				artists?: Array<{ id?: string }>
-			}
-		>
-	>
-	getLikedIsrcsSet: (tracks: Array<SortTrack>) => Promise<ReadonlySet<string>>
-	getRecentlyPlayedTracks: () => Promise<Array<ClientData>>
-	fetchRadioSeed: (uri: string) => Promise<Response | undefined>
-	getRadioContents: (
+export type DiscoveryTrack = Pick<
+	TrackCacheData,
+	| 'id'
+	| 'name'
+	| 'album'
+	| 'artists'
+	| 'duration_ms'
+	| 'popularity'
+	| 'explicit'
+	| 'releaseDate'
+> &
+	Playability & {
 		uri: string
-	) => Promise<{ items?: Array<ClientData> } | undefined>
-	getRelatedArtists: (uri: string) => Promise<Array<ClientData> | undefined>
-	getArtistOverview: (uri: string) => Promise<ClientData>
+		trackId?: string | null
+		artistName?: string | null
+		artistUris?: Array<string> | null
+		albumName?: string | null
+		addedAt?: string | number | null
+		isrc?: string | null
+		track?: Pick<TrackCacheData, 'album' | 'artists'> | null
+	}
+
+export type DiscoveryFeatures = ColumnAudioStats & {
+	acousticness?: number | null
+}
+export type DiscoveryGenre = { name: string; score: number }
+
+export type DiscoverySources = {
+	getTopItems: {
+		(
+			type: 'tracks',
+			range: TopTimeRange,
+			limit: number
+		): Promise<Array<DiscoveryTrack>>
+		(
+			type: 'artists',
+			range: TopTimeRange,
+			limit: number
+		): Promise<Array<{ id: string }>>
+	}
+	getLikedSongs: () => Promise<Array<DiscoveryTrack>>
+	getLikedIsrcsSet: (
+		tracks: ReadonlyArray<{ uri: string }>
+	) => Promise<ReadonlySet<string>>
+	getRecentlyPlayedTracks: () => Promise<Array<DiscoveryTrack>>
+	fetchRadioSeed: (uri: string) => Promise<Response | null | undefined>
+	getRadioContents: (uri: string) => Promise<unknown>
+	getRelatedArtists: (uri: string) => Promise<unknown>
+	getArtistOverview: (uri: string) => Promise<unknown>
 	getExternalSetting: (key: string) => string | null | undefined
 	isLocal: (uri: string) => boolean
 	fetchAlbumTrackUrisBatch: (
@@ -222,26 +257,25 @@ export type DiscoverySources = {
 	) => Promise<ReadonlyMap<string, ReadonlyArray<string>>>
 	fetchCoreMetadataBatch: (
 		uris: Array<string>
-	) => Promise<ReadonlyMap<string, ClientData>>
+	) => Promise<ReadonlyMap<string, Pick<CoreTrackMetadata, 'isrc'>>>
 	fetchNativeSpotifyTrackGenresBatch: (
 		uris: Array<string>
-	) => Promise<ReadonlyMap<string, ClientData>>
-	fetchPopularityForMultipleTracks: (
-		tracks: Array<ClientData>,
-		progress: ((message: string) => void) | null,
-		steps?: number,
-		skip?: Set<string>
-	) => Promise<Array<ClientData>>
+	) => Promise<ReadonlyMap<string, ReadonlyArray<DiscoveryGenre>>>
+	fetchPopularityForMultipleTracks: ReturnType<
+		typeof createTrackDetails
+	>['fetchPopularityForMultipleTracks']
 	getBatchTrackStats: (
 		ids: Array<string>
-	) => Promise<Partial<Record<string, ClientData>>>
+	) => Promise<Partial<Record<string, DiscoveryFeatures>>>
 	getCleanTitle: (title: string) => string
 	isCountryOnly: (genre: string) => boolean
-	mapAndNormalizeGenres: (genres: Array<ClientData>) => Array<ClientData>
+	mapAndNormalizeGenres: (
+		genres: ReadonlyArray<{ name: string; source: string }>
+	) => ReadonlyArray<{ name: string }>
 	normalizeGenre: (genre: string) => string
 	resolveMappedGenreScore: (
 		genre: string,
-		raw: Array<ClientData>,
+		raw: ReadonlyArray<DiscoveryGenre>,
 		fallback: number
 	) => number
 	pca: (
@@ -260,10 +294,10 @@ export type DiscoverySources = {
 	minimumGenreScore: number
 	metadataMaxAge: number
 	energyWaveSort: (
-		tracks: Array<ClientData>,
+		tracks: Array<DiscoveryTrack & { features?: DiscoveryFeatures }>,
 		persona: string,
 		options?: { anchorUris?: ReadonlySet<string> }
-	) => Promise<Array<ClientData>>
+	) => Promise<Array<{ uri: string }>>
 }
 
 export type DedicatedPlaylistDependencies = {
@@ -280,10 +314,10 @@ export type DedicatedPlaylistDependencies = {
 		increment: (type: string) => Promise<void>
 	}
 	escapeRegExp: (text: string) => string
-	inferDatePrecision: (date: string | null | undefined) => string
+	inferDatePrecision: (date: string | null | undefined) => string | null
 	isStrictlyEarlierDate: (
 		candidate: string | null,
-		precision: string,
+		precision: string | null,
 		best: string | null,
 		bestPrecision: string | null
 	) => boolean

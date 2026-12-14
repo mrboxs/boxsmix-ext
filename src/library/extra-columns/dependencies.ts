@@ -8,14 +8,15 @@ import type {
 	MetadataResponse,
 } from '../../spotify/metadata/types.ts'
 import type { BoxsmixStore, createBoxsmixCache } from '../cache.ts'
+import type { TrackPosition } from '../models.ts'
 import type { ExtraColumnsStorage } from './settings.ts'
 
 export type ColumnDate = string | number | Date | null
 export type StoredColumnDate = {
 	date: ColumnDate
 	albumId?: string | null
-	discNumber?: number
-	trackNumber?: number
+	discNumber?: TrackPosition
+	trackNumber?: TrackPosition
 }
 
 export type ColumnAudioStats = {
@@ -37,22 +38,26 @@ export type ColumnTrack = {
 	id?: string | null
 	trackId?: string | null
 	uid?: string
-	name?: string
+	name?: string | null
 	songTitle?: string
 	albumUri?: string | null
 	durationMs?: number
 	durationMilis?: number
-	artists?: Array<{ name?: string; id?: string | null; uri?: string | null }>
+	artists?: Array<{
+		name?: string | null
+		id?: string | null
+		uri?: string | null
+	}>
 	album?: {
 		id?: string | null
 		uri?: string | null
-		name?: string
-		album_type?: string
-		release_date?: string | null
+		name?: string | null
+		album_type?: string | null
+		release_date?: ColumnDate
 	} | null
 	albumId?: string | null
-	albumName?: string
-	artistName?: string
+	albumName?: string | null
+	artistName?: string | null
 	allArtists?: string
 	isPlayable?: boolean
 	is_playable?: boolean
@@ -63,10 +68,10 @@ export type ColumnTrack = {
 	trueAlbumId?: string | null
 	trueAlbumName?: string
 	_exactAlbumIdFound?: boolean
-	discNumber?: number
-	trackNumber?: number
-	trueDiscNumber?: number
-	trueTrackNumber?: number
+	discNumber?: TrackPosition | null
+	trackNumber?: TrackPosition | null
+	trueDiscNumber?: TrackPosition
+	trueTrackNumber?: TrackPosition
 	popularity?: number | null
 	playCount?: number | string | null
 	track?: unknown
@@ -87,7 +92,7 @@ export type ExtraColumnCache = Pick<
 type TrackBatch = (
 	tracks: Array<ColumnTrack>,
 	isCancelled: () => boolean
-) => Promise<ReadonlyArray<ColumnTrack | null>>
+) => Promise<ReadonlyArray<ColumnTrack | null | undefined>>
 
 export type ExtraColumnMetadataServices = {
 	idb: ExtraColumnCache
@@ -116,7 +121,7 @@ export type ExtraColumnMetadataServices = {
 	) => Promise<ColumnTrack | null | undefined>
 	fetchInternalAudioFeaturesBatch: (
 		ids: Array<string>
-	) => Promise<AudioStatsById>
+	) => Promise<Record<string, ColumnAudioStats | null | undefined>>
 	getAudioStats: (
 		ids: Array<string>,
 		isCancelled?: () => boolean
@@ -130,7 +135,7 @@ export type ExtraColumnMetadataServices = {
 		retries: number,
 		delay: number,
 		skipFast: boolean
-	) => Promise<{ playCount?: number | 'N/A' } | null | undefined>
+	) => Promise<{ playCount?: ColumnTrack['playCount'] } | null | undefined>
 	getTrackDetailsWithTrueReleaseDate: (
 		track: ColumnTrack,
 		force?: boolean
@@ -141,7 +146,10 @@ export type ExtraColumnMetadataServices = {
 		preferIncomingAlbumType: boolean
 	) => ColumnTrack
 	setCachedPlayCount: (id: string, count: number) => Promise<void>
-	setCachedReleaseDate: (id: string, date: string) => Promise<void>
+	setCachedReleaseDate: (
+		id: string,
+		date: NonNullable<ColumnDate>
+	) => Promise<void>
 	isTrackItemPlayable: (track: object) => boolean
 	normalizeArtistNames: (artists: NonNullable<ColumnTrack['artists']>) => string
 }

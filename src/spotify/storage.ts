@@ -6,7 +6,9 @@ export const FADE_LENGTH_OPTIONS = [3, 6, 9, 12] as const
 export const DEFAULT_SETTINGS = {
 	enabled: true,
 	notify: true,
+	island: false,
 	marker: true,
+	vinyl: false,
 	beatOnly: false,
 	maxTempo: 0,
 	mixBars: 0,
@@ -17,6 +19,10 @@ export const DEFAULT_SETTINGS = {
 }
 
 export type Settings = typeof DEFAULT_SETTINGS
+export function notificationMode(settings: Settings) {
+	return !settings.notify ? 'off' : settings.island ? 'island' : 'toast'
+}
+
 export type Engine = Settings['engine']
 export type ToggleKey = Exclude<
 	keyof Settings,

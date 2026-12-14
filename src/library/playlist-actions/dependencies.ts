@@ -16,7 +16,7 @@ import type { createPlaylistReorder } from './reorder.ts'
 import type { ActionTrack, AlbumColor, Notify, SetProgress } from './types.ts'
 
 type Tracks = Array<ActionTrack>
-type LoadTracks = () => Promise<Tracks>
+export type SourceLoadOptions = { isCancelled: () => boolean }
 type EnrichTracks = (
 	tracks: Tracks,
 	progress?: ProgressCallback
@@ -40,10 +40,13 @@ export type PlaylistSources = {
 	isLocalFilesPage: (uri: string) => boolean
 	getPlaylistTracks: (
 		id: string,
-		options?: { isCancelled: () => boolean }
+		options?: SourceLoadOptions
 	) => Promise<Tracks>
-	getLikedSongs: LoadTracks
-	getLocalFilesTracks: LoadTracks
+	getLikedSongs: (
+		forceRefresh?: boolean,
+		options?: SourceLoadOptions
+	) => Promise<Tracks>
+	getLocalFilesTracks: (options?: SourceLoadOptions) => Promise<Tracks>
 	getAlbumTracks: (id: string) => Promise<Tracks>
 	getTracksFromFolder: (uri: string) => Promise<Tracks>
 }
@@ -136,7 +139,7 @@ export type SortDependencies = {
 			typeof createPlaylistContents
 		>['getFastMetadata']
 		getAlbumCover: (uri: string) => Promise<string | undefined>
-		getUser: () => Promise<{ username: string }>
+		getUser: () => Promise<{ username: string } | null | undefined>
 		fetchSourceNameAndArtist: (
 			uri: string
 		) => Promise<{ sourceName: string; artistName: string }>
@@ -152,7 +155,7 @@ export type SortDependencies = {
 	runDedicatedSort: (
 		sortType: string,
 		options: SortOptions
-	) => Promise<unknown> | null
+	) => Promise<unknown> | null | undefined
 	settings: {
 		getTargets: () => {
 			addToQueue: boolean

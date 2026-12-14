@@ -1,60 +1,141 @@
 import type { BoxsmixHost } from '../../spotify/host.ts'
+import type { Track } from '../../spotify/spicetify.ts'
+import type { Spicetify as SpicetifyAPI } from '../../types/spicetify.d.ts'
 import { copyIconSVG, pauseIconSvg, playIconSvg } from '../icons.ts'
-import type { SortTrack } from '../models.ts'
+import type { DisplayTrack } from '../track-details.ts'
+import { firstNonempty } from '../track-format.ts'
 import { copyText } from './clipboard.ts'
 
 const linkIconSVG = `<svg width="14px" height="14px" viewBox="0 0 24 24" fill="none"><path d="M14 7H16C18.7614 7 21 9.23858 21 12C21 14.7614 18.7614 17 16 17H14M10 7H8C5.23858 7 3 9.23858 3 12C3 14.7614 5.23858 17 8 17H10M8 12H16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
 
-type ImageCacheEntry = { ts: number; data: string; width?: number }
+const placeholderCover = '/api/placeholder/40/40'
+
+type ImageCacheEntry =
+	| string
+	| { ts: number; data: string; width?: number | null }
+type CoverSource = {
+	url?: string | null
+	width?: number | null
+	height?: number | null
+}
+type CoverData = {
+	tracks?: ReadonlyArray<{
+		albumOfTrack?: {
+			coverArt?: { sources?: ReadonlyArray<CoverSource | null> | null } | null
+		} | null
+	} | null> | null
+}
+type PlayerItem = Track & {
+	isLocal?: boolean
+	album?: DisplayTrack['album'] | null
+}
+type TrackPreviewHost = Pick<BoxsmixHost, 'showNotification'> & {
+	URI: Partial<Pick<BoxsmixHost['URI'], 'isLocal'>>
+	GraphQL: {
+		Definitions: Record<string, unknown>
+		Request(
+			definition: unknown,
+			variables: { uris: Array<string> }
+		): Promise<SpicetifyAPI.GraphQL.Response<CoverData> | null | undefined>
+	}
+	Player: Pick<
+		typeof SpicetifyAPI.Player,
+		| 'addEventListener'
+		| 'getDuration'
+		| 'getProgress'
+		| 'isPlaying'
+		| 'playUri'
+		| 'removeEventListener'
+		| 'seek'
+		| 'togglePlay'
+	> & { data?: { item?: PlayerItem | null } | null }
+}
+type PreviewTrack = Pick<
+	DisplayTrack,
+	| 'uri'
+	| 'name'
+	| 'songTitle'
+	| 'artistName'
+	| 'allArtists'
+	| 'artists'
+	| 'durationMs'
+	| 'durationMilis'
+	| 'album'
+	| 'track'
+> & { images?: ReadonlyArray<Pick<CoverSource, 'url'> | null> | null }
+type MiniPlayerOptions = {
+	root?: HTMLElement | ShadowRoot
+	rightSlotContent?: HTMLElement | null
+	onTrackChange?: (uri: string, track: PreviewTrack) => void
+	signal?: AbortSignal
+}
+
+function requireControl<T extends HTMLElement>(
+	root: HTMLElement,
+	selector: string
+) {
+	const control = root.querySelector<T>(selector)
+	if (!control) throw new Error(`Missing mini player control ${selector}`)
+	return control
+}
+
+function getClientX(event: MouseEvent | TouchEvent) {
+	return 'touches' in event ? event.touches.item(0)?.clientX : event.clientX
+}
 
 export function createTrackPreview(
-	Spicetify: BoxsmixHost,
+	Spicetify: TrackPreviewHost,
 	FALLBACK_COVER_URI: string,
 	spotifyImageCache: Map<string, ImageCacheEntry>
 ) {
 	function createTrackRowMenu(
-		shadowRoot,
-		modalContainer,
+		shadowRoot: ShadowRoot,
+		modalContainer: HTMLElement,
 		getBottomOffset: number | (() => number) = 0
 	) {
-		let activeMenu = null
+		let activeMenu: { element: HTMLDivElement; trigger: HTMLElement } | null =
+			null
 		const close = () => {
 			if (activeMenu) {
-				activeMenu._triggerBtn?.classList.remove('is-active')
-				activeMenu.remove()
+				activeMenu.trigger.classList.remove('is-active')
+				activeMenu.element.remove()
 				activeMenu = null
 			}
 		}
-		const open = (btn) => {
+		const open = (btn: HTMLElement | null | undefined) => {
 			if (!btn) return
-			if (activeMenu && activeMenu._triggerBtn === btn) {
+			if (activeMenu?.trigger === btn) {
 				close()
 				return
 			}
 			close()
 
-			const title = btn.dataset.title || ''
-			const artist = btn.dataset.artist || ''
-			const trackLink = btn.dataset.trackLink || ''
-			const albumLink = btn.dataset.albumLink || ''
+			const {
+				title = '',
+				artist = '',
+				trackLink = '',
+				albumLink = '',
+			} = btn.dataset
 
 			const menuEl = document.createElement('div')
 			menuEl.className = 'sp-row-menu'
-			menuEl._triggerBtn = btn
 			btn.classList.add('is-active')
 
 			let itemsHtml = `<button class="sp-row-menu-item" data-action="copy-info">${copyIconSVG}<span>Copy Track Info</span></button>`
-			if (trackLink)
+			if (trackLink) {
 				itemsHtml += `<button class="sp-row-menu-item" data-action="copy-track-link">${linkIconSVG}<span>Copy Song Link</span></button>`
-			if (albumLink)
+			}
+			if (albumLink) {
 				itemsHtml += `<button class="sp-row-menu-item" data-action="copy-album-link">${linkIconSVG}<span>Copy Album Link</span></button>`
+			}
 			menuEl.innerHTML = itemsHtml
 
-			menuEl.addEventListener('click', async (evt) => {
+			menuEl.addEventListener('click', (evt) => {
 				evt.stopPropagation()
-				const item = (evt.target as HTMLElement).closest<HTMLElement>(
-					'.sp-row-menu-item'
-				)
+				const item =
+					evt.target instanceof Element
+						? evt.target.closest<HTMLButtonElement>('.sp-row-menu-item')
+						: null
 				if (!item) return
 				const action = item.dataset.action
 				let textToCopy = ''
@@ -62,14 +143,15 @@ export function createTrackPreview(
 				else if (action === 'copy-track-link') textToCopy = trackLink
 				else if (action === 'copy-album-link') textToCopy = albumLink
 				if (!textToCopy) return
-				const copied = await copyText(textToCopy)
-				if (activeMenu !== menuEl) return
-				if (copied) close()
-				else Spicetify.showNotification('Failed to copy to clipboard.', true)
+				void copyText(textToCopy).then((copied) => {
+					if (activeMenu?.element !== menuEl) return
+					if (copied) close()
+					else Spicetify.showNotification('Failed to copy to clipboard.', true)
+				})
 			})
 
 			shadowRoot.appendChild(menuEl)
-			activeMenu = menuEl
+			activeMenu = { element: menuEl, trigger: btn }
 
 			const btnRect = btn.getBoundingClientRect()
 			const modalRect = modalContainer.getBoundingClientRect()
@@ -89,126 +171,121 @@ export function createTrackPreview(
 		return {
 			close,
 			open,
-			isOpen: () => !!activeMenu,
+			isOpen: () => activeMenu !== null,
 		}
 	}
 
-	function getCachedSpotifyImage(key, minSize = 0) {
-		if (!key || !spotifyImageCache.has(key)) return null
+	function getCachedSpotifyImage(key: string | null | undefined, minSize = 0) {
+		if (!key) return null
 		const entry = spotifyImageCache.get(key)
 		if (typeof entry === 'string') return entry
-		if (entry && typeof entry === 'object' && entry.data) {
-			if (minSize > 0 && entry.width && entry.width < minSize) return null
-			return entry.data
-		}
-		return null
+		if (!entry?.data) return null
+		if (minSize > 0 && entry.width && entry.width < minSize) return null
+		return entry.data
 	}
 
-	const inFlightCoverRequests = new Map()
+	const inFlightCoverRequests = new Map<string, Promise<string>>()
 
-	async function fetchTrackCoverUrl(uri, minSize = 32) {
-		if (!uri || !uri.startsWith('spotify:track:')) return FALLBACK_COVER_URI
-		const cached = getCachedSpotifyImage(uri, minSize)
-		if (cached && cached !== FALLBACK_COVER_URI) return cached
+	async function loadTrackCoverUrl(uri: string, minSize: number) {
+		try {
+			const res = await Spicetify.GraphQL.Request(
+				Spicetify.GraphQL.Definitions.decorateContextTracks,
+				{ uris: [uri] }
+			)
+			const sources = res?.data?.tracks?.[0]?.albumOfTrack?.coverArt?.sources
+			if (!sources?.length) return FALLBACK_COVER_URI
 
-		if (inFlightCoverRequests.has(uri)) {
-			return inFlightCoverRequests.get(uri)
-		}
-
-		const requestPromise = (async () => {
-			try {
-				const res = await Spicetify.GraphQL.Request(
-					Spicetify.GraphQL.Definitions.decorateContextTracks,
-					{ uris: [uri] }
-				)
-				const sources = res?.data?.tracks?.[0]?.albumOfTrack?.coverArt?.sources
-				if (sources?.length > 0) {
-					const valid = sources.filter(
-						(s) => s && (s.width || 0) >= minSize && (s.height || 0) >= minSize
-					)
-					const best =
-						valid.length > 0
-							? valid.reduce(
-									(acc, s) => (s.width < acc.width ? s : acc),
-									valid[0]
-								)
-							: sources.reduce(
-									(acc, s) => ((s?.width || 0) > (acc?.width || 0) ? s : acc),
-									sources[0]
-								)
-					const url = best?.url
-					if (url) {
-						spotifyImageCache.set(uri, {
-							ts: Date.now(),
-							data: url,
-							width: best.width,
-						})
-						return url
-					}
+			let largest = sources[0]
+			let smallestSuitable: CoverSource | undefined
+			for (const source of sources) {
+				if (!source) continue
+				const width = source.width ?? 0
+				if (width > (largest?.width ?? 0)) largest = source
+				if (
+					width >= minSize &&
+					(source.height ?? 0) >= minSize &&
+					(!smallestSuitable || width < (smallestSuitable.width ?? 0))
+				) {
+					smallestSuitable = source
 				}
-			} catch (e) {
-			} finally {
-				inFlightCoverRequests.delete(uri)
 			}
+			const best = smallestSuitable ?? largest
+			if (!best?.url) return FALLBACK_COVER_URI
+			spotifyImageCache.set(uri, {
+				ts: Date.now(),
+				data: best.url,
+				width: best.width,
+			})
+			return best.url
+		} catch {
 			return FALLBACK_COVER_URI
-		})()
+		}
+	}
 
-		inFlightCoverRequests.set(uri, requestPromise)
-		return requestPromise
+	function fetchTrackCoverUrl(uri: string, minSize: number) {
+		const cached = getCachedSpotifyImage(uri, minSize)
+		if (cached && cached !== FALLBACK_COVER_URI) return Promise.resolve(cached)
+
+		const pending = inFlightCoverRequests.get(uri)
+		if (pending) return pending
+
+		const request = loadTrackCoverUrl(uri, minSize).finally(() => {
+			inFlightCoverRequests.delete(uri)
+		})
+		inFlightCoverRequests.set(uri, request)
+		return request
 	}
 
 	function createTrackImageObserver(
-		rootElement,
+		rootElement: Element | Document | null,
 		minSize = 32,
 		rootMargin = '1000px'
 	) {
 		return new IntersectionObserver(
 			(entries, obs) => {
-				entries.forEach((entry) => {
-					if (!entry.isIntersecting) return
-					const img = entry.target as HTMLImageElement
+				for (const entry of entries) {
+					if (!entry.isIntersecting) continue
+					const img = entry.target
 					obs.unobserve(img)
-					if (img.style.opacity === '1') return
+					if (!(img instanceof HTMLImageElement) || img.style.opacity === '1') {
+						continue
+					}
 
 					const uri = img.dataset.trackUri
 					if (!uri || !uri.startsWith('spotify:track:')) {
 						img.style.opacity = '1'
-						return
+						continue
 					}
 
 					const cached = getCachedSpotifyImage(uri)
 					if (cached) {
 						img.src = cached
 						img.style.opacity = '1'
-						return
+						continue
 					}
 
-					fetchTrackCoverUrl(uri, minSize).then((url) => {
+					void fetchTrackCoverUrl(uri, minSize).then((url) => {
 						img.src = url
 						img.style.opacity = '1'
 					})
-				})
+				}
 			},
 			{ root: rootElement, rootMargin }
 		)
 	}
 
-	function createMiniPlayerController(
-		options: {
-			root?: HTMLElement | ShadowRoot
-			rightSlotContent?: HTMLElement
-			onTrackChange?: (uri: string, track: SortTrack) => void
-			signal?: AbortSignal
-		} = {}
-	) {
-		const {
-			root = document.body,
-			rightSlotContent = null,
-			onTrackChange = null,
-			signal = null,
-		} = options
+	function createMiniPlayerController({
+		root = document.body,
+		rightSlotContent,
+		onTrackChange,
+		signal,
+	}: MiniPlayerOptions = {}) {
+		const { Player } = Spicetify
+		const lifecycle = new AbortController()
+		const events = lifecycle.signal
 		const styleId = 'sp-mini-player-style'
-		const targetRoot = (root as HTMLElement).shadowRoot || root
+		const targetRoot =
+			root instanceof ShadowRoot ? root : (root.shadowRoot ?? root)
 
 		if (!targetRoot.querySelector(`#${styleId}`)) {
 			const style = document.createElement('style')
@@ -245,7 +322,7 @@ export function createTrackPreview(
 		element.className = 'sp-mini-player'
 		element.innerHTML = `
       <div class="sp-mini-player-track-info">
-        <img class="sp-mini-player-album-art" src="/api/placeholder/40/40" alt="" />
+        <img class="sp-mini-player-album-art" src="${placeholderCover}" alt="" />
         <div class="sp-mini-player-text">
           <span class="sp-mini-player-title">Nothing Playing</span>
           <span class="sp-mini-player-artist">Unknown Artist</span>
@@ -264,63 +341,60 @@ export function createTrackPreview(
       <div class="sp-mini-player-right-slot"></div>
     `
 
-		const artEl = element.querySelector<HTMLImageElement>(
+		const artEl = requireControl<HTMLImageElement>(
+			element,
 			'.sp-mini-player-album-art'
 		)
-		const titleEl = element.querySelector<HTMLElement>('.sp-mini-player-title')
-		const artistEl = element.querySelector<HTMLElement>(
-			'.sp-mini-player-artist'
+		const titleEl = requireControl(element, '.sp-mini-player-title')
+		const artistEl = requireControl(element, '.sp-mini-player-artist')
+		const playBtn = requireControl<HTMLButtonElement>(
+			element,
+			'.sp-mini-player-btn'
 		)
-		const playBtn = element.querySelector<HTMLElement>('.sp-mini-player-btn')
-		const currTimeEl = element.querySelector<HTMLElement>(
-			'.sp-mini-player-time.current'
-		)
-		const durationEl = element.querySelector<HTMLElement>(
-			'.sp-mini-player-time.duration'
-		)
-		const progressBar = element.querySelector<HTMLElement>(
-			'.sp-mini-player-progress-bar'
-		)
-		const progressHover = element.querySelector<HTMLElement>(
+		const currTimeEl = requireControl(element, '.sp-mini-player-time.current')
+		const durationEl = requireControl(element, '.sp-mini-player-time.duration')
+		const progressBar = requireControl(element, '.sp-mini-player-progress-bar')
+		const progressHover = requireControl(
+			element,
 			'.sp-mini-player-progress-hover'
 		)
-		const progressInner = element.querySelector<HTMLElement>(
+		const progressInner = requireControl(
+			element,
 			'.sp-mini-player-progress-inner'
 		)
-		const tooltipEl = element.querySelector<HTMLElement>(
+		const tooltipEl = requireControl(
+			element,
 			'.sp-mini-player-progress-tooltip'
 		)
-		const rightSlot = element.querySelector<HTMLElement>(
-			'.sp-mini-player-right-slot'
+
+		artEl.addEventListener(
+			'error',
+			() => {
+				if (artEl.getAttribute('src') !== placeholderCover) {
+					artEl.src = placeholderCover
+				}
+			},
+			{ signal: events }
 		)
 
-		artEl.onerror = () => {
-			artEl.src = '/api/placeholder/40/40'
-		}
-
-		if (rightSlotContent) {
-			rightSlot.appendChild(rightSlotContent)
-		}
-
-		let currentTrack = null
+		let currentTrack: PreviewTrack | null = null
 		let dragTrackKey: string | null = null
 		let dragProgressRatio = 0
 		let activeDurationMs = 0
-		let pollTimer = null
+		let pollTimer: number | null = null
 		let imgRequestId = 0
-		let isDestroyed = false
 		let lastSeekTime = 0
 		let lastSeekTargetMs = 0
 
-		const normalizeImgUrl = (url) => {
-			if (!url) return null
-			if (url.startsWith('spotify:image:'))
+		const normalizeImgUrl = (url: string) => {
+			if (url.startsWith('spotify:image:')) {
 				return `https://i.scdn.co/image/${url.split(':')[2]}`
+			}
 			return url
 		}
 
-		const fmtTime = (ms) => {
-			if (!ms || isNaN(ms) || ms <= 0 || ms > 86400000) return '0:00'
+		const fmtTime = (ms: number) => {
+			if (Number.isNaN(ms) || ms <= 0 || ms > 86400000) return '0:00'
 			const totalSec = Math.floor(ms / 1000)
 			const h = Math.floor(totalSec / 3600)
 			const m = Math.floor((totalSec % 3600) / 60)
@@ -330,10 +404,10 @@ export function createTrackPreview(
 				: `${m}:${s.toString().padStart(2, '0')}`
 		}
 
-		const updateVisualProgress = (ratio, currMs?) => {
+		const updateVisualProgress = (ratio: number, currMs?: number) => {
 			const clamped = Math.max(0, Math.min(1, ratio))
 			progressInner.style.width = `${clamped * 100}%`
-			const dur = activeDurationMs || Spicetify.Player.getDuration() || 0
+			const dur = activeDurationMs || Player.getDuration() || 0
 			const safeMs =
 				currMs != null &&
 				currMs >= 0 &&
@@ -344,23 +418,23 @@ export function createTrackPreview(
 			currTimeEl.textContent = fmtTime(safeMs)
 		}
 
-		const resolveArtwork = async (track) => {
+		const resolveArtwork = async (track: PreviewTrack) => {
 			const currentToken = ++imgRequestId
-			if (!track?.uri) {
-				artEl.src = '/api/placeholder/40/40'
+			if (!track.uri) {
+				artEl.src = placeholderCover
 				return
 			}
 			if (track.uri.startsWith('spotify:local:')) {
 				artEl.src = FALLBACK_COVER_URI
 				return
 			}
-			const rawDirect =
-				track.images?.[0]?.url ||
-				track.album?.images?.[0]?.url ||
+			const rawDirect = firstNonempty(
+				track.images?.[0]?.url,
+				track.album?.images?.[0]?.url,
 				track.track?.album?.images?.[0]?.url
-			const directImg = normalizeImgUrl(rawDirect)
-			if (directImg) {
-				artEl.src = directImg
+			)
+			if (rawDirect) {
+				artEl.src = normalizeImgUrl(rawDirect)
 				return
 			}
 			if (track.uri.startsWith('spotify:track:')) {
@@ -371,29 +445,33 @@ export function createTrackPreview(
 					return
 				}
 			}
-			if (currentToken === imgRequestId) artEl.src = '/api/placeholder/40/40'
+			if (currentToken === imgRequestId) artEl.src = placeholderCover
 		}
 
-		const getPlayerActiveTrack = () => {
-			const item = Spicetify.Player.data?.item
+		const getPlayerActiveTrack = (): PreviewTrack | null => {
+			const item = Player.data?.item
 			if (!item) return null
 			const isLocal =
-				item.isLocal ||
+				item.isLocal === true ||
 				(item.uri &&
 					(item.uri.startsWith('spotify:local:') ||
-						(Spicetify.URI.isLocal && Spicetify.URI.isLocal(item.uri))))
-			const name = item.name || item.metadata?.title || 'Unknown Title'
-			const artist = isLocal
-				? item.metadata?.artist_name || 'Unknown Artist'
-				: item.artists?.map((a) => a.name).join(', ') ||
-					item.metadata?.artist_name ||
-					'Unknown Artist'
+						Spicetify.URI.isLocal?.(item.uri)))
+			const name =
+				firstNonempty(item.name, item.metadata?.title) ?? 'Unknown Title'
+			const artists = isLocal
+				? undefined
+				: item.artists?.map((a) => a.name).join(', ')
+			const artist =
+				firstNonempty(artists, item.metadata?.artist_name) ?? 'Unknown Artist'
 			const durationMs =
-				item.duration?.milliseconds ??
 				(typeof item.duration === 'number'
 					? item.duration
-					: Spicetify.Player.getDuration() || 0)
-			const rawImg = item.album?.images?.[0]?.url || item.metadata?.image_url
+					: item.duration?.milliseconds) ??
+				(Player.getDuration() || 0)
+			const rawImg = firstNonempty(
+				item.album?.images?.[0]?.url,
+				item.metadata?.image_url
+			)
 			const images = rawImg ? [{ url: normalizeImgUrl(rawImg) }] : []
 			return {
 				uri: item.uri,
@@ -406,21 +484,22 @@ export function createTrackPreview(
 			}
 		}
 
-		const setTrack = (track, play = false) => {
-			if (!track) return
+		const setTrack = (track: PreviewTrack | null | undefined, play = false) => {
+			if (events.aborted || !track) return
 			currentTrack = track
-			const title = track.songTitle || track.name || 'Unknown Title'
+			const title =
+				firstNonempty(track.songTitle, track.name) ?? 'Unknown Title'
 			const artist =
-				track.allArtists ||
-				track.artistName ||
-				(track.artists && track.artists.map((a) => a.name).join(', ')) ||
+				firstNonempty(track.allArtists, track.artistName) ??
+				firstNonempty(track.artists?.map((a) => a.name).join(', ')) ??
 				'Unknown Artist'
 			activeDurationMs =
-				track.durationMs ||
-				track.durationMilis ||
-				(track.track && track.track.duration_ms) ||
-				Spicetify.Player.getDuration() ||
-				0
+				firstNonempty(
+					track.durationMs,
+					track.durationMilis,
+					track.track?.duration_ms
+				) ??
+				(Player.getDuration() || 0)
 
 			titleEl.textContent = title
 			titleEl.title = title
@@ -432,20 +511,25 @@ export function createTrackPreview(
 			lastSeekTargetMs = 0
 			updateVisualProgress(0, 0)
 
-			resolveArtwork(track)
+			void resolveArtwork(track)
 
 			if (play) {
 				updatePlayButton(true)
-				if (track.uri) Spicetify.Player.playUri(track.uri)
+				if (track.uri) void Player.playUri(track.uri)
 			}
 
-			if (onTrackChange) onTrackChange(track.uri, track)
+			onTrackChange?.(track.uri, track)
+		}
+
+		const syncWithPlayer = () => {
+			const active = getPlayerActiveTrack()
+			if (active) setTrack(active)
 		}
 
 		const tick = () => {
 			if (dragTrackKey !== null) return
-			const rawProg = Spicetify.Player.getProgress() || 0
-			const dur = Spicetify.Player.getDuration() || activeDurationMs || 0
+			const rawProg = Player.getProgress() || 0
+			const dur = Player.getDuration() || activeDurationMs || 0
 
 			const prog = rawProg > 86400000 || rawProg < 0 ? 0 : rawProg
 
@@ -464,17 +548,17 @@ export function createTrackPreview(
 		}
 
 		const startPolling = () => {
-			if (!pollTimer) pollTimer = setInterval(tick, 50)
+			pollTimer ??= window.setInterval(tick, 50)
 		}
 
 		const stopPolling = () => {
-			if (pollTimer) {
-				clearInterval(pollTimer)
+			if (pollTimer !== null) {
+				window.clearInterval(pollTimer)
 				pollTimer = null
 			}
 		}
 
-		const updatePlayButton = (isPlaying) => {
+		const updatePlayButton = (isPlaying: boolean) => {
 			playBtn.innerHTML = isPlaying ? pauseIconSvg : playIconSvg
 			if (isPlaying) {
 				startPolling()
@@ -484,8 +568,10 @@ export function createTrackPreview(
 			}
 		}
 
-		const onPlayPause = (e) => {
-			const isPaused = e?.data ? e.data.isPaused : !Spicetify.Player.isPlaying()
+		const onPlayPause: SpicetifyAPI.PlayerEventCallback<'onplaypause'> = (
+			e
+		) => {
+			const isPaused = e?.data ? e.data.isPaused : !Player.isPlaying()
 			updatePlayButton(!isPaused)
 		}
 
@@ -493,23 +579,26 @@ export function createTrackPreview(
 			if (dragTrackKey !== null && dragTrackKey !== getPlayingTrackKey()) {
 				onDragCancel()
 			}
-			const active = getPlayerActiveTrack()
-			if (active) setTrack(active, false)
+			syncWithPlayer()
 		}
 
-		const onBarHoverMove = (e) => {
-			if (dragTrackKey !== null) return
-			const clientX = e.touches?.[0]?.clientX ?? e.clientX
-			if (clientX == null) return
+		const progressRatioAt = (clientX: number) => {
 			const rect = progressBar.getBoundingClientRect()
-			const ratio = Math.max(
-				0,
-				Math.min(1, (clientX - rect.left) / (rect.width || 1))
-			)
-			const dur = Spicetify.Player.getDuration() || activeDurationMs || 0
+			return Math.max(0, Math.min(1, (clientX - rect.left) / (rect.width || 1)))
+		}
+
+		const updateHover = (ratio: number, dur: number) => {
 			progressHover.style.width = `${ratio * 100}%`
 			tooltipEl.textContent = fmtTime(ratio * dur)
 			tooltipEl.style.left = `${ratio * 100}%`
+		}
+
+		const onBarHoverMove = (e: MouseEvent) => {
+			if (dragTrackKey !== null) return
+			updateHover(
+				progressRatioAt(e.clientX),
+				Player.getDuration() || activeDurationMs || 0
+			)
 		}
 
 		const onBarHoverLeave = () => {
@@ -517,25 +606,21 @@ export function createTrackPreview(
 			progressHover.style.width = '0%'
 		}
 
-		const onDragMove = (e) => {
+		const onDragMove = (e: MouseEvent | TouchEvent) => {
 			if (dragTrackKey === null) return
 			if (e.cancelable && e.type === 'touchmove') e.preventDefault()
-			const clientX = e.touches?.[0]?.clientX ?? e.clientX
+			const clientX = getClientX(e)
 			if (clientX == null) return
-			const rect = progressBar.getBoundingClientRect()
-			dragProgressRatio = Math.max(
-				0,
-				Math.min(1, (clientX - rect.left) / (rect.width || 1))
-			)
+			dragProgressRatio = progressRatioAt(clientX)
 			updateVisualProgress(dragProgressRatio)
-			progressHover.style.width = `${dragProgressRatio * 100}%`
-			const dur = Spicetify.Player.getDuration() || activeDurationMs || 0
-			tooltipEl.textContent = fmtTime(dragProgressRatio * dur)
-			tooltipEl.style.left = `${dragProgressRatio * 100}%`
+			updateHover(
+				dragProgressRatio,
+				Player.getDuration() || activeDurationMs || 0
+			)
 		}
 
 		const getPlayingTrackKey = () => {
-			const item = Spicetify.Player.data?.item
+			const item = Player.data?.item
 			return `${item?.uri ?? ''}\n${item?.uid ?? ''}`
 		}
 
@@ -567,33 +652,27 @@ export function createTrackPreview(
 				return
 			}
 			clearDrag()
-			const dur = Spicetify.Player.getDuration() || activeDurationMs || 0
+			const dur = Player.getDuration() || activeDurationMs || 0
 			const seekMs = dragProgressRatio * dur
 			lastSeekTime = Date.now()
 			lastSeekTargetMs = seekMs
-			Spicetify.Player.seek(seekMs)
+			Player.seek(seekMs)
 			updateVisualProgress(dragProgressRatio, seekMs)
 		}
 
-		const onDragStart = (e) => {
+		const onDragStart = (e: MouseEvent | TouchEvent) => {
 			e.stopPropagation()
-			const clientX = e.touches?.[0]?.clientX ?? e.clientX
+			const clientX = getClientX(e)
 			if (clientX == null) return
 			dragTrackKey = getPlayingTrackKey()
 			progressBar.classList.add('is-dragging')
 			activeDurationMs =
-				currentTrack?.durationMs || Spicetify.Player.getDuration() || 0
-			const rect = progressBar.getBoundingClientRect()
-			dragProgressRatio = Math.max(
-				0,
-				Math.min(1, (clientX - rect.left) / (rect.width || 1))
-			)
+				firstNonempty(currentTrack?.durationMs) ?? (Player.getDuration() || 0)
+			dragProgressRatio = progressRatioAt(clientX)
 			lastSeekTime = Date.now()
 			lastSeekTargetMs = dragProgressRatio * activeDurationMs
 			updateVisualProgress(dragProgressRatio)
-			progressHover.style.width = `${dragProgressRatio * 100}%`
-			tooltipEl.textContent = fmtTime(dragProgressRatio * activeDurationMs)
-			tooltipEl.style.left = `${dragProgressRatio * 100}%`
+			updateHover(dragProgressRatio, activeDurationMs)
 
 			window.addEventListener('mousemove', onDragMove)
 			window.addEventListener('mouseup', onDragEnd)
@@ -604,54 +683,63 @@ export function createTrackPreview(
 			document.addEventListener('mouseleave', onDragEnd)
 		}
 
-		progressBar.addEventListener('mousemove', onBarHoverMove)
-		progressBar.addEventListener('mouseleave', onBarHoverLeave)
-		progressBar.addEventListener('mousedown', onDragStart)
-		progressBar.addEventListener('touchstart', onDragStart, { passive: false })
-
-		playBtn.addEventListener('click', (e) => {
-			e.stopPropagation()
-			const activeUri = Spicetify.Player.data?.item?.uri
-			if (currentTrack?.uri && activeUri !== currentTrack.uri) {
-				Spicetify.Player.playUri(currentTrack.uri)
-			} else if (Spicetify.Player.data?.item) {
-				Spicetify.Player.togglePlay()
-			} else if (currentTrack?.uri) {
-				Spicetify.Player.playUri(currentTrack.uri)
-			}
+		progressBar.addEventListener('mousemove', onBarHoverMove, {
+			signal: events,
+		})
+		progressBar.addEventListener('mouseleave', onBarHoverLeave, {
+			signal: events,
+		})
+		progressBar.addEventListener('mousedown', onDragStart, { signal: events })
+		progressBar.addEventListener('touchstart', onDragStart, {
+			passive: false,
+			signal: events,
 		})
 
-		Spicetify.Player.addEventListener('onplaypause', onPlayPause)
-		Spicetify.Player.addEventListener('songchange', onSongChange)
-
-		const initialTrack = getPlayerActiveTrack()
-		if (initialTrack) {
-			setTrack(initialTrack, false)
-		}
-		updatePlayButton(Spicetify.Player.isPlaying())
+		playBtn.addEventListener(
+			'click',
+			(e) => {
+				e.stopPropagation()
+				const active = Player.data?.item
+				const uri = currentTrack?.uri
+				if (uri && active?.uri !== uri) void Player.playUri(uri)
+				else if (active) Player.togglePlay()
+			},
+			{ signal: events }
+		)
 
 		const destroy = () => {
-			if (isDestroyed) return
-			isDestroyed = true
+			if (events.aborted) return
+			lifecycle.abort()
+			imgRequestId++
 			stopPolling()
 			clearDrag()
-			Spicetify.Player.removeEventListener('onplaypause', onPlayPause)
-			Spicetify.Player.removeEventListener('songchange', onSongChange)
+			Player.removeEventListener('onplaypause', onPlayPause)
+			Player.removeEventListener('songchange', onSongChange)
 			element.remove()
 		}
 
-		if (signal) {
-			signal.addEventListener('abort', destroy, { once: true })
+		if (signal?.aborted) {
+			lifecycle.abort()
+		} else {
+			Player.addEventListener('onplaypause', onPlayPause)
+			Player.addEventListener('songchange', onSongChange)
+			signal?.addEventListener('abort', destroy, { once: true, signal: events })
+			syncWithPlayer()
+			if (!events.aborted) updatePlayButton(Player.isPlaying())
+		}
+
+		if (!events.aborted && rightSlotContent) {
+			requireControl(element, '.sp-mini-player-right-slot').appendChild(
+				rightSlotContent
+			)
 		}
 
 		return {
 			element,
 			setTrack,
-			playTrack: (uri, track) => setTrack({ ...(track || {}), uri }, true),
-			syncWithPlayer: () => {
-				const active = getPlayerActiveTrack()
-				if (active) setTrack(active, false)
-			},
+			playTrack: (uri: string, track?: Partial<PreviewTrack> | null) =>
+				setTrack({ ...track, uri }, true),
+			syncWithPlayer,
 			destroy,
 		}
 	}
@@ -660,6 +748,11 @@ export function createTrackPreview(
 		createTrackRowMenu,
 		createTrackImageObserver,
 		getCachedSpotifyImage,
+		getCurrentTrackUri: () =>
+			firstNonempty(Spicetify.Player.data?.item?.uri) ?? null,
+		cacheSpotifyImage: (key: string, url: string) => {
+			spotifyImageCache.set(key, { ts: Date.now(), data: url })
+		},
 		createMiniPlayerController,
 	}
 }

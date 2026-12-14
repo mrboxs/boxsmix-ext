@@ -1,22 +1,27 @@
 import type { SortTrack } from '../models.ts'
 import { firstNonempty } from '../track-format.ts'
 
+export { spotifyImageUrl } from '../../spotify/image-url.ts'
 export { firstNonempty } from '../track-format.ts'
 
-type Artist = { id?: string; uri?: string; name: string }
-type Album = { id?: string; name?: string; images?: Array<{ url: string }> }
+type Artist = { id?: string | null; uri?: string | null; name?: string }
+type Album = {
+	id?: string | null
+	name?: string
+	images?: Array<{ url?: string | null }>
+}
 
 export type AnalysisTrack = Omit<
 	SortTrack,
-	'releaseDate' | 'track' | 'trackId' | 'uri'
+	'track' | 'trackId' | 'uri' | 'artistUris'
 > & {
 	uri?: string | null
 	id?: string
 	trackId?: string | null
-	releaseDate?: string | number | null
 	trueAlbumName?: string
 	durationMilis?: number
 	artists?: Array<Artist>
+	artistUris?: Array<string | null | undefined>
 	album?: Album
 	metadata?: { image_url?: string }
 	track?: {
@@ -61,10 +66,4 @@ export type EscapeHtml = (
 
 export function analysisTrackId(track: AnalysisTrack) {
 	return firstNonempty(track.trackId, track.uri?.split(':')[2]) ?? null
-}
-
-export function spotifyImageUrl(url: string) {
-	return url.startsWith('spotify:image:')
-		? 'https://i.scdn.co/image/' + url.split(':')[2]
-		: url
 }

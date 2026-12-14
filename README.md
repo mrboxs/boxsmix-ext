@@ -15,7 +15,7 @@ Boxsmix is a Spicetify extension that mixes consecutive tracks in Spotify Deskto
 - **Smooth fade.** Fade out, advance to the next track, and fade in. Use Spotify's mix and entry points when available.
 - **DJ metadata.** Compare BPM, musical key, Camelot notation, and track genres for the current and next songs.
 - **Live mix controls.** See the next mix point on the seek bar and in the panel, jump to it with **Mix now**, or skip the transition for the current pair.
-- **History and notifications.** See the last 12 mixes and all-time totals. Enable a Spotify toast when a mix starts.
+- **History and notifications.** See the last 12 mixes and all-time totals. Choose a Spotify toast or Dynamic Island with album artwork, ambient color and live mix progress.
 
 ## Library tools
 
@@ -71,9 +71,14 @@ Remove DJ Mix from **Marketplace → Installed**, or run `spicetify config exten
 
 ### Update or uninstall
 
-For Marketplace installs, manage Boxsmix under **Marketplace → Installed**.
+Open **Update Center** at the bottom of the Mix panel or in **BoxsMix Settings** to see the installed version, check GitHub Releases and read release notes. Boxsmix checks at startup and every six hours. The Boxsmix API shares release and history checks across installations for five minutes. If GitHub is unavailable, the panel labels cached results and waits for a fresh check before offering an update. Both entry points show available updates. **Update History** in the Mix panel opens the recent changes on `master` directly. Use **Check again** to retry after a connection error or GitHub rate limit.
 
-For manual installs, update by downloading the latest bundle and repeating the copy and apply steps. To uninstall, run:
+- **Marketplace** · Choose **Reload Spotify** after the CDN file matches the release checksum. Reloading interrupts playback. Marketplace tracks `master`, so changes merged after a stable release can keep the checksums different until the next release. Boxsmix checks again when you click reload. Reinstalling is unnecessary. To uninstall, use **Marketplace → Installed**.
+- **Manual** · Choose **Download boxsmix.js**, then repeat the [copy and apply steps](#manual-installation). The extension cannot replace a local file itself.
+
+If you have an older build without Update Center, restart Spotify for a Marketplace install or follow the manual steps above.
+
+To uninstall a manual copy, run:
 
 ```sh
 spicetify config extensions boxsmix.js-
@@ -156,7 +161,7 @@ Repeat-one, skipped transitions, and non-song pairs play normally. A native reci
 | **The requested number of bars is unavailable** | Check the panel for the applied length. Spotify's automatic overlap is used when a fixed length cannot be applied to that pair.                                                                                            |
 | **The seek-bar marker is missing**              | Enable **Mark the next mix on the seek bar**. The marker appears once a transition is planned and hides while that transition runs.                                                                                        |
 | **Genre or key is blank**                       | Metadata coverage varies by track and Spotify build. Local files and podcast episodes have no DJ metadata in Boxsmix.                                                                                                      |
-| **Mix notifications are missing**               | Enable **Notify me when a mix starts**. Beat-match shows its toast at the overlap, after the preview has prepared the transition.                                                                                          |
+| **Mix notifications are missing**               | Set **Mix notification** to **Toast** or **Dynamic Island**. Beat-match notifications appear when the overlap starts.                                                                                                      |
 
 ### Debugging
 
@@ -177,7 +182,7 @@ vp run check
 vp test
 ```
 
-`vp run build` produces the standalone `dist/boxsmix.js`. `vp run dev` rebuilds it on source changes. `vp run check` runs formatting, lint, and TypeScript checks, including the library runtime's compatibility configuration for Spotify's dynamic APIs. `vp test` exercises the mixer, queue handoff, and track metadata with mocked player APIs.
+`vp run build` produces the standalone `dist/boxsmix.js`. `vp run dev` rebuilds it on source changes. `vp run check` runs formatting, lint, and strict TypeScript checks for source and tests using `tsconfig.json`. `vp test` exercises the mixer, queue handoff, and track metadata with mocked player APIs.
 
 Include the rebuilt `dist/boxsmix.js` in any PR that changes it. CI compares a fresh build with the checked-in Spicetify Marketplace bundle.
 
@@ -185,15 +190,23 @@ Include the rebuilt `dist/boxsmix.js` in any PR that changes it. CI compares a f
 BOXSMIX_API_URL=https://boxsmix-api.isntboxs.workers.dev vp run build
 ```
 
-Run the [BoxsMix API](backend/README.md) for chat, shared genres, sort counters, and provider integrations. Set `BOXSMIX_API_URL` when building to connect the extension to your Worker.
+Run the [BoxsMix API](backend/README.md) for update checks, shared genres, sort counters, and provider integrations. Set `BOXSMIX_API_URL` when building to connect the extension to your Worker.
+
+### Publish a stable release
+
+After merging the changes into `master`, open **Actions → Release Boxsmix → Run workflow** on `master`. Enter the version merged in the PR, such as `0.2.0`, without the `v`. You can also enter a higher version to have the workflow bump it. The repository must allow the workflow token to write to `master`, push tags and publish releases.
+
+The workflow checks the project and builds the production bundle. For a version already in `package.json`, it verifies the committed bundle matches the build and tags the current commit. For a higher version, it pushes the release commit and tag together. It publishes the same file to GitHub Releases, compares the downloaded asset with the build, requests a jsDelivr purge and checks the Marketplace copy. The CDN can take time to refresh.
+
+If the CDN check fails, the release may already be public. Run the workflow again with the same version while the tag still points to the tip of `master`. It reuses the release and checks the files again. If an upload left a draft, inspect and finish the draft before retrying. Never move an existing release tag.
 
 ### Source layout
 
 - `src/extension.ts` starts the mixer and library tools in Spotify.
 - `src/playback/` contains transition playback and the DJ panel. `src/playlist/` contains playlist tools and their menu.
 - `src/spotify/` contains the Spicetify interfaces, playlist adapters, metadata codecs, and local storage.
-- `src/library/` contains library services and bundled genre data. `src/library/runtime.ts` connects the features to Spicetify. Genre Filter, Vibe Filter, and the playlist source picker have their own folders. Shared dialogs and track previews live in `src/library/ui/`.
-- `backend/` contains the Worker, including chat routing, messages, and attachments under `backend/chat/`. The extension and Worker share metadata types under `shared/api/`.
+- `src/library/` contains library services and bundled genre data. `src/library/initialize.ts` connects the features to Spicetify, and `src/library/startup.ts` runs the startup sequence. Library playback events and queue prefetch live in `src/library/playback/`. Genre Filter, Vibe Filter, and the playlist source picker have their own folders. Shared dialogs and track previews live in `src/library/ui/`.
+- `backend/` contains the Worker, including update checks, shared genres, and sort counters. The extension and Worker share metadata types under `shared/api/`.
 - `tests/` mirrors the feature folders.
 
 ## License and credits

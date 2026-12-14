@@ -1,3 +1,4 @@
+import { getCamelotNoteName } from '../../spotify/camelot.ts'
 import { flameSvg, genreFilterIconSvg } from '../icons.ts'
 import type { AnalysisVibeDefinition } from './dependencies.ts'
 import type { GenreCounts } from './genres.ts'
@@ -957,33 +958,6 @@ function renderKeys(
 	{ camelotCounts, featureCount }: AnalysisStatistics,
 	dominantColorHex: string
 ) {
-	const CAMELOT_TO_KEY: Record<string, string> = {
-		'1B': 'B',
-		'2B': 'F♯/G♭',
-		'3B': 'C♯/D♭',
-		'4B': 'G♯/A♭',
-		'5B': 'D♯/E♭',
-		'6B': 'A♯/B♭',
-		'7B': 'F',
-		'8B': 'C',
-		'9B': 'G',
-		'10B': 'D',
-		'11B': 'A',
-		'12B': 'E',
-		'1A': 'G♯/A♭m',
-		'2A': 'D♯/E♭m',
-		'3A': 'A♯/B♭m',
-		'4A': 'Fm',
-		'5A': 'Cm',
-		'6A': 'Gm',
-		'7A': 'Dm',
-		'8A': 'Am',
-		'9A': 'Em',
-		'10A': 'Bm',
-		'11A': 'F♯/G♭m',
-		'12A': 'C♯/D♭m',
-	}
-
 	const maxKeyCount = Math.max(...Object.values(camelotCounts), 0)
 	let keysHtml =
 		'<div style="color:#888; text-align:center; padding-top:20px;">No key data</div>'
@@ -1023,8 +997,8 @@ function renderKeys(
 			const pctA =
 				featureCount > 0 ? Math.round((countA / featureCount) * 100) : 0
 
-			const standardB = CAMELOT_TO_KEY[`${i}B`]
-			const standardA = CAMELOT_TO_KEY[`${i}A`]
+			const standardB = getCamelotNoteName(i, false)
+			const standardA = getCamelotNoteName(i, true)
 
 			wheelHtml += `<path d="${makeArc(rOut, rMid)}" fill="${dominantColorHex}" fill-opacity="${opB}" stroke="rgba(255,255,255,0.1)" stroke-width="0.5" class="sp-chart-segment" data-title="${i}B - ${standardB}" data-artist="Major Scale" data-val="${countB} tracks (${pctB}%)"></path>`
 			wheelHtml += `<path d="${makeArc(rMid, rIn)}" fill="${dominantColorHex}" fill-opacity="${opA}" stroke="rgba(255,255,255,0.1)" stroke-width="0.5" class="sp-chart-segment" data-title="${i}A - ${standardA}" data-artist="Minor Scale" data-val="${countA} tracks (${pctA}%)"></path>`

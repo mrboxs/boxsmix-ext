@@ -2,6 +2,22 @@ import type { BoxsmixHost } from '../../spotify/host.ts'
 import type { ConfirmationOptions, ModalChoice } from '../models.ts'
 import type { SimpleInputDialogOptions } from './dialog-options.ts'
 
+type InputControl = HTMLInputElement | HTMLSelectElement
+type ConfirmationAction = 'confirm' | 'cancel' | 'neutral'
+
+const simpleInputOverlayId = 'boxsmix-simple-input-overlay'
+const confirmationOverlayId = 'boxsmix-confirmation-overlay'
+const activeSimpleInputs = new WeakMap<HTMLElement, () => void>()
+
+function requireControl<Control extends HTMLElement>(
+	root: ShadowRoot,
+	selector: string
+) {
+	const control = root.querySelector<Control>(selector)
+	if (!control) throw new Error(`Missing dialog control ${selector}`)
+	return control
+}
+
 export function addHoverEffect(
 	element: HTMLElement | null,
 	defaultColor: string,
@@ -34,18 +50,14 @@ export function createLibraryDialogs(
 		document.addEventListener(
 			'mousedown',
 			(e) => {
-				if (e.composedPath().includes(modal)) {
-					mouseDownInsideModal = true
-				} else {
-					mouseDownInsideModal = false
-				}
+				mouseDownInsideModal = e.composedPath().includes(modal)
 			},
 			{ capture: true, signal }
 		)
 
 		document.addEventListener(
 			'mousemove',
-			(e) => {
+			() => {
 				if (mouseDownInsideModal) {
 					dragStarted = true
 				}
@@ -62,7 +74,6 @@ export function createLibraryDialogs(
 					setTimeout(() => {
 						dragStarted = false
 					}, 10)
-					return false
 				}
 			},
 			{ capture: true, signal }
@@ -71,28 +82,20 @@ export function createLibraryDialogs(
 		modalOverlay.addEventListener(
 			'click',
 			(e) => {
-				if (
-					e.target === modalOverlay &&
-					(mouseDownInsideModal || dragStarted)
-				) {
+				if (e.target !== modalOverlay) return
+				if (mouseDownInsideModal || dragStarted) {
 					e.stopImmediatePropagation()
 					e.preventDefault()
-					return false
+					return
 				}
-				if (
-					e.target === modalOverlay &&
-					!mouseDownInsideModal &&
-					!dragStarted
-				) {
-					Spicetify.PopupModal.hide()
-				}
+				Spicetify.PopupModal.hide()
 			},
 			{ capture: true, signal }
 		)
 
 		document.addEventListener(
 			'mouseup',
-			(e) => {
+			() => {
 				setTimeout(() => {
 					mouseDownInsideModal = false
 					setTimeout(() => {
@@ -145,15 +148,8 @@ export function createLibraryDialogs(
 		const toggleOptions = hasToggles ? options.toggleOptions : null
 		const numberOption =
 			options.mode === 'togglesAndNumber' ? options.numberOption : null
-		const existingSimple = document.getElementById(
-			'boxsmix-simple-input-overlay'
-		)
-		if (existingSimple) {
-			existingSimple._cleanup?.()
-			existingSimple.remove()
-		}
 		const overlay = document.createElement('div')
-		overlay.id = 'boxsmix-simple-input-overlay'
+		overlay.id = simpleInputOverlayId
 		overlay.className = 'boxsmix-font-scope'
 		overlay.style.cssText = `
         position: fixed; top: 0; left: 0; width: 100%; height: 100%;
@@ -185,8 +181,6 @@ export function createLibraryDialogs(
     `
 
 		const shadowRoot = modalContainer.attachShadow({ mode: 'open' })
-		modalContainer.querySelector = (sel) => shadowRoot.querySelector(sel)
-		modalContainer.querySelectorAll = (sel) => shadowRoot.querySelectorAll(sel)
 
 		const baseCss = `
       <style>
@@ -294,158 +288,199 @@ export function createLibraryDialogs(
       </div>
     `
 
-		document.body.appendChild(overlay)
-		overlay.appendChild(modalContainer)
-
-		const inputField =
-			modalContainer.querySelector<HTMLInputElement>('#sp-simple-input')
-		const secondaryInputField = modalContainer.querySelector<
-			HTMLInputElement | HTMLSelectElement
-		>('#sp-simple-secondary-input')
-		if (inputField && inputType !== 'hidden') inputField.focus()
-
-		if (inputField && onPrimaryChange) {
-			const secondarySelect = modalContainer.querySelector<HTMLSelectElement>(
-				'select#sp-simple-secondary-input'
-			)
-			inputField.addEventListener('change', (e) => {
-				onPrimaryChange((e.target as HTMLInputElement).value, secondarySelect)
-			})
-			onPrimaryChange(inputField.value, secondarySelect)
-		}
-
-		let isClosing = false
-		const onSimpleKeyDown = (e) => {
-			if (e.key === 'Escape') {
-				if (document.getElementById('boxsmix-confirmation-overlay')) return
-				e.preventDefault()
-				e.stopPropagation()
-				closeModal()
-				if (onCancel) onCancel()
-			}
-		}
-		document.addEventListener('keydown', onSimpleKeyDown, true)
-		overlay._cleanup = () => {
-			document.removeEventListener('keydown', onSimpleKeyDown, true)
-		}
-
+		const events = new AbortController()
+		const { signal } = events
 		const closeModal = () => {
-			if (isClosing) return
-			isClosing = true
-			overlay._cleanup?.()
+			if (signal.aborted) return
+			events.abort()
 			overlay.remove()
 		}
+		const cancelModal = () => {
+			closeModal()
+			onCancel?.()
+		}
 
-		const saveButton =
-			modalContainer.querySelector<HTMLButtonElement>('#sp-simple-save')
-		const cancelButton =
-			modalContainer.querySelector<HTMLButtonElement>('#sp-simple-cancel')
+		const inputField =
+			shadowRoot.querySelector<InputControl>('#sp-simple-input')
+		const secondaryInputField = shadowRoot.querySelector<InputControl>(
+			'#sp-simple-secondary-input'
+		)
+		const saveButton = requireControl<HTMLButtonElement>(
+			shadowRoot,
+			'#sp-simple-save'
+		)
+		const cancelButton = requireControl<HTMLButtonElement>(
+			shadowRoot,
+			'#sp-simple-cancel'
+		)
 
 		addHoverEffect(saveButton, '#1ED760', '#3BE377')
 		addHoverEffect(cancelButton, '#333333', '#444444')
 
 		const getToggle = (id: string) =>
-			shadowRoot.getElementById(`sp-toggle-${id}`) as HTMLInputElement | null
+			shadowRoot.querySelector<HTMLInputElement>(
+				`#${CSS.escape(`sp-toggle-${id}`)}`
+			)
 		const numberField = numberOption
-			? (shadowRoot.getElementById(
-					`sp-number-${numberOption.id}`
-				) as HTMLInputElement | null)
-			: null
-		const numberRow =
-			toggleOptions && numberOption
-				? modalContainer.querySelector<HTMLElement>('#sp-simple-number-row')
-				: null
-		if (
-			numberField &&
-			numberRow &&
-			Array.isArray(numberOption.disableWhenAllFalse) &&
-			numberOption.disableWhenAllFalse.length > 0
-		) {
-			const syncNumberRowState = () => {
-				const anyActive = numberOption.disableWhenAllFalse.some(
-					(id) => getToggle(id)?.checked
+			? requireControl<HTMLInputElement>(
+					shadowRoot,
+					`#${CSS.escape(`sp-number-${numberOption.id}`)}`
 				)
+			: null
+		const numberToggleIds = numberOption?.disableWhenAllFalse
+		if (numberField && numberToggleIds?.length) {
+			const numberRow = requireControl<HTMLElement>(
+				shadowRoot,
+				'#sp-simple-number-row'
+			)
+			const syncNumberRowState = () => {
+				const anyActive = numberToggleIds.some((id) => getToggle(id)?.checked)
 				numberField.disabled = !anyActive
 				numberRow.style.opacity = anyActive ? '1' : '0.45'
 			}
-			numberOption.disableWhenAllFalse.forEach((id) => {
-				getToggle(id)?.addEventListener('change', syncNumberRowState)
-			})
+			for (const id of numberToggleIds) {
+				getToggle(id)?.addEventListener('change', syncNumberRowState, {
+					signal,
+				})
+			}
 			syncNumberRowState()
 		}
 
-		;[inputField, secondaryInputField, numberField]
-			.filter(Boolean)
-			.forEach((inp) => {
-				if (inp instanceof HTMLInputElement) {
-					inp.addEventListener('keydown', (e) => {
-						if (e.key === 'Enter') {
-							e.preventDefault()
-							saveButton.click()
-						}
-					})
-				}
-			})
+		for (const field of [inputField, secondaryInputField, numberField]) {
+			if (!(field instanceof HTMLInputElement)) continue
+			field.addEventListener(
+				'keydown',
+				(event) => {
+					if (event.key !== 'Enter') return
+					event.preventDefault()
+					saveButton.click()
+				},
+				{ signal }
+			)
+		}
 
-		saveButton.addEventListener('click', () => {
+		const saveValues = () => {
 			if (options.mode === 'toggles' || options.mode === 'togglesAndNumber') {
-				const results = Object.fromEntries(
-					options.toggleOptions.map(({ id }) => [
-						id,
-						getToggle(id)?.checked ?? false,
-					])
+				const toggles = Object.fromEntries(
+					options.toggleOptions.map(
+						({ id }) => [id, getToggle(id)?.checked ?? false] as const
+					)
 				)
-				if (options.mode === 'togglesAndNumber' && numberField) {
-					const parsed = parseInt(numberField.value, 10)
-					options.onSave(
+				if (options.mode === 'togglesAndNumber') {
+					const parsed = Number.parseInt(numberField?.value ?? '', 10)
+					return options.onSave(
 						{
-							...results,
+							...toggles,
 							[options.numberOption.id]:
 								Number.isFinite(parsed) && parsed > 0 ? parsed : 0,
 						},
 						saveButton,
 						closeModal
 					)
-				} else {
-					options.onSave(results, saveButton, closeModal)
 				}
-			} else if (options.mode === 'paired') {
-				const results = {
-					primary: inputField.value.trim(),
-					secondary: secondaryInputField.value.trim(),
-				}
-				options.onSave(results, saveButton, closeModal)
-			} else {
-				options.onSave(inputField.value.trim(), saveButton, closeModal)
+				return options.onSave(toggles, saveButton, closeModal)
 			}
-		})
 
-		cancelButton.addEventListener('click', () => {
-			closeModal()
-			if (onCancel) onCancel()
-		})
+			const primary = requireControl<InputControl>(
+				shadowRoot,
+				'#sp-simple-input'
+			).value.trim()
+			if (options.mode === 'paired') {
+				const secondary = requireControl<InputControl>(
+					shadowRoot,
+					'#sp-simple-secondary-input'
+				).value.trim()
+				return options.onSave({ primary, secondary }, saveButton, closeModal)
+			}
+			return options.onSave(primary, saveButton, closeModal)
+		}
+
+		let saving = false
+		const submit = async () => {
+			if (saving) return
+			saving = true
+			try {
+				await saveValues()
+			} catch (error) {
+				console.error('Failed to save dialog input:', error)
+			} finally {
+				saving = false
+			}
+		}
+		saveButton.addEventListener(
+			'click',
+			() => {
+				void submit()
+			},
+			{ signal }
+		)
+		cancelButton.addEventListener('click', cancelModal, { signal })
+
+		document.addEventListener(
+			'keydown',
+			(event) => {
+				if (
+					event.key !== 'Escape' ||
+					document.getElementById(confirmationOverlayId)
+				) {
+					return
+				}
+				event.preventDefault()
+				event.stopImmediatePropagation()
+				cancelModal()
+			},
+			{ capture: true, signal }
+		)
+
 		let overlayMouseDownOnSelf = false
-		overlay.addEventListener('mousedown', (e) => {
-			overlayMouseDownOnSelf = e.target === overlay
-		})
-		overlay.addEventListener('click', (e) => {
-			if (e.target === overlay && overlayMouseDownOnSelf) {
+		overlay.addEventListener(
+			'mousedown',
+			(event) => {
+				overlayMouseDownOnSelf = event.target === overlay
+			},
+			{ signal }
+		)
+		overlay.addEventListener(
+			'click',
+			(event) => {
+				if (event.target !== overlay || !overlayMouseDownOnSelf) return
 				const isPrimaryChanged =
-					inputField && inputField.value !== String(inputValue || '')
+					inputField && inputField.value !== String(inputValue)
 				const isSecondaryChanged =
 					secondaryInputField &&
-					secondaryInputField.value !== String(secondaryInputValue || '')
+					secondaryInputField.value !== String(secondaryInputValue)
 				if (
-					!toggleOptions &&
+					!hasToggles &&
 					!dropdownOptions &&
 					(isPrimaryChanged || isSecondaryChanged)
 				) {
 					return
 				}
-				closeModal()
-				if (onCancel) onCancel()
-			}
-		})
+				cancelModal()
+			},
+			{ signal }
+		)
+
+		const existing = document.getElementById(simpleInputOverlayId)
+		if (existing) {
+			activeSimpleInputs.get(existing)?.()
+			existing.remove()
+		}
+		activeSimpleInputs.set(overlay, closeModal)
+		overlay.appendChild(modalContainer)
+		document.body.appendChild(overlay)
+
+		if (inputType !== 'hidden') inputField?.focus()
+		if (inputField && onPrimaryChange) {
+			const secondarySelect =
+				secondaryInputField instanceof HTMLSelectElement
+					? secondaryInputField
+					: null
+			const primaryChanged = () =>
+				onPrimaryChange(inputField.value, secondarySelect)
+			inputField.addEventListener('change', primaryChanged, { signal })
+			primaryChanged()
+		}
 	}
 
 	function showConfirmationModal(
@@ -457,7 +492,7 @@ export function createLibraryDialogs(
 	function showConfirmationModal(
 		options: ConfirmationOptions
 	): Promise<ModalChoice | string>
-	async function showConfirmationModal({
+	function showConfirmationModal({
 		title,
 		description,
 		confirmText,
@@ -468,7 +503,7 @@ export function createLibraryDialogs(
 	}: ConfirmationOptions) {
 		return new Promise<ModalChoice | string>((resolve) => {
 			const overlay = document.createElement('div')
-			overlay.id = 'boxsmix-confirmation-overlay'
+			overlay.id = confirmationOverlayId
 			overlay.style.cssText = `
           position: fixed; top: 0; left: 0; width: 100%; height: 100%;
           background-color: rgba(0, 0, 0, 0.7);
@@ -500,9 +535,6 @@ export function createLibraryDialogs(
       `
 
 			const shadowRoot = modalContainer.attachShadow({ mode: 'open' })
-			modalContainer.querySelector = (sel) => shadowRoot.querySelector(sel)
-			modalContainer.querySelectorAll = (sel) =>
-				shadowRoot.querySelectorAll(sel)
 
 			const neutralButtonHtml = neutralText
 				? `<button id="neutralAction" class="sp-confirm-btn sp-confirm-btn-secondary">${neutralText}</button>`
@@ -545,56 +577,72 @@ export function createLibraryDialogs(
         </div>
       `
 
-			document.body.appendChild(overlay)
-			overlay.appendChild(modalContainer)
+			const confirmButton = requireControl<HTMLButtonElement>(
+				shadowRoot,
+				'#confirmAction'
+			)
+			const cancelButton = requireControl<HTMLButtonElement>(
+				shadowRoot,
+				'#cancelConfirm'
+			)
+			const neutralButton =
+				shadowRoot.querySelector<HTMLButtonElement>('#neutralAction')
+			const checkbox =
+				shadowRoot.querySelector<HTMLInputElement>('#confirmCheckbox')
+			const events = new AbortController()
+			const { signal } = events
 
-			let isClosing = false
-			const onConfirmKeyDown = (e) => {
-				if (e.key === 'Escape') {
-					e.preventDefault()
-					e.stopPropagation()
-					closeModal('cancel')
-				}
-			}
-			document.addEventListener('keydown', onConfirmKeyDown, true)
-
-			const closeModal = (action) => {
-				if (isClosing) return
-				isClosing = true
-				document.removeEventListener('keydown', onConfirmKeyDown, true)
+			const closeModal = (action: ConfirmationAction) => {
+				if (signal.aborted) return
+				const result =
+					typeof checkboxLabel === 'string'
+						? { action, checked: checkbox?.checked ?? checkboxChecked }
+						: action
+				events.abort()
 				overlay.style.pointerEvents = 'none'
 				overlay.classList.add('sp-closing')
-				setTimeout(() => {
+				window.setTimeout(() => {
 					overlay.remove()
-					if (checkboxLabel) {
-						const isChecked =
-							modalContainer.querySelector<HTMLInputElement>(
-								'#confirmCheckbox'
-							)?.checked
-						resolve({ action, checked: isChecked })
-					} else {
-						resolve(action)
-					}
+					resolve(result)
 				}, 140)
 			}
 
-			modalContainer
-				.querySelector<HTMLButtonElement>('#confirmAction')
-				.addEventListener('click', () => closeModal('confirm'))
-			modalContainer
-				.querySelector<HTMLButtonElement>('#cancelConfirm')
-				.addEventListener('click', () => closeModal('cancel'))
-			if (neutralText) {
-				modalContainer
-					.querySelector<HTMLButtonElement>('#neutralAction')
-					.addEventListener('click', () => closeModal('neutral'))
-			}
-			overlay.addEventListener('click', (e) => {
-				if (e.target === overlay) {
-					e.preventDefault()
-					e.stopPropagation()
-				}
+			document.addEventListener(
+				'keydown',
+				(event) => {
+					if (event.key !== 'Escape') return
+					const confirmations = document.querySelectorAll(
+						`#${confirmationOverlayId}:not(.sp-closing)`
+					)
+					if (confirmations[confirmations.length - 1] !== overlay) return
+					event.preventDefault()
+					event.stopImmediatePropagation()
+					closeModal('cancel')
+				},
+				{ capture: true, signal }
+			)
+
+			confirmButton.addEventListener('click', () => closeModal('confirm'), {
+				signal,
 			})
+			cancelButton.addEventListener('click', () => closeModal('cancel'), {
+				signal,
+			})
+			neutralButton?.addEventListener('click', () => closeModal('neutral'), {
+				signal,
+			})
+			overlay.addEventListener(
+				'click',
+				(event) => {
+					if (event.target !== overlay) return
+					event.preventDefault()
+					event.stopPropagation()
+				},
+				{ signal }
+			)
+
+			overlay.appendChild(modalContainer)
+			document.body.appendChild(overlay)
 		})
 	}
 

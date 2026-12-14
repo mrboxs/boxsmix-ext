@@ -1,19 +1,78 @@
-import type { BoxsmixHost, ClientData } from '../../spotify/host.ts'
+import type { BoxsmixHost } from '../../spotify/host.ts'
 import { parsePlayCount } from '../../spotify/metadata/binary.ts'
+import type {
+	MetadataClient,
+	MetadataGraphQL,
+} from '../../spotify/metadata/types.ts'
+import type { ProgressCallback } from '../batch.ts'
 import { fetchMetadataWithTimeout, wait } from '../effects.ts'
-import type { MetadataClient } from '../../spotify/metadata/types.ts'
-import type { createAlbumMetadata } from './album.ts'
+import type { ColumnTrack } from '../extra-columns/dependencies.ts'
+import { firstNonempty } from '../track-format.ts'
 import { CACHE_EXPIRE_PLAYCOUNTS } from './cache.ts'
 import type { LibraryMetadataCache, SetColumnMetadata } from './cache.ts'
+import { getMetadataItems, hasMetadataEntity } from './core.ts'
+import type { TrackCacheData } from './track-utils.ts'
+
+type PlayCount = number | 'N/A'
+type PlayCountTrack = Pick<
+	ColumnTrack,
+	| 'trackId'
+	| 'id'
+	| 'albumId'
+	| 'albumName'
+	| 'name'
+	| 'songTitle'
+	| 'artistName'
+	| 'allArtists'
+	| 'trackNumber'
+	| 'discNumber'
+	| 'durationMs'
+	| 'durationMilis'
+	| 'artists'
+	| 'playCount'
+	| 'track'
+> & {
+	uri?: string | null
+	album?: TrackCacheData['album']
+	track_number?: number
+	disc_number?: number
+	duration_ms?: number
+}
+type PlayCountQueryData = {
+	trackUnion?: { playcount?: string | number | null } | null
+}
+type PlayCountEntry = { key: string; val: PlayCount }
 
 type PlayCountDependencies = {
-	Spicetify: Pick<BoxsmixHost, 'URI' | 'GraphQL'>
-	idb: LibraryMetadataCache
+	Spicetify: Pick<BoxsmixHost, 'URI'> & { GraphQL: MetadataGraphQL }
+	idb: Pick<LibraryMetadataCache, 'get' | 'getMany' | 'set'> &
+		Partial<Pick<LibraryMetadataCache, 'setMany'>>
 	setExtraColMem: SetColumnMetadata
 	getMetadataClient: () => MetadataClient | null
-	getPlayCountsForAlbum: ReturnType<
-		typeof createAlbumMetadata
-	>['getPlayCountsForAlbum']
+	getPlayCountsForAlbum: (
+		albumId: string,
+		isCancelled?: () => boolean
+	) => Promise<
+		ReadonlyArray<{
+			uri: string
+			playcount: PlayCount
+			trackNumber?: number
+			discNumber?: number
+		}>
+	>
+}
+
+export async function requestTrackPlayCount(
+	graphQL: MetadataGraphQL,
+	uri: string
+) {
+	const res = await graphQL.Request<PlayCountQueryData>(
+		graphQL.Definitions.getTrack,
+		{ uri }
+	)
+	const raw = res?.data?.trackUnion?.playcount
+	const count = parseInt(String(raw), 10)
+	return Number.isNaN(count) ? undefined : count
 }
 
 export function createPlayCounts({
@@ -23,7 +82,7 @@ export function createPlayCounts({
 	getMetadataClient,
 	getPlayCountsForAlbum,
 }: PlayCountDependencies) {
-	async function setCachedPlayCount(trackId, playCount) {
+	async function setCachedPlayCount(trackId: string, playCount: PlayCount) {
 		await idb.set('playCounts', trackId, playCount)
 		setExtraColMem('playCounts', trackId, playCount)
 	}
@@ -32,43 +91,38 @@ export function createPlayCounts({
 		const client = getMetadataClient()
 		if (!client) throw new Error('Metadata client not available')
 
-		const validUris = uris.filter(
-			(uri) => uri && uri.startsWith('spotify:track:')
+		const validUris = uris.filter((uri) =>
+			uri ? uri.startsWith('spotify:track:') : false
 		)
-		if (validUris.length === 0) return new Map()
+		const results = new Map<string, number>()
+		if (validUris.length === 0) return results
 
 		const response = await fetchMetadataWithTimeout(client, {
 			extensionQuery: [{ extensionKind: 185, entityUri: validUris }],
 		})
 
-		const results = new Map()
-		const ext =
-			response?.extension?.find((e) => e.extensionKind === 185) ||
-			response?.extension?.[0]
-		if (ext?.entityExtension) {
-			ext.entityExtension.forEach((item) => {
-				const status = item?.header?.statusCode
-				if (status !== undefined && status !== 200) return
-				if (item?.header?.isEmpty) return
-				const rawVal = item?.extensionData?.value
-				if (!rawVal) return
-				const parsed = parsePlayCount(rawVal)
-				if (parsed !== null && Number.isFinite(parsed) && parsed >= 0) {
-					results.set(item.entityUri, parsed)
-				}
-			})
+		for (const item of getMetadataItems(response, 185)) {
+			if (!hasMetadataEntity(item)) continue
+			const parsed = parsePlayCount(item.extensionData.value)
+			if (parsed !== null && Number.isFinite(parsed) && parsed >= 0) {
+				results.set(item.entityUri, parsed)
+			}
 		}
 		return results
 	}
 
-	async function getTrackDetailsWithPlayCount(
-		track,
+	async function getTrackDetailsWithPlayCount<Track extends PlayCountTrack>(
+		track: Track,
 		retries = 3,
 		retryDelay = 1000,
 		skipBatchNew = false
-	) {
-		const trackId = track.trackId || track.id || track.track?.id
-		const albumId = track.albumId || track.album?.id || track.track?.album?.id
+	): Promise<
+		Omit<Track, 'playCount'> & { playCount?: PlayCountTrack['playCount'] }
+	> {
+		const nested = track.track as TrackCacheData | null | undefined
+		const trackId = firstNonempty(track.trackId, track.id, nested?.id)
+		const albumId =
+			firstNonempty(track.albumId, track.album?.id) ?? nested?.album?.id
 
 		if (!trackId) return track
 
@@ -78,36 +132,34 @@ export function createPlayCounts({
 			CACHE_EXPIRE_PLAYCOUNTS
 		)
 
-		if (
-			cachedCount !== null &&
-			cachedCount !== undefined &&
-			cachedCount !== 'N/A'
-		) {
+		if (cachedCount != null && cachedCount !== 'N/A') {
 			setExtraColMem('playCounts', trackId, cachedCount)
 			return {
 				...track,
 				playCount: cachedCount,
-				songTitle: track.songTitle || track.name,
+				songTitle: firstNonempty(track.songTitle) ?? track.name,
 				albumName:
-					track.albumName ||
-					track.album?.name ||
-					track.track?.album?.name ||
-					'Unknown Album',
+					firstNonempty(
+						track.albumName,
+						track.album?.name,
+						nested?.album?.name
+					) ?? 'Unknown Album',
 				trackId: trackId,
 				albumId: albumId,
-				uri: track.uri || `spotify:track:${trackId}`,
+				uri: firstNonempty(track.uri) ?? `spotify:track:${trackId}`,
 				artistName: track.artistName,
 				allArtists: track.allArtists,
 			}
 		}
 
 		try {
-			let playCount: number | string = 'N/A'
-			let trackNumber =
-				track.trackNumber ||
-				track.track?.track_number ||
-				track.track?.trackNumber ||
-				0
+			let playCount: PlayCount = 'N/A'
+			let trackNumber: ColumnTrack['trackNumber'] =
+				firstNonempty(
+					track.trackNumber,
+					nested?.track_number,
+					nested?.trackNumber
+				) ?? 0
 
 			if (!skipBatchNew) {
 				try {
@@ -136,28 +188,23 @@ export function createPlayCounts({
 				if (foundTrack) {
 					playCount = foundTrack.playcount
 					trackNumber = foundTrack.trackNumber
-					track.discNumber = foundTrack.discNumber || track.discNumber || 1
+					track.discNumber =
+						firstNonempty(foundTrack.discNumber, track.discNumber) ?? 1
 					if (playCount !== 'N/A') {
 						await setCachedPlayCount(trackId, playCount)
 					}
 				}
 			}
 
-			if (
-				(playCount === 'N/A' || playCount === undefined) &&
-				Spicetify.GraphQL.Definitions.getTrack
-			) {
+			if (playCount === 'N/A' && Spicetify.GraphQL.Definitions.getTrack) {
 				try {
-					const res = await Spicetify.GraphQL.Request(
-						Spicetify.GraphQL.Definitions.getTrack,
-						{ uri: `spotify:track:${trackId}` }
+					const pc = await requestTrackPlayCount(
+						Spicetify.GraphQL,
+						`spotify:track:${trackId}`
 					)
-					if (res?.data?.trackUnion?.playcount) {
-						const pc = parseInt(res.data.trackUnion.playcount, 10)
-						if (!isNaN(pc)) {
-							playCount = pc
-							await setCachedPlayCount(trackId, playCount)
-						}
+					if (pc !== undefined) {
+						playCount = pc
+						await setCachedPlayCount(trackId, playCount)
 					}
 				} catch (e) {
 					console.warn('[BoxsMix] GraphQL single playcount fallback failed', e)
@@ -167,18 +214,19 @@ export function createPlayCounts({
 			return {
 				...track,
 				trackNumber: trackNumber,
-				discNumber: track.discNumber || 1,
-				songTitle: track.songTitle || track.name,
+				discNumber: firstNonempty(track.discNumber) ?? 1,
+				songTitle: firstNonempty(track.songTitle) ?? track.name,
 				albumName:
-					track.albumName ||
-					track.album?.name ||
-					track.track?.album?.name ||
-					'Unknown Album',
+					firstNonempty(
+						track.albumName,
+						track.album?.name,
+						nested?.album?.name
+					) ?? 'Unknown Album',
 				trackId: trackId,
 				albumId: albumId,
-				durationMs: track.durationMs || track.track?.duration_ms,
+				durationMs: firstNonempty(track.durationMs) ?? nested?.duration_ms,
 				playCount: playCount,
-				uri: track.uri || `spotify:track:${trackId}`,
+				uri: firstNonempty(track.uri) ?? `spotify:track:${trackId}`,
 				artistName: track.artistName,
 				allArtists: track.allArtists,
 			}
@@ -192,28 +240,29 @@ export function createPlayCounts({
 		}
 	}
 
-	async function enrichTracksWithPlayCounts(
-		tracks,
-		updateProgress: (progress: number) => void = () => {},
+	function getTrackIds(track: PlayCountTrack) {
+		const nested = track.track as TrackCacheData | null | undefined
+		if (track.uri && Spicetify.URI.isLocal(track.uri)) {
+			return { id: null, albumId: null, nested }
+		}
+		const id =
+			firstNonempty(track.trackId, track.id, nested?.id) ??
+			(track.uri ? track.uri.split(':')[2] : null)
+		const albumId =
+			firstNonempty(track.albumId, track.album?.id) ?? nested?.album?.id
+		return { id, albumId, nested }
+	}
+
+	async function enrichTracksWithPlayCounts<Track extends PlayCountTrack>(
+		tracks: Array<Track>,
+		updateProgress?: ProgressCallback | null,
 		isCancelled = () => false
 	) {
-		const tracksWithIds = tracks.map((t) => {
-			const isLocal = Spicetify.URI.isLocal(t.uri)
-			const id = isLocal
-				? null
-				: t.trackId ||
-					t.id ||
-					t.track?.id ||
-					(t.uri ? t.uri.split(':')[2] : null)
-			const albumId = isLocal
-				? null
-				: t.albumId || t.album?.id || t.track?.album?.id
-			return { ...t, _tempId: id, _tempAlbumId: albumId, _isLocal: isLocal }
-		})
+		const tracksWithIds = tracks.map(getTrackIds)
 
 		const trackIdsToCheck = [
-			...new Set<ClientData>(
-				tracksWithIds.map((t) => t._tempId).filter(Boolean)
+			...new Set(
+				tracksWithIds.map((t) => t.id).filter((id): id is string => Boolean(id))
 			),
 		]
 		const cachedPlayCounts = await idb.getMany(
@@ -223,23 +272,22 @@ export function createPlayCounts({
 		)
 		if (isCancelled()) return tracks
 
-		const playCountMap = new Map()
-		const missingUris = []
-		const missingTracks = []
+		const playCountMap = new Map<string, number>()
+		const missingUris: Array<string> = []
+		const missingTracks: Array<{
+			id: string
+			albumId: string | null | undefined
+		}> = []
 
-		tracksWithIds.forEach((track) => {
-			if (!track._tempId) return
-			const cachedVal = cachedPlayCounts.get(track._tempId)
-			if (
-				cachedVal !== undefined &&
-				cachedVal !== null &&
-				cachedVal !== 'N/A'
-			) {
-				playCountMap.set(track._tempId, cachedVal)
-				setExtraColMem('playCounts', track._tempId, cachedVal)
+		tracksWithIds.forEach(({ id, albumId }) => {
+			if (!id) return
+			const cachedVal = cachedPlayCounts.get(id)
+			if (cachedVal != null && cachedVal !== 'N/A') {
+				playCountMap.set(id, cachedVal)
+				setExtraColMem('playCounts', id, cachedVal)
 			} else {
-				missingUris.push(`spotify:track:${track._tempId}`)
-				missingTracks.push(track)
+				missingUris.push(`spotify:track:${id}`)
+				missingTracks.push({ id, albumId })
 			}
 		})
 
@@ -289,21 +337,17 @@ export function createPlayCounts({
 
 			if (isCancelled()) return tracks
 			const stillMissingTracks = missingTracks.filter(
-				(track) => !playCountMap.has(track._tempId)
+				({ id }) => !playCountMap.has(id)
 			)
 
 			if (stillMissingTracks.length > 0) {
-				const albumGroups = new Map()
-				stillMissingTracks.forEach((track) => {
-					if (track._tempAlbumId) {
-						if (!albumGroups.has(track._tempAlbumId)) {
-							albumGroups.set(track._tempAlbumId, [])
-						}
-						albumGroups.get(track._tempAlbumId).push(track)
-					}
-				})
-
-				const uniqueAlbumIds = Array.from(albumGroups.keys())
+				const uniqueAlbumIds = [
+					...new Set(
+						stillMissingTracks
+							.map(({ albumId }) => albumId)
+							.filter((id): id is string => Boolean(id))
+					),
+				]
 				if (uniqueAlbumIds.length > 0) {
 					let processedAlbums = 0
 					const totalAlbums = uniqueAlbumIds.length
@@ -317,9 +361,10 @@ export function createPlayCounts({
 						CONCURRENCY_LIMIT = 8
 					}
 
-					async function worker(queue) {
-						while (queue.length > 0 && !isCancelled()) {
-							const albumId = queue.shift()
+					let currentIndex = 0
+					async function worker() {
+						while (currentIndex < uniqueAlbumIds.length && !isCancelled()) {
+							const albumId = uniqueAlbumIds[currentIndex++]
 							try {
 								const albumTracks = await getPlayCountsForAlbum(
 									albumId,
@@ -328,38 +373,34 @@ export function createPlayCounts({
 
 								albumTracks.forEach((t) => {
 									const tId = t.uri.split(':')[2]
-									if (t.playcount !== undefined && t.playcount !== 'N/A') {
+									if (typeof t.playcount === 'number') {
 										playCountMap.set(tId, t.playcount)
 										setExtraColMem('playCounts', tId, t.playcount)
-										idb.set('playCounts', tId, t.playcount)
+										void idb.set('playCounts', tId, t.playcount)
 									}
 								})
 							} catch (error) {
 								console.error(`Failed to process album ${albumId}`, error)
 							} finally {
 								processedAlbums++
-								if (totalAlbums > 0 && updateProgress) {
-									updateProgress(
-										Math.floor((processedAlbums / totalAlbums) * 100)
-									)
-								}
+								updateProgress?.(
+									Math.floor((processedAlbums / totalAlbums) * 100)
+								)
 							}
 						}
 					}
 
-					const queue = [...uniqueAlbumIds]
-					const workers = Array(
-						Math.min(CONCURRENCY_LIMIT, uniqueAlbumIds.length)
+					const workers = Array.from(
+						{ length: Math.min(CONCURRENCY_LIMIT, uniqueAlbumIds.length) },
+						worker
 					)
-						.fill(null)
-						.map(() => worker(queue))
 					await Promise.all(workers)
 				}
 			}
 
 			if (isCancelled()) return tracks
 			const finalMissingTracks = stillMissingTracks.filter(
-				(track) => !playCountMap.has(track._tempId)
+				({ id }) => !playCountMap.has(id)
 			)
 			if (
 				finalMissingTracks.length > 0 &&
@@ -370,101 +411,86 @@ export function createPlayCounts({
 
 				let currentIndex = 0
 				async function gqlWorker() {
-					const entriesToSave = []
+					const entriesToSave: Array<PlayCountEntry> = []
 					while (currentIndex < gqlQueue.length && !isCancelled()) {
-						const track = gqlQueue[currentIndex++]
-						const uri = `spotify:track:${track._tempId}`
+						const { id } = gqlQueue[currentIndex++]
+						const uri = `spotify:track:${id}`
 						try {
-							const res = await Spicetify.GraphQL.Request(
-								Spicetify.GraphQL.Definitions.getTrack,
-								{ uri }
-							)
-							if (res?.data?.trackUnion?.playcount) {
-								const pc = parseInt(res.data.trackUnion.playcount, 10)
-								if (!isNaN(pc)) {
-									playCountMap.set(track._tempId, pc)
-									setExtraColMem('playCounts', track._tempId, pc)
-									entriesToSave.push({ key: track._tempId, val: pc })
-								}
+							const pc = await requestTrackPlayCount(Spicetify.GraphQL, uri)
+							if (pc !== undefined) {
+								playCountMap.set(id, pc)
+								setExtraColMem('playCounts', id, pc)
+								entriesToSave.push({ key: id, val: pc })
 							}
-						} catch (e) {}
+						} catch {}
 					}
 					if (idb.setMany && entriesToSave.length > 0) {
 						await idb.setMany('playCounts', entriesToSave)
 					}
 				}
 
-				const gqlWorkers = Array(
-					Math.min(GQL_CONCURRENCY, finalMissingTracks.length)
+				const gqlWorkers = Array.from(
+					{ length: Math.min(GQL_CONCURRENCY, finalMissingTracks.length) },
+					gqlWorker
 				)
-					.fill(null)
-					.map(() => gqlWorker())
 				await Promise.all(gqlWorkers)
 			}
 		} else {
-			if (updateProgress) updateProgress(100)
+			updateProgress?.(100)
 		}
 
-		const enrichedTracks = tracks.map((track) => {
-			const isLocal = Spicetify.URI.isLocal(track.uri)
-			const albumId = isLocal
-				? null
-				: track.albumId || track.album?.id || track.track?.album?.id
-			const trackId = isLocal
-				? null
-				: track.trackId ||
-					track.id ||
-					track.track?.id ||
-					(track.uri ? track.uri.split(':')[2] : null)
+		return tracks.map((track) => {
+			const { id: trackId, albumId, nested } = getTrackIds(track)
 			const duration =
-				track.durationMs ||
-				track.durationMilis ||
-				track.duration_ms ||
-				track.track?.duration_ms ||
-				0
+				firstNonempty(
+					track.durationMs,
+					track.durationMilis,
+					track.duration_ms,
+					nested?.duration_ms
+				) ?? 0
 
-			if (!trackId || isLocal) {
+			if (!trackId) {
 				return {
 					...track,
-					playCount: 'N/A',
-					trackNumber: track.trackNumber || track.track_number || 0,
-					discNumber: track.discNumber || track.disc_number || 1,
-					songTitle: track.name || track.songTitle || 'Unknown Title',
+					playCount: 'N/A' as const,
+					trackNumber:
+						firstNonempty(track.trackNumber, track.track_number) ?? 0,
+					discNumber: firstNonempty(track.discNumber, track.disc_number) ?? 1,
+					songTitle:
+						firstNonempty(track.name, track.songTitle) ?? 'Unknown Title',
 					trackId: trackId,
 					albumId: albumId,
 					durationMs: duration,
-					uri: track.uri || (trackId ? `spotify:track:${trackId}` : undefined),
+					uri: firstNonempty(track.uri),
 				}
 			}
 
-			const playCount = playCountMap.has(trackId)
-				? playCountMap.get(trackId)
-				: 'N/A'
+			const playCount = playCountMap.get(trackId) ?? 'N/A'
 
 			const enrichedData = {
-				trackNumber: track.trackNumber || track.track_number || 0,
-				discNumber: track.discNumber || track.disc_number || 1,
-				songTitle: track.songTitle || track.name,
+				trackNumber: firstNonempty(track.trackNumber, track.track_number) ?? 0,
+				discNumber: firstNonempty(track.discNumber, track.disc_number) ?? 1,
+				songTitle: firstNonempty(track.songTitle) ?? track.name,
 				albumName:
-					track.albumName ||
-					track.album?.name ||
-					track.track?.album?.name ||
-					'Unknown Album',
+					firstNonempty(
+						track.albumName,
+						track.album?.name,
+						nested?.album?.name
+					) ?? 'Unknown Album',
 				trackId: trackId,
 				albumId: albumId,
 				durationMs: duration,
 				playcount: playCount,
 				playCount: playCount,
-				uri: track.uri || `spotify:track:${trackId}`,
-				artistName: track.artistName || track.artists?.[0]?.name,
+				uri: firstNonempty(track.uri) ?? `spotify:track:${trackId}`,
+				artistName: firstNonempty(track.artistName) ?? track.artists?.[0]?.name,
 				allArtists:
-					track.allArtists || track.artists?.map((a) => a.name).join(', '),
+					firstNonempty(track.allArtists) ??
+					track.artists?.map((a) => a.name).join(', '),
 			}
 
 			return { ...track, ...enrichedData }
 		})
-
-		return enrichedTracks
 	}
 
 	return {

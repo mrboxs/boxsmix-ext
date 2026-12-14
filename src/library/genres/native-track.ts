@@ -3,6 +3,7 @@ import { fetchMetadataWithTimeout } from '../effects.ts'
 import type {
 	MetadataClient,
 	MetadataEntityExtension,
+	MetadataResponse,
 } from '../../spotify/metadata/types.ts'
 
 type TrackGenreConcept = {
@@ -13,6 +14,7 @@ type TrackGenreConcept = {
 
 export const SPOTIFY_TRACK_GENRE_MIN_SCORE = 0.05
 
+const TRACK_GENRE_EXTENSION_KIND = 6
 const nativeConceptTextDecoder = new TextDecoder()
 
 function parseNativeTrackConceptsBuffer(rawBytes: unknown) {
@@ -52,7 +54,7 @@ function parseNativeTrackConceptsBuffer(rawBytes: unknown) {
 			const end = pos + msgLen
 			let conceptName = ''
 			let score = 0.5
-			const categories = []
+			const categories: Array<number> = []
 
 			while (pos < end) {
 				const subTagBig = readVarint(end)
@@ -178,15 +180,22 @@ function parseNativeTrackConceptsBuffer(rawBytes: unknown) {
 			})
 		} else {
 			if (r.score > prev.score) prev.score = r.score
-			if (r.categories?.length) {
-				for (const cid of r.categories) {
-					if (!prev.categories.includes(cid)) prev.categories.push(cid)
-				}
+			for (const cid of r.categories) {
+				if (!prev.categories.includes(cid)) prev.categories.push(cid)
 			}
 		}
 	})
 
-	return Array.from(uniqueMap.values()).sort((a, b) => b.score - a.score)
+	return Array.from(uniqueMap.values()).toSorted((a, b) => b.score - a.score)
+}
+
+function readTrackGenreEntities(response: MetadataResponse | null | undefined) {
+	const extensions = response?.extension
+	return (
+		extensions?.find(
+			(entry) => entry.extensionKind === TRACK_GENRE_EXTENSION_KIND
+		) ?? extensions?.[0]
+	)?.entityExtension
 }
 
 export function readNativeTrackGenres(
@@ -218,9 +227,8 @@ export function createNativeTrackGenres(
 	) => {
 		nativeSpotifyTrackGenreCache.set(uri, val)
 		if (nativeSpotifyTrackGenreCache.size > 5000) {
-			nativeSpotifyTrackGenreCache.delete(
-				nativeSpotifyTrackGenreCache.keys().next().value
-			)
+			const oldest = nativeSpotifyTrackGenreCache.keys().next()
+			if (!oldest.done) nativeSpotifyTrackGenreCache.delete(oldest.value)
 		}
 	}
 
@@ -238,16 +246,21 @@ export function createNativeTrackGenres(
 
 				const response = await fetchMetadataWithTimeout(
 					client,
-					{ extensionQuery: [{ extensionKind: 6, entityUri: [trackUri] }] },
+					{
+						extensionQuery: [
+							{
+								extensionKind: TRACK_GENRE_EXTENSION_KIND,
+								entityUri: [trackUri],
+							},
+						],
+					},
 					15000
 				)
 
-				const ext =
-					response?.extension?.find((e) => e.extensionKind === 6) ||
-					response?.extension?.[0]
+				const entities = readTrackGenreEntities(response)
 				const item =
-					ext?.entityExtension?.find((e) => e.entityUri === trackUri) ||
-					ext?.entityExtension?.[0]
+					entities?.find((entry) => entry.entityUri === trackUri) ??
+					entities?.[0]
 				const parsed = readNativeTrackGenres(item)
 				if (!parsed) return []
 				setNativeTrackGenreCache(trackUri, parsed)
@@ -270,20 +283,22 @@ export function createNativeTrackGenres(
 	}
 
 	async function fetchNativeSpotifyTrackGenresBatch(
-		trackUris: ReadonlyArray<string>
+		trackUris: ReadonlyArray<string | null | undefined> | null | undefined
 	) {
 		const finalMap = new Map<string, Array<TrackGenreConcept>>()
-		if (!trackUris || trackUris.length === 0) return finalMap
+		if (!trackUris?.length) return finalMap
 
 		try {
 			const validUris = [
 				...new Set(
-					trackUris.filter((uri) => uri && uri.startsWith('spotify:track:'))
+					trackUris.filter((uri): uri is string =>
+						uri ? uri.startsWith('spotify:track:') : false
+					)
 				),
 			]
 			if (validUris.length === 0) return finalMap
 
-			const missingUris = []
+			const missingUris: Array<string> = []
 			for (const uri of validUris) {
 				const cached = nativeSpotifyTrackGenreCache.get(uri)
 				if (cached) {
@@ -303,21 +318,20 @@ export function createNativeTrackGenres(
 
 				try {
 					const response = await fetchMetadataWithTimeout(client, {
-						extensionQuery: [{ extensionKind: 6, entityUri: batch }],
+						extensionQuery: [
+							{ extensionKind: TRACK_GENRE_EXTENSION_KIND, entityUri: batch },
+						],
 					})
 
-					const ext =
-						response?.extension?.find((e) => e.extensionKind === 6) ||
-						response?.extension?.[0]
-					if (ext?.entityExtension) {
-						ext.entityExtension.forEach((item) => {
+					readTrackGenreEntities(response)?.forEach(
+						(item: MetadataEntityExtension | null | undefined) => {
 							if (!item?.entityUri) return
 							const parsed = readNativeTrackGenres(item)
 							if (!parsed) return
 							finalMap.set(item.entityUri, parsed)
 							setNativeTrackGenreCache(item.entityUri, parsed)
-						})
-					}
+						}
+					)
 				} catch (batchError) {
 					console.warn(
 						`[BoxsMix] Failed to fetch Native Spotify Track Genres Batch for slice ${i}-${i + BATCH_SIZE}:`,

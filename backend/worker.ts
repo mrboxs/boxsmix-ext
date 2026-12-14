@@ -1,11 +1,10 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import type { BackendEnv } from './bindings.ts'
-import { retryAttachmentCleanup } from './chat/attachments.ts'
-import { chat } from './chat/index.ts'
 import { metadata } from './genres.ts'
 import { attempt, HttpError, json, rateLimit } from './http.ts'
 import { providers } from './providers.ts'
+import { updates } from './updates.ts'
 
 function route(request: Request, env: BackendEnv) {
 	return Effect.gen(function* () {
@@ -14,8 +13,15 @@ function route(request: Request, env: BackendEnv) {
 		if (request.method === 'GET' && url.pathname === '/health') {
 			return json({ service: 'boxsmix-api' })
 		}
-		if (url.pathname.startsWith('/chat/')) {
-			return yield* attempt(() => chat(request, env, url))
+		if (
+			url.pathname === '/updates/latest' ||
+			url.pathname === '/updates/history'
+		) {
+			if (request.method !== 'GET') {
+				return json({ error: 'Method not allowed' }, 405)
+			}
+			const feed = url.pathname === '/updates/latest' ? 'latest' : 'history'
+			return yield* attempt(() => updates(env.DB, feed))
 		}
 		if (url.pathname.startsWith('/metadata/')) {
 			const path = url.pathname.slice('/metadata'.length)
@@ -80,11 +86,8 @@ export default {
 		const headers = new Headers(response.headers)
 		headers.set('Access-Control-Allow-Origin', '*')
 		headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-		headers.set(
-			'Access-Control-Allow-Headers',
-			'Content-Type, Authorization, If-None-Match'
-		)
-		headers.set('Access-Control-Expose-Headers', 'ETag, Retry-After')
+		headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+		headers.set('Access-Control-Expose-Headers', 'Retry-After, X-Boxsmix-Stale')
 		if (response.status === 429 && !headers.has('Retry-After')) {
 			headers.set('Retry-After', '60')
 		}
@@ -92,19 +95,9 @@ export default {
 		headers.set('Cache-Control', 'no-store')
 		return new Response(response.body, { status: response.status, headers })
 	},
-	scheduled(_event: unknown, env: BackendEnv) {
-		return Effect.runPromise(
-			Effect.all(
-				[
-					attempt(() =>
-						env.DB.prepare(
-							'DELETE FROM rate_limits WHERE window < unixepoch() / 60 - 120'
-						).run()
-					),
-					attempt(() => retryAttachmentCleanup(env)),
-				],
-				{ concurrency: 2, discard: true }
-			)
-		)
+	async scheduled(_event: unknown, env: BackendEnv) {
+		await env.DB.prepare(
+			'DELETE FROM rate_limits WHERE window < unixepoch() / 60 - 120'
+		).run()
 	},
 }

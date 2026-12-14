@@ -1,24 +1,20 @@
 import type { SortTrack } from '../models.ts'
 import { firstNonempty } from '../track-format.ts'
 
-export type ArtistTrack = Omit<
-	SortTrack,
-	'track' | 'releaseDate' | 'artistUris'
-> & {
+export type ArtistTrack = Omit<SortTrack, 'track' | 'artistUris'> & {
 	artistUris?: Array<string | null | undefined>
 	durationMilis?: number
-	releaseDate?: string | number | null
 	trueAlbumName?: string
 	_isAppearsOn?: boolean
 	track?: {
 		album?: {
-			id?: string
+			id?: string | null
 			name?: string
 			album_type?: string
-			images?: Array<{ url: string }>
+			images?: Array<{ url?: string | null }>
 		}
 		id?: string
-		artists?: Array<{ id?: string; uri?: string; name: string }>
+		artists?: Array<{ id?: string | null; uri?: string | null; name?: string }>
 		duration_ms?: number
 		explicit?: boolean
 	}
@@ -141,7 +137,12 @@ export async function prepareArtistTracks(
 	return unique
 }
 
-function isCompilation(track: ArtistTrack, type: string) {
+export type TrackVersionDetails = Pick<
+	ArtistTrack,
+	'albumType' | 'album_type' | 'albumName' | 'allArtists' | '_isAppearsOn'
+> & { track?: { album?: { name?: string } | null } | null }
+
+function isCompilation(track: TrackVersionDetails, type: string) {
 	return (
 		type === 'compilation' ||
 		type === 'appears_on' ||
@@ -151,8 +152,8 @@ function isCompilation(track: ArtistTrack, type: string) {
 }
 
 export function keepsArtistVersions(
-	candidate: ArtistTrack,
-	existing: ArtistTrack,
+	candidate: TrackVersionDetails,
+	existing: TrackVersionDetails,
 	mode: string
 ) {
 	if (
@@ -162,7 +163,7 @@ export function keepsArtistVersions(
 	) {
 		return false
 	}
-	const albumType = (track: ArtistTrack) =>
+	const albumType = (track: TrackVersionDetails) =>
 		(firstNonempty(track.album_type, track.albumType) ?? 'album').toLowerCase()
 	const candidateType = albumType(candidate)
 	const existingType = albumType(existing)
@@ -176,7 +177,7 @@ export function keepsArtistVersions(
 	if (mode === 'single_and_album') {
 		return (candidateType === 'album') !== (existingType === 'album')
 	}
-	const name = (track: ArtistTrack) =>
+	const name = (track: TrackVersionDetails) =>
 		(firstNonempty(track.albumName, track.track?.album?.name) ?? '')
 			.toLowerCase()
 			.trim()
