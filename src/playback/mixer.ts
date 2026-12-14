@@ -89,8 +89,10 @@ const clamp = (value: number, min: number, max: number) =>
 	Math.min(max, Math.max(min, value))
 const isTrack = (track?: Track): track is Track =>
 	typeof track?.uri === 'string' && track.uri.startsWith('spotify:track:')
-const mixable = (track?: Track): track is Track =>
-	isTrack(track) && (!track.provider || track.provider === 'context')
+const contextTrack = (track: Track) =>
+	!track.provider || track.provider === 'context'
+const dynamicTrack = (track: Track) =>
+	track.provider === 'queue' || track.provider === 'autoplay'
 const spotifyPlaylistMix = (current: PlaybackState | null | undefined) => {
 	const metadata = current?.context?.metadata
 	return metadata?.mix === 'true' || metadata?.['mix-type'] === 'only-auto'
@@ -304,6 +306,20 @@ export function createMixer(spicetify: ReadySpicetify) {
 		return settings.engine === 'native' || (!isFree() && !nativeState.broken)
 	}
 
+	function canRestoreQueue() {
+		return Boolean(player.skipTo && player.canSendSignal?.(STOP_PREVIEW))
+	}
+
+	function mixable(track?: Track): track is Track {
+		return (
+			isTrack(track) &&
+			(contextTrack(track) ||
+				(canRestoreQueue() &&
+					((track.provider === 'queue' && settings.manualQueue) ||
+						(track.provider === 'autoplay' && settings.autoplay))))
+		)
+	}
+
 	function allowsFade() {
 		return (
 			settings.engine !== 'native' && (!useNative() || settings.fallbackFade)
@@ -399,6 +415,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			from?.uid,
 			to?.uri,
 			to?.uid,
+			to?.provider,
 			toIdx,
 			repeat === 2,
 		])
@@ -463,11 +480,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 			return void (lastReason = `Skipping this mix. ${to.name ?? 'The next song'} plays normally.`)
 		}
 
-		const native = inSession || (useNative() && mixable(to))
+		const native = useNative() && (Boolean(localMix) || mixable(to))
 		const canFade = !inSession && allowsFade()
 		if (!native && !canFade) {
 			lastReason = hasNative
-				? 'The next song is from your queue'
+				? 'Beat-match is off for this queue source'
 				: 'Beat-match unavailable in this Spotify build'
 			return
 		}
@@ -1192,7 +1209,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 	}
 
-	function queueFromPreview(queue: PlayerQueue | null) {
+	function queueFromPreview(queue: PlayerQueue | null, sync = false) {
 		const item = queue?.current
 		const missed = latePreview?.session
 		const active = session ?? (ownsPreview(missed) ? missed : undefined)
@@ -1206,15 +1223,67 @@ export function createMixer(spicetify: ReadySpicetify) {
 				? currentTrack(active, item)
 				: undefined
 		if (!playing) return queue
-		// Spotify puts the original current track back in Next from during preview.
-		const index = queue.nextUp.findIndex((track) => sameTrack(track, playing))
-		return index === -1
-			? queue
-			: {
-					...queue,
-					current: rolledBack ? queue.nextUp[index] : item,
-					nextUp: queue.nextUp.slice(index + 1),
-				}
+		// A preview suspends the original queue. Exclude rows already heard,
+		// keeping distinct occurrences of the same song by their Spotify UID.
+		const index = active.queue.indexOf(playing)
+		const played = active.queue.slice(0, index + 1)
+		// Spotify Desktop flattens queued and Autoplay rows into context rows
+		// during preview. Newly added manual rows retain their q-prefixed UID.
+		const sources = new Map(
+			active.queue.filter(dynamicTrack).map((row) => [row.uid, row])
+		)
+		const queued = [...(queue.queued ?? [])]
+		const context: Array<Track> = []
+		for (const row of queue.nextUp) {
+			const known = row.uid ? sources.get(row.uid) : undefined
+			const provider =
+				known && sameTrack(known, row)
+					? known.provider
+					: row.uid && /^q[0-9a-f]{16}$/.test(row.uid)
+						? 'queue'
+						: row.provider
+			const restored = provider === row.provider ? row : { ...row, provider }
+			if (provider === 'queue') queued.push(restored)
+			else context.push(restored)
+		}
+		const anchor = played.findLast((track) => track.provider !== 'queue')
+		const offset = anchor
+			? context.findIndex((track) => sameTrack(track, anchor))
+			: -1
+		const nextUp = context.slice(offset + 1)
+		const remaining = queued.filter(
+			(track) => !played.some((row) => sameTrack(row, track))
+		)
+		if (
+			sync &&
+			active === session &&
+			!localMix &&
+			!handingBack &&
+			!rolledBack &&
+			(offset >= 0 || playing.provider === 'queue')
+		) {
+			const locked = active.pendingIndex ?? index
+			const pending = active.queue[locked]
+			const tail = [...remaining, ...nextUp].filter(
+				(track) => !sameTrack(track, pending)
+			)
+			const previous = active.queue.at(locked + 1)
+			const next = tail.at(0)
+			if (
+				next
+					? !sameTrack(previous, next) || previous?.provider !== next.provider
+					: previous
+			) {
+				replan()
+			}
+			active.queue.splice(locked + 1, Infinity, ...tail.slice(0, 150))
+		}
+		return {
+			...queue,
+			current: rolledBack ? playing : item,
+			...(queue.queued || remaining.length > 0 ? { queued: remaining } : {}),
+			nextUp,
+		}
 	}
 
 	function isChainRollback(active: Session, item: Track | undefined) {
@@ -1252,7 +1321,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			item?.metadata?.is_transition_preview === 'true'
 		) {
 			const row = currentTrack(session, item)
-			if (mixable(row)) {
+			if (isTrack(row) && contextTrack(row)) {
 				return {
 					...current,
 					context: { ...current.context, uri: context },
@@ -1407,6 +1476,15 @@ export function createMixer(spicetify: ReadySpicetify) {
 	) {
 		if (busy || !session) return Promise.resolve('busy' as const)
 		const { context, playlistView } = session
+		const played = session.queue.slice(
+			0,
+			session.queue.findIndex((row) => sameTrack(row, target))
+		)
+		const restoreDynamic = played.some(dynamicTrack) || dynamicTrack(target)
+		// Spotify tracks the playlist cursor independently of the manual queue.
+		const cursor = played.findLast(
+			(row) => (row.provider === 'queue') !== (target.provider === 'queue')
+		)
 		const beforeHandoff = state()
 		const wasPaused = isChainRollback(session, beforeHandoff?.item)
 			? session.chainFrom?.isPaused
@@ -1426,7 +1504,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		return Effect.runPromise(
 			Effect.gen(function* () {
 				const restoreQueue = Effect.gen(function* () {
-					if (!player.skipTo || !player.canSendSignal?.(STOP_PREVIEW)) {
+					if (!canRestoreQueue()) {
 						return false
 					}
 					yield* spotifyCall(() => player.sendSignal(STOP_PREVIEW, 'true'))
@@ -1435,32 +1513,47 @@ export function createMixer(spicetify: ReadySpicetify) {
 					)
 					if (!restored) return false
 					if (!sameTrack(restored.item, target)) {
-						if (
-							!restored.nextItems?.some((track) => sameTrack(track, target))
-						) {
+						const advance =
+							cursor && !sameTrack(restored.item, cursor) ? cursor : undefined
+						const upcoming = [...(restored.nextItems ?? [])]
+						const contains = (row: Track) =>
+							upcoming.some((track) => sameTrack(track, row))
+						if (!contains(target) || (advance && !contains(advance))) {
 							const queue = yield* spotifyCall(() => original.queue?.())
 							if (
-								!restored.item ||
-								!sameTrack(queue?.current ?? undefined, restored.item) ||
-								!queue?.nextUp?.some((track) => sameTrack(track, target))
+								restored.item &&
+								sameTrack(queue?.current ?? undefined, restored.item)
 							) {
-								return false
+								upcoming.push(
+									...(queue?.queued ?? []),
+									...(queue?.nextUp ?? [])
+								)
 							}
 						}
+						if (!contains(target)) return false
+						if (advance && contains(advance)) {
+							yield* spotifyCall(() => player.skipTo?.(advance))
+							const moved = yield* waitForPlayback((current) =>
+								sameTrack(current.item, advance)
+							)
+							if (!moved) return false
+						}
 						yield* spotifyCall(() => player.skipTo?.(target))
-						const arrived = yield* waitForPlayback((current) =>
-							sameTrack(current.item, target)
-						)
-						if (!arrived) return false
 					}
+					const arrived = yield* waitForPlayback(
+						(current) => !current.isBuffering && sameTrack(current.item, target)
+					)
+					if (!arrived) return false
 					if (requireSeek) yield* spotifyCall(seek)
 					return true
 				})
 				let needsSeek = !requireSeek
 				if (
-					direct ||
+					(direct && !restoreDynamic) ||
 					!(yield* restoreQueue.pipe(Effect.orElseSucceed(() => false)))
 				) {
+					// Manual and Autoplay rows cannot be reopened as playlist rows.
+					if (dynamicTrack(target)) return 'failed' as const
 					yield* spotifyCall(() =>
 						resumePlaylistRow(player, context, target, seekTo, playlistView)
 					)
@@ -1634,7 +1727,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 						return emit.call(
 							this,
 							type,
-							queueFromPreview(event as PlayerQueue),
+							queueFromPreview(event as PlayerQueue, settings.replanQueue),
 							...args
 						)
 					}
@@ -1777,7 +1870,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 		if (active.pendingIndex !== null) return
 
-		const next = active.queue[active.index + 1]
+		const next = active.queue.at(active.index + 1)
 		const native = useNative()
 		const progress = position(current)
 		if (settings.enabled && !native) {
@@ -1786,6 +1879,26 @@ export function createMixer(spicetify: ReadySpicetify) {
 			return
 		}
 		if (native) ensurePlan(from, next, active.index + 1, current, true)
+		// Smooth fade and Spotify Autoplay need the real queue after the overlap.
+		if (
+			!localMix &&
+			!planning &&
+			!plan &&
+			!current.isPaused &&
+			!current.isBuffering &&
+			((isTrack(next) &&
+				(dynamicTrack(next) || dynamicTrack(from)) &&
+				allowsFade() &&
+				!skippedKey) ||
+				(!next && dynamicTrack(from))) &&
+			progress >=
+				(active.plan.overlap.startBMs ?? 0) +
+					(active.plan.overlap.durationMs ?? 0) *
+						(active.plan.overlap.speedB ?? 1)
+		) {
+			void handBack(from, progress)
+			return
+		}
 		if (
 			settings.enabled &&
 			native &&
@@ -1899,7 +2012,13 @@ export function createMixer(spicetify: ReadySpicetify) {
 		settings[key] = value
 		storage.save('v2', settings)
 		if (key === 'enabled' && !value) endFade('cancel')
-		if (key === 'beatOnly' || key === 'smartEntry' || key === 'fallbackFade') {
+		if (
+			key === 'beatOnly' ||
+			key === 'smartEntry' ||
+			key === 'fallbackFade' ||
+			key === 'manualQueue' ||
+			key === 'autoplay'
+		) {
 			replan()
 		}
 	}

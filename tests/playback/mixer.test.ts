@@ -533,6 +533,192 @@ test('uses the Spotify snackbar when the Spicetify notification helper is unavai
 	)
 })
 
+test.each([
+	['queue', 'manualQueue'],
+	['autoplay', 'autoplay'],
+] as const)(
+	'plans native %s mixes, respecting the source switch and Auto fallback',
+	async (provider, setting) => {
+		const app = setup()
+		const next = { ...tracks[1], provider }
+		app.at(0, 1000, { nextItems: [next] })
+		await advance()
+		expect(app.mixer.plan?.mode).toBe('fade')
+		app.player.skipTo = vi.fn()
+		app.player.canSendSignal = () => true
+		app.mixer.setEngine('auto')
+		await advance()
+		expect(app.mixer.plan?.mode).toBe('native')
+		app.mixer.setToggle(setting, false)
+		await advance()
+		expect(app.mixer.plan?.mode).toBe('fade')
+		app.mixer.setEngine('native')
+		await advance()
+		expect(app.mixer.plan).toBeNull()
+		app.at(0, 1000)
+		await advance()
+		expect(app.mixer.plan?.mode).toBe('native')
+	}
+)
+
+test('replans a live manual queue by occurrence and resumes the playlist after the queued songs', async () => {
+	const app = setup()
+	app.player.skipTo = vi.fn()
+	app.player.canSendSignal = () => true
+	const first = { ...tracks[1], provider: 'queue', uid: 'q1' }
+	const second = { ...tracks[2], provider: 'queue', uid: 'q2' }
+	const duplicate = { ...first, uid: 'q3' }
+	const nextItems = [first, second, ...tracks.slice(1)]
+	app.at(0, 88000, { nextItems })
+	await advance()
+	app.at(0, 88500, { nextItems })
+	await advance()
+	const item = { ...first, provider: 'automix/preview', uid: 'preview' }
+	app.at(1, 3000, { item })
+	await advance(1600)
+	const update = (queued: Array<Track>) =>
+		app.events.emit('queue_update', { current: item, queued, nextUp: tracks })
+	update([first, second, duplicate])
+	await advance()
+	expect(app.mixer.plan?.to.uid).toBe(second.uid)
+	expect(app.emit).toHaveBeenLastCalledWith('queue_update', {
+		current: item,
+		queued: [second, duplicate],
+		nextUp: tracks.slice(1),
+	})
+	const added = { ...duplicate, uid: 'q0123456789abcdef', provider: 'context' }
+	app.events.emit('queue_update', {
+		current: item,
+		queued: [],
+		nextUp: [
+			tracks[0],
+			added,
+			{ ...first, provider: 'context' },
+			{ ...second, provider: 'context' },
+			...tracks.slice(1),
+		],
+	})
+	await advance()
+	expect(app.mixer.upNext()).toMatchObject({
+		uid: added.uid,
+		provider: 'queue',
+	})
+	expect(app.mixer.session?.queue[3]).toMatchObject(second)
+	app.events.emit('queue_update', {
+		current: item,
+		queued: [],
+		nextUp: [tracks[0]],
+	})
+	await advance()
+	expect(app.mixer.upNext()).toBeUndefined()
+	expect(app.mixer.plan).toBeNull()
+	update([first, duplicate, second])
+	await advance()
+	expect(app.mixer.upNext()?.uid).toBe(duplicate.uid)
+	expect(app.mixer.plan).toBeNull()
+	update([first, second])
+	await advance()
+	expect(app.mixer.plan?.mode).toBe('native')
+	app.at(1, 88500, { item })
+	await advance()
+	app.at(2, 3000, {
+		item: { ...second, provider: 'automix/preview', uid: 'preview2' },
+	})
+	await advance(1600)
+	expect(app.mixer.plan?.to).toMatchObject(tracks[1])
+	expect(app.mixer.plan?.mode).toBe('native')
+
+	// The player state shows B, but the full queue still contains the heard rows.
+	const skipTo = vi.fn((row: Track) => app.at(1, 0, { item: row }))
+	app.player.skipTo = skipTo
+	app.sendSignal.mockImplementationOnce(() => {
+		app.stopPreview()
+		app.at(0, 0)
+	})
+	app.getQueue.mockReturnValue({
+		current: tracks[0],
+		queued: [first, second],
+		nextUp: tracks.slice(1),
+	})
+	const handoff = app.player.skipToNext()
+	await advance(300)
+	await handoff
+	expect(skipTo.mock.calls.map(([row]) => row.uid)).toEqual([
+		second.uid,
+		tracks[1].uid,
+	])
+	expect(app.mixer.upNext()).toEqual(tracks[2])
+})
+
+test('advances the suspended playlist before handing off to a newly queued song', async () => {
+	const app = setup()
+	const target = { uri: 'spotify:track:q', uid: 'q', provider: 'queue' }
+	app.player.canSendSignal = () => true
+	app.seekTo.mockReturnValue(undefined)
+	let cursor = 0
+	const skipTo = vi.fn((row: Track) => {
+		if (row.uid === tracks[1].uid) cursor = 1
+		app.at(cursor, 0, { item: row, nextItems: tracks.slice(cursor + 1) })
+	})
+	app.player.skipTo = skipTo
+	await advance()
+	app.at(0, 88500)
+	await advance()
+	const item = { ...tracks[1], provider: 'automix/preview' }
+	app.at(1, 3000, { item })
+	await advance(1600)
+	app.events.emit('queue_update', {
+		current: item,
+		queued: [target],
+		nextUp: tracks,
+	})
+	app.sendSignal.mockImplementationOnce(() => {
+		app.stopPreview()
+		app.at(0, 0, { nextItems: [target, ...tracks.slice(1)] })
+	})
+	const next = app.player.skipToNext()
+	await advance(300)
+	await next
+	expect(app.player.getState()?.item).toMatchObject(target)
+	expect(app.mixer.upNext()).toEqual(tracks[2])
+})
+
+test('seeking on a queued preview consumes the real queue row without reopening the playlist', async () => {
+	const app = setup()
+	const target = { ...tracks[1], provider: 'queue', uid: 'queued-b' }
+	app.player.canSendSignal = () => true
+	const skipTo = vi.fn(() => {
+		app.at(1, 0, { item: target, isBuffering: true })
+		setTimeout(() => app.at(1, 0, { item: target }), 200)
+	})
+	app.player.skipTo = skipTo
+	app.at(0, 88000, { nextItems: [target] })
+	await advance()
+	app.at(0, 88500, { nextItems: [target] })
+	await advance()
+	app.at(1, 3000, { item: { ...target, provider: 'automix/preview' } })
+	await advance(1600)
+	app.sendSignal.mockImplementationOnce(() => {
+		app.stopPreview()
+		app.at(0, 0, { nextItems: [] })
+	})
+	app.getQueue.mockReturnValue({
+		current: tracks[0],
+		queued: [target],
+		nextUp: [tracks[2]],
+	})
+	const seeking = app.player.seekTo(25000)
+	await advance(100)
+	expect(app.seekTo).not.toHaveBeenCalled()
+	await advance(200)
+	await seeking
+	expect(skipTo).toHaveBeenCalledWith(
+		expect.objectContaining({ uid: target.uid })
+	)
+	expect(app.seekTo).toHaveBeenCalledWith(25000)
+	expect(app.play).not.toHaveBeenCalled()
+})
+
 test('Next from shows the remaining playlist after the incoming preview track', async () => {
 	const app = setup()
 	await advance()
@@ -1044,6 +1230,9 @@ test('restores upstream defaults and persists them without clearing history', as
 		engine: 'auto',
 		fadeSec: 6,
 		smartEntry: true,
+		manualQueue: true,
+		autoplay: true,
+		replanQueue: true,
 		fallbackFade: true,
 	}
 	expect(app.mixer.hasCustomSettings).toBe(false)
