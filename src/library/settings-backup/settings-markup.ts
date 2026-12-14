@@ -361,6 +361,16 @@ export function renderSettingsMarkup(
     </div>
 \x20\x20\x20\x20
     ${nowPlayingData.settingsRow()}
+    <div class="setting-row">
+        <label class="col description" for="mixNotification">Mix notification</label>
+        <div class="col action">
+            <select id="mixNotification">
+                <option value="toast">Toast</option>
+                <option value="island">Dynamic Island</option>
+                <option value="off">Off</option>
+            </select>
+        </div>
+    </div>
     <div class="setting-row" id="vinylModeSetting">
         <label class="col description" for="vinylModeToggle">Vinyl Mode</label>
         <div class="col action">

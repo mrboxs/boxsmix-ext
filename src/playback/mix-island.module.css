@@ -1,0 +1,196 @@
+.root {
+	position: fixed;
+	inset-inline: 0;
+	z-index: 1000;
+	pointer-events: none;
+	--mix: 0;
+	--point: calc(var(--mix)*100%);
+	animation: appear 0.32s ease-out both;
+}
+.ambient {
+	position: absolute;
+	inset: calc(100% - 180px) 0 auto;
+	height: 280px;
+	overflow: hidden;
+	mask-image: linear-gradient(transparent, #000 66%);
+}
+.ambient div {
+	position: absolute;
+	inset: 15% 35% -25% -5%;
+	background: #4389ed center/cover;
+	opacity: calc(0.38 - 0.33 * var(--mix));
+	filter: blur(65px) saturate(2);
+	transition: opacity 100ms linear;
+}
+.ambient div + div {
+	inset-inline: 35% -5%;
+	background-color: #ef447e;
+	opacity: calc(0.05 + 0.33 * var(--mix));
+}
+.island {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: clamp(8px, 3vw, 17px);
+	margin: 0 auto 20px;
+	width: min(440px, 94vw);
+	box-sizing: border-box;
+	padding: 14px 18px;
+	border-radius: 48px;
+	background: linear-gradient(105deg, #172538f7, #101014fc 48%, #301521fa);
+	color: #fff;
+	box-shadow:
+		inset 0 0 0 1px #ffffff26,
+		0 12px 32px #0009;
+	animation: expand 0.38s cubic-bezier(0.22, 0.85, 0.3, 1.15) both;
+}
+.deck {
+	position: relative;
+	flex: none;
+	width: clamp(46px, 13vw, 64px);
+	aspect-ratio: 4/3;
+}
+.deck > div:first-child {
+	left: 25%;
+}
+.deck:last-child > div:first-child {
+	inset-inline: 0 25%;
+}
+.cover {
+	position: relative;
+	width: 75%;
+	height: 100%;
+	border-radius: 5px;
+	background: #363640 center/cover;
+	box-shadow: 0 2px 8px #0008;
+}
+.deck:last-child .cover {
+	margin-left: auto;
+}
+.middle {
+	flex: 1;
+	min-width: 0;
+}
+.titles,
+.meta {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 16px;
+}
+.titles span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.meta {
+	font-size: 10px;
+	letter-spacing: 0.45px;
+	text-transform: uppercase;
+	color: #cdcad1;
+	white-space: nowrap;
+}
+.meta span {
+	flex: 1;
+	color: #78c8ff;
+}
+.meta span:last-child {
+	text-align: right;
+	color: #ff94bb;
+}
+.wave {
+	position: relative;
+	display: flex;
+	align-items: center;
+	height: 26px;
+	margin: 2px 0;
+	gap: clamp(1px, 0.3vw, 2px);
+	background: #101014;
+	isolation: isolate;
+}
+.wave i {
+	flex: 1;
+	background: white;
+	border-radius: 3px;
+}
+.wave::before,
+.wave::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+}
+.wave::before {
+	background: linear-gradient(
+		to right,
+		#78c8ff var(--point),
+		#ff78ac var(--point)
+	);
+	mix-blend-mode: multiply;
+	z-index: 1;
+}
+.wave::after {
+	left: var(--point);
+	width: 2px;
+	background: white;
+	box-shadow: 0 0 7px white;
+	z-index: 2;
+	transition: left 80ms linear;
+}
+.root[data-paused='true'] .deck > div:first-child {
+	animation-play-state: paused;
+}
+.leaving {
+	animation: disappear 0.28s ease-in both;
+}
+.leaving .island {
+	animation: collapse 0.28s ease-in both;
+}
+@keyframes appear {
+	from {
+		opacity: 0;
+	}
+}
+@keyframes disappear {
+	to {
+		opacity: 0;
+	}
+}
+@keyframes expand {
+	from {
+		transform: translateY(10px) scale(0.72);
+	}
+}
+@keyframes collapse {
+	to {
+		transform: translateY(10px) scale(0.72);
+	}
+}
+@media (max-width: 480px) {
+	.island {
+		padding: 10px 12px;
+	}
+	.titles {
+		font-size: 11px;
+	}
+	.meta {
+		font-size: 9px;
+		letter-spacing: 0;
+		gap: 2px;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.root,
+	.island,
+	.leaving .island {
+		animation: none;
+	}
+	.leaving {
+		opacity: 0;
+	}
+	.wave::after,
+	.ambient div {
+		transition: none;
+	}
+}

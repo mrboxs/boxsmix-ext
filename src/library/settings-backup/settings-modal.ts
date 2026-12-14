@@ -1,3 +1,4 @@
+import { notificationMode } from '../../spotify/storage.ts'
 import { CHAT_IMAGE_VIEWER_ID, syncChatSettingsFooter } from '../chat/layout.ts'
 import { DATE_ADDED_WARNING_KEYS } from '../playlist-actions/date-added.ts'
 import type { SettingsModalDependencies } from './dependencies.ts'
@@ -272,13 +273,24 @@ export function openSettingsModal(
 	genreBlacklist.bindSettings(shadowRoot)
 	nowPlayingData.bindSettings(shadowRoot)
 	const vinyl = requireControl<HTMLInputElement>(shadowRoot, '#vinylModeToggle')
-	function syncVinylToggle() {
+	const notification = requireControl<HTMLSelectElement>(
+		shadowRoot,
+		'#mixNotification'
+	)
+	notification.addEventListener('change', () =>
+		window.__boxsmix?.setNotification(notification.value)
+	)
+	function syncMixSettings() {
+		notification.disabled = !window.__boxsmix
+		if (window.__boxsmix) {
+			notification.value = notificationMode(window.__boxsmix.settings)
+		}
 		vinyl.disabled = !window.__boxsmix
 		vinyl.checked = window.__boxsmix?.settings.vinyl ?? false
 	}
-	syncVinylToggle()
+	syncMixSettings()
 	if (vinyl.disabled) {
-		window.addEventListener('boxsmix-mixer-ready', syncVinylToggle, {
+		window.addEventListener('boxsmix-mixer-ready', syncMixSettings, {
 			once: true,
 			signal,
 		})

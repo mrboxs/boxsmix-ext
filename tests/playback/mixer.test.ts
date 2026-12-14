@@ -40,12 +40,14 @@ const recipe = {
 const previewSignal = btoa(String.fromCharCode(0x08, 1, 0x28, 3, 0x30, 1))
 
 function setup({
+	island,
 	account = 'premium',
 	overlap = recipe.overlap,
 	previewWorks = true,
 	volumeDelay = 0,
 	legacy = new Map<string, string>(),
 }: {
+	island?: Parameters<ReturnType<typeof createMixer>['start']>[0]
 	account?: string
 	overlap?: Overlap
 	previewWorks?: boolean
@@ -163,7 +165,7 @@ function setup({
 		PopupModal: { display: vi.fn() },
 	}
 	const mixer = createMixer(spicetify)
-	mixer.start()
+	mixer.start(island)
 	return {
 		at,
 		mixer,
@@ -395,6 +397,24 @@ test.each([
 			expect(app.play).not.toHaveBeenCalled()
 		}
 		expect(app.player.getState()?.item).toMatchObject(tracks[2])
+	}
+)
+
+test.each([true, false])(
+	'uses the mix island when available (%s), falling back to a single toast',
+	async (available) => {
+		const island = vi.fn(() => available)
+		const app = setup({ island })
+		const toast = vi.fn()
+		app.spicetify.showNotification = toast
+		app.mixer.setNotification('island')
+		await advance()
+		app.at(0, 88500)
+		await advance()
+		app.at(0, 90000)
+		await advance()
+		expect(island).toHaveBeenCalledExactlyOnceWith(app.mixer.session?.plan)
+		expect(toast).toHaveBeenCalledTimes(available ? 0 : 1)
 	}
 )
 
@@ -1015,6 +1035,7 @@ test('restores upstream defaults and persists them without clearing history', as
 	const defaults = {
 		enabled: true,
 		notify: true,
+		island: false,
 		marker: true,
 		vinyl: false,
 		beatOnly: false,

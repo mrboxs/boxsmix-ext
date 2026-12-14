@@ -1,3 +1,5 @@
+import { createTrackMetadata } from '../spotify/track-metadata.ts'
+import { createMixIsland } from './mix-island.tsx'
 import { createMixer } from './mixer.ts'
 import type { Mixer } from './mixer.ts'
 import { mountPanel } from './panel.ts'
@@ -39,8 +41,9 @@ function initialize() {
 	}
 
 	const mixer = createMixer(spicetify)
-	mountPanel(spicetify, mixer)
-	mixer.start()
+	const lookup = createTrackMetadata(spicetify)
+	mountPanel(spicetify, mixer, lookup)
+	mixer.start(createMixIsland(spicetify, mixer, lookup))
 	window.__boxsmix = mixer
 	window.dispatchEvent(new Event('boxsmix-mixer-ready'))
 	mountPlaylistTools(spicetify, mixer)

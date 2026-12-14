@@ -6,6 +6,7 @@ export interface Track {
 	name?: string
 	duration?: number | { milliseconds: number }
 	artists?: Array<{ name?: string }>
+	album?: { uri?: string; images?: Array<{ url?: string }> }
 	provider?: string
 	metadata?: Record<string, string>
 }

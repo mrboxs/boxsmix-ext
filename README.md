@@ -15,7 +15,7 @@ Boxsmix is a Spicetify extension that mixes consecutive tracks in Spotify Deskto
 - **Smooth fade.** Fade out, advance to the next track, and fade in. Use Spotify's mix and entry points when available.
 - **DJ metadata.** Compare BPM, musical key, Camelot notation, and track genres for the current and next songs.
 - **Live mix controls.** See the next mix point on the seek bar and in the panel, jump to it with **Mix now**, or skip the transition for the current pair.
-- **History and notifications.** See the last 12 mixes and all-time totals. Enable a Spotify toast when a mix starts.
+- **History and notifications.** See the last 12 mixes and all-time totals. Choose a Spotify toast or Dynamic Island with album artwork, ambient color and live mix progress.
 
 ## Library tools
 
@@ -156,7 +156,7 @@ Repeat-one, skipped transitions, and non-song pairs play normally. A native reci
 | **The requested number of bars is unavailable** | Check the panel for the applied length. Spotify's automatic overlap is used when a fixed length cannot be applied to that pair.                                                                                            |
 | **The seek-bar marker is missing**              | Enable **Mark the next mix on the seek bar**. The marker appears once a transition is planned and hides while that transition runs.                                                                                        |
 | **Genre or key is blank**                       | Metadata coverage varies by track and Spotify build. Local files and podcast episodes have no DJ metadata in Boxsmix.                                                                                                      |
-| **Mix notifications are missing**               | Enable **Notify me when a mix starts**. Beat-match shows its toast at the overlap, after the preview has prepared the transition.                                                                                          |
+| **Mix notifications are missing**               | Set **Mix notification** to **Toast** or **Dynamic Island**. Beat-match notifications appear when the overlap starts.                                                                                                      |
 
 ### Debugging
 

@@ -1,7 +1,7 @@
 import { BOXSMIX_ICON } from '../icon.ts'
 import type { ReadySpicetify } from '../spotify/spicetify.ts'
 import type { ToggleKey } from '../spotify/storage.ts'
-import { createTrackMetadata } from '../spotify/track-metadata.ts'
+import type { createTrackMetadata } from '../spotify/track-metadata.ts'
 import { readDeck } from './dj-view.tsx'
 import { formatTime, mixAt, mixLength } from './mixer.ts'
 import type { Mixer } from './mixer.ts'
@@ -50,10 +50,14 @@ function handleDialogKeys(dialog: HTMLElement, event: KeyboardEvent) {
 	}
 }
 
-export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
+export function mountPanel(
+	spicetify: ReadySpicetify,
+	mixer: Mixer,
+	lookupMetadata: ReturnType<typeof createTrackMetadata>
+) {
 	const { settings } = mixer
 	const syncVinyl = createVinyl(spicetify, mixer)
-	const lookupMetadata = createTrackMetadata(spicetify)
+
 	let marker: HTMLDivElement | undefined
 	let positionedBar: HTMLElement | undefined
 
@@ -177,6 +181,10 @@ export function mountPanel(spicetify: ReadySpicetify, mixer: Mixer) {
 		const actions: PanelActions = {
 			setToggle(key, value) {
 				toggle(key, value)
+				refresh()
+			},
+			setNotification(mode) {
+				mixer.setNotification(mode)
 				refresh()
 			},
 			setEngine(engine) {
