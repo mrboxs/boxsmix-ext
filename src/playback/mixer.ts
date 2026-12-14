@@ -6,6 +6,7 @@ import {
 	resumePlaylistRow,
 	snapshotPlaylistView,
 } from '../spotify/playlist-host.ts'
+import { installPlayHistory } from './play-history.ts'
 import { patchStartPosition } from './preview-signal.ts'
 import type {
 	Overlap,
@@ -238,6 +239,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		PlaybackAPI: playback,
 	} = spicetify.Platform
 	const { LocalStorage, Player } = spicetify
+	const recordResume = installPlayHistory(spicetify.Platform.PlayHistoryAPI)
 	let showIsland: ((plan: Plan) => boolean) | undefined
 	function notifyMix(plan: Plan, message: string) {
 		if (!settings.notify) return
@@ -1544,6 +1546,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 			(row) => (row.provider === 'queue') !== (target.provider === 'queue')
 		)
 		const beforeHandoff = state()
+		const playing = currentTrack(session, beforeHandoff?.item)
+		if (playing && sameTrack(playing, target) && seekMs > 0) {
+			recordResume(beforeHandoff?.item, target, suspendedRow.uid)
+		}
 		const wasPaused = isChainRollback(session, beforeHandoff?.item)
 			? session.chainFrom?.isPaused
 			: beforeHandoff?.isPaused

@@ -231,7 +231,30 @@ interface ProductStateAPI {
 	productStateApi?: Pick<ProductStateAPI, 'getValues'>
 }
 
+export interface HistoryRow {
+	uri: string
+	uid?: string
+}
+
+interface HistoryClient {
+	getPlayHistory(
+		request: unknown,
+		update: (data: { tracks: Array<HistoryRow> }) => void
+	): unknown
+}
+
+export interface PlayHistory {
+	_player?: HistoryClient
+	_events?: {
+		_player?: HistoryClient
+		_subscriptions?: { update?: unknown }
+		stopListening?(): void
+		startListening?(): void
+	}
+}
+
 export interface Platform {
+	PlayHistoryAPI?: PlayHistory
 	PlayerAPI?: PlayerAPI
 	PlaylistAPI?: PlaylistAPI
 	PlaylistMixingAPI?: MixingAPI
