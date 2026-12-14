@@ -1475,7 +1475,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		{ direct = false, requireSeek = false } = {}
 	) {
 		if (busy || !session) return Promise.resolve('busy' as const)
-		const { context, playlistView } = session
+		const { context, playlistView, suspendedRow } = session
 		const played = session.queue.slice(
 			0,
 			session.queue.findIndex((row) => sameTrack(row, target))
@@ -1492,6 +1492,8 @@ export function createMixer(spicetify: ReadySpicetify) {
 		busy = true
 		handingBack = true
 		const seekTo = Math.max(0, Math.round(seekMs))
+		const autoplayAdvance =
+			direct && !requireSeek && seekTo === 0 && target.provider === 'autoplay'
 		const seek = () => original.seek.call(player, seekTo)
 		const cleanup = spotifyCall(() =>
 			mixingAPI?.cleanupTransitionPreview?.()
@@ -1507,7 +1509,26 @@ export function createMixer(spicetify: ReadySpicetify) {
 					if (!canRestoreQueue()) {
 						return false
 					}
-					yield* spotifyCall(() => player.sendSignal(STOP_PREVIEW, 'true'))
+					// Stopping the preview first briefly resumes the suspended song.
+					// Let Spotify exit it by selecting the Autoplay row directly.
+					if (autoplayAdvance && !cursor && previewActive()) {
+						const accepted = yield* spotifyCall(() =>
+							player.skipTo?.(target)
+						).pipe(
+							Effect.as(true),
+							Effect.orElseSucceed(() => false)
+						)
+						// The suspended row can briefly surface while an accepted skip settles.
+						const selected = yield* waitForPlayback(
+							(current) =>
+								sameTrack(current.item, target) ||
+								(!accepted && sameTrack(current.item, suspendedRow))
+						)
+						if (sameTrack(selected?.item, target)) return true
+					}
+					if (previewActive()) {
+						yield* spotifyCall(() => player.sendSignal(STOP_PREVIEW, 'true'))
+					}
 					const restored = yield* waitForPlayback(
 						(current) => current.context?.uri === context
 					)
@@ -1547,7 +1568,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 					if (requireSeek) yield* spotifyCall(seek)
 					return true
 				})
-				let needsSeek = !requireSeek
+				// A newly selected Autoplay row already starts at zero. Seeking it
+				// again after buffering replays the opening audio.
+				let needsSeek = !requireSeek && !autoplayAdvance
 				if (
 					(direct && !restoreDynamic) ||
 					!(yield* restoreQueue.pipe(Effect.orElseSucceed(() => false)))

@@ -841,6 +841,67 @@ test('ends a beat-match preview directly on the next row when that pair cannot b
 	expect(app.mixer.fade).toBeNull()
 })
 
+test.each(['accepted', 'delayed', 'rejected'] as const)(
+	'ends an Autoplay preview without rewinding the next song when direct skip is %s',
+	async (outcome) => {
+		const app = setup()
+		const rows = tracks.map((track) => ({ ...track, provider: 'autoplay' }))
+		app.getQueue.mockReturnValue({ current: rows[0], nextUp: rows.slice(1) })
+		app.mixer.setEngine('native')
+		app.mixer.setToggle('beatOnly', true)
+		app.mixer.setToggle('fallbackFade', false)
+		app.player.canSendSignal = () => true
+		app.getAutoTransitionForTrackPair
+			.mockResolvedValueOnce(recipe)
+			.mockResolvedValue({
+				overlap: { ...recipe.overlap, isBeatmatched: false },
+			})
+		const original = { item: rows[0], nextItems: rows.slice(1) }
+		const skipTo = vi.fn(() => {
+			if (
+				outcome !== 'accepted' &&
+				app.mixer.state()?.item?.provider === 'automix/preview'
+			) {
+				setTimeout(() => {
+					app.stopPreview()
+					app.at(0, 88500, original)
+				}, 200)
+				if (outcome === 'rejected') {
+					return Promise.reject(new Error('preview still active'))
+				}
+				setTimeout(() => app.at(2, 120, { item: rows[2] }), 450)
+				return
+			}
+			app.stopPreview()
+			app.at(2, 0, { item: rows[2], isBuffering: true })
+			setTimeout(() => app.at(2, 120, { item: rows[2] }), 250)
+		})
+		app.player.skipTo = skipTo
+		app.at(0, 88000, original)
+		await advance()
+		app.at(0, 88500, original)
+		await advance()
+		const item = { ...rows[1], provider: 'automix/preview', uid: 'preview' }
+		app.at(1, 3000, { item })
+		await advance(1600)
+		expect(app.mixer.reason).toBe('Spotify could not beat-match this pair')
+		app.at(1, 119700, { item })
+		await advance(1800)
+		expect(app.sendSignal).not.toHaveBeenCalledWith(
+			'stop-automix-preview',
+			'true'
+		)
+		expect(skipTo).toHaveBeenCalledTimes(outcome === 'rejected' ? 2 : 1)
+		expect(skipTo).toHaveBeenCalledWith(
+			expect.objectContaining({ uid: rows[2].uid })
+		)
+		expect(app.seekTo).not.toHaveBeenCalled()
+		expect(app.play).not.toHaveBeenCalled()
+		expect(app.mixer.session).toBeNull()
+		expect(app.mixer.state()?.item).toEqual(rows[2])
+	}
+)
+
 test('Next resumes the original queue without replaying the playlist', async () => {
 	const app = setup()
 	app.player.canSendSignal = () => true
