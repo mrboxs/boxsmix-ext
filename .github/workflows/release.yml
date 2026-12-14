@@ -1,0 +1,93 @@
+name: Release Boxsmix
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Stable version without v, e.g. 0.1.6'
+        required: true
+        type: string
+
+concurrency:
+  group: boxsmix-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VP_GIT_HOOKS: '0'
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: master
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26.12.1'
+      - name: Prepare the version or resume the tagged release
+        run: |
+          current=$(node -p 'require("./package.json").version')
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
+          if git rev-parse --verify --quiet "refs/tags/v$VERSION" >/dev/null; then
+            test "$VERSION" = "$current"
+            test "$(git rev-list -1 "refs/tags/v$VERSION")" = "$(git rev-parse HEAD)"
+          else
+            test "$current" != "$VERSION"
+            printf '%s\n' "$current" "$VERSION" | sort -V -C
+            sed -i "s/\"version\": \"$current\"/\"version\": \"$VERSION\"/" package.json
+            test "$(node -p 'require("./package.json").version')" = "$VERSION"
+          fi
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - run: bun run test --run
+      - name: Build once for both channels
+        env:
+          BOXSMIX_API_URL: https://boxsmix-api.isntboxs.workers.dev
+        run: bun run build
+      - name: Publish the bundle and tag together
+        run: |
+          if git rev-parse --verify --quiet "refs/tags/v$VERSION" >/dev/null; then
+            git diff --exit-code --stat HEAD -- package.json dist/boxsmix.js
+          else
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add -- package.json dist/boxsmix.js
+            git commit -m "Release Boxsmix v$VERSION"
+            git tag "v$VERSION"
+            git push --atomic origin HEAD:refs/heads/master "refs/tags/v$VERSION"
+          fi
+      - name: Publish and verify the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$VERSION"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" dist/boxsmix.js --verify-tag --generate-notes --latest
+          fi
+          test "$(gh release view "$tag" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')" = false
+          gh release download "$tag" --pattern boxsmix.js --dir "$RUNNER_TEMP"
+          sha256sum dist/boxsmix.js "$RUNNER_TEMP/boxsmix.js"
+          cmp dist/boxsmix.js "$RUNNER_TEMP/boxsmix.js"
+      - name: Refresh and verify the Marketplace CDN
+        run: |
+          path="gh/$GITHUB_REPOSITORY@master/dist/boxsmix.js"
+          curl -fsS --max-time 30 "https://purge.jsdelivr.net/$path" || echo "::warning::Purge failed. Checking the CDN directly."
+          for attempt in {1..12}; do
+            if curl -fsSL --max-time 15 "https://cdn.jsdelivr.net/$path?time=$(date +%s%3N)" -o "$RUNNER_TEMP/cdn.js" &&
+              cmp -s dist/boxsmix.js "$RUNNER_TEMP/cdn.js"; then
+              sha256sum "$RUNNER_TEMP/cdn.js"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::GitHub release published, but the Marketplace copy is not verified yet."
+          exit 1

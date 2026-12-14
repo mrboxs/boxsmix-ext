@@ -73,7 +73,7 @@ export function openSettingsModal(
     `
 
 	const shadowRoot = modalContainer.attachShadow({ mode: 'open' })
-	shadowRoot.innerHTML = renderSettingsMarkup(deps, updateHistory.hasNewUpdate)
+	shadowRoot.innerHTML = renderSettingsMarkup(deps)
 
 	const closeModal = () => {
 		if (signal.aborted) return
@@ -167,16 +167,12 @@ export function openSettingsModal(
 		?.addEventListener('click', () => {
 			showBackup()
 		})
-	const versionTagBtn =
-		shadowRoot.querySelector<HTMLElement>('#boxsmixVersionTag')
-	if (versionTagBtn) {
-		versionTagBtn.addEventListener('click', () => {
-			updateHistory.markSeen()
-			const dot = shadowRoot.querySelector<HTMLElement>('#boxsmixVersionDot')
-			if (dot) dot.remove()
-			void updateHistory.show()
-		})
-	}
+	const versionTagBtn = requireControl<HTMLButtonElement>(
+		shadowRoot,
+		'#boxsmixVersionTag'
+	)
+	updateHistory.bind(versionTagBtn, signal)
+	versionTagBtn.addEventListener('click', () => void updateHistory.show())
 
 	const showShuffleContextMenuToggle = requireControl<HTMLInputElement>(
 		shadowRoot,

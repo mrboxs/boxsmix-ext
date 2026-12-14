@@ -20,7 +20,7 @@ export function createSettingsBackupFeature(deps: SettingsBackupDependencies) {
 		nowPlayingData,
 		ui,
 	} = deps
-	const updateHistory = createUpdateHistory(storage, ui.escapeHtml)
+	const updateHistory = createUpdateHistory(ui.escapeHtml)
 
 	async function hydrateSettings() {
 		try {

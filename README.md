@@ -71,9 +71,14 @@ Remove DJ Mix from **Marketplace → Installed**, or run `spicetify config exten
 
 ### Update or uninstall
 
-For Marketplace installs, manage Boxsmix under **Marketplace → Installed**.
+Open **BoxsMix Settings → Update Center** to see the installed version, check GitHub Releases and read release notes. Boxsmix checks at startup and every six hours. An available version appears on the settings button. Use **Check again** to retry after a connection error or GitHub rate limit.
 
-For manual installs, update by downloading the latest bundle and repeating the copy and apply steps. To uninstall, run:
+- **Marketplace** · Choose **Reload Spotify** after the CDN file matches the release checksum. Reloading interrupts playback. Marketplace tracks `master`, so changes merged after a stable release can keep the checksums different until the next release. Boxsmix checks again when you click reload. Reinstalling is unnecessary. To uninstall, use **Marketplace → Installed**.
+- **Manual** · Choose **Download boxsmix.js**, then repeat the [copy and apply steps](#manual-installation). The extension cannot replace a local file itself.
+
+If you have an older build without Update Center, restart Spotify for a Marketplace install or follow the manual steps above.
+
+To uninstall a manual copy, run:
 
 ```sh
 spicetify config extensions boxsmix.js-
@@ -186,6 +191,14 @@ BOXSMIX_API_URL=https://boxsmix-api.isntboxs.workers.dev vp run build
 ```
 
 Run the [BoxsMix API](backend/README.md) for chat, shared genres, sort counters, and provider integrations. Set `BOXSMIX_API_URL` when building to connect the extension to your Worker.
+
+### Publish a stable release
+
+After merging the changes into `master`, open **Actions → Release Boxsmix → Run workflow** on `master`. Enter a higher three-part version such as `0.1.6`, without the `v`. The repository must allow the workflow token to write to `master`, push tags and publish releases.
+
+The workflow updates `package.json`, checks the project, builds the production bundle and pushes the release commit and tag together. It publishes the same file to GitHub Releases, compares the downloaded asset with the build, requests a jsDelivr purge and checks the Marketplace copy. The CDN can take time to refresh.
+
+If the CDN check fails, the release may already be public. Run the workflow again with the same version while the tag still points to the tip of `master`. It reuses the release and checks the files again. If an upload left a draft, inspect and finish the draft before retrying. Never move an existing release tag.
 
 ### Source layout
 
