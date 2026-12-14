@@ -1,17 +1,9 @@
-import type {
-	D1Database,
-	D1Meta,
-	R2Bucket,
-	R2HTTPMetadata,
-	R2ObjectBody,
-} from '@cloudflare/workers-types'
+import type { D1Database, D1Meta } from '@cloudflare/workers-types'
 import type {} from 'void'
 
 declare module 'void' {
 	interface CloudBindings {
 		DB: D1Database
-		ATTACHMENTS: R2Bucket
-		CHAT_ADMIN_PASSWORD?: string
 		GENRE_WRITE_TOKEN?: string
 	}
 }
@@ -32,17 +24,5 @@ export interface Database {
 
 export interface BackendEnv {
 	DB: Database
-	ATTACHMENTS: {
-		put(
-			key: string,
-			value: Uint8Array,
-			options: { httpMetadata: R2HTTPMetadata }
-		): Promise<unknown>
-		delete(keys: Array<string>): Promise<void>
-		get(
-			key: string
-		): Promise<Pick<R2ObjectBody, 'body' | 'writeHttpMetadata'> | null>
-	}
-	CHAT_ADMIN_PASSWORD?: string
 	GENRE_WRITE_TOKEN?: string
 }

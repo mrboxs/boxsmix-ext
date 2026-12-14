@@ -252,11 +252,7 @@ export default defineConfig({
 		},
 	},
 	fmt: {
-		ignorePatterns: [
-			...ignorePatterns,
-			'src/library/chat/panel.ts',
-			'src/library/custom-filter/modal.ts',
-		],
+		ignorePatterns: [...ignorePatterns, 'src/library/custom-filter/modal.ts'],
 		endOfLine: 'lf',
 		semi: false,
 		singleQuote: true,

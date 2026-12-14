@@ -4,11 +4,7 @@ import {
 	getCamelotSortValue,
 } from '../spotify/camelot.ts'
 import type { createPlaylistContents } from '../spotify/playlist-contents.ts'
-import { boxsmixApi } from './backend.ts'
 import { createBoxsmixCache } from './cache.ts'
-import { createChatController } from './chat/controller.ts'
-import { getBoxsmixChatIdentity } from './chat/identity.ts'
-import { createAndInitializeChatPanel } from './chat/panel.ts'
 import { fastYield, wait } from './effects.ts'
 import { createCustomFilter } from './custom-filter/controller.ts'
 import type { BoxsmixHost } from '../spotify/host.ts'
@@ -87,9 +83,6 @@ import { getCleanTitle } from './metadata/track-title.ts'
 import { createTasteMatch } from './taste-match/controller.ts'
 
 export async function initializeLibrary(Spicetify: BoxsmixHost) {
-	const chatIdentity = boxsmixApi
-		? await getBoxsmixChatIdentity(boxsmixApi).catch(() => null)
-		: null
 	const spotify = readLibrarySpotify(Spicetify)
 	const { React, URI, GraphQL, Platform } = spotify
 	const { PlaylistAPI } = Platform
@@ -563,21 +556,6 @@ export async function initializeLibrary(Spicetify: BoxsmixHost) {
 		toggleContextMenuItem,
 	})
 	const { nowPlayingData, genreBlacklist, genreTags } = playback
-	const chatController = createChatController({
-		storage: localStorage,
-		createPanel: chatIdentity
-			? () =>
-					createAndInitializeChatPanel({
-						identity: chatIdentity,
-						storage: localStorage,
-						getSpotifyUser: async () =>
-							(await spotify.Platform.UserAPI.getUser()) ?? {},
-						showNotification,
-					})
-			: null,
-		showNotification,
-	})
-
 	const { handleVibeFilter, showVibeFilterModal } = createVibeFilter({
 		Spicetify,
 		artistDiscography,
@@ -699,7 +677,6 @@ export async function initializeLibrary(Spicetify: BoxsmixHost) {
 		preferences: libraryPreferences,
 		notificationHistory,
 		artistDiscography,
-		chatController,
 		dedicatedPlaylists,
 		dynamicPlaylists,
 		extraColumns,

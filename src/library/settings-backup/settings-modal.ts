@@ -1,5 +1,4 @@
 import { notificationMode } from '../../spotify/storage.ts'
-import { CHAT_IMAGE_VIEWER_ID, syncChatSettingsFooter } from '../chat/layout.ts'
 import { DATE_ADDED_WARNING_KEYS } from '../playlist-actions/date-added.ts'
 import type { SettingsModalDependencies } from './dependencies.ts'
 import { removeSettingsOverlay, requireControl } from './dialog-dom.ts'
@@ -24,7 +23,6 @@ export function openSettingsModal(
 		storage,
 		notificationHistory,
 		artistDiscography,
-		chatController,
 		extraColumns,
 		genreBlacklist,
 		genreTags,
@@ -79,28 +77,23 @@ export function openSettingsModal(
 		events.abort()
 		overlay.style.opacity = '0'
 		overlay.style.pointerEvents = 'none'
-		chatController.closeWithSettings(() => overlay.remove())
+		setTimeout(() => overlay.remove(), 200)
 	}
 
 	overlay._cleanup = () => {
 		events.abort()
-		chatController.removeImmediately()
 	}
 
 	overlay.addEventListener(
 		'click',
 		(event) => {
-			if (event.target === overlay && !chatController.hasDraft()) closeModal()
+			if (event.target === overlay) closeModal()
 		},
 		{ signal }
 	)
 
 	document.body.appendChild(overlay)
 	overlay.appendChild(modalContainer)
-
-	syncChatSettingsFooter(
-		shadowRoot.querySelector<HTMLElement>('.boxsmix-settings-footer')
-	)
 
 	const scrollContainerForTooltips = shadowRoot.querySelector<HTMLElement>(
 		'.sp-settings-main-section'
@@ -128,22 +121,11 @@ export function openSettingsModal(
 			})
 		})
 
-	const liveChatBtn = requireControl<HTMLButtonElement>(
-		shadowRoot,
-		'#liveChatBtn'
-	)
-	chatController.restore(liveChatBtn)
-
 	requestAnimationFrame(() => {
 		requestAnimationFrame(() => {
 			if (signal.aborted) return
 			overlay.style.opacity = '1'
-			chatController.reveal()
 		})
-	})
-
-	liveChatBtn.addEventListener('click', () => {
-		chatController.toggle()
 	})
 
 	ui.closeMenu()
@@ -640,7 +622,6 @@ export function openSettingsModal(
 			).some((el) => el !== modalContainer)
 			if (
 				otherModals ||
-				document.getElementById(CHAT_IMAGE_VIEWER_ID) ||
 				document.getElementById('boxsmix-extra-cols-overlay')
 			) {
 				return

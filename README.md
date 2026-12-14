@@ -190,7 +190,7 @@ Include the rebuilt `dist/boxsmix.js` in any PR that changes it. CI compares a f
 BOXSMIX_API_URL=https://boxsmix-api.isntboxs.workers.dev vp run build
 ```
 
-Run the [BoxsMix API](backend/README.md) for update checks, chat, shared genres, sort counters, and provider integrations. Set `BOXSMIX_API_URL` when building to connect the extension to your Worker.
+Run the [BoxsMix API](backend/README.md) for update checks, shared genres, sort counters, and provider integrations. Set `BOXSMIX_API_URL` when building to connect the extension to your Worker.
 
 ### Publish a stable release
 
@@ -206,7 +206,7 @@ If the CDN check fails, the release may already be public. Run the workflow agai
 - `src/playback/` contains transition playback and the DJ panel. `src/playlist/` contains playlist tools and their menu.
 - `src/spotify/` contains the Spicetify interfaces, playlist adapters, metadata codecs, and local storage.
 - `src/library/` contains library services and bundled genre data. `src/library/initialize.ts` connects the features to Spicetify, and `src/library/startup.ts` runs the startup sequence. Library playback events and queue prefetch live in `src/library/playback/`. Genre Filter, Vibe Filter, and the playlist source picker have their own folders. Shared dialogs and track previews live in `src/library/ui/`.
-- `backend/` contains the Worker, including chat routing, messages, and attachments under `backend/chat/`. The extension and Worker share metadata types under `shared/api/`.
+- `backend/` contains the Worker, including update checks, shared genres, and sort counters. The extension and Worker share metadata types under `shared/api/`.
 - `tests/` mirrors the feature folders.
 
 ## License and credits

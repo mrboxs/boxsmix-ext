@@ -120,16 +120,6 @@ export function showBackupRestoreModal({
         </div>
         <div class="sp-br-row">
           <div class="sp-br-row-info">
-            <div class="sp-br-row-title">Chat Display Name</div>
-            <div class="sp-br-row-desc">Uncheck if sharing your backup publicly.</div>
-          </div>
-          <label class="sp-br-switch">
-            <input type="checkbox" id="sp-br-credentials" aria-label="Include chat display name" checked>
-            <span class="sp-br-slider"></span>
-          </label>
-        </div>
-        <div class="sp-br-row">
-          <div class="sp-br-row-info">
             <div class="sp-br-row-title">Dynamic Jobs &amp; Playlist Links</div>
             <div class="sp-br-row-desc">Dynamic Playlist jobs &amp; schedules, Dedicated Playlist links, and Artist Discography playlist mappings.</div>
           </div>
@@ -170,15 +160,10 @@ export function showBackupRestoreModal({
 		requireControl(shadowRoot, '#sp-br-close')
 	)
 	const presets = requireControl<HTMLInputElement>(shadowRoot, '#sp-br-presets')
-	const credentials = requireControl<HTMLInputElement>(
-		shadowRoot,
-		'#sp-br-credentials'
-	)
 	const jobs = requireControl<HTMLInputElement>(shadowRoot, '#sp-br-jobs')
 	const history = requireControl<HTMLInputElement>(shadowRoot, '#sp-br-history')
 	const getSelectedOptions = () => ({
 		includePresets: presets.checked,
-		includeCredentials: credentials.checked,
 		includeJobs: jobs.checked,
 		includeHistory: history.checked,
 	})

@@ -3,8 +3,6 @@ import {
 	ARTIST_DISCOGRAPHY_SETTINGS_KEYS,
 	DEFAULT_ARTIST_DISCOGRAPHY_STORAGE_VALUES,
 } from '../artist-discography/settings.ts'
-import { STORAGE_KEY_CHAT_PANEL_VISIBLE } from '../chat/controller.ts'
-import { STORAGE_KEY_CHAT_CUSTOM_NAME } from '../chat/identity.ts'
 import {
 	STORAGE_KEY_CF_KEY_MODE,
 	STORAGE_KEY_CF_RELEASE_DATE_FORMAT,
@@ -81,7 +79,6 @@ import {
 const BACKUP_CATEGORY_KEYS = {
 	core: [
 		...GENRE_TAG_SETTINGS_KEYS,
-		STORAGE_KEY_CHAT_PANEL_VISIBLE,
 		...ARTIST_DISCOGRAPHY_SETTINGS_KEYS,
 		preferences.showShuffleContextMenu.key,
 		STORAGE_KEY_GENRE_FILTER_SORT,
@@ -149,7 +146,6 @@ const BACKUP_CATEGORY_KEYS = {
 		STORAGE_KEY_ARTIST_KEYWORDS,
 		...DEDICATED_BACKUP_KEYS.presets,
 	],
-	credentials: [STORAGE_KEY_CHAT_CUSTOM_NAME],
 	jobs: [
 		STORAGE_KEY_DYNAMIC_PLAYLIST_JOBS,
 		STORAGE_KEY_DYNAMIC_PLAYLIST_CUSTOM_SCHEDULES,
@@ -159,13 +155,7 @@ const BACKUP_CATEGORY_KEYS = {
 	history: [...DEDICATED_BACKUP_KEYS.history],
 }
 
-export const BACKUP_CATEGORIES = [
-	'core',
-	'presets',
-	'credentials',
-	'jobs',
-	'history',
-] as const
+export const BACKUP_CATEGORIES = ['core', 'presets', 'jobs', 'history'] as const
 export type BackupCategory = (typeof BACKUP_CATEGORIES)[number]
 
 const INTERNAL_RUNTIME_SETTINGS_KEYS = [
@@ -205,7 +195,6 @@ const defaults: Readonly<Record<string, string>> = {
 	...DEFAULT_LIBRARY_STORAGE_VALUES,
 	...DEFAULT_GENRE_TAG_STORAGE_VALUES,
 	...DEFAULT_ARTIST_DISCOGRAPHY_STORAGE_VALUES,
-	[STORAGE_KEY_CHAT_PANEL_VISIBLE]: 'false',
 	[STORAGE_KEY_GENRE_FILTER_SORT]: 'default',
 	...DEFAULT_DEDICATED_STORAGE_VALUES,
 	[STORAGE_KEY_DYNAMIC_PLAYLIST_JOBS]: '[]',

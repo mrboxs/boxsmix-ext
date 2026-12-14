@@ -1,5 +1,4 @@
 import type { LocalStorageAPI } from '../spotify/spicetify.ts'
-import { CHAT_IDENTITY_PREFIX } from './chat/identity.ts'
 
 type SettingsCache = {
 	getAll(store: 'settings'): Promise<Record<string, string>>
@@ -13,8 +12,7 @@ type SettingsCache = {
 export function isLibrarySettingsKey(key: unknown) {
 	return (
 		typeof key === 'string' &&
-		((key.startsWith('boxsmix-') && !key.startsWith(CHAT_IDENTITY_PREFIX)) ||
-			key.startsWith('sp-chat-'))
+		(key.startsWith('boxsmix-') || key === 'sp-chat-custom-name')
 	)
 }
 

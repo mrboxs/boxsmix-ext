@@ -10,7 +10,6 @@ export function createSettingsBackupFeature(deps: SettingsBackupDependencies) {
 		storage,
 		preferences,
 		artistDiscography,
-		chatController,
 		dedicatedPlaylists,
 		dynamicPlaylists,
 		extraColumns,
@@ -35,7 +34,6 @@ export function createSettingsBackupFeature(deps: SettingsBackupDependencies) {
 		preferences.load(storage)
 		updateHistory.load()
 		dedicatedPlaylists.loadSettings()
-		chatController.loadVisibility()
 		likeButton.loadSettings()
 		artistDiscography.loadSettings()
 		genreTags.loadSettings()
@@ -64,7 +62,6 @@ export function createSettingsBackupFeature(deps: SettingsBackupDependencies) {
 		extraColumns.saveSettings()
 		preferences.save(storage)
 		dedicatedPlaylists.saveSettings()
-		chatController.saveVisibility()
 		likeButton.saveSettings()
 		nowPlayingData.saveSettings()
 		artistDiscography.saveSettings()
