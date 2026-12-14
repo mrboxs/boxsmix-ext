@@ -281,7 +281,7 @@ test('Premium chains previews and hands seek back to the original playback conte
 	)
 	expect(app.sendSignal).toHaveBeenCalledWith(
 		'automix-preview',
-		patchStartPosition(previewSignal, 88670)
+		patchStartPosition(previewSignal, 88550)
 	)
 	expect(app.pause).not.toHaveBeenCalled()
 	expect(app.player.pause).toBe(app.pause)
@@ -1585,9 +1585,54 @@ test('Beat-match patches the outgoing position when the preview signal is sent',
 	await advance(450)
 	expect(app.sendSignal).toHaveBeenCalledWith(
 		'automix-preview',
-		patchStartPosition(previewSignal, 89070)
+		patchStartPosition(previewSignal, 88950)
 	)
 })
+
+test('preview timing follows the outgoing playback speed at 180 BPM', async () => {
+	const app = setup({ overlap: { ...recipe.overlap, bpmA: 180 } })
+	app.playTransitionPreview.mockImplementationOnce(async () => {
+		await app.player.sendSignal('automix-preview', previewSignal)
+	})
+	await advance()
+	app.at(0, 88585, { speed: 1.1 })
+	await advance(200)
+	// At 88,750 ms the next kick is 227 ms away. One tick later it is only 177 ms away.
+	expect(app.sendSignal).toHaveBeenCalledExactlyOnceWith(
+		'automix-preview',
+		patchStartPosition(previewSignal, 88750)
+	)
+})
+
+test.each(['awaited', 'detached', 'paused'])(
+	'late preview avoids the kick when %s',
+	async (mode) => {
+		const app = setup({ overlap: { ...recipe.overlap, bpmA: 120 } })
+		app.playTransitionPreview.mockImplementationOnce(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 300))
+			const sent = app.player.sendSignal('automix-preview', previewSignal)
+			if (mode === 'awaited') await sent
+		})
+		await advance()
+		app.at(0, 88500)
+		// The signal is ready at 88,850 ms, 150 ms before the kick.
+		await advance(350)
+		expect(app.sendSignal).not.toHaveBeenCalled()
+		if (mode === 'paused') {
+			app.at(0, 88850, { isPaused: true })
+			await advance(2000)
+			expect(app.sendSignal).not.toHaveBeenCalled()
+			expect(app.mixer.nativeState.broken).toBe(false)
+			expect(app.mixer.session).toBeNull()
+			return
+		}
+		await advance(125)
+		expect(app.sendSignal).toHaveBeenCalledExactlyOnceWith(
+			'automix-preview',
+			patchStartPosition(previewSignal, 88950)
+		)
+	}
+)
 
 test('Smooth fade can plan when Spotify never resolves the optional recipe', async () => {
 	const app = setup({ account: 'free' })
