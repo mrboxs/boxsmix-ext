@@ -14,7 +14,7 @@ import {
 } from '../../src/library/artist-genres.ts'
 import { isRecord } from '../../src/spotify/storage.ts'
 
-function setup() {
+function setup(githubToken?: string) {
 	const sqlite = new DatabaseSync(':memory:')
 	onTestFinished(() => sqlite.close())
 	sqlite.exec('PRAGMA foreign_keys = ON')
@@ -54,6 +54,7 @@ function setup() {
 		}
 	}
 	const env = {
+		BOXSMIX_GITHUB_TOKEN: githubToken,
 		DB: {
 			prepare,
 			batch: <Row>(statements: Array<PreparedStatement>) =>
@@ -339,4 +340,87 @@ test('only returns the fields used by history and keeps its cache separate from 
 	expect(await (await call('/updates/history')).json()).toEqual([row])
 	expect(fetcher).toHaveBeenCalledTimes(1)
 	expect((await call('/updates/latest')).status).toBe(503)
+})
+
+test('revalidates full history by ordered Atom IDs and never refreshes mismatched rows on quota failure', async () => {
+	const { call, sqlite } = setup('test-only')
+	const rows = ['a', 'b'].map((id) => ({
+		sha: id.repeat(40),
+		commit: {
+			message: 'Summary\n\nFull message',
+			author: { date: '2026-12-01T12:00:00Z' },
+		},
+	}))
+	const atom = (ids: typeof rows) =>
+		new Response(
+			'<feed>' +
+				ids
+					.map(
+						(row) =>
+							'<entry><id>tag:github.com,2008:Grit::Commit/' +
+							row.sha +
+							'</id></entry>'
+					)
+					.join('') +
+				'</feed>'
+		)
+	const fetcher = vi
+		.fn<typeof fetch>()
+		.mockResolvedValueOnce(Response.json(rows))
+		.mockResolvedValueOnce(atom(rows))
+		.mockResolvedValueOnce(atom(rows.toReversed()))
+		.mockResolvedValueOnce(
+			new Response(null, {
+				status: 403,
+				headers: { 'X-RateLimit-Remaining': '0' },
+			})
+		)
+		.mockResolvedValueOnce(new Response('bad feed'))
+		.mockResolvedValueOnce(Response.json(rows.toReversed()))
+	vi.stubGlobal('fetch', fetcher)
+	const refresh = () => {
+		sqlite.exec(
+			'UPDATE update_cache SET next_check=0,fetched_at=fetched_at-301'
+		)
+		return call('/updates/history')
+	}
+	expect(await (await refresh()).json()).toEqual(rows)
+	const fresh = await refresh()
+	expect(fresh.headers.get('X-Boxsmix-Refresh')).toBe('atom')
+	expect(
+		new Headers(fetcher.mock.calls[0][1]?.headers).get('Authorization')
+	).toBe('Bearer test-only')
+	expect(
+		new Headers(fetcher.mock.calls[1][1]?.headers).has('Authorization')
+	).toBe(false)
+	expect(await fresh.json()).toEqual(rows)
+	expect(fetcher).toHaveBeenCalledTimes(2)
+	const stale = await refresh()
+	expect(stale.headers.get('X-Boxsmix-Stale')).toBe('1')
+	expect(stale.headers.get('X-Boxsmix-Refresh')).toBe('rate-limit')
+	expect(await stale.json()).toEqual(rows)
+	expect(await (await refresh()).json()).toEqual(rows.toReversed())
+})
+
+test('authenticates release checks only on the fixed GitHub API URL without forwarding credentials', async () => {
+	const { call } = setup('test-only')
+	const fetcher = vi
+		.fn<typeof fetch>()
+		.mockResolvedValue(Response.json({ tag_name: 'v0.2.1' }))
+	vi.stubGlobal('fetch', fetcher)
+	const response = await call('/updates/latest?url=https://example.org')
+	expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+		'https://api.github.com/repos/mrboxs/boxsmix-ext/releases/latest',
+		expect.objectContaining({
+			redirect: 'manual',
+			headers: {
+				Authorization: 'Bearer test-only',
+				Accept: 'application/vnd.github+json',
+				'User-Agent': 'Boxsmix-update-service',
+			},
+		})
+	)
+	expect(response.headers.get('X-Boxsmix-Refresh')).toBe('rest-auth')
+	expect(response.headers.has('Authorization')).toBe(false)
+	expect(await response.json()).toEqual({ tag_name: 'v0.2.1', assets: [] })
 })

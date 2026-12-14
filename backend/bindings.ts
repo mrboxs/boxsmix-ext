@@ -23,6 +23,7 @@ export interface Database {
 }
 
 export interface BackendEnv {
+	BOXSMIX_GITHUB_TOKEN?: string
 	DB: Database
 	GENRE_WRITE_TOKEN?: string
 }

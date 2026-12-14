@@ -24,6 +24,14 @@ jobs:
           node-version: lts/*
           check-latest: true
       - run: bun install --frozen-lockfile
+      - name: Snapshot Marketplace history for the Worker
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          history=$(gh api 'repos/mrboxs/boxsmix-ext/commits?sha=master&path=dist%2Fboxsmix.js&per_page=15' |
+            jq -ce 'map({sha,commit:{message:.commit.message,author:{date:.commit.author.date}}})')
+          echo "BOXSMIX_HISTORY=$history" >> "$GITHUB_ENV"
       - name: Deploy
         env:
           # Add this scoped token at Settings → Secrets and variables → Actions.

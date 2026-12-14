@@ -109,6 +109,7 @@ const lintPlugins = [
 
 export default defineConfig({
 	plugins: [voidPlugin()],
+	define: { __BOXSMIX_HISTORY__: process.env.BOXSMIX_HISTORY ?? 'null' },
 	server: { cors: false },
 	staged: {
 		'*': 'vp check --fix',
