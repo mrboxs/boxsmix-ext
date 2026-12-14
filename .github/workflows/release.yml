@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Stable version without v, e.g. 0.1.6'
+        description: 'Stable version without v, e.g. 0.2.0'
         required: true
         type: string
 
@@ -40,8 +40,7 @@ jobs:
           if git rev-parse --verify --quiet "refs/tags/v$VERSION" >/dev/null; then
             test "$VERSION" = "$current"
             test "$(git rev-list -1 "refs/tags/v$VERSION")" = "$(git rev-parse HEAD)"
-          else
-            test "$current" != "$VERSION"
+          elif [[ "$current" != "$VERSION" ]]; then
             printf '%s\n' "$current" "$VERSION" | sort -V -C
             sed -i "s/\"version\": \"$current\"/\"version\": \"$VERSION\"/" package.json
             test "$(node -p 'require("./package.json").version')" = "$VERSION"
@@ -55,13 +54,15 @@ jobs:
         run: bun run build
       - name: Publish the bundle and tag together
         run: |
-          if git rev-parse --verify --quiet "refs/tags/v$VERSION" >/dev/null; then
-            git diff --exit-code --stat HEAD -- package.json dist/boxsmix.js
+          if git diff --quiet HEAD -- package.json; then
+            git diff --exit-code --stat HEAD -- dist/boxsmix.js
           else
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add -- package.json dist/boxsmix.js
+            git add -u -- package.json dist/boxsmix.js
             git commit -m "Release Boxsmix v$VERSION"
+          fi
+          if ! git rev-parse --verify --quiet "refs/tags/v$VERSION" >/dev/null; then
             git tag "v$VERSION"
             git push --atomic origin HEAD:refs/heads/master "refs/tags/v$VERSION"
           fi

@@ -194,9 +194,9 @@ Run the [BoxsMix API](backend/README.md) for update checks, shared genres, sort 
 
 ### Publish a stable release
 
-After merging the changes into `master`, open **Actions → Release Boxsmix → Run workflow** on `master`. Enter a higher three-part version such as `0.1.6`, without the `v`. The repository must allow the workflow token to write to `master`, push tags and publish releases.
+After merging the changes into `master`, open **Actions → Release Boxsmix → Run workflow** on `master`. Enter the version merged in the PR, such as `0.2.0`, without the `v`. You can also enter a higher version to have the workflow bump it. The repository must allow the workflow token to write to `master`, push tags and publish releases.
 
-The workflow updates `package.json`, checks the project, builds the production bundle and pushes the release commit and tag together. It publishes the same file to GitHub Releases, compares the downloaded asset with the build, requests a jsDelivr purge and checks the Marketplace copy. The CDN can take time to refresh.
+The workflow checks the project and builds the production bundle. For a version already in `package.json`, it verifies the committed bundle matches the build and tags the current commit. For a higher version, it pushes the release commit and tag together. It publishes the same file to GitHub Releases, compares the downloaded asset with the build, requests a jsDelivr purge and checks the Marketplace copy. The CDN can take time to refresh.
 
 If the CDN check fails, the release may already be public. Run the workflow again with the same version while the tag still points to the tip of `master`. It reuses the release and checks the files again. If an upload left a draft, inspect and finish the draft before retrying. Never move an existing release tag.
 
