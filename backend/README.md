@@ -22,6 +22,7 @@ Install the resulting `dist/boxsmix.js` into Spicetify to try the local API. Gen
 
 Set these optional values in `.env` at the repository root to enable local integrations.
 
+- `BOXSMIX_GITHUB_TOKEN` authenticates GitHub REST reads for both update feeds. Use a fine-grained token scoped to this repository with read-only Contents permission. Store it with `bunx void secret put BOXSMIX_GITHUB_TOKEN`. Without it, REST requests use the public quota. Atom requests never include the token.
 - `GENRE_WRITE_TOKEN` enables trusted imports through `POST /metadata/genres` and `POST /metadata/sync/write`. Set the token as a Worker secret and send it as a bearer token from the trusted import client.
 
 ## Deploy on Cloudflare
@@ -43,6 +44,12 @@ Set optional production credentials with `bunx void secret put KEY_NAME`. The ex
 - `GET /updates/history` returns up to 15 recent changes to `dist/boxsmix.js` on `master`. Each entry includes the commit SHA, message and author date.
 
 Apply migration `0005_update_cache.sql` before serving these routes. Each feed has a shared D1 row. A request refreshes it after five minutes. Only one Worker claims a refresh, and failed attempts back off for three minutes. While refreshing or if GitHub fails, the API can return the last successful result for up to 24 hours with `X-Boxsmix-Stale: 1`. Without a usable result it returns HTTP 503 and `Retry-After`.
+
+For history, the Worker compares the ordered commit IDs from GitHub’s Atom feed for `master/dist/boxsmix.js` with the cached rows and the deployment snapshot. A full match reuses the original messages and author dates without spending REST quota. If neither matches or the feed is unavailable, the Worker requests the current history from GitHub REST. Release metadata always uses REST.
+
+The Cloudflare workflow uses its read-only GitHub token to prepare `BOXSMIX_HISTORY` at build time. Only public commit IDs, messages and author dates enter the Worker bundle. Local deployments without a snapshot can still revalidate cached history or fetch it through REST.
+
+On the request that triggers a refresh, inspect `X-Boxsmix-Refresh` for the source (`atom`, `rest-auth` or `rest`) or the failure reason, such as `rate-limit`. Subsequent cache hits omit the header. A stale response still carries `X-Boxsmix-Stale: 1`.
 
 The extension checks GitHub directly when built without a backend or when an older Worker returns 404. It still downloads releases from GitHub and verifies Marketplace bytes locally. The Worker never downloads or executes the extension.
 

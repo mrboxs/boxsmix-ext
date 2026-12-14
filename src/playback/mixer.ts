@@ -6,6 +6,7 @@ import {
 	resumePlaylistRow,
 	snapshotPlaylistView,
 } from '../spotify/playlist-host.ts'
+import { installPlayHistory } from './play-history.ts'
 import { patchStartPosition } from './preview-signal.ts'
 import type {
 	Overlap,
@@ -76,6 +77,8 @@ interface Fade {
 }
 
 const CLOCK_MS = 50
+// Desktop output measurements put the brief dropout ~126–181 ms after send.
+const PREVIEW_MUTE_CENTER_MS = 150
 const MIN_HANDOFF_GAIN = 0.03
 const HANDOFF_TIMEOUT_MS = 1000
 const HANDOFF_OPERATION_TIMEOUT_MS = 4500
@@ -146,6 +149,26 @@ export function position(state: PlaybackState | null | undefined): number {
 
 export const mixAt = (plan: Plan) =>
 	plan.mode === 'fade' ? plan.fadeStart : plan.overlap.startAMs
+
+function previewDelay(
+	{ bpmA, startAMs, isBeatmatched }: Overlap,
+	progress: number,
+	speed = 1
+) {
+	if (!isBeatmatched || !bpmA || bpmA < 40 || bpmA > 240 || speed <= 0) return 0
+	// If the expected dropout covers a beat or offbeat, move it halfway
+	// to the following hit. Keep Spotify's overlap entry point unchanged.
+	// The output gap and worker ticks use wall time, not track time.
+	const halfBeat = 30000 / bpmA / speed
+	const remaining = (startAMs - progress) / speed
+	const phase = (remaining - PREVIEW_MUTE_CENTER_MS) % halfBeat
+	const hit = phase > halfBeat / 2 ? phase - halfBeat : phase
+	const delay = Math.round(hit + halfBeat / 2)
+	return Math.abs(hit) < 50 && delay + CLOCK_MS / 2 < remaining - 250 / speed
+		? delay
+		: 0
+}
+
 export const mixLength = (plan: Plan) =>
 	plan.mode === 'fade'
 		? plan.cutAt - plan.fadeStart
@@ -216,6 +239,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		PlaybackAPI: playback,
 	} = spicetify.Platform
 	const { LocalStorage, Player } = spicetify
+	const recordResume = installPlayHistory(spicetify.Platform.PlayHistoryAPI)
 	let showIsland: ((plan: Plan) => boolean) | undefined
 	function notifyMix(plan: Plan, message: string) {
 		if (!settings.notify) return
@@ -265,6 +289,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		| undefined
 	let queueRevision = 0
 	let previewStartPending = false
+	let previewWake: { at: number; resolve: () => void } | undefined
 	let busy = false
 	let handingBack = false
 	let lastReason = ''
@@ -597,13 +622,15 @@ export function createMixer(spicetify: ReadySpicetify) {
 	function playPreview(
 		next: NativePlan,
 		activeSession: Session,
-		fallbackStartMs: number
+		fallbackStartMs: number,
+		previous: Session | null
 	) {
 		if (!previewPlayer || !mixingAPI.playTransitionPreview) return Effect.void
 		const send = player.sendSignal
 		const pause = player.pause
 		const active = previewPlayer.isTransitionPreviewActive
 		let settled = false
+		let pendingSend: Promise<unknown> | undefined
 		function discardLatePreview(
 			this: typeof player,
 			signal: string,
@@ -630,12 +657,44 @@ export function createMixer(spicetify: ReadySpicetify) {
 					if (pendingReplay(activeSession)) {
 						return runPromise(waitForReplay(activeSession)).then(forward)
 					}
-					// Spotify can spend time preparing the preview before it sends the signal.
+					// Sample at send time. A fixed seek ahead can cut the next beat.
 					const current = state()
-					const startMs = sameTrack(current?.item, next.from)
-						? Math.round(position(current) + 120)
-						: fallbackStartMs
-					const patched = patchStartPosition(payload, startMs)
+					const { overlap } = next
+					const outgoing = overlap.isBeatmatched
+						? matchesPreviewTrack(
+								current?.item,
+								next.from,
+								overlap.trackAPlayableUri
+							)
+						: sameTrack(current?.item, next.from)
+					const startMs = outgoing ? position(current) : fallbackStartMs
+					if (
+						pendingSend &&
+						(!outgoing ||
+							current?.isPaused ||
+							startMs >= overlap.startAMs - 250)
+					) {
+						session = previous
+						return Promise.resolve()
+					}
+					if (!pendingSend && outgoing) {
+						const delay = previewDelay(overlap, startMs, current?.speed)
+						const at = Date.now() + delay - CLOCK_MS / 2
+						if (
+							delay &&
+							at + CLOCK_MS < activeSession.firedAt + PREVIEW_START_TIMEOUT_MS
+						) {
+							player.pause = pause
+							pendingSend = new Promise<void>((resolve) => {
+								previewWake = { at, resolve }
+							}).then(forward)
+							return pendingSend
+						}
+					}
+					const patched = patchStartPosition(
+						payload,
+						Math.round(startMs + (overlap.isBeatmatched ? 0 : 120))
+					)
 					if (patched) payload = patched
 					else {
 						log('could not patch preview position, using the Spotify lead-in')
@@ -664,6 +723,8 @@ export function createMixer(spicetify: ReadySpicetify) {
 						next.from.uri,
 						next.to.uri
 					)
+					// Some clients dispatch sendSignal without awaiting it.
+					if (pendingSend) await pendingSend
 				} finally {
 					settled = true
 					if (previewStartPending) {
@@ -681,6 +742,8 @@ export function createMixer(spicetify: ReadySpicetify) {
 					// Spotify does not expose cancellation for the underlying preview call.
 					previewStartPending = !settled
 					player.sendSignal = settled ? send : discardLatePreview
+					previewWake?.resolve()
+					previewWake = undefined
 					player.pause = pause
 					previewPlayer.isTransitionPreviewActive = active
 				})
@@ -696,6 +759,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		let firedSession: Session | null = null
 		Effect.runFork(
 			Effect.gen(function* () {
+				const previous = session ? { ...session } : null
 				const chainFrom = session ? state() : undefined
 				if (!session) {
 					const latest = state()
@@ -773,11 +837,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 				session.started = false
 				firedSession = session
 
-				yield* playPreview(
-					session.plan,
-					session,
-					Math.round(position(state()) + 120)
-				)
+				yield* playPreview(session.plan, session, position(state()), previous)
 			}).pipe(
 				Effect.catchCause((error) =>
 					Effect.gen(function* () {
@@ -1475,7 +1535,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		{ direct = false, requireSeek = false } = {}
 	) {
 		if (busy || !session) return Promise.resolve('busy' as const)
-		const { context, playlistView } = session
+		const { context, playlistView, suspendedRow } = session
 		const played = session.queue.slice(
 			0,
 			session.queue.findIndex((row) => sameTrack(row, target))
@@ -1486,12 +1546,18 @@ export function createMixer(spicetify: ReadySpicetify) {
 			(row) => (row.provider === 'queue') !== (target.provider === 'queue')
 		)
 		const beforeHandoff = state()
+		const playing = currentTrack(session, beforeHandoff?.item)
+		if (playing && sameTrack(playing, target) && seekMs > 0) {
+			recordResume(beforeHandoff?.item, target, suspendedRow.uid)
+		}
 		const wasPaused = isChainRollback(session, beforeHandoff?.item)
 			? session.chainFrom?.isPaused
 			: beforeHandoff?.isPaused
 		busy = true
 		handingBack = true
 		const seekTo = Math.max(0, Math.round(seekMs))
+		const autoplayAdvance =
+			direct && !requireSeek && seekTo === 0 && target.provider === 'autoplay'
 		const seek = () => original.seek.call(player, seekTo)
 		const cleanup = spotifyCall(() =>
 			mixingAPI?.cleanupTransitionPreview?.()
@@ -1507,7 +1573,26 @@ export function createMixer(spicetify: ReadySpicetify) {
 					if (!canRestoreQueue()) {
 						return false
 					}
-					yield* spotifyCall(() => player.sendSignal(STOP_PREVIEW, 'true'))
+					// Stopping the preview first briefly resumes the suspended song.
+					// Let Spotify exit it by selecting the Autoplay row directly.
+					if (autoplayAdvance && !cursor && previewActive()) {
+						const accepted = yield* spotifyCall(() =>
+							player.skipTo?.(target)
+						).pipe(
+							Effect.as(true),
+							Effect.orElseSucceed(() => false)
+						)
+						// The suspended row can briefly surface while an accepted skip settles.
+						const selected = yield* waitForPlayback(
+							(current) =>
+								sameTrack(current.item, target) ||
+								(!accepted && sameTrack(current.item, suspendedRow))
+						)
+						if (sameTrack(selected?.item, target)) return true
+					}
+					if (previewActive()) {
+						yield* spotifyCall(() => player.sendSignal(STOP_PREVIEW, 'true'))
+					}
 					const restored = yield* waitForPlayback(
 						(current) => current.context?.uri === context
 					)
@@ -1547,7 +1632,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 					if (requireSeek) yield* spotifyCall(seek)
 					return true
 				})
-				let needsSeek = !requireSeek
+				// A newly selected Autoplay row already starts at zero. Seeking it
+				// again after buffering replays the opening audio.
+				let needsSeek = !requireSeek && !autoplayAdvance
 				if (
 					(direct && !restoreDynamic) ||
 					!(yield* restoreQueue.pipe(Effect.orElseSucceed(() => false)))
@@ -1920,6 +2007,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 	}
 
 	function tick() {
+		if (previewWake && Date.now() >= previewWake.at) {
+			previewWake.resolve()
+			previewWake = undefined
+		}
 		if (busy || restoringVolume) return
 		const current = state()
 		recoverLatePreview(current)

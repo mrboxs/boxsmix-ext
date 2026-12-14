@@ -281,7 +281,7 @@ test('Premium chains previews and hands seek back to the original playback conte
 	)
 	expect(app.sendSignal).toHaveBeenCalledWith(
 		'automix-preview',
-		patchStartPosition(previewSignal, 88670)
+		patchStartPosition(previewSignal, 88550)
 	)
 	expect(app.pause).not.toHaveBeenCalled()
 	expect(app.player.pause).toBe(app.pause)
@@ -840,6 +840,67 @@ test('ends a beat-match preview directly on the next row when that pair cannot b
 	expect(app.player.getState()?.item).toEqual(tracks[2])
 	expect(app.mixer.fade).toBeNull()
 })
+
+test.each(['accepted', 'delayed', 'rejected'] as const)(
+	'ends an Autoplay preview without rewinding the next song when direct skip is %s',
+	async (outcome) => {
+		const app = setup()
+		const rows = tracks.map((track) => ({ ...track, provider: 'autoplay' }))
+		app.getQueue.mockReturnValue({ current: rows[0], nextUp: rows.slice(1) })
+		app.mixer.setEngine('native')
+		app.mixer.setToggle('beatOnly', true)
+		app.mixer.setToggle('fallbackFade', false)
+		app.player.canSendSignal = () => true
+		app.getAutoTransitionForTrackPair
+			.mockResolvedValueOnce(recipe)
+			.mockResolvedValue({
+				overlap: { ...recipe.overlap, isBeatmatched: false },
+			})
+		const original = { item: rows[0], nextItems: rows.slice(1) }
+		const skipTo = vi.fn(() => {
+			if (
+				outcome !== 'accepted' &&
+				app.mixer.state()?.item?.provider === 'automix/preview'
+			) {
+				setTimeout(() => {
+					app.stopPreview()
+					app.at(0, 88500, original)
+				}, 200)
+				if (outcome === 'rejected') {
+					return Promise.reject(new Error('preview still active'))
+				}
+				setTimeout(() => app.at(2, 120, { item: rows[2] }), 450)
+				return
+			}
+			app.stopPreview()
+			app.at(2, 0, { item: rows[2], isBuffering: true })
+			setTimeout(() => app.at(2, 120, { item: rows[2] }), 250)
+		})
+		app.player.skipTo = skipTo
+		app.at(0, 88000, original)
+		await advance()
+		app.at(0, 88500, original)
+		await advance()
+		const item = { ...rows[1], provider: 'automix/preview', uid: 'preview' }
+		app.at(1, 3000, { item })
+		await advance(1600)
+		expect(app.mixer.reason).toBe('Spotify could not beat-match this pair')
+		app.at(1, 119700, { item })
+		await advance(1800)
+		expect(app.sendSignal).not.toHaveBeenCalledWith(
+			'stop-automix-preview',
+			'true'
+		)
+		expect(skipTo).toHaveBeenCalledTimes(outcome === 'rejected' ? 2 : 1)
+		expect(skipTo).toHaveBeenCalledWith(
+			expect.objectContaining({ uid: rows[2].uid })
+		)
+		expect(app.seekTo).not.toHaveBeenCalled()
+		expect(app.play).not.toHaveBeenCalled()
+		expect(app.mixer.session).toBeNull()
+		expect(app.mixer.state()?.item).toEqual(rows[2])
+	}
+)
 
 test('Next resumes the original queue without replaying the playlist', async () => {
 	const app = setup()
@@ -1524,9 +1585,54 @@ test('Beat-match patches the outgoing position when the preview signal is sent',
 	await advance(450)
 	expect(app.sendSignal).toHaveBeenCalledWith(
 		'automix-preview',
-		patchStartPosition(previewSignal, 89070)
+		patchStartPosition(previewSignal, 88950)
 	)
 })
+
+test('preview timing follows the outgoing playback speed at 180 BPM', async () => {
+	const app = setup({ overlap: { ...recipe.overlap, bpmA: 180 } })
+	app.playTransitionPreview.mockImplementationOnce(async () => {
+		await app.player.sendSignal('automix-preview', previewSignal)
+	})
+	await advance()
+	app.at(0, 88585, { speed: 1.1 })
+	await advance(200)
+	// At 88,750 ms the next kick is 227 ms away. One tick later it is only 177 ms away.
+	expect(app.sendSignal).toHaveBeenCalledExactlyOnceWith(
+		'automix-preview',
+		patchStartPosition(previewSignal, 88750)
+	)
+})
+
+test.each(['awaited', 'detached', 'paused'])(
+	'late preview avoids the kick when %s',
+	async (mode) => {
+		const app = setup({ overlap: { ...recipe.overlap, bpmA: 120 } })
+		app.playTransitionPreview.mockImplementationOnce(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 300))
+			const sent = app.player.sendSignal('automix-preview', previewSignal)
+			if (mode === 'awaited') await sent
+		})
+		await advance()
+		app.at(0, 88500)
+		// The signal is ready at 88,850 ms, 150 ms before the kick.
+		await advance(350)
+		expect(app.sendSignal).not.toHaveBeenCalled()
+		if (mode === 'paused') {
+			app.at(0, 88850, { isPaused: true })
+			await advance(2000)
+			expect(app.sendSignal).not.toHaveBeenCalled()
+			expect(app.mixer.nativeState.broken).toBe(false)
+			expect(app.mixer.session).toBeNull()
+			return
+		}
+		await advance(125)
+		expect(app.sendSignal).toHaveBeenCalledExactlyOnceWith(
+			'automix-preview',
+			patchStartPosition(previewSignal, 88950)
+		)
+	}
+)
 
 test('Smooth fade can plan when Spotify never resolves the optional recipe', async () => {
 	const app = setup({ account: 'free' })

@@ -21,7 +21,7 @@ function route(request: Request, env: BackendEnv) {
 				return json({ error: 'Method not allowed' }, 405)
 			}
 			const feed = url.pathname === '/updates/latest' ? 'latest' : 'history'
-			return yield* attempt(() => updates(env.DB, feed))
+			return yield* attempt(() => updates(env, feed))
 		}
 		if (url.pathname.startsWith('/metadata/')) {
 			const path = url.pathname.slice('/metadata'.length)
