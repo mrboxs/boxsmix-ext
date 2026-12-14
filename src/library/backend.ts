@@ -2,7 +2,8 @@ import { request } from './effects.ts'
 
 declare const __BOXSMIX_API_URL__: string
 
-export const boxsmixApi = __BOXSMIX_API_URL__
+export const boxsmixApi =
+	typeof __BOXSMIX_API_URL__ === 'string' ? __BOXSMIX_API_URL__ : ''
 
 export function requestBackend(url: string, options?: RequestInit) {
 	if (!boxsmixApi) {

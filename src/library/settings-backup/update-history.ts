@@ -1,5 +1,6 @@
 import boxsmixPackage from '../../../package.json' with { type: 'json' }
-import { request } from '../effects.ts'
+import { updateCommits } from '../../../shared/api/updates.ts'
+import { requestUpdate } from './update-feed.ts'
 import { closeModalIcon20Svg } from '../icons.ts'
 import {
 	bindOverlayClose,
@@ -9,11 +10,7 @@ import {
 import { escapeHtml } from '../ui/text.ts'
 import { createUpdateCenter } from './update-center.ts'
 
-type UpdateCommit = {
-	commit: { message: string; author: { date: string } }
-	html_url: string
-	sha: string
-}
+type UpdateCommit = NonNullable<ReturnType<typeof updateCommits>>[number]
 
 function createUpdateHistory() {
 	const center = createUpdateCenter()
@@ -204,7 +201,7 @@ function createUpdateHistory() {
 													: ''
 											}
                       <div class="commit-footer">
-                          <a href="${c.html_url}" target="_blank" class="commit-hash" title="View commit on GitHub">${c.sha.substring(0, 7)}</a>
+                          <a href="https://github.com/mrboxs/boxsmix-ext/commit/${c.sha}" target="_blank" class="commit-hash" title="View commit on GitHub">${c.sha.substring(0, 7)}</a>
                       </div>
                   </div>
               `
@@ -229,9 +226,7 @@ function createUpdateHistory() {
 			renderCommits(cachedCommits)
 		} else {
 			try {
-				const response = await request(
-					'https://api.github.com/repos/mrboxs/boxsmix-ext/commits?sha=master&path=dist%2Fboxsmix.js&per_page=15'
-				)
+				const response = await requestUpdate('history')
 				if (!response.ok) throw new Error('Failed to fetch')
 
 				const serverDateStr = response.headers.get('Date')
@@ -240,11 +235,22 @@ function createUpdateHistory() {
 					serverTimeOffset = serverTime - Date.now()
 				}
 
-				const data = (await response.json()) as Array<UpdateCommit> | null
-				cachedCommits = data
+				const data = updateCommits(await response.json())
+				if (!data) throw new Error('Invalid history')
+				const stale = response.headers.has('X-Boxsmix-Stale')
+				// The Worker controls freshness for shared results.
+				cachedCommits =
+					response.url.startsWith('https://api.github.com/') && !stale
+						? data
+						: null
 				lastCommitFetch = now
 				if (signal.aborted || !overlay.isConnected) return
 				renderCommits(data)
+				if (stale) {
+					bodyContent.prepend(
+						'Showing cached changes. Check again later for newer commits.'
+					)
+				}
 			} catch (error) {
 				console.error('Failed to fetch update history:', error)
 				if (signal.aborted || !overlay.isConnected) return

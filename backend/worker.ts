@@ -6,6 +6,7 @@ import { chat } from './chat/index.ts'
 import { metadata } from './genres.ts'
 import { attempt, HttpError, json, rateLimit } from './http.ts'
 import { providers } from './providers.ts'
+import { updates } from './updates.ts'
 
 function route(request: Request, env: BackendEnv) {
 	return Effect.gen(function* () {
@@ -13,6 +14,16 @@ function route(request: Request, env: BackendEnv) {
 		if (request.method === 'OPTIONS') return new Response(null, { status: 204 })
 		if (request.method === 'GET' && url.pathname === '/health') {
 			return json({ service: 'boxsmix-api' })
+		}
+		if (
+			url.pathname === '/updates/latest' ||
+			url.pathname === '/updates/history'
+		) {
+			if (request.method !== 'GET') {
+				return json({ error: 'Method not allowed' }, 405)
+			}
+			const feed = url.pathname === '/updates/latest' ? 'latest' : 'history'
+			return yield* attempt(() => updates(env.DB, feed))
 		}
 		if (url.pathname.startsWith('/chat/')) {
 			return yield* attempt(() => chat(request, env, url))
@@ -84,7 +95,10 @@ export default {
 			'Access-Control-Allow-Headers',
 			'Content-Type, Authorization, If-None-Match'
 		)
-		headers.set('Access-Control-Expose-Headers', 'ETag, Retry-After')
+		headers.set(
+			'Access-Control-Expose-Headers',
+			'ETag, Retry-After, X-Boxsmix-Stale'
+		)
 		if (response.status === 429 && !headers.has('Retry-After')) {
 			headers.set('Retry-After', '60')
 		}

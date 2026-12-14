@@ -71,7 +71,7 @@ Remove DJ Mix from **Marketplace → Installed**, or run `spicetify config exten
 
 ### Update or uninstall
 
-Open **Update Center** at the bottom of the Mix panel or in **BoxsMix Settings** to see the installed version, check GitHub Releases and read release notes. Boxsmix checks at startup and every six hours. Both entry points show available updates. **Update History** in the Mix panel opens the recent changes on `master` directly. Use **Check again** to retry after a connection error or GitHub rate limit.
+Open **Update Center** at the bottom of the Mix panel or in **BoxsMix Settings** to see the installed version, check GitHub Releases and read release notes. Boxsmix checks at startup and every six hours. The Boxsmix API shares release and history checks across installations for five minutes. If GitHub is unavailable, the panel labels cached results and waits for a fresh check before offering an update. Both entry points show available updates. **Update History** in the Mix panel opens the recent changes on `master` directly. Use **Check again** to retry after a connection error or GitHub rate limit.
 
 - **Marketplace** · Choose **Reload Spotify** after the CDN file matches the release checksum. Reloading interrupts playback. Marketplace tracks `master`, so changes merged after a stable release can keep the checksums different until the next release. Boxsmix checks again when you click reload. Reinstalling is unnecessary. To uninstall, use **Marketplace → Installed**.
 - **Manual** · Choose **Download boxsmix.js**, then repeat the [copy and apply steps](#manual-installation). The extension cannot replace a local file itself.
@@ -190,7 +190,7 @@ Include the rebuilt `dist/boxsmix.js` in any PR that changes it. CI compares a f
 BOXSMIX_API_URL=https://boxsmix-api.isntboxs.workers.dev vp run build
 ```
 
-Run the [BoxsMix API](backend/README.md) for chat, shared genres, sort counters, and provider integrations. Set `BOXSMIX_API_URL` when building to connect the extension to your Worker.
+Run the [BoxsMix API](backend/README.md) for update checks, chat, shared genres, sort counters, and provider integrations. Set `BOXSMIX_API_URL` when building to connect the extension to your Worker.
 
 ### Publish a stable release
 

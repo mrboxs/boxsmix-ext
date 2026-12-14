@@ -1,5 +1,6 @@
 import boxsmixPackage from '../../../package.json' with { type: 'json' }
-import { isRecord } from '../../spotify/storage.ts'
+import { stableRelease } from '../../../shared/api/updates.ts'
+import { requestUpdate } from './update-feed.ts'
 import { request } from '../effects.ts'
 import { requireControl } from './dialog-dom.ts'
 
@@ -20,35 +21,18 @@ const cdn =
 		? source.split('?')[0]
 		: undefined
 
-export function readRelease(data: unknown, installed: string) {
-	if (
-		!isRecord(data) ||
-		typeof data.tag_name !== 'string' ||
-		data.draft ||
-		data.prerelease
-	) {
-		return
-	}
-	const version = /^v?(\d+\.\d+\.\d+)$/.exec(data.tag_name)?.[1]
-	if (!version) return
-	const asset: unknown = Array.isArray(data.assets)
-		? data.assets.find(
-				(item: unknown) =>
-					isRecord(item) &&
-					item.name === 'boxsmix.js' &&
-					item.state === 'uploaded'
-			)
-		: undefined
-	const digest =
-		isRecord(asset) && typeof asset.digest === 'string'
-			? /^sha256:([a-f0-9]{64})$/.exec(asset.digest)?.[1]
-			: undefined
+export function readRelease(data: unknown, installed: string, stale = false) {
+	const release = stableRelease(data)
+	if (!release) return
+	const version = release.tag_name.replace(/^v/, '')
 	return {
-		tag: data.tag_name,
+		tag: release.tag_name,
 		version,
-		available: version.localeCompare(installed, 'en', { numeric: true }) > 0,
-		download: !!asset,
-		digest,
+		stale,
+		available:
+			!stale && version.localeCompare(installed, 'en', { numeric: true }) > 0,
+		download: release.assets.length > 0,
+		digest: release.assets[0]?.digest?.slice(7),
 	}
 }
 
@@ -76,18 +60,19 @@ export function createUpdateCenter() {
 	let started = false
 
 	function check() {
-		pending ??= request(
-			`https://api.github.com/repos/${repo}/releases/latest`,
-			{ cache: 'no-store', signal: AbortSignal.timeout(10000) }
-		)
+		pending ??= requestUpdate('latest')
 			.then(async (response) =>
 				response.ok
-					? readRelease(await response.json(), boxsmixPackage.version)
+					? readRelease(
+							await response.json(),
+							boxsmixPackage.version,
+							response.headers.has('X-Boxsmix-Stale')
+						)
 					: undefined
 			)
 			.catch(() => undefined)
 			.then((release) => {
-				if (release) latest = release
+				latest = release
 				pending = undefined
 				changes.dispatchEvent(new Event('change'))
 				return release
@@ -116,22 +101,35 @@ export function createUpdateCenter() {
 			root,
 			'#download-release'
 		)
-		async function refresh(
-			target?: NonNullable<ReturnType<typeof readRelease>>
-		) {
+		let reloadTarget: typeof latest
+		function resetActions() {
 			retry.disabled = true
 			download.hidden = reload.hidden = true
 			notes.href = releaseUrl
 			help.textContent = ''
-			if (!target) status.textContent = 'Checking GitHub Releases…'
+		}
+		function refresh(target?: typeof latest) {
+			reloadTarget = target
+			resetActions()
+			status.textContent = 'Checking for updates…'
+			void check()
+		}
+		async function render() {
+			if (closed()) return
+			const release = latest
+			const target = reloadTarget
+			reloadTarget = undefined
+			resetActions()
 			try {
-				const release = target ?? (await check())
-				if (closed()) return
 				if (!release) {
 					status.textContent = 'Could not check for updates. Try again later.'
 					return
 				}
 				notes.href = `${github}/releases/tag/${release.tag}`
+				if (release.stale) {
+					status.textContent = `The last known release is v${release.version}. Check again later for the latest version.`
+					return
+				}
 				if (!release.available) {
 					status.textContent = 'You’re up to date.'
 					return
@@ -152,19 +150,26 @@ export function createUpdateCenter() {
 				const ready =
 					release.digest &&
 					(await verified(cdn, release.digest, signal).catch(() => false))
-				if (closed()) return
-				if (target && ready) return window.location.reload()
-				reload.onclick = () => void refresh(release)
+				if (closed() || release !== latest) return
+				if (
+					ready &&
+					target?.tag === release.tag &&
+					target.digest === release.digest
+				) {
+					return window.location.reload()
+				}
+				reload.onclick = () => refresh(release)
 				reload.hidden = !ready
 				help.textContent = ready
 					? 'Marketplace has the verified release. Reloading interrupts playback.'
 					: 'Could not verify the Marketplace copy. It follows master and may differ from the stable release between releases. Check again later.'
 			} finally {
-				retry.disabled = false
+				if (release === latest) retry.disabled = false
 			}
 		}
-		retry.onclick = () => void refresh()
-		void refresh()
+		changes.addEventListener('change', () => void render(), { signal })
+		retry.onclick = () => refresh()
+		refresh()
 	}
 
 	return {

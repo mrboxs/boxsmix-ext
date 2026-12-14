@@ -1,6 +1,6 @@
 # BoxsMix API
 
-The extension uses this Cloudflare Worker for chat, shared genre metadata, sort counters, and provider lookups. The first migration creates an empty D1 database. Each installation generates a new chat identity scoped to the configured API origin.
+The extension uses this Cloudflare Worker for release checks, update history, chat, shared genre metadata, sort counters, and provider lookups. The first migration creates an empty D1 database. Each installation generates a new chat identity scoped to the configured API origin.
 
 ## Run locally
 
@@ -37,6 +37,15 @@ vp run backend:deploy
 Void applies pending SQL migrations from `backend/db/migrations/`. Keep existing migration filenames so they match D1's migration history. Commit `void.lock.json` when Void updates it.
 
 Set optional production credentials with `bunx void secret put KEY_NAME`. The extension can use the same API origin, `https://boxsmix-api.isntboxs.workers.dev`.
+
+## Update service
+
+- `GET /updates/latest` returns the latest stable GitHub release tag and the uploaded `boxsmix.js` asset's name, state and SHA-256 digest when available.
+- `GET /updates/history` returns up to 15 recent changes to `dist/boxsmix.js` on `master`. Each entry includes the commit SHA, message and author date.
+
+Apply migration `0005_update_cache.sql` before serving these routes. Each feed has a shared D1 row. A request refreshes it after five minutes. Only one Worker claims a refresh, and failed attempts back off for three minutes. While refreshing or if GitHub fails, the API can return the last successful result for up to 24 hours with `X-Boxsmix-Stale: 1`. Without a usable result it returns HTTP 503 and `Retry-After`.
+
+The extension checks GitHub directly when built without a backend or when an older Worker returns 404. It still downloads releases from GitHub and verifies Marketplace bytes locally. The Worker never downloads or executes the extension.
 
 ## Data and providers
 

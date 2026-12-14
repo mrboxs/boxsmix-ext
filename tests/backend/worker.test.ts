@@ -415,3 +415,66 @@ test('an in-flight reaction cannot modify a replacement with the same message ID
 			.all()
 	).toEqual([{ emoji: '👋' }, { emoji: '👍' }])
 })
+
+test('shares stable release metadata and backs off after a failed refresh', async () => {
+	const { call, sqlite } = setup()
+	const digest = 'sha256:' + 'a'.repeat(64)
+	const release = {
+		tag_name: 'v1.0.0',
+		assets: [{ name: 'boxsmix.js', state: 'uploaded', digest }],
+	}
+	const fetcher = vi
+		.fn()
+		.mockResolvedValueOnce(
+			Response.json({ ...release, author: { login: 'owner' } })
+		)
+		.mockResolvedValueOnce(new Response(null, { status: 429 }))
+	vi.stubGlobal('fetch', fetcher)
+	const path = '/updates/latest'
+	expect(await (await call(path)).json()).toEqual(release)
+	expect(await (await call(path + '?nocache=1')).json()).toEqual(release)
+	expect(fetcher).toHaveBeenCalledTimes(1)
+	sqlite.exec('UPDATE update_cache SET next_check=0,fetched_at=fetched_at-301')
+	const stale = await call(path)
+	expect(stale.headers.get('X-Boxsmix-Stale')).toBe('1')
+	expect(await stale.json()).toEqual(release)
+	expect((await call(path)).status).toBe(200)
+	sqlite.exec('UPDATE update_cache SET fetched_at=fetched_at-86400')
+	expect((await call(path)).status).toBe(503)
+	expect(fetcher).toHaveBeenCalledTimes(2)
+})
+
+test('limits cold refreshes and rejects invalid GitHub data without caching it as a release', async () => {
+	const { call } = setup()
+	const fetcher = vi.fn(() =>
+		Promise.resolve(Response.json({ tag_name: 'v2.0.0', prerelease: true }))
+	)
+	vi.stubGlobal('fetch', fetcher)
+	const results = await Promise.all([
+		call('/updates/latest'),
+		call('/updates/latest'),
+	])
+	expect(results.map((r) => r.status)).toEqual([503, 503])
+	expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+test('only returns the fields used by history and keeps its cache separate from releases', async () => {
+	const { call } = setup()
+	const row = {
+		sha: 'b'.repeat(40),
+		commit: {
+			message: 'Fix track sorting',
+			author: { date: '2026-10-01T00:00:00Z' },
+		},
+	}
+	const fetcher = vi.fn(() =>
+		Promise.resolve(
+			Response.json([{ ...row, html_url: 'https://example.org/' }])
+		)
+	)
+	vi.stubGlobal('fetch', fetcher)
+	expect(await (await call('/updates/history')).json()).toEqual([row])
+	expect(await (await call('/updates/history')).json()).toEqual([row])
+	expect(fetcher).toHaveBeenCalledTimes(1)
+	expect((await call('/updates/latest')).status).toBe(503)
+})
