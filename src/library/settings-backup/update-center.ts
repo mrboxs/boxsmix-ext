@@ -168,6 +168,9 @@ export function createUpdateCenter() {
 	}
 
 	return {
+		get availableVersion() {
+			return latest?.available ? latest.version : undefined
+		},
 		start(this: void) {
 			if (started) return
 			started = true

@@ -6,7 +6,7 @@ import {
 	removeSettingsOverlay,
 	requireControl,
 } from './dialog-dom.ts'
-import type { SettingsOverlay } from './dialog-dom.ts'
+import { escapeHtml } from '../ui/text.ts'
 import { createUpdateCenter } from './update-center.ts'
 
 type UpdateCommit = {
@@ -15,21 +15,21 @@ type UpdateCommit = {
 	sha: string
 }
 
-export function createUpdateHistory(
-	escapeHtml: (text: string, fallback?: string) => string
-) {
+function createUpdateHistory() {
 	const center = createUpdateCenter()
 	let cachedCommits: Array<UpdateCommit> | null = null
 	let lastCommitFetch = 0
 
-	async function show() {
+	async function show(view: 'center' | 'history' = 'center') {
 		removeSettingsOverlay('boxsmix-update-history-overlay')
 
-		const overlay: SettingsOverlay = document.createElement('div')
+		const dialogTitle = view === 'history' ? 'Update History' : 'Update Center'
+		const overlay = document.createElement('dialog')
+		overlay.setAttribute('aria-label', dialogTitle)
 		overlay.id = 'boxsmix-update-history-overlay'
 		overlay.className = 'boxsmix-font-scope'
 		overlay.style.cssText = `
-          position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+          margin: 0; padding: 0; border: none; max-width: none; max-height: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
           background-color: rgba(0, 0, 0, 0.7); z-index: 3000;
           display: flex; justify-content: center; align-items: center;
           backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
@@ -49,7 +49,7 @@ export function createUpdateHistory(
           height: 75vh;
           flex-shrink: 0 !important;
           border-radius: 24px;
-          overflow: hidden;\x20
+          overflow: hidden;
           background-color: #181818 !important;
           color: var(--spice-text, #ffffff);
           border: 1px solid #282828;
@@ -101,7 +101,7 @@ export function createUpdateHistory(
 \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
           <div class="uh-header">
               <div style="display: flex; align-items: center;">
-                  <h2 class="uh-title">Update Center</h2>
+                  <h2 class="uh-title">${dialogTitle}</h2>
                   <span class="uh-subtitle">v${boxsmixPackage.version}</span>
               </div>
               <button class="uh-close-btn" id="closeUhModalX" aria-label="Close">
@@ -125,10 +125,13 @@ export function createUpdateHistory(
 		document.body.appendChild(overlay)
 		overlay.appendChild(modalContainer)
 
-		const { signal } = bindOverlayClose(
+		overlay.showModal()
+		const { signal, close } = bindOverlayClose(
 			overlay,
 			requireControl(shadowRoot, '#closeUhModalX')
 		)
+		overlay.addEventListener('cancel', close, { signal })
+		signal.addEventListener('abort', () => overlay.close(), { once: true })
 		const bodyContent = requireControl(shadowRoot, '#uh-body-content')
 		const bannerContainer = requireControl<HTMLElement>(
 			shadowRoot,
@@ -153,7 +156,7 @@ export function createUpdateHistory(
 			return `${diffDay} days ago`
 		}
 
-		center.mount(bannerContainer, signal)
+		if (view === 'center') center.mount(bannerContainer, signal)
 
 		const renderCommits = (commits: Array<UpdateCommit> | null) => {
 			if (!commits || commits.length === 0) {
@@ -256,8 +259,13 @@ export function createUpdateHistory(
 	}
 
 	return {
+		get availableVersion() {
+			return center.availableVersion
+		},
 		load: center.start,
 		bind: center.bind,
 		show,
 	}
 }
+
+export const updateHistory = createUpdateHistory()

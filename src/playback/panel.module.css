@@ -264,6 +264,35 @@
 	letter-spacing: -0.01em;
 }
 
+.updates {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 16px;
+	padding-top: 10px;
+	border-top: 1px solid var(--boxsmix-line);
+	color: var(--boxsmix-muted);
+	font-size: 0.8125rem;
+}
+.updates span {
+	margin-inline-end: auto;
+}
+.updates button {
+	padding: 8px 0;
+	background: none;
+	border: 0;
+	font: inherit;
+	font-weight: 600;
+	color: var(--boxsmix-text);
+	cursor: pointer;
+}
+.updates button:hover {
+	text-decoration: underline;
+}
+.updates strong {
+	display: block;
+	color: var(--boxsmix-accent);
+}
 @media (max-width: 440px) {
 	:global(.spicetify-popup):has(.panel) :global(.spicetify-popup-header) {
 		padding: 16px;

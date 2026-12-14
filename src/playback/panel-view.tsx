@@ -1,4 +1,6 @@
 import type { ComponentProps, ReactElement } from 'react'
+import boxsmixPackage from '../../package.json' with { type: 'json' }
+import { updateHistory } from '../library/settings-backup/update-history.ts'
 import { DjMetadata } from './dj-view.tsx'
 import { MixSettings } from './mix-settings.tsx'
 import type { SettingsActions } from './mix-settings.tsx'
@@ -27,6 +29,7 @@ export function PanelView({
 	recentMixes,
 	actions,
 }: PanelViewProps) {
+	const available = updateHistory.availableVersion
 	return (
 		<>
 			<TransitionCard
@@ -62,6 +65,21 @@ export function PanelView({
 				actions={actions}
 			/>
 			{recentMixes}
+			<footer className={styles.updates}>
+				<span>
+					Boxsmix v{boxsmixPackage.version}
+					{available && <strong>v{available} available</strong>}
+				</span>
+				<button type="button" onClick={() => void updateHistory.show()}>
+					Update Center
+				</button>
+				<button
+					type="button"
+					onClick={() => void updateHistory.show('history')}
+				>
+					Update History
+				</button>
+			</footer>
 		</>
 	)
 }

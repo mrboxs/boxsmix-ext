@@ -3,7 +3,7 @@ import { showBackupRestoreModal } from './backup-modal.ts'
 import { getValidRuntimeSettingsKeysSet } from './backup-schema.ts'
 import type { SettingsBackupDependencies } from './dependencies.ts'
 import { SETTINGS_OVERLAY_ID, openSettingsModal } from './settings-modal.ts'
-import { createUpdateHistory } from './update-history.ts'
+import { updateHistory } from './update-history.ts'
 
 export function createSettingsBackupFeature(deps: SettingsBackupDependencies) {
 	const {
@@ -20,7 +20,6 @@ export function createSettingsBackupFeature(deps: SettingsBackupDependencies) {
 		nowPlayingData,
 		ui,
 	} = deps
-	const updateHistory = createUpdateHistory(ui.escapeHtml)
 
 	async function hydrateSettings() {
 		try {
@@ -114,7 +113,6 @@ export function createSettingsBackupFeature(deps: SettingsBackupDependencies) {
 			{ ...deps, preferences: preferences.values },
 			{
 				saveSettings,
-				updateHistory,
 				showBackup: () =>
 					showBackupRestoreModal({
 						getBackup: () => window.BoxsmixSyncUtils ?? backup,

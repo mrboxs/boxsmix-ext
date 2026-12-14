@@ -71,7 +71,7 @@ Remove DJ Mix from **Marketplace → Installed**, or run `spicetify config exten
 
 ### Update or uninstall
 
-Open **BoxsMix Settings → Update Center** to see the installed version, check GitHub Releases and read release notes. Boxsmix checks at startup and every six hours. An available version appears on the settings button. Use **Check again** to retry after a connection error or GitHub rate limit.
+Open **Update Center** at the bottom of the Mix panel or in **BoxsMix Settings** to see the installed version, check GitHub Releases and read release notes. Boxsmix checks at startup and every six hours. Both entry points show available updates. **Update History** in the Mix panel opens the recent changes on `master` directly. Use **Check again** to retry after a connection error or GitHub rate limit.
 
 - **Marketplace** · Choose **Reload Spotify** after the CDN file matches the release checksum. Reloading interrupts playback. Marketplace tracks `master`, so changes merged after a stable release can keep the checksums different until the next release. Boxsmix checks again when you click reload. Reinstalling is unnecessary. To uninstall, use **Marketplace → Installed**.
 - **Manual** · Choose **Download boxsmix.js**, then repeat the [copy and apply steps](#manual-installation). The extension cannot replace a local file itself.

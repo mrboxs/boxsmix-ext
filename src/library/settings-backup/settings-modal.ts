@@ -6,19 +6,18 @@ import { removeSettingsOverlay, requireControl } from './dialog-dom.ts'
 import type { SettingsOverlay } from './dialog-dom.ts'
 import { bindNotificationHistory } from './notification-history.ts'
 import { renderSettingsMarkup } from './settings-markup.ts'
-import type { createUpdateHistory } from './update-history.ts'
+import { updateHistory } from './update-history.ts'
 
 export const SETTINGS_OVERLAY_ID = 'boxsmix-settings-overlay'
 
 type SettingsModalActions = {
 	saveSettings: () => void
 	showBackup: () => void
-	updateHistory: ReturnType<typeof createUpdateHistory>
 }
 
 export function openSettingsModal(
 	deps: SettingsModalDependencies,
-	{ saveSettings, updateHistory, showBackup }: SettingsModalActions
+	{ saveSettings, showBackup }: SettingsModalActions
 ) {
 	const {
 		preferences,
