@@ -285,6 +285,27 @@ test('shares stable release metadata and backs off after a failed refresh', asyn
 	expect(fetcher).toHaveBeenCalledTimes(2)
 })
 
+test('rejects GitHub redirects in Workers and retries after the backoff', async () => {
+	const { call, sqlite } = setup()
+	const fetcher = vi
+		.fn()
+		.mockResolvedValueOnce(Response.redirect('https://example.org/'))
+		.mockResolvedValueOnce(Response.json({ tag_name: 'v0.2.0' }))
+	vi.stubGlobal('fetch', fetcher)
+	const path = '/updates/latest'
+	expect((await call(path)).status).toBe(503)
+	expect(fetcher).toHaveBeenCalledWith(
+		expect.any(String),
+		expect.objectContaining({ redirect: 'manual' })
+	)
+	sqlite.exec('UPDATE update_cache SET next_check=0')
+	expect(await (await call(path)).json()).toEqual({
+		tag_name: 'v0.2.0',
+		assets: [],
+	})
+	expect(fetcher).toHaveBeenCalledTimes(2)
+})
+
 test('limits cold refreshes and rejects invalid GitHub data without caching it as a release', async () => {
 	const { call } = setup()
 	const fetcher = vi.fn(() =>

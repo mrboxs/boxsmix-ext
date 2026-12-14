@@ -19,7 +19,8 @@ async function fetchFeed(feed: UpdateFeed) {
 			'User-Agent': 'Boxsmix-update-service',
 			Accept: 'application/vnd.github+json',
 		},
-		redirect: 'error',
+		// Workers only supports follow and manual. The ok check rejects 3xx.
+		redirect: 'manual',
 		signal: AbortSignal.timeout(7000),
 	})
 	if (!response.ok) return
@@ -46,7 +47,10 @@ export async function updates(db: Database, feed: UpdateFeed) {
 			.bind(feed, now + retryAfter, now)
 			.first()
 		if (claim) {
-			const data = await fetchFeed(feed).catch(() => undefined)
+			const data = await fetchFeed(feed).catch((error: unknown) => {
+				console.warn('GitHub update request failed', feed, error)
+				return undefined
+			})
 			if (data) {
 				await db
 					.prepare(
