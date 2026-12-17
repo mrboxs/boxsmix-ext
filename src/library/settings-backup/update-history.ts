@@ -109,11 +109,11 @@ function createUpdateHistory() {
 \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20
           <div class="uh-body">
               <div id="uh-banner-container"></div>
-              <h3>Recent changes on master</h3>
+              <h3>Recent Marketplace releases</h3>
               <div id="uh-body-content">
               <div class="loader-container">
                   <div class="loader"></div>
-                  <span>Loading changes…</span>
+                  <span>Loading releases…</span>
               </div>
               </div>
           </div>
@@ -211,7 +211,7 @@ function createUpdateHistory() {
 
 			html += `
               <div style="text-align: center; margin-top: 20px; padding-top: 20px; border-top: 1px solid #333;">
-                  <a href="https://github.com/mrboxs/boxsmix-ext/commits/master/dist/boxsmix.js" target="_blank" style="color: #b3b3b3; font-size: 13px; text-decoration: none; transition: color 0.2s;" onmouseover="this.style.color='white'" onmouseout="this.style.color='#b3b3b3'">
+                  <a href="https://github.com/mrboxs/boxsmix-ext/commits/marketplace/dist/boxsmix.js" target="_blank" style="color: #b3b3b3; font-size: 13px; text-decoration: none; transition: color 0.2s;" onmouseover="this.style.color='white'" onmouseout="this.style.color='#b3b3b3'">
                       View full history on GitHub ↗
                   </a>
               </div>
@@ -248,7 +248,7 @@ function createUpdateHistory() {
 				renderCommits(data)
 				if (stale) {
 					bodyContent.prepend(
-						'Showing cached changes. Check again later for newer commits.'
+						'Showing cached releases. Check again later for updates.'
 					)
 				}
 			} catch (error) {
@@ -257,7 +257,7 @@ function createUpdateHistory() {
 				bodyContent.innerHTML = `
                   <div class="loader-container">
                       <span style="color: #f15e6c;">Failed to load update history.</span>
-                      <a href="https://github.com/mrboxs/boxsmix-ext/commits/master/dist/boxsmix.js" target="_blank" style="color: #1ed760; text-decoration: none;">View on GitHub instead</a>
+                      <a href="https://github.com/mrboxs/boxsmix-ext/commits/marketplace/dist/boxsmix.js" target="_blank" style="color: #1ed760; text-decoration: none;">View on GitHub instead</a>
                   </div>
               `
 			}

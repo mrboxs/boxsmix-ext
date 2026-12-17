@@ -14,12 +14,18 @@ const source =
 	typeof document === 'undefined'
 		? ''
 		: (document.currentScript?.getAttribute('src') ?? '')
-const cdn =
-	/^https:\/\/cdn\.jsdelivr\.(?:net|xyz)\/gh\/mrboxs\/boxsmix-ext@master\/dist\/boxsmix\.js(?:\?|$)/i.test(
-		source
-	)
-		? source.split('?')[0]
-		: undefined
+
+function marketplaceCdn(script: string) {
+	// Legacy installs load the same release through a small script on master.
+	// Verify the bundle on the host used by Marketplace, never the forwarding script.
+	const match =
+		/^https:\/\/(cdn\.jsdelivr\.(?:net|xyz))\/gh\/mrboxs\/boxsmix-ext@(?:marketplace|master)\/dist\/boxsmix\.js(?:\?|$)/i.exec(
+			script
+		)
+	if (match) {
+		return `https://${match[1]}/gh/mrboxs/boxsmix-ext@marketplace/dist/boxsmix.js`
+	}
+}
 
 export function readRelease(data: unknown, installed: string, stale = false) {
 	const release = stableRelease(data)
@@ -53,7 +59,8 @@ async function verified(url: string, digest: string, signal: AbortSignal) {
 	)
 }
 
-export function createUpdateCenter() {
+export function createUpdateCenter(script = source) {
+	const cdn = marketplaceCdn(script)
 	const changes = new EventTarget()
 	let latest: ReturnType<typeof readRelease>
 	let pending: Promise<typeof latest> | undefined
@@ -162,7 +169,7 @@ export function createUpdateCenter() {
 				reload.hidden = !ready
 				help.textContent = ready
 					? 'Marketplace has the verified release. Reloading interrupts playback.'
-					: 'Could not verify the Marketplace copy. It follows master and may differ from the stable release between releases. Check again later.'
+					: 'The Marketplace download could not be verified yet. Check again after the CDN refreshes.'
 			} finally {
 				if (release === latest) retry.disabled = false
 			}
