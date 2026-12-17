@@ -62,6 +62,7 @@ export interface PlayerAPI {
 		options?: {
 			skipTo?: { uri: string; uid?: string; index?: number }
 			seekTo?: number
+			paused?: boolean
 		},
 		...args: Array<unknown>
 	): unknown

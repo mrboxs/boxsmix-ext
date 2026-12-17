@@ -21,7 +21,7 @@ async function verifiedHistory(payload: string | null | undefined) {
 	const snapshot = updateCommits(__BOXSMIX_HISTORY__)
 	if (!cached?.length && !snapshot?.length) return
 	const response = await fetch(
-		'https://github.com/mrboxs/boxsmix-ext/commits/master/dist/boxsmix.js.atom',
+		'https://github.com/mrboxs/boxsmix-ext/commits/marketplace/dist/boxsmix.js.atom',
 		{
 			headers: {
 				'User-Agent': 'Boxsmix-update-service',
@@ -88,13 +88,15 @@ async function fetchFeed(
 
 export async function updates(env: BackendEnv, feed: UpdateFeed) {
 	const db = env.DB
+	// Never present cached master commits as Marketplace releases after migration.
+	const cacheKey = feed === 'history' ? 'marketplace-history' : feed
 	const now = Math.floor(Date.now() / 1000)
 	const read = () =>
 		db
 			.prepare(
 				'SELECT payload, fetched_at, next_check FROM update_cache WHERE feed = ?'
 			)
-			.bind(feed)
+			.bind(cacheKey)
 			.first<Entry>()
 	let row = await read()
 	const headers = new Headers()
@@ -104,7 +106,7 @@ export async function updates(env: BackendEnv, feed: UpdateFeed) {
 			.prepare(
 				'INSERT INTO update_cache (feed,next_check) VALUES (?,?) ON CONFLICT(feed) DO UPDATE SET next_check=excluded.next_check WHERE next_check <= ? RETURNING feed'
 			)
-			.bind(feed, now + retryAfter, now)
+			.bind(cacheKey, now + retryAfter, now)
 			.first()
 		if (claim) {
 			const result = await fetchFeed(
@@ -135,7 +137,7 @@ export async function updates(env: BackendEnv, feed: UpdateFeed) {
 						JSON.stringify(data),
 						now,
 						now + freshFor,
-						feed,
+						cacheKey,
 						now + retryAfter
 					)
 					.run()

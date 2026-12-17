@@ -118,6 +118,7 @@ export default defineConfig({
 		{
 			...packDefaults,
 			entry: { boxsmix: extensionEntry },
+			outDir: 'build/extension',
 			alias: {
 				[`${extensionJsxSource}/jsx-runtime`]: extensionJsxRuntime,
 				[extensionJsxSource]: extensionJsxRuntime,

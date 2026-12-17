@@ -18,7 +18,7 @@ curl http://127.0.0.1:8787/health
 BOXSMIX_API_URL=http://127.0.0.1:8787 vp run build
 ```
 
-Install the resulting `dist/boxsmix.js` into Spicetify to try the local API. Genre caching and counters require no provider keys. A build without `BOXSMIX_API_URL` skips backend requests.
+Install the resulting `build/extension/boxsmix.js` into Spicetify to try the local API. Genre caching and counters require no provider keys. A build without `BOXSMIX_API_URL` skips backend requests.
 
 Set these optional values in `.env` at the repository root to enable local integrations.
 
@@ -41,11 +41,11 @@ Set optional production credentials with `bunx void secret put KEY_NAME`. The ex
 ## Update service
 
 - `GET /updates/latest` returns the latest stable GitHub release tag and the uploaded `boxsmix.js` asset's name, state and SHA-256 digest when available.
-- `GET /updates/history` returns up to 15 recent changes to `dist/boxsmix.js` on `master`. Each entry includes the commit SHA, message and author date.
+- `GET /updates/history` returns up to 15 recent changes to `dist/boxsmix.js` on `marketplace`. Each entry includes the commit SHA, message and author date.
 
-Apply migration `0005_update_cache.sql` before serving these routes. Each feed has a shared D1 row. A request refreshes it after five minutes. Only one Worker claims a refresh, and failed attempts back off for three minutes. While refreshing or if GitHub fails, the API can return the last successful result for up to 24 hours with `X-Boxsmix-Stale: 1`. Without a usable result it returns HTTP 503 and `Retry-After`.
+Apply migration `0005_update_cache.sql` before serving these routes. Each feed has a shared D1 row. Marketplace history uses the `marketplace-history` cache key to keep older source commits out of the feed. A request refreshes it after five minutes. Only one Worker claims a refresh, and failed attempts back off for three minutes. While refreshing or if GitHub fails, the API can return the last successful result for up to 24 hours with `X-Boxsmix-Stale: 1`. Without a usable result it returns HTTP 503 and `Retry-After`.
 
-For history, the Worker compares the ordered commit IDs from GitHub’s Atom feed for `master/dist/boxsmix.js` with the cached rows and the deployment snapshot. A full match reuses the original messages and author dates without spending REST quota. If neither matches or the feed is unavailable, the Worker requests the current history from GitHub REST. Release metadata always uses REST.
+For history, the Worker compares the ordered commit IDs from GitHub’s Atom feed for `marketplace/dist/boxsmix.js` with the cached rows and the deployment snapshot. A full match reuses the original messages and author dates without spending REST quota. If neither matches or the feed is unavailable, the Worker requests the current history from GitHub REST. Release metadata always uses REST.
 
 The Cloudflare workflow uses its read-only GitHub token to prepare `BOXSMIX_HISTORY` at build time. Only public commit IDs, messages and author dates enter the Worker bundle. Local deployments without a snapshot can still revalidate cached history or fetch it through REST.
 

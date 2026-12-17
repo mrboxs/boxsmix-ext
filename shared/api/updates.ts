@@ -1,7 +1,8 @@
 const github = 'https://api.github.com/repos/mrboxs/boxsmix-ext'
 export const updateSources = {
 	latest: github + '/releases/latest',
-	history: github + '/commits?sha=master&path=dist%2Fboxsmix.js&per_page=15',
+	history:
+		github + '/commits?sha=marketplace&path=dist%2Fboxsmix.js&per_page=15',
 }
 export type UpdateFeed = keyof typeof updateSources
 

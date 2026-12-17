@@ -71,10 +71,12 @@ export function resumePlaylistRow(
 	uri: string | undefined,
 	row: Row,
 	seekTo: number,
-	view?: PlaylistView
+	view?: PlaylistView,
+	paused = false
 ) {
 	const play = playback.get(player)?.play ?? player.play.bind(player)
 	const skipTo = { uri: row.uri, uid: row.uid }
+	const options = paused ? { seekTo, paused } : { seekTo }
 	if (view && view.uri === uri) {
 		const index = viewIndex(view, row)
 		if (index !== -1) {
@@ -86,10 +88,10 @@ export function resumePlaylistRow(
 					pages: [{ items: view.rows }],
 				},
 				playlistOrigin,
-				{ skipTo: { ...skipTo, index }, seekTo }
+				{ skipTo: { ...skipTo, index }, ...options }
 			)
 		}
 	}
 	recordPlaylistView(player)
-	return play({ uri }, playlistOrigin, { skipTo, seekTo })
+	return play({ uri }, playlistOrigin, { skipTo, ...options })
 }

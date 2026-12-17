@@ -321,8 +321,11 @@ test('limits cold refreshes and rejects invalid GitHub data without caching it a
 	expect(fetcher).toHaveBeenCalledTimes(1)
 })
 
-test('only returns the fields used by history and keeps its cache separate from releases', async () => {
-	const { call } = setup()
+test('reads Marketplace history without serving cached master commits', async () => {
+	const { call, sqlite } = setup()
+	sqlite.exec(`
+		INSERT INTO update_cache VALUES ('history', '[]', unixepoch(), unixepoch() + 300)
+	`)
 	const row = {
 		sha: 'b'.repeat(40),
 		commit: {
@@ -338,7 +341,10 @@ test('only returns the fields used by history and keeps its cache separate from 
 	vi.stubGlobal('fetch', fetcher)
 	expect(await (await call('/updates/history')).json()).toEqual([row])
 	expect(await (await call('/updates/history')).json()).toEqual([row])
-	expect(fetcher).toHaveBeenCalledTimes(1)
+	expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+		'https://api.github.com/repos/mrboxs/boxsmix-ext/commits?sha=marketplace&path=dist%2Fboxsmix.js&per_page=15',
+		expect.anything()
+	)
 	expect((await call('/updates/latest')).status).toBe(503)
 })
 
@@ -387,6 +393,9 @@ test('revalidates full history by ordered Atom IDs and never refreshes mismatche
 	expect(await (await refresh()).json()).toEqual(rows)
 	const fresh = await refresh()
 	expect(fresh.headers.get('X-Boxsmix-Refresh')).toBe('atom')
+	expect(fetcher.mock.calls[1][0]).toBe(
+		'https://github.com/mrboxs/boxsmix-ext/commits/marketplace/dist/boxsmix.js.atom'
+	)
 	expect(
 		new Headers(fetcher.mock.calls[0][1]?.headers).get('Authorization')
 	).toBe('Bearer test-only')

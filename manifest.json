@@ -3,5 +3,7 @@
 	"description": "DJ transitions for Spotify Desktop with beat-matching and smooth fades.",
 	"main": "dist/boxsmix.js",
 	"preview": "assets/preview.png",
-	"readme": "README.md"
+	"readme": "marketplace/README.md",
+	"branch": "marketplace",
+	"tags": ["dj", "transitions", "beatmatch", "playlists"]
 }

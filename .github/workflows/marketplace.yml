@@ -1,0 +1,39 @@
+name: Sync Spicetify Marketplace
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - manifest.json
+      - marketplace/README.md
+      - assets/preview.png
+      - LICENSE
+      - THIRD_PARTY_LICENSES
+      - dist/boxsmix.js
+      - scripts/sync-marketplace.sh
+      - scripts/verify-cdn.sh
+      - .github/workflows/marketplace.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: boxsmix-marketplace
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: master
+      - name: Sync the latest verified GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/sync-marketplace.sh
+      - name: Refresh and verify the release and migration URLs
+        run: bash scripts/verify-cdn.sh

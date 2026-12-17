@@ -41,7 +41,13 @@ If you previously installed Boxsmix manually, run `spicetify config extensions b
 
 ### Manual installation
 
-Download [boxsmix.js from the latest release](https://github.com/mrboxs/boxsmix-ext/releases/latest/download/boxsmix.js). Run the commands for your platform from the folder containing the downloaded file.
+Download [boxsmix.js](https://github.com/mrboxs/boxsmix-ext/releases/latest/download/boxsmix.js) from GitHub Releases. Starting with the first release after v0.2.2, download [boxsmix.js.sha256](https://github.com/mrboxs/boxsmix-ext/releases/latest/download/boxsmix.js.sha256) from the same release and verify the file before installing.
+
+- Linux · Run `sha256sum -c boxsmix.js.sha256`.
+- macOS · Run `shasum -a 256 -c boxsmix.js.sha256`.
+- PowerShell · Compare `(Get-FileHash ./boxsmix.js -Algorithm SHA256).Hash` with the first value in `boxsmix.js.sha256`.
+
+If the checksums differ, stop and download both files again from the same release. Run the commands for your platform from the download folder.
 
 #### Linux and macOS
 
@@ -71,10 +77,12 @@ Remove DJ Mix from **Marketplace → Installed**, or run `spicetify config exten
 
 ### Update or uninstall
 
-Open **Update Center** at the bottom of the Mix panel or in **BoxsMix Settings** to see the installed version, check GitHub Releases and read release notes. Boxsmix checks at startup and every six hours. The Boxsmix API shares release and history checks across installations for five minutes. If GitHub is unavailable, the panel labels cached results and waits for a fresh check before offering an update. Both entry points show available updates. **Update History** in the Mix panel opens the recent changes on `master` directly. Use **Check again** to retry after a connection error or GitHub rate limit.
+Open **Update Center** at the bottom of the Mix panel or in **BoxsMix Settings** to see the installed version, check GitHub Releases and read release notes. Boxsmix checks at startup and every six hours. The Boxsmix API shares release and history checks across installations for five minutes. If GitHub is unavailable, the panel labels cached results and waits for a fresh check before offering an update. Both entry points show available updates. **Update History** in the Mix panel shows recent releases published to Marketplace. Use **Check again** to retry after a connection error or GitHub rate limit.
 
-- **Marketplace** · Choose **Reload Spotify** after the CDN file matches the release checksum. Reloading interrupts playback. Marketplace tracks `master`, so changes merged after a stable release can keep the checksums different until the next release. Boxsmix checks again when you click reload. Reinstalling is unnecessary. To uninstall, use **Marketplace → Installed**.
+- **Marketplace** · Choose **Reload Spotify** after the CDN file matches the release checksum. Reloading interrupts playback. Boxsmix checks the release and checksum again when you click reload. If the CDN is still refreshing, wait a few minutes and try again. To uninstall, use **Marketplace → Installed**.
 - **Manual** · Choose **Download boxsmix.js**, then repeat the [copy and apply steps](#manual-installation). The extension cannot replace a local file itself.
+
+**Upgrading an existing Marketplace install** · Restart Spotify once, even if v0.2.2 shows a manual download or cannot verify the update. Older installs keep their saved URL on `master`, which now forwards to the published bundle on `marketplace`. This leaves your settings intact. If you switch between manual and Marketplace installs, remove the previous installation first to prevent duplicate playback controls.
 
 If you have an older build without Update Center, restart Spotify for a Marketplace install or follow the manual steps above.
 
@@ -185,23 +193,26 @@ vp run check
 vp test
 ```
 
-`vp run build` produces the standalone `dist/boxsmix.js`. `vp run dev` rebuilds it on source changes. `vp run check` runs formatting, lint, and strict TypeScript checks for source and tests using `tsconfig.json`. `vp test` exercises the mixer, queue handoff, and track metadata with mocked player APIs.
+`vp run build` produces the standalone `build/extension/boxsmix.js`. `vp run dev` rebuilds it on source changes. `vp run check` runs formatting, lint, and strict TypeScript checks for source and tests using `tsconfig.json`. `vp test` exercises the mixer, queue handoff, and track metadata with mocked player APIs.
 
-Include the rebuilt `dist/boxsmix.js` in any PR that changes it. CI compares a fresh build with the checked-in Spicetify Marketplace bundle.
+For manual testing, copy **`build/extension/boxsmix.js`** into Spicetify’s Extensions folder and run `spicetify apply`. Git ignores local builds. Keep `dist/boxsmix.js` on the source branches as the small compatibility script for old Marketplace installs. CI exercises publishing with a temporary Git remote. Run these commands on Linux with Bash, Git and jq installed.
 
 ```sh
 BOXSMIX_API_URL=https://boxsmix-api.isntboxs.workers.dev vp run build
+bash tests/distribution.sh
 ```
 
 Run the [BoxsMix API](backend/README.md) for update checks, shared genres, sort counters, and provider integrations. Set `BOXSMIX_API_URL` when building to connect the extension to your Worker.
 
 ### Publish a stable release
 
-After merging the changes into `master`, open **Actions → Release Boxsmix → Run workflow** on `master`. Enter the version merged in the PR, such as `0.2.0`, without the `v`. You can also enter a higher version to have the workflow bump it. The repository must allow the workflow token to write to `master`, push tags and publish releases.
+Merging source changes into `master` keeps the running Marketplace version unchanged. To publish, open **Actions → Release Boxsmix → Run workflow** on `master`. Enter a stable version such as `0.2.3` without the `v`. The workflow can bump the package version or tag the version already merged. The workflow token needs write access to `master`, tags, releases and `marketplace`.
 
-The workflow checks the project and builds the production bundle. For a version already in `package.json`, it verifies the committed bundle matches the build and tags the current commit. For a higher version, it pushes the release commit and tag together. It publishes the same file to GitHub Releases, compares the downloaded asset with the build, requests a jsDelivr purge and checks the Marketplace copy. The CDN can take time to refresh.
+1. The release workflow checks the code, tests it and builds the production extension once. It tags the source, publishes `boxsmix.js` and `boxsmix.js.sha256` to GitHub Releases, then downloads both files and checks them against the build.
+2. **Sync Spicetify Marketplace** downloads the latest stable release. It checks the bundle against the checksum file and GitHub’s asset digest before publishing the files and listing assets to the `marketplace` branch. It skips unchanged trees and refreshes and verifies the jsDelivr URLs for both new and legacy installs.
+3. Listing changes on `master` run the same sync using the existing stable release. The first sync can seed the branch from v0.2.2 using its pinned SHA-256 because that release predates checksum files.
 
-If the CDN check fails, the release may already be public. Run the workflow again with the same version while the tag still points to the tip of `master`. It reuses the release and checks the files again. If an upload left a draft, inspect and finish the draft before retrying. Never move an existing release tag.
+If the Marketplace sync or CDN check fails, rerun **Sync Spicetify Marketplace** from `master`. The GitHub Release can already be public, and retrying sync requires no build or new tag. If the release itself failed after tagging, retry **Release Boxsmix** with the same version while the tag still points to the tip of `master`. Inspect any draft before retrying. Never move a published tag.
 
 ### Source layout
 

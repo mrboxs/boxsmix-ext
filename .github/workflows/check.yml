@@ -24,7 +24,9 @@ jobs:
         env:
           BOXSMIX_API_URL: https://boxsmix-api.isntboxs.workers.dev
         run: bun run build
-      - name: Verify the tracked Marketplace bundle
+      - name: Verify the standalone build and legacy entry point
         run: |
-          git ls-files --error-unmatch dist/boxsmix.js
-          git diff --exit-code --stat -- dist/boxsmix.js
+          node --check build/extension/boxsmix.js
+          node --check dist/boxsmix.js
+          git diff --exit-code -- dist/boxsmix.js
+          bash tests/distribution.sh

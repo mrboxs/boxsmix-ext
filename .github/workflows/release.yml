@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Stable version without v, e.g. 0.2.0'
+        description: 'Stable version without v, e.g. 0.2.3'
         required: true
         type: string
 
@@ -52,14 +52,16 @@ jobs:
         env:
           BOXSMIX_API_URL: https://boxsmix-api.isntboxs.workers.dev
         run: bun run build
-      - name: Publish the bundle and tag together
+      - name: Test the release and Marketplace sync locally
         run: |
-          if git diff --quiet HEAD -- package.json; then
-            git diff --exit-code --stat HEAD -- dist/boxsmix.js
-          else
+          node --check build/extension/boxsmix.js
+          bash tests/distribution.sh
+      - name: Tag the tested source and publish any version bump
+        run: |
+          if ! git diff --quiet HEAD -- package.json; then
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add -u -- package.json dist/boxsmix.js
+            git add -u -- package.json
             git commit -m "Release Boxsmix v$VERSION"
           fi
           if ! git rev-parse --verify --quiet "refs/tags/v$VERSION" >/dev/null; then
@@ -71,24 +73,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="v$VERSION"
+          cd build/extension
+          sha256sum boxsmix.js > boxsmix.js.sha256
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" dist/boxsmix.js --verify-tag --generate-notes --latest
+            gh release create "$tag" boxsmix.js boxsmix.js.sha256 --verify-tag --generate-notes --latest
           fi
           test "$(gh release view "$tag" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')" = false
-          gh release download "$tag" --pattern boxsmix.js --dir "$RUNNER_TEMP"
-          sha256sum dist/boxsmix.js "$RUNNER_TEMP/boxsmix.js"
-          cmp dist/boxsmix.js "$RUNNER_TEMP/boxsmix.js"
-      - name: Refresh and verify the Marketplace CDN
-        run: |
-          path="gh/$GITHUB_REPOSITORY@master/dist/boxsmix.js"
-          curl -fsS --max-time 30 "https://purge.jsdelivr.net/$path" || echo "::warning::Purge failed. Checking the CDN directly."
-          for attempt in {1..12}; do
-            if curl -fsSL --max-time 15 "https://cdn.jsdelivr.net/$path?time=$(date +%s%3N)" -o "$RUNNER_TEMP/cdn.js" &&
-              cmp -s dist/boxsmix.js "$RUNNER_TEMP/cdn.js"; then
-              sha256sum "$RUNNER_TEMP/cdn.js"
-              exit 0
-            fi
-            sleep 15
-          done
-          echo "::error::GitHub release published, but the Marketplace copy is not verified yet."
-          exit 1
+          gh release download "$tag" --pattern boxsmix.js --pattern boxsmix.js.sha256 --dir "$RUNNER_TEMP"
+          cmp boxsmix.js "$RUNNER_TEMP/boxsmix.js"
+          cmp boxsmix.js.sha256 "$RUNNER_TEMP/boxsmix.js.sha256"
+          test "$(gh release view --json tagName --jq .tagName)" = "$tag"
+
+  marketplace:
+    needs: release
+    uses: ./.github/workflows/marketplace.yml
