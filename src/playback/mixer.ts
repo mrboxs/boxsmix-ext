@@ -31,6 +31,7 @@ type NativePlan = PlanBase & {
 	recipe: Transition
 	overlap: Overlap
 	triggerAt: number
+	recovered?: true
 }
 type FadePlan = PlanBase & {
 	mode: 'fade'
@@ -82,6 +83,9 @@ interface Fade {
 }
 
 const CLOCK_MS = 50
+const MIX_NOW_LEAD_MS = 4000
+const PREVIEW_LEAD_MS = 1500
+const MIN_PREVIEW_LEAD_MS = 250
 // Desktop output measurements put the brief dropout ~126–181 ms after send.
 const PREVIEW_MUTE_CENTER_MS = 150
 const MIN_HANDOFF_GAIN = 0.03
@@ -190,7 +194,8 @@ function previewDelay(
 	const phase = (remaining - PREVIEW_MUTE_CENTER_MS) % halfBeat
 	const hit = phase > halfBeat / 2 ? phase - halfBeat : phase
 	const delay = Math.round(hit + halfBeat / 2)
-	return Math.abs(hit) < 50 && delay + CLOCK_MS / 2 < remaining - 250 / speed
+	return Math.abs(hit) < 50 &&
+		delay + CLOCK_MS / 2 < remaining - MIN_PREVIEW_LEAD_MS / speed
 		? delay
 		: 0
 }
@@ -199,6 +204,59 @@ export const mixLength = (plan: Plan) =>
 	plan.mode === 'fade'
 		? plan.cutAt - plan.fadeStart
 		: (plan.overlap.durationMs ?? 0)
+
+// Join one bar later on both beat grids, keeping the original overlap end.
+// Never ask the preview player to seek back to a missed cue.
+function nextBarPreview(
+	next: NativePlan,
+	progress: number,
+	duration: number
+): NativePlan | null {
+	const { overlap } = next
+	const { durationBars, durationMs, bpmA, speedA = 1, speedB = 1 } = overlap
+	if (
+		!overlap.isBeatmatched ||
+		durationMs === undefined ||
+		![durationMs, speedA, speedB].every((n) => Number.isFinite(n) && n > 0)
+	) {
+		return null
+	}
+
+	let bar: number
+	if (durationBars !== undefined) {
+		if (!Number.isInteger(durationBars) || durationBars < 2) return null
+		bar = durationMs / durationBars
+	} else {
+		if (!bpmA || bpmA < 40 || bpmA > 240) return null
+		bar = 240000 / bpmA / speedA
+		if (bar * 2 > durationMs) return null
+	}
+	const startAMs = Math.round(overlap.startAMs + bar * speedA)
+	const startBMs = Math.round((overlap.startBMs ?? 0) + bar * speedB)
+	if (
+		!Number.isFinite(startBMs) ||
+		!(
+			progress < startAMs - MIN_PREVIEW_LEAD_MS &&
+			startAMs + Math.floor(bar * speedA) <= duration
+		)
+	) {
+		return null
+	}
+	const adjusted = {
+		...overlap,
+		startAMs,
+		startBMs,
+		durationMs: Math.round(durationMs - bar),
+		...(durationBars === undefined ? {} : { durationBars: durationBars - 1 }),
+	}
+	return {
+		...next,
+		recovered: true,
+		overlap: adjusted,
+		recipe: { ...next.recipe, overlap: adjusted },
+		triggerAt: startAMs - PREVIEW_LEAD_MS,
+	}
+}
 
 function resizeBeatmatchedOverlap(
 	overlap: Overlap,
@@ -304,6 +362,8 @@ export function createMixer(spicetify: ReadySpicetify) {
 	let latePreview: { session: Session; disabledNative: boolean } | undefined
 	let plan: Plan | null = null
 	let planKey = ''
+	let recoveryKey = ''
+	let seekPastCue: NativePlan | undefined
 	let planning = false
 	let localMix: LocalMix | undefined
 	const localMixListeners = new Set<() => void>()
@@ -513,6 +573,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		const key = pairKey(from, to, toIdx, current.repeat)
 		if (key === planKey || planning) return
 		planKey = key
+		if (key !== recoveryKey) recoveryKey = ''
 		preparedQueue = undefined
 		if (key !== skippedKey) skippedKey = ''
 		plan = null
@@ -592,7 +653,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 						recipe:
 							adjusted === overlap ? recipe : { ...recipe, overlap: adjusted },
 						overlap: adjusted,
-						triggerAt: overlap.startAMs - 1500,
+						triggerAt: overlap.startAMs - PREVIEW_LEAD_MS,
 					}
 					if (!inSession) {
 						yield* Effect.forkDetach(prepareQueue(plan, current), {
@@ -654,6 +715,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		const send = player.sendSignal
 		const pause = player.pause
 		const active = previewPlayer.isTransitionPreviewActive
+		const revision = queueRevision
 		let settled = false
 		let pendingSend: Promise<unknown> | undefined
 		function discardLatePreview(
@@ -698,7 +760,16 @@ export function createMixer(spicetify: ReadySpicetify) {
 						) ||
 						current?.isPaused ||
 						current?.isBuffering ||
-						(pendingSend && startMs >= overlap.startAMs - 250)
+						((pendingSend || next.recovered) &&
+							startMs >= overlap.startAMs - MIN_PREVIEW_LEAD_MS) ||
+						(next.recovered &&
+							(!settings.enabled ||
+								!useNative() ||
+								current?.repeat === 2 ||
+								queueRevision !== revision ||
+								(!previous &&
+									!localMix &&
+									!sameTrack(current?.nextItems?.[0], next.to))))
 					) {
 						session = previous
 						return Promise.resolve()
@@ -722,11 +793,15 @@ export function createMixer(spicetify: ReadySpicetify) {
 						Math.round(startMs + (overlap.isBeatmatched ? 0 : 120))
 					)
 					if (patched) payload = patched
-					else {
+					else if (next.recovered) {
+						session = previous
+						return Promise.resolve()
+					} else {
 						log('could not patch preview position, using the Spotify lead-in')
 					}
 					player.pause = pause
 					previewPlayer.isTransitionPreviewActive = active
+					recoveryKey = ''
 					activeSession.signalSentAt ??= Date.now()
 					return send.call(this, signal, payload, ...args)
 				}
@@ -779,15 +854,59 @@ export function createMixer(spicetify: ReadySpicetify) {
 		)
 	}
 
+	function scheduledPreview(
+		next: NativePlan,
+		progress: number,
+		duration: number
+	) {
+		if (progress < next.overlap.startAMs - MIN_PREVIEW_LEAD_MS) return next
+		return recoveryKey === next.key
+			? nextBarPreview(next, progress, duration)
+			: null
+	}
+
+	function tryPreview(
+		next: NativePlan,
+		current: PlaybackState,
+		progress: number
+	) {
+		// Require playback in the lead-in. A jump from far away could be a
+		// remote seek, and Spotify can report the old position after a local seek.
+		// While buffering, only trust the position Spotify actually reported.
+		const observed = current.isBuffering
+			? current.positionAsOfTimestamp
+			: progress
+		const remaining = next.overlap.startAMs - observed
+		if (
+			remaining > MIN_PREVIEW_LEAD_MS &&
+			remaining <= MIX_NOW_LEAD_MS &&
+			next !== seekPastCue
+		) {
+			recoveryKey = next.key
+		}
+		if (current.isBuffering) return false
+		const cue = scheduledPreview(next, progress, current.duration)
+		if (!cue) {
+			recoveryKey = ''
+			lastReason = 'Mix point passed. Seek back to try again.'
+			return false
+		}
+		lastReason = ''
+		if (remaining > MIX_NOW_LEAD_MS) recoveryKey = ''
+		if (progress < cue.triggerAt || previewStartPending) return false
+		if (cue.recovered) recoveryKey = ''
+		fire(cue)
+		return true
+	}
+
 	function fire(next: NativePlan) {
-		if (previewStartPending) return
 		busy = true
 		plan = null
 		planKey = ''
+		const previous = session ? { ...session } : null
 		let firedSession: Session | null = null
 		Effect.runFork(
 			Effect.gen(function* () {
-				const previous = session ? { ...session } : null
 				const chainFrom = session ? state() : undefined
 				if (!session) {
 					const latest = state()
@@ -876,6 +995,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 						}
 						log('native transition failed', error)
 						if (session?.signalSentAt != null) return
+						if (next.recovered) {
+							session = previous
+							return
+						}
 						if (!previewActive()) {
 							session = null
 							nativeFailed(next, state())
@@ -897,6 +1020,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 		next: NativePlan,
 		current: PlaybackState | null | undefined
 	) {
+		recoveryKey = ''
+		// Failure to join late says nothing about normal preview support.
+		if (next.recovered) return
 		if (settings.engine === 'native') {
 			if (!warnedForced) {
 				warnedForced = true
@@ -1759,6 +1885,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 	}
 
 	function cancelTransition() {
+		recoveryKey = ''
 		latePreview = undefined
 		if (session) {
 			session = null
@@ -1828,6 +1955,12 @@ export function createMixer(spicetify: ReadySpicetify) {
 		player.seekTo = function (ms, ...args) {
 			if (handingBack) return Promise.resolve()
 			const { index } = controlState()
+			seekPastCue =
+				plan?.mode === 'native' &&
+				ms >= plan.overlap.startAMs - MIN_PREVIEW_LEAD_MS
+					? plan
+					: undefined
+			recoveryKey = ''
 			if (session && index != null) {
 				// Stopping the preview first would briefly restore the outgoing song and queue.
 				const target = session.queue[index]
@@ -2096,13 +2229,12 @@ export function createMixer(spicetify: ReadySpicetify) {
 			plan?.mode === 'native' &&
 			plan.from.uri === from.uri &&
 			!current.isPaused &&
-			!current.isBuffering &&
 			current.repeat !== 2 &&
-			progress >= plan.triggerAt &&
-			progress < plan.overlap.startAMs - 250
+			tryPreview(plan, current, progress)
 		) {
-			fire(plan)
-		} else if (
+			return
+		}
+		if (
 			!current.isPaused &&
 			!current.isBuffering &&
 			progress >= current.duration - 350
@@ -2158,7 +2290,6 @@ export function createMixer(spicetify: ReadySpicetify) {
 			!settings.enabled ||
 			!plan ||
 			current.isPaused ||
-			current.isBuffering ||
 			current.repeat === 2
 		) {
 			return
@@ -2166,14 +2297,12 @@ export function createMixer(spicetify: ReadySpicetify) {
 		if (!sameTrack(current.item, plan.from) || !sameTrack(next, plan.to)) return
 
 		if (plan.mode === 'fade') {
+			if (current.isBuffering) return
 			if (progress >= plan.fadeStart && progress < plan.cutAt - 300) {
 				startFade(plan)
 			}
-		} else if (
-			progress >= plan.triggerAt &&
-			progress < plan.overlap.startAMs - 250
-		) {
-			fire(plan)
+		} else {
+			tryPreview(plan, current, progress)
 		}
 	}
 
@@ -2190,18 +2319,31 @@ export function createMixer(spicetify: ReadySpicetify) {
 	}
 
 	function livePlan(current = state()) {
-		if (current?.repeat === 2 || spotifyPlaylistMix(current)) return null
-		if (session) return plan?.from.uri === current?.item?.uri ? plan : null
-		return plan &&
-			sameTrack(current?.item, plan.from) &&
-			sameTrack(upNext(current), plan.to)
-			? plan
-			: null
+		if (
+			!plan ||
+			!current ||
+			current.repeat === 2 ||
+			spotifyPlaylistMix(current)
+		) {
+			return null
+		}
+		if (
+			session
+				? plan.from.uri !== current.item?.uri
+				: !sameTrack(current.item, plan.from) ||
+					!sameTrack(upNext(current), plan.to)
+		) {
+			return null
+		}
+		return plan.mode === 'native'
+			? scheduledPreview(plan, position(current), current.duration)
+			: plan
 	}
 
 	function replan() {
 		plan = null
 		planKey = ''
+		recoveryKey = ''
 	}
 
 	function resetSettings() {
@@ -2213,7 +2355,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 	function setToggle(key: ToggleKey, value: boolean) {
 		settings[key] = value
 		storage.save('v2', settings)
-		if (key === 'enabled' && !value) endFade('cancel')
+		if (key === 'enabled' && !value) {
+			recoveryKey = ''
+			endFade('cancel')
+		}
 		if (
 			key === 'beatOnly' ||
 			key === 'smartEntry' ||
@@ -2256,7 +2401,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			!mixing() &&
 			!busy &&
 			!handingBack &&
-			position(current) < mixAt(next) - 4000
+			position(current) < mixAt(next) - MIX_NOW_LEAD_MS
 		)
 	}
 
@@ -2264,7 +2409,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		const current = state()
 		const next = livePlan(current)
 		if (!next || !canMixNow(current, next)) return false
-		Effect.runFork(quietly(() => player.seekTo(mixAt(next) - 4000)))
+		Effect.runFork(quietly(() => player.seekTo(mixAt(next) - MIX_NOW_LEAD_MS)))
 		return true
 	}
 
