@@ -1801,6 +1801,218 @@ test('Beat-match fires on schedule even if the queue snapshot is still pending',
 	await advance(1000)
 })
 
+test.each([false, true])(
+	'recovers a missed beat-match on the next bar without replaying audio (chained: %s)',
+	async (chained) => {
+		const overlap = { ...recipe.overlap, durationBars: 4 }
+		const app = setup({ overlap })
+		app.mixer.setEngine('native')
+		await advance()
+		if (chained) {
+			app.at(0, 88500)
+			await advance()
+			app.at(1, 3000)
+			await advance(1600)
+		}
+		const index = chained ? 1 : 0
+		app.playTransitionPreview.mockClear()
+		app.sendSignal.mockClear()
+		app.at(index, 88300)
+		await advance()
+		// The worker could not run between 88.4s and 90.2s.
+		vi.setSystemTime(Date.now() + 1800)
+		await advance()
+		expect(app.mixer.livePlan()?.overlap).toMatchObject({
+			startAMs: 92000,
+			startBMs: 5080,
+			durationBars: 3,
+			durationMs: 6000,
+		})
+		expect(app.playTransitionPreview).not.toHaveBeenCalled()
+		await advance(400)
+		expect(app.playTransitionPreview).toHaveBeenCalledExactlyOnceWith(
+			{
+				overlap: {
+					...overlap,
+					startAMs: 92000,
+					startBMs: 5080,
+					durationBars: 3,
+					durationMs: 6000,
+				},
+			},
+			context,
+			tracks[index].uri,
+			tracks[index + 1].uri
+		)
+		expect(app.sendSignal).toHaveBeenCalledExactlyOnceWith(
+			'automix-preview',
+			patchStartPosition(previewSignal, 90500)
+		)
+		expect(overlap).toEqual({ ...recipe.overlap, durationBars: 4 })
+		expect(app.seekTo).not.toHaveBeenCalled()
+		expect(app.play).not.toHaveBeenCalled()
+		app.at(index + 1, 5080)
+		await advance(2000)
+		expect(app.mixer.stats.mixes).toBe(index + 1)
+		expect(app.mixer.history[0]).toMatchObject({ beat: true, overlapMs: 6000 })
+		expect(app.sendSignal).toHaveBeenCalledOnce()
+	}
+)
+
+test.each(['before trigger', 'before send', 'at the first lead-in tick'])(
+	'recovers when buffering %s covers the beat-match window',
+	async (when) => {
+		const app = setup()
+		await advance()
+		if (when !== 'at the first lead-in tick') {
+			app.at(0, 88300)
+			await advance()
+		}
+		if (when === 'before send') {
+			app.playTransitionPreview.mockImplementationOnce(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 200))
+				await app.player.sendSignal('automix-preview', previewSignal)
+			})
+			await advance(150)
+		}
+		app.at(0, 88550, { isBuffering: true })
+		await advance(1750)
+		expect(app.sendSignal).not.toHaveBeenCalled()
+		app.at(0, 90300)
+		await advance(2000)
+		expect(app.mixer.session?.plan.overlap).toMatchObject({
+			startAMs: 91920,
+			startBMs: 4997,
+			durationMs: 6080,
+		})
+		expect(app.sendSignal).toHaveBeenCalledOnce()
+		expect(app.mixer.nativeState.broken).toBe(false)
+		expect(app.mixer.fade).toBeNull()
+	}
+)
+
+test.each([0, 200])(
+	'seeking over a cue skips recovery and seeking back keeps the original beat-match (delay: %i ms)',
+	async (delay) => {
+		const app = setup()
+		app.at(0, 88000)
+		await advance()
+		if (delay) {
+			app.seekTo.mockImplementationOnce((ms) => {
+				setTimeout(() => app.at(0, ms), delay)
+			})
+		}
+		await app.player.seekTo(90100)
+		await advance(1000)
+		expect(app.mixer.livePlan()).toBeNull()
+		expect(app.mixer.reason).toContain('Mix point passed')
+		expect(app.playTransitionPreview).not.toHaveBeenCalled()
+		await app.player.seekTo(88000)
+		await advance(1000)
+		expect(app.playTransitionPreview).toHaveBeenCalledExactlyOnceWith(
+			recipe,
+			context,
+			tracks[0].uri,
+			tracks[1].uri
+		)
+	}
+)
+
+test.each(['late', 'queue changed', 'unpatchable', 'rejected', 'ignored'])(
+	'an unsuccessful recovery (%s) leaves the next normal beat-match available',
+	async (reason) => {
+		const app = setup()
+		app.at(0, 88000)
+		await advance()
+		app.playTransitionPreview.mockImplementationOnce(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 300))
+			if (reason === 'rejected') throw new Error('preview rejected')
+			if (reason === 'queue changed') {
+				app.at(0, 91100, { nextItems: [tracks[2]] })
+			}
+			await app.player.sendSignal(
+				'automix-preview',
+				reason === 'unpatchable' ? 'bad' : previewSignal
+			)
+		})
+		app.at(0, reason === 'late' ? 91500 : 90750)
+		await advance(3000)
+		expect(app.playTransitionPreview).toHaveBeenCalledOnce()
+		expect(app.sendSignal).toHaveBeenCalledTimes(reason === 'ignored' ? 1 : 0)
+		expect(app.mixer.nativeState.broken).toBe(false)
+		expect(app.mixer.session).toBeNull()
+		expect(app.mixer.fade).toBeNull()
+		expect(app.mixer.stats.mixes).toBe(0)
+		app.at(1, 88000)
+		await advance(1000)
+		expect(app.playTransitionPreview).toHaveBeenLastCalledWith(
+			recipe,
+			context,
+			tracks[1].uri,
+			tracks[2].uri
+		)
+	}
+)
+
+test('does not retry a sent preview while Spotify is slow to confirm playback', async () => {
+	const app = setup({ previewWorks: false })
+	app.mixer.setEngine('native')
+	app.at(0, 88000)
+	await advance(4000)
+	expect(app.playTransitionPreview).toHaveBeenCalledOnce()
+	expect(app.sendSignal).toHaveBeenCalledOnce()
+	expect(app.mixer.livePlan()).toBeNull()
+})
+
+test('keeps the original cue if buffering ends inside the normal window', async () => {
+	const app = setup()
+	app.at(0, 88000)
+	await advance()
+	app.at(0, 88300, { isBuffering: true })
+	await advance(1000)
+	app.at(0, 89300)
+	await advance(3000)
+	expect(app.playTransitionPreview).toHaveBeenCalledExactlyOnceWith(
+		recipe,
+		context,
+		tracks[0].uri,
+		tracks[1].uri
+	)
+	expect(app.sendSignal).toHaveBeenCalledOnce()
+})
+
+test.each([
+	'too late',
+	'large jump',
+	'crossfade',
+	'short overlap',
+	'new pair',
+	'disabled',
+	'skipped',
+])('does not recover a missed cue when %s', async (reason) => {
+	const app = setup({
+		overlap: {
+			...recipe.overlap,
+			isBeatmatched: reason !== 'crossfade',
+			durationMs: reason === 'short overlap' ? 1900 : 8000,
+		},
+	})
+	app.at(0, reason === 'large jump' ? 1000 : 88000)
+	await advance()
+	if (reason === 'disabled') app.mixer.setToggle('enabled', false)
+	if (reason === 'skipped') expect(app.mixer.skipMix()).toBe(true)
+	app.at(
+		0,
+		reason === 'too late' ? 92000 : 90100,
+		reason === 'new pair' ? { nextItems: [tracks[2]] } : {}
+	)
+	await advance(200)
+	if (reason === 'disabled') app.mixer.setToggle('enabled', true)
+	await advance(2000)
+	expect(app.playTransitionPreview).not.toHaveBeenCalled()
+	expect(app.mixer.livePlan()).toBeNull()
+})
+
 test('Beat-match patches the outgoing position when the preview signal is sent', async () => {
 	const app = setup()
 	app.playTransitionPreview.mockImplementationOnce(

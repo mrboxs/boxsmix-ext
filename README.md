@@ -158,6 +158,8 @@ Repeat-one, skipped transitions, and non-song pairs play normally. A native reci
 
 **Native overlap.** Boxsmix asks Spotify for a recipe for the outgoing and incoming tracks. Spotify supplies the mix points, overlap duration, and any tempo adjustment. A fixed bar choice scales the overlap while keeping Spotify's entry points. If the requested length is unavailable, Boxsmix keeps the automatic duration and reports that in the panel.
 
+If buffering or a delayed timer causes Boxsmix to miss a beat-match cue, it can join one bar later. Both tracks advance by one bar, so the overlap ends at the original point. Boxsmix only tries this when it observed the lead-in, has enough time left, and hasn’t sent the preview signal. Seeking past the cue skips that mix.
+
 **Queue and handoff.** Native previews can chain using a snapshot of Spotify's play order. During a preview, **Next from** advances past tracks already played in the session. When control returns to Spotify after a seek or skip, Boxsmix tries to resume the original playback queue and falls back to reopening the playlist when needed.
 
 **Smooth fade.** Boxsmix lowers the outgoing volume, advances to the next track, optionally seeks to Spotify's entry point, and raises the volume to its original level. A manual volume change cancels the fade and takes precedence. Boxsmix saves the original level locally so it can recover from an interrupted fade when playback restarts.
