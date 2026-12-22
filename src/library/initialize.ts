@@ -4,6 +4,7 @@ import {
 	getCamelotSortValue,
 } from '../spotify/camelot.ts'
 import type { createPlaylistContents } from '../spotify/playlist-contents.ts'
+import { registerPlaylistEnergy } from '../spotify/playlist-host.ts'
 import { createBoxsmixCache } from './cache.ts'
 import { fastYield, wait } from './effects.ts'
 import { createCustomFilter } from './custom-filter/controller.ts'
@@ -134,6 +135,7 @@ export async function initializeLibrary(Spicetify: BoxsmixHost) {
 		idb,
 		setExtraColMem: columnMetadataCache.set,
 	})
+	registerPlaylistEnergy(PlaylistAPI, libraryMetadata.audioStats.getMixEnergy)
 	const {
 		client: {
 			getMetadataClient,

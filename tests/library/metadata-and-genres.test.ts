@@ -9,6 +9,8 @@ import { createGenreProviders } from '../../src/library/genres/providers.ts'
 import { createQueueGenrePrefetch } from '../../src/library/genres/queue-prefetch.ts'
 import { createTrackGenres } from '../../src/library/genres/track-genres.ts'
 import { createAlbumMetadata } from '../../src/library/metadata/album.ts'
+import { createAudioStats } from '../../src/library/metadata/audio-stats.ts'
+import { getAudioStatsCacheKey } from '../../src/library/metadata/cache.ts'
 import { createColorMetadata } from '../../src/library/metadata/colors.ts'
 import { createCoreMetadata } from '../../src/library/metadata/core.ts'
 import { createPlayCounts } from '../../src/library/metadata/play-counts.ts'
@@ -92,6 +94,41 @@ function entityResponse(
 ) {
 	return { extension: [{ extensionKind: kind, entityExtension }] }
 }
+
+test('Automix keeps zero energy from cache and batches only the missing audio attributes', async () => {
+	const fixture = setup()
+	vi.spyOn(fixture.idb, 'getMany').mockResolvedValue(
+		new Map([[getAudioStatsCacheKey(trackId), { stats: { energy: 0 } }]])
+	)
+	const fetch = vi.fn<MetadataClient['fetch']>().mockResolvedValue(
+		entityResponse(
+			222,
+			...[secondUri, thirdUri].map((entityUri) => ({
+				entityUri,
+				extensionData: {
+					value: Buffer.from('090000000000005e4021000000000000e83f', 'hex'),
+				},
+			}))
+		)
+	)
+	const fetchWithSpotifyAuth = vi.fn()
+	const { getMixEnergy } = createAudioStats({
+		...fixture,
+		getMetadataClient: () => ({ fetch }),
+		fetchWithSpotifyAuth,
+	})
+	expect(await getMixEnergy([trackId, secondId, thirdId])).toEqual(
+		new Map([
+			[trackId, 0],
+			[secondId, 0.75],
+			[thirdId, 0.75],
+		])
+	)
+	expect(fetch).toHaveBeenCalledExactlyOnceWith({
+		extensionQuery: [{ extensionKind: 222, entityUri: [secondUri, thirdUri] }],
+	})
+	expect(fetchWithSpotifyAuth).not.toHaveBeenCalled()
+})
 
 function lengthDelimited(field: number, payload: ReadonlyArray<number>) {
 	return [

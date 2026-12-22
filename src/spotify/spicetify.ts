@@ -5,10 +5,11 @@ export interface Track {
 	uid?: string
 	name?: string
 	duration?: number | { milliseconds: number }
-	artists?: Array<{ name?: string }>
+	artists?: Array<{ name?: string; uri?: string | null; id?: string | null }>
 	album?: { uri?: string; images?: Array<{ url?: string }> }
 	provider?: string
 	metadata?: Record<string, string>
+	formatListAttributes?: Record<string, string>
 }
 
 export interface PlaybackState {
@@ -177,9 +178,9 @@ export interface PlaylistRow extends Track {
 	uid: string
 	isLocal?: boolean
 	isPlayable?: boolean
+	energy?: number | null
 	bpm?: number
 	key?: { camelotKey?: string }
-	formatListAttributes?: Record<string, string>
 }
 
 export interface PlaylistMetadata {

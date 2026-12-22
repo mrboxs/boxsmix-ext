@@ -11,7 +11,7 @@ Boxsmix is a Spicetify extension that mixes consecutive tracks in Spotify Deskto
 ## Features
 
 - **Native transitions.** Play Spotify's overlap for a specific pair of tracks, including beat alignment and tempo adjustment when Spotify provides them.
-- **Beat-match length.** Keep Spotify's automatic overlap or choose 2, 4, 8, or 16 bars.
+- **Beat-match length.** Use Auto or request 2, 4, 8, or 16 bars. Boxsmix looks for Spotify mixes that match your length and tempo settings.
 - **Smooth fade.** Fade out, advance to the next track, and fade in. Use Spotify's mix and entry points when available.
 - **DJ metadata.** Compare BPM, musical key, Camelot notation, and track genres for the current and next songs.
 - **Live mix controls.** See the next mix point on the seek bar and in the panel, jump to it with **Mix now**, or skip the transition for the current pair.
@@ -116,9 +116,11 @@ Boxsmix fetches metadata when the panel is open. It caches up to 200 track entri
 
 Open a playlist and select **BPM & Key** from the **Boxsmix** menu. **Reorder this playlist** moves existing rows in a playlist you own, preserving their dates added and tempo changes. **Sort into new playlist** creates a separate copy and sorts by the tempos Spotify shows in the new playlist. Sort by BPM or by Camelot key with BPM ascending within each key. Tracks without the required analysis go to the end.
 
-**Improved automix** orders a playlist you own for harmonic mixing. It requires Spotify Mix editing access and turns on Mix before reordering if needed. **Auto** restores Spotify's automatic transitions. The 16-, 8-, and 4-bar options save Spotify-ranked transitions, falling back to a shorter or top-ranked suggestion when needed. Edit them afterward in Spotify's mix editor.
+**Improved automix** orders a playlist you own for harmonic mixing. It requires Spotify Mix editing access and turns on Mix before reordering if needed. **Auto** restores Spotify's automatic transitions. The 16-, 8-, and 4-bar options save Spotify-ranked transitions that pass your beat-match and tempo filters. If none qualify for a pair, Boxsmix leaves its transition settings alone. Edit saved transitions in Spotify's mix editor.
 
-**Play with Boxsmix** in the BPM menu plays a session in an order chosen for harmonic mixing. Select Auto, 16, 8, or 4 bars. Boxsmix picks ranked Spotify recipes and runs them through its playback engine. The playlist header shows the estimated duration of the planned session. This session keeps the playlist order and Spotify's saved transitions intact.
+**Play with Boxsmix** in the BPM menu plays a session in an order chosen for harmonic mixing. Select Auto, 16, 8, or 4 bars for the session. Changing the beat-match or tempo filter updates the planned transitions and estimated duration in the playlist header without reordering the session. The playlist order and Spotify's saved transitions stay intact.
+
+Both modes start with the slowest track and compare up to three transitions ahead. Boxsmix balances Camelot key and playback tempo, including half-time and double-time matches such as 80 and 160 BPM. It also weighs Spotify's beat-match scores and the tempo stretch each transition requires. When energy data is available, it favors gradual changes. It tries to space out repeated artists and keeps every occurrence of a song.
 
 Mixed playlists show their mixed playtime beside the full duration. Select **ⓘ** to see the time skipped in intros and outros, overlap, and the number of custom transitions. Boxsmix lets Spotify handle playback when the current playlist has native Mix active.
 
@@ -144,25 +146,31 @@ Boxsmix saves settings locally. **Reset settings to defaults** restores the opti
 
 ### Engine behavior
 
-| Engine                   | What plays                                                                                                                                                                                                         |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Auto**                 | Uses native transitions when supported, with Smooth fade on Spotify Free, on builds without the native engine, or after an ignored preview. The fade option also covers eligible queued songs and missing recipes. |
-| **Beat-match (Premium)** | Uses native Spotify recipes only. Enable **Require a beat-matched transition** to restrict those recipes to beat-matched overlaps.                                                                                 |
-| **Smooth fade**          | Fades between tracks using Spotify's transition points when available and otherwise fades near the end of the current track.                                                                                       |
+| Engine                   | What plays                                                                                                                                                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Auto**                 | Uses native transitions when supported, with Smooth fade on Spotify Free, on builds without the native engine, or if a preview fails. The fade option also covers eligible queued songs and missing recipes. |
+| **Beat-match (Premium)** | Uses native Spotify recipes only. Enable **Require a beat-matched transition** to restrict those recipes to beat-matched overlaps.                                                                           |
+| **Smooth fade**          | Fades between tracks using Spotify's transition points when available and otherwise fades near the end of the current track.                                                                                 |
 
-Repeat-one, skipped transitions, and non-song pairs play normally. A native recipe blocked by a beat-match or tempo filter plays normally as well.
+Repeat-one, skipped transitions, and non-song pairs play normally. If every available native transition fails your beat-match or tempo filter, the pair plays normally too.
+
+If Spotify rejects or ignores a native preview, **Auto** uses Smooth fade for that pair and tries native playback again on the next eligible pair. After three consecutive failures, Auto uses Smooth fade for one minute before retrying. A successful native transition clears the failure count. Restarting Spotify also clears it.
 
 ## How it works
 
 ![Boxsmix requests a recipe for the track pair, plans the mix point, then plays a native overlap or fades the tracks one at a time](assets/how-it-works.svg)
 
-**Native overlap.** Boxsmix asks Spotify for a recipe for the outgoing and incoming tracks. Spotify supplies the mix points, overlap duration, and any tempo adjustment. A fixed bar choice scales the overlap while keeping Spotify's entry points. If the requested length is unavailable, Boxsmix keeps the automatic duration and reports that in the panel.
+**Native overlap.** Boxsmix checks Spotify's suggested transitions against your beat-match and tempo filters. For example, with a ±2% limit, an 8-bar mix at +1% can play even if the top 16-bar suggestion needs +4%. Auto picks the highest-scoring eligible suggestion. Ties favor the smaller tempo change.
+
+**Choosing a length.** For a 16-bar request, Boxsmix tries Spotify's 16-, 8-, then 4-bar beat-matched suggestions with a score of at least 3. A 2-bar mix is a separate choice. Each suggestion keeps its own entry points, timing and preset. If no length qualifies, Boxsmix tries Spotify's automatic recommendation or the best remaining eligible suggestion. The panel shows the planned length and the requested length when they differ.
+
+During regular playback, if Spotify supplies no usable ranked suggestions, Boxsmix can resize an automatic beat-matched overlap while keeping its original entry points. It only extends the overlap if both songs have room.
 
 If buffering or a delayed timer causes Boxsmix to miss a beat-match cue, it can join one bar later. Both tracks advance by one bar, so the overlap ends at the original point. Boxsmix only tries this when it observed the lead-in, has enough time left, and hasn’t sent the preview signal. Seeking past the cue skips that mix.
 
-**Queue and handoff.** Native previews can chain using a snapshot of Spotify's play order. During a preview, **Next from** advances past tracks already played in the session. When control returns to Spotify after a seek or skip, Boxsmix tries to resume the original playback queue and falls back to reopening the playlist when needed.
+**Queue and handoff.** Just before sending a preview, Boxsmix checks the playing track, next queue entry, playback state and mix settings again. Changing the target, enabling repeat-one or turning off Mix cancels a pending preview. Native previews can chain using a snapshot of Spotify's play order. During a preview, **Next from** advances past tracks already played in the session. When control returns to Spotify after a seek or skip, Boxsmix tries to resume the original playback queue and falls back to reopening the playlist when needed.
 
-**Smooth fade.** Boxsmix lowers the outgoing volume, advances to the next track, optionally seeks to Spotify's entry point, and raises the volume to its original level. A manual volume change cancels the fade and takes precedence. Boxsmix saves the original level locally so it can recover from an interrupted fade when playback restarts.
+**Smooth fade.** Boxsmix lowers the outgoing volume, advances to the next track, optionally seeks to Spotify's entry point, and raises the volume to its original level. While Spotify buffers, Boxsmix holds the volume and waits to skip or seek. The fade resumes from Spotify's reported playback position. Canceling restores the original volume unless you changed it manually. Boxsmix saves the original level locally so it can recover from an interrupted fade when playback restarts.
 
 ## Troubleshooting
 
@@ -170,7 +178,7 @@ If buffering or a delayed timer causes Boxsmix to miss a beat-match cue, it can 
 | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Boxsmix button is missing**                   | Run `spicetify config extensions` and look for `boxsmix.js`. Check the Extensions directory and run `spicetify apply`. If the button disappeared after an update, see the [Spicetify FAQ](https://spicetify.app/docs/faq). |
 | **The next song played normally**               | Open the panel and read the transition status. Look for repeat-one, an undoable skip, a disabled queue source in native-only mode, a missing Spotify recipe, or a beat-match filter.                                       |
-| **Auto switched to Smooth fade on Premium**     | Open **Mix engine** and select **Auto** again, or switch to another engine and back to **Auto**, to retry the native preview.                                                                                              |
+| **Auto switched to Smooth fade on Premium**     | Auto retries on its own. To skip the one-minute wait after repeated failures, select **Auto** again in **Mix engine**.                                                                                                     |
 | **The requested number of bars is unavailable** | Check the panel for the applied length. Spotify's automatic overlap is used when a fixed length cannot be applied to that pair.                                                                                            |
 | **The seek-bar marker is missing**              | Enable **Mark the next mix on the seek bar**. The marker appears once a transition is planned and hides while that transition runs.                                                                                        |
 | **Genre or key is blank**                       | Metadata coverage varies by track and Spotify build. Local files and podcast episodes have no DJ metadata in Boxsmix.                                                                                                      |

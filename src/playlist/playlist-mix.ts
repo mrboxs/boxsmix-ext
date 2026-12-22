@@ -1,30 +1,38 @@
-import type {
-	Overlap,
-	PlaylistRow,
-	TransitionCandidate,
-} from '../spotify/spicetify.ts'
+import type { Overlap, PlaylistRow } from '../spotify/spicetify.ts'
+import { chooseTransition, itemSpeed } from '../spotify/transitions.ts'
+import type { RankedPair, TransitionFilters } from '../spotify/transitions.ts'
 import { isTrackUri } from '../spotify/track-metadata.ts'
 
 export type SortMode = 'bpm' | 'key'
 export type BarPreference = 'auto' | 16 | 8 | 4
 export type TrackPair = readonly [PlaylistRow, PlaylistRow]
-export type RankedPair = TransitionCandidate & { overlap: Overlap }
+export { chooseTransition, itemSpeed }
+export type { RankedPair }
 
 const CAMELOT = /^([1-9]|1[0-2])([AB])$/
-const GOOD_SCORE = 3
 const UNRATED_TRANSITION_COST = 12
+const NEIGHBORS = 10
+// Scan past a run of close tempos by one artist without walking every row
+// in a large, single-tempo playlist for each transition.
+const SCAN_LIMIT = 3 * NEIGHBORS
+const PLANNING_SLICE_MS = 12
+const SEARCH_WIDTH = 4
+const SEARCH_DEPTH = 3
 
 const positive = (value: number | undefined, fallback: number) =>
 	Number.isFinite(value) && (value ?? 0) > 0 ? (value ?? fallback) : fallback
-
-export const itemSpeed = (row: Pick<PlaylistRow, 'formatListAttributes'>) =>
-	positive(Number.parseFloat(row.formatListAttributes?.['item.speed'] ?? ''), 1)
 
 export const canAnalyze = (row: PlaylistRow) =>
 	isTrackUri(row.uri) && !row.isLocal && row.isPlayable !== false
 
 export const pairsOf = (rows: Array<PlaylistRow>): Array<TrackPair> =>
 	rows.slice(0, -1).map((row, index) => [row, rows[index + 1]])
+
+function normalizedEnergy(value: PlaylistRow['energy']) {
+	if (value != null && value >= 0 && value <= 100) {
+		return value > 1 ? value / 100 : value
+	}
+}
 
 function sortData(row: PlaylistRow, applyItemSpeed: boolean) {
 	const speed = applyItemSpeed ? itemSpeed(row) : 1
@@ -33,6 +41,7 @@ function sortData(row: PlaylistRow, applyItemSpeed: boolean) {
 	return {
 		bpm: positive(bpm, 0),
 		key: key ? (Number(key[1]) - 1) * 2 + Number(key[2] === 'B') : -1,
+		energy: normalizedEnergy(row.energy),
 	}
 }
 
@@ -44,9 +53,9 @@ export function orderPlaylist(
 	const sortable = []
 	const missing = []
 	for (const row of rows) {
-		const { bpm, key } = sortData(row, applyItemSpeed)
+		const { bpm, key, energy } = sortData(row, applyItemSpeed)
 		if (canAnalyze(row) && bpm > 0 && (mode === 'bpm' || key >= 0)) {
-			sortable.push({ row, bpm, key })
+			sortable.push({ row, bpm, key, energy })
 		} else {
 			missing.push(row)
 		}
@@ -56,7 +65,12 @@ export function orderPlaylist(
 }
 
 type Analyzed = ReturnType<typeof orderPlaylist>['sortable'][number]
-type MixTrack = Analyzed & { rank: number }
+type MixTrack = Analyzed & {
+	rank: number
+	artists: Array<string>
+	neighbors: Array<Choice & { rating?: number }>
+}
+type Choice = { track: MixTrack; cost: number }
 
 class TempoBucket {
 	private readonly groups: Array<{ bpm: number; tracks: Set<MixTrack> }> = []
@@ -107,20 +121,43 @@ class TempoBucket {
 		}
 	}
 
-	*nearby(from: MixTrack, limit: number, excluded: ReadonlyArray<MixTrack>) {
-		const split = this.lowerBound(from.bpm)
+	collect(
+		from: MixTrack,
+		scale: number,
+		keyCost: number,
+		choices: Array<Choice>
+	) {
+		const bpm = from.bpm * scale
+		const split = this.lowerBound(bpm)
 		for (const direction of [-1, 1]) {
 			const removed = direction === -1 ? this.removedBefore : this.removedAfter
 			let index = direction === -1 ? split - 1 : split
 			let found = 0
-			while (found < limit) {
+			while (found < SCAN_LIMIT) {
 				index = this.activeIndex(index, removed)
 				if (index < 0 || index >= this.groups.length) break
 				const group = this.groups[index]
+				// Search each BPM only on its closest beat grid. The logarithmic
+				// distance is symmetric and approximates percent for small changes.
+				const ratio = group.bpm / bpm
+				if (
+					(scale !== 2 && ratio > Math.SQRT2) ||
+					(scale !== 0.5 && ratio < Math.SQRT1_2)
+				) {
+					break
+				}
+				const base = keyCost + 100 * Math.abs(Math.log(ratio))
+				if (
+					choices.length === NEIGHBORS &&
+					base > choices[NEIGHBORS - 1].cost
+				) {
+					break
+				}
 				for (const track of group.tracks) {
-					if (track === from || excluded.includes(track)) continue
-					yield track
-					if (++found === limit) break
+					if (track === from) continue
+					const cost = base + energyCost(from, track) + repeatCost(from, track)
+					offer(choices, { track, cost }, NEIGHBORS)
+					if (++found === SCAN_LIMIT) break
 				}
 				index += direction
 			}
@@ -128,70 +165,88 @@ class TempoBucket {
 	}
 }
 
-function compatibility(a: Analyzed, b: Analyzed) {
-	const gap = Math.abs(Math.floor(a.key / 2) - Math.floor(b.key / 2))
+function harmonicCost(a: number, b: number) {
+	const gap = Math.abs(Math.floor(a / 2) - Math.floor(b / 2))
 	const distance = Math.min(gap, 12 - gap)
-	return distance === 0 || (distance === 1 && a.key % 2 === b.key % 2)
-		? 0
-		: distance + Number(a.key % 2 !== b.key % 2)
+	if (distance === 0) return 0
+	const sameMode = a % 2 === b % 2
+	if (distance === 1 && sameMode) return 1
+	return 3 * (distance + Number(!sameMode))
 }
 
-function tempoCost(a: Analyzed, b: Analyzed) {
-	const delta = ((b.bpm - a.bpm) / a.bpm) * 100
-	return Math.abs(delta) + Math.max(0, -delta) * 0.75
+function energyCost(a: Analyzed, b: Analyzed) {
+	if (a.energy === undefined || b.energy === undefined) return 0
+	const change = b.energy - a.energy
+	// Prefer gradual builds and give sudden drops a little more weight.
+	return 14 * Math.abs(change) + 8 * Math.max(0, -change)
 }
 
-function bestLength(candidates: Array<RankedPair>, bars: number) {
-	let best: RankedPair | undefined
-	for (const candidate of candidates) {
-		if (
-			candidate.overlap.isBeatmatched &&
-			candidate.overlap.durationBars === bars &&
-			(!best || (candidate.computedScore ?? 0) > (best.computedScore ?? 0))
-		) {
-			best = candidate
-		}
-	}
-	return best
+function artistIds(row: PlaylistRow) {
+	return (row.artists ?? [])
+		.map(
+			(artist) =>
+				artist.uri?.replace(/^spotify:artist:/, '') ??
+				artist.id ??
+				artist.name?.trim().toLowerCase() ??
+				''
+		)
+		.filter(Boolean)
 }
 
-export function chooseTransition(
-	candidates: Array<RankedPair>,
-	preference: BarPreference
-): RankedPair | undefined {
-	if (preference === 'auto') return candidates[0]
-	const preferred = bestLength(candidates, preference)
-	if (preferred && (preferred.computedScore ?? 0) >= GOOD_SCORE) {
-		return preferred
-	}
-	return bestLength(candidates, preference / 2) ?? candidates[0]
+function repeatCost(a: MixTrack | undefined, b: MixTrack) {
+	if (!a) return 0
+	if (a.row.uri === b.row.uri) return 80
+	return a.artists.some((artist) => b.artists.includes(artist)) ? 14 : 0
 }
 
 function transitionCost(
 	candidates: Array<RankedPair> | undefined,
-	preference: BarPreference
+	preference: BarPreference,
+	filters?: TransitionFilters
 ) {
 	if (!candidates) return UNRATED_TRANSITION_COST
-	const selected = chooseTransition(candidates, preference)
+	const selected = chooseTransition(candidates, preference, filters)
 	if (!selected?.overlap.isBeatmatched) return 25
-	const lengthPenalty =
-		preference === 'auto' || selected.overlap.durationBars === preference
-			? 0
-			: 7
-	return lengthPenalty + Math.max(0, 4 - (selected.computedScore ?? 0))
+	const { speedA = 1, speedB = 1, durationBars } = selected.overlap
+	const stretch = Math.abs(speedA - 1) + Math.abs(speedB - 1)
+	const score = selected.computedScore ?? 0
+	const quality = Number.isFinite(score) ? Math.max(0, 4 - score) : 4
+	const length = preference === 'auto' || durationBars === preference ? 0 : 4
+	return length + 3 * quality + 100 * stretch
 }
 
 export const pairKey = ([a, b]: TrackPair) =>
 	JSON.stringify([a.uri, itemSpeed(a), b.uri, itemSpeed(b)])
 
+function compareChoices(a: Choice, b: Choice) {
+	return a.cost - b.cost || a.track.rank - b.track.rank
+}
+
+function offer(list: Array<Choice>, choice: Choice, limit: number) {
+	if (list.length === limit && compareChoices(choice, list[limit - 1]) >= 0) {
+		return
+	}
+	const index = list.findIndex((other) => compareChoices(choice, other) < 0)
+	if (index < 0) list.push(choice)
+	else list.splice(index, 0, choice)
+	if (list.length > limit) list.pop()
+}
+
 export async function orderForAutomix(
 	tracks: Array<Analyzed>,
 	preference: BarPreference,
-	load: (pairs: Array<TrackPair>) => Promise<Map<string, Array<RankedPair>>>
+	load: (pairs: Array<TrackPair>) => Promise<Map<string, Array<RankedPair>>>,
+	filters?: TransitionFilters
 ) {
-	const sorted = new Set(tracks.toSorted((a, b) => a.bpm - b.bpm))
-	const remaining = new Set(
-		Array.from(sorted, (track, rank) => ({ ...track, rank }))
+	const remaining = new Set<MixTrack>(
+		tracks
+			.toSorted((a, b) => a.bpm - b.bpm)
+			.map((track, rank) => ({
+				...track,
+				rank,
+				artists: artistIds(track.row),
+				neighbors: [],
+			}))
 	)
 	const buckets = new Map<number, TempoBucket>()
 	for (const track of remaining) {
@@ -199,83 +254,104 @@ export async function orderForAutomix(
 		bucket.add(track)
 		buckets.set(track.key, bucket)
 	}
-	function* nearby(
-		from: MixTrack,
-		limit: number,
-		excluded: ReadonlyArray<MixTrack> = []
-	) {
-		for (const bucket of buckets.values()) {
-			yield* bucket.nearby(from, limit, excluded)
+
+	// Search compatible keys first. All other costs are nonnegative, so a
+	// key alone can rule out an entire bucket once the shortlist fills up.
+	const byKey = new Map(
+		Array.from(buckets.keys(), (key) => [
+			key,
+			Array.from(buckets, ([other, bucket]) => ({
+				bucket,
+				cost: harmonicCost(key, other),
+			})).toSorted((a, b) => a.cost - b.cost),
+		])
+	)
+	function neighbors(from: MixTrack) {
+		const choices: Array<Choice> = []
+		for (const { bucket, cost } of byKey.get(from.key) ?? []) {
+			if (choices.length === NEIGHBORS && cost > choices[NEIGHBORS - 1].cost) {
+				break
+			}
+			for (const scale of [1, 0.5, 2]) {
+				bucket.collect(from, scale, cost, choices)
+			}
 		}
+		return choices
 	}
 
 	const successors = Math.min(6, Math.max(1, Math.floor(1200 / tracks.length)))
-	const shortlists = new Map<MixTrack, Array<MixTrack>>()
 	const pairs: Array<TrackPair> = []
-	let scanned = 0
+	let deadline = performance.now() + PLANNING_SLICE_MS
 	for (const track of remaining) {
-		if (++scanned % 64 === 0) {
+		if (performance.now() >= deadline) {
 			await new Promise((resolve) => setTimeout(resolve, 0))
+			deadline = performance.now() + PLANNING_SLICE_MS
 		}
-		const shortlist: Array<{ track: MixTrack; cost: number }> = []
-		// For each key, tempo cost increases with distance on either side of the current BPM.
-		for (const next of nearby(track, successors)) {
-			const cost = compatibility(track, next) * 1000 + tempoCost(track, next)
-			const index = shortlist.findIndex(
-				(entry) =>
-					entry.cost > cost ||
-					(entry.cost === cost && entry.track.rank > next.rank)
-			)
-			if (index >= 0) shortlist.splice(index, 0, { track: next, cost })
-			else if (shortlist.length < successors) {
-				shortlist.push({ track: next, cost })
-			}
-			if (shortlist.length > successors) shortlist.pop()
+		track.neighbors = neighbors(track)
+		for (const { track: next } of track.neighbors.slice(0, successors)) {
+			pairs.push([track.row, next.row])
 		}
-		const outgoing = shortlist.map(({ track: next }) => next)
-		shortlists.set(track, outgoing)
-		for (const next of outgoing) pairs.push([track.row, next.row])
 	}
 	const transitions = await load(pairs)
+	// Explore up to three transitions but commit only the first row. The
+	// remaining two choices can change as the recent artist history changes.
+	function search(
+		from: MixTrack,
+		previous: MixTrack | undefined,
+		older: MixTrack | undefined,
+		depth: number
+	): Choice | undefined {
+		const available = remaining.size - Number(remaining.has(from))
+		const needed = Math.min(SEARCH_WIDTH + SEARCH_DEPTH - 1, available)
+		if (
+			from.neighbors.filter(({ track }) => remaining.has(track)).length < needed
+		) {
+			from.neighbors = neighbors(from)
+		}
+		const choices: Array<Choice> = []
+		for (const edge of from.neighbors) {
+			const { track } = edge
+			if (!remaining.has(track) || track === previous || track === older) {
+				continue
+			}
+			edge.rating ??= transitionCost(
+				transitions.get(pairKey([from.row, track.row])),
+				preference,
+				filters
+			)
+			const cost =
+				edge.cost +
+				edge.rating +
+				0.4 * repeatCost(previous, track) +
+				0.16 * repeatCost(older, track)
+			offer(choices, { track, cost }, SEARCH_WIDTH)
+		}
+		if (depth === 1) return choices[0]
+		let best: Choice | undefined
+		for (const choice of choices) {
+			const future = search(choice.track, from, previous, depth - 1)
+			choice.cost += 0.55 * (future?.cost ?? 0)
+			if (!best || compareChoices(choice, best) < 0) best = choice
+		}
+		return best
+	}
+
 	const ordered: Array<PlaylistRow> = []
 	let current = remaining.values().next().value
+	let previous: MixTrack | undefined
+	let older: MixTrack | undefined
 	while (current) {
-		if (ordered.length > 0 && ordered.length % 64 === 0) {
+		if (performance.now() >= deadline) {
 			await new Promise((resolve) => setTimeout(resolve, 0))
+			deadline = performance.now() + PLANNING_SLICE_MS
 		}
-		const from: MixTrack = current
-		remaining.delete(from)
-		buckets.get(from.key)?.remove(from)
-		ordered.push(from.row)
-		current = undefined
-		const outgoing = shortlists.get(from) ?? []
-		let best = Number.POSITIVE_INFINITY
-		const consider = (next: MixTrack, penalty: number) => {
-			const cost =
-				compatibility(from, next) * 1000 + tempoCost(from, next) + penalty
-			if (
-				!current ||
-				cost < best ||
-				(cost === best && next.rank < current.rank)
-			) {
-				best = cost
-				current = next
-			}
-		}
-		for (const next of outgoing) {
-			if (!remaining.has(next)) continue
-			consider(
-				next,
-				transitionCost(
-					transitions.get(pairKey([from.row, next.row])),
-					preference
-				)
-			)
-		}
-		// Unrated pairs share one penalty, so only the closest per key and direction can win.
-		for (const next of nearby(from, 1, outgoing)) {
-			consider(next, UNRATED_TRANSITION_COST)
-		}
+		remaining.delete(current)
+		buckets.get(current.key)?.remove(current)
+		ordered.push(current.row)
+		const next = search(current, previous, older, SEARCH_DEPTH)
+		older = previous
+		previous = current
+		current = next?.track
 	}
 	return { ordered, transitions }
 }

@@ -101,8 +101,8 @@ function progress(
 		if (fade?.plan !== plan) return 1
 		const elapsed =
 			fade.phase === 'out'
-				? position(current) - plan.fadeStart
-				: length + (fade.phase === 'in' ? Date.now() - fade.started : 0)
+				? fade.elapsedMs
+				: length + (fade.phase === 'in' ? fade.elapsedMs : 0)
 		return elapsed / (length + plan.fadeInMs)
 	}
 	if (mixer.session?.plan !== plan) return 1
@@ -112,10 +112,7 @@ function progress(
 		current.item.uri === plan.to.uri || current.item.uri === trackBPlayableUri
 	const start = incoming ? (startBMs ?? 0) : startAMs
 	const speed = incoming ? speedB : speedA
-	const elapsed = current.isBuffering
-		? current.positionAsOfTimestamp
-		: position(current)
-	return (elapsed - start) / ((speed ?? 1) * length)
+	return (position(current) - start) / ((speed ?? 1) * length)
 }
 
 export function createMixIsland(

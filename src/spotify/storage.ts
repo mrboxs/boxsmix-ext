@@ -59,10 +59,9 @@ const DEFAULT_STATS = {
 	tempoSum: 0,
 	fades: 0,
 }
-const DEFAULT_NATIVE = { broken: false, account: '' }
 const HISTORY_MAX = 12
 
-type StorageKey = 'v2' | 'history' | 'stats' | 'native' | 'restoreVol'
+type StorageKey = 'v2' | 'history' | 'stats' | 'restoreVol'
 type VolumeRecovery = { v: number; at: number }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -201,11 +200,6 @@ export function createStorage(storage: LocalStorageAPI) {
 		stats: load('stats', (value) => defaultsFrom(value, DEFAULT_STATS), {
 			...DEFAULT_STATS,
 		}),
-		nativeState: load(
-			'native',
-			(value) => defaultsFrom(value, DEFAULT_NATIVE),
-			{ ...DEFAULT_NATIVE }
-		),
 		pendingRestore: load('restoreVol', readVolume, undefined),
 		save,
 		appendHistory(history: Array<HistoryEntry>, entry: HistoryEntry) {
