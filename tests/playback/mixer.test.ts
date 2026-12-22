@@ -46,6 +46,7 @@ function setup({
 	account = 'premium',
 	overlap = recipe.overlap,
 	previewWorks = true,
+	nativeAvailable = true,
 	volumeDelay = 0,
 	legacy = new Map<string, string>(),
 }: {
@@ -53,6 +54,7 @@ function setup({
 	account?: string
 	overlap?: Overlap
 	previewWorks?: boolean
+	nativeAvailable?: boolean
 	volumeDelay?: number
 	legacy?: Map<string, string>
 } = {}) {
@@ -139,7 +141,9 @@ function setup({
 			PlayerAPI: player,
 			PlaylistMixingAPI: {
 				getAutoTransitionForTrackPair,
-				playTransitionPreview,
+				playTransitionPreview: nativeAvailable
+					? playTransitionPreview
+					: undefined,
 				isTransitionPreviewActive: () => inPreview,
 				_transitionAPI: { _previewPlayer: previewPlayer },
 			},
@@ -1303,7 +1307,7 @@ test.each(['native', 'auto'] as const)(
 		})
 		expect(app.mixer.upNext()).toEqual(tracks[2])
 		expect(app.mixer.stats.mixes).toBe(1)
-		expect(app.mixer.nativeState.broken).toBe(false)
+		expect(app.mixer.nativeState.failures).toBe(0)
 		expect(notify).toHaveBeenCalledWith(
 			expect.stringContaining('Mixing into B'),
 			false
@@ -1366,7 +1370,7 @@ test('Auto falls back when Spotify ignores the preview and cancels a fade on see
 	expect(app.mixer.nativeState.broken).toBe(false)
 	expect(app.mixer.fade).toBeNull()
 	await advance(500)
-	expect(app.mixer.nativeState.broken).toBe(true)
+	expect(app.mixer.nativeState).toMatchObject({ broken: false, failures: 1 })
 	expect(app.mixer.fade?.phase).toBe('out')
 	expect(app.volume).toBeLessThan(0.8)
 
@@ -1377,13 +1381,131 @@ test('Auto falls back when Spotify ignores the preview and cancels a fade on see
 	expect(app.mixer.stats.mixes).toBe(0)
 })
 
+async function rejectPreview(app: ReturnType<typeof setup>, index: number) {
+	app.at(index, 1000)
+	await advance()
+	expect(app.mixer.plan?.mode).toBe('native')
+	app.playTransitionPreview.mockRejectedValueOnce(new Error('preview failed'))
+	app.at(index, 88500)
+	await advance()
+	expect(app.mixer.fade?.phase).toBe('out')
+	await app.player.seekTo(1000)
+	await advance(450)
+	expect(app.mixer.plan?.mode).toBe('fade')
+}
+
+test('a failed pair keeps its fallback while the next pair can beat-match and reset the count', async () => {
+	const app = setup()
+	app.mixer.setToggle('fallbackFade', false)
+	await rejectPreview(app, 0)
+	expect(app.mixer.usesNativeEngine).toBe(true)
+	expect(app.mixer.nativeState.failures).toBe(1)
+	expect(app.storage.has('boxsmix:native')).toBe(false)
+	app.at(0, 88500)
+	await advance()
+	expect(app.playTransitionPreview).toHaveBeenCalledOnce()
+	expect(app.mixer.fade?.phase).toBe('out')
+	await app.player.seekTo(1000)
+	app.at(1, 1000)
+	await advance(500)
+	expect(app.mixer.plan?.mode).toBe('native')
+	app.at(1, 88500)
+	await advance()
+	expect(app.mixer.nativeState.failures).toBe(1)
+	app.at(2, 3000)
+	await advance(1600)
+	expect(app.mixer.nativeState.failures).toBe(0)
+	expect(app.mixer.stats.beatmatched).toBe(1)
+})
+
+test.each(['success', 'failure'])(
+	'Auto pauses after three failures and retries an already planned pair after one minute (%s)',
+	async (outcome) => {
+		const app = setup()
+		await rejectPreview(app, 0)
+		await rejectPreview(app, 1)
+		expect(app.mixer.usesNativeEngine).toBe(true)
+		await rejectPreview(app, 0)
+		expect(app.mixer.nativeState).toMatchObject({ broken: true, failures: 3 })
+		expect(app.mixer.engine).toContain('retry automatically')
+		const deadline = app.mixer.nativeState.retryAt
+		expect(deadline - Date.now()).toBe(59_500)
+		app.at(1, 1000)
+		await advance(59_450)
+		expect(app.mixer.plan?.mode).toBe('fade')
+		expect(app.mixer.usesNativeEngine).toBe(false)
+		expect(app.playTransitionPreview).toHaveBeenCalledTimes(3)
+		await advance(100)
+		expect(app.mixer.usesNativeEngine).toBe(true)
+		expect(app.mixer.plan?.mode).toBe('native')
+		if (outcome === 'failure') {
+			app.playTransitionPreview.mockRejectedValueOnce(
+				new Error('still unavailable')
+			)
+		}
+		app.at(1, 88500)
+		await advance()
+		expect(app.playTransitionPreview).toHaveBeenCalledTimes(4)
+		if (outcome === 'failure') {
+			expect(app.mixer.fade?.phase).toBe('out')
+			expect(app.mixer.usesNativeEngine).toBe(false)
+			expect(app.mixer.nativeState.retryAt).toBeGreaterThan(deadline + 59_000)
+			return
+		}
+		app.at(2, 3000)
+		await advance(1600)
+		expect(app.mixer.nativeState).toMatchObject({ failures: 0, retryAt: 0 })
+		expect(app.mixer.stats.beatmatched).toBe(1)
+	}
+)
+
+test('a legacy permanent failure never disables native playback on restart', async () => {
+	const legacy = new Map([
+		['boxsmix:native', JSON.stringify({ broken: true, account: 'premium' })],
+	])
+	const app = setup({ legacy })
+	await advance()
+	expect(app.mixer.plan?.mode).toBe('native')
+	expect(app.mixer.nativeState.failures).toBe(0)
+})
+
+test('missing preview support stays on Smooth fade without scheduling retries', async () => {
+	const app = setup({ nativeAvailable: false })
+	await advance(61_000)
+	expect(app.mixer.engine).toContain('unavailable in this Spotify build')
+	expect(app.mixer.usesNativeEngine).toBe(false)
+	expect(app.mixer.nativeState).toMatchObject({ failures: 0, retryAt: 0 })
+	expect(app.mixer.plan?.mode).toBe('fade')
+	app.mixer.setEngine('native')
+	await advance()
+	expect(app.mixer.plan).toBeNull()
+	expect(app.playTransitionPreview).not.toHaveBeenCalled()
+})
+
+test('a failed chained preview returns to the playing row for its fallback fade', async () => {
+	const app = setup()
+	await advance()
+	app.at(0, 88500)
+	await advance()
+	app.at(1, 3000)
+	await advance(1600)
+	app.playTransitionPreview.mockRejectedValueOnce(new Error('rejected chain'))
+	app.at(1, 88500)
+	await advance(400)
+	expect(app.mixer.session).toBeNull()
+	expect(app.mixer.fade?.plan).toMatchObject({ from: tracks[1], to: tracks[2] })
+	expect(app.mixer.nativeState.failures).toBe(1)
+	expect(app.playTransitionPreview).toHaveBeenCalledTimes(2)
+})
+
 test('a failed native preview does not fade in Beat-match only mode', async () => {
 	const app = setup({ previewWorks: false })
 	app.mixer.setEngine('native')
 	await advance()
 	app.at(0, 88500)
-	await advance(1700)
+	await advance(2600)
 	expect(app.playTransitionPreview).toHaveBeenCalledOnce()
+	expect(app.mixer.nativeState.failures).toBe(0)
 	expect(app.mixer.fade).toBeNull()
 	expect(app.volume).toBe(0.8)
 })
@@ -1961,7 +2083,7 @@ test('releases native preview hooks and falls back if the Spotify call rejects',
 	expect(app.player.pause).toBe(app.pause)
 	expect(app.player.sendSignal).toBe(app.sendSignal)
 	expect(app.previewPlayer.isTransitionPreviewActive).toBe(app.previewActive)
-	expect(app.mixer.nativeState.broken).toBe(true)
+	expect(app.mixer.nativeState).toMatchObject({ broken: false, failures: 1 })
 	expect(app.mixer.session).toBeNull()
 	expect(app.mixer.fade?.phase).toBe('out')
 })
@@ -2183,7 +2305,7 @@ test.each(['late', 'queue changed', 'unpatchable', 'rejected', 'ignored'])(
 		await advance(3000)
 		expect(app.playTransitionPreview).toHaveBeenCalledOnce()
 		expect(app.sendSignal).toHaveBeenCalledTimes(reason === 'ignored' ? 1 : 0)
-		expect(app.mixer.nativeState.broken).toBe(false)
+		expect(app.mixer.nativeState.failures).toBe(0)
 		expect(app.mixer.session).toBeNull()
 		expect(app.mixer.fade).toBeNull()
 		expect(app.mixer.stats.mixes).toBe(0)
@@ -2277,14 +2399,117 @@ test('Beat-match patches the outgoing position when the preview signal is sent',
 	)
 })
 
+function delayPreview(app: ReturnType<typeof setup>) {
+	app.playTransitionPreview.mockImplementationOnce(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 450))
+		await app.player.sendSignal('automix-preview', previewSignal)
+	})
+}
+
+test.each([
+	'disabled',
+	'queue changed',
+	'repeat one',
+	'engine changed',
+	'new occurrence',
+	'new context',
+	'Spotify Mix',
+	'tempo limit',
+	'restored settings',
+	'remote seek',
+])(
+	'a delayed native signal expires when playback changes (%s)',
+	async (action) => {
+		const app = setup()
+		delayPreview(app)
+		// A fresh request for the very same row can start on the next tick.
+		if (action === 'new context' || action === 'restored settings') {
+			delayPreview(app)
+		}
+		await advance()
+		app.at(0, 88500)
+		await advance()
+		expect(app.playTransitionPreview).toHaveBeenCalledOnce()
+		expect(app.sendSignal).not.toHaveBeenCalled()
+		if (action === 'disabled') app.mixer.setToggle('enabled', false)
+		if (action === 'engine changed') app.mixer.setEngine('fade')
+		if (action === 'repeat one') app.at(0, 88600, { repeat: 2 })
+		if (action === 'new occurrence') {
+			app.at(0, 88600, { nextItems: [{ ...tracks[1], uid: 'another-b' }] })
+		}
+		if (action === 'new context') {
+			app.at(0, 88600, { context: { uri: 'spotify:playlist:another' } })
+		}
+		if (action === 'Spotify Mix') {
+			app.at(0, 88600, { context: { uri: context, metadata: { mix: 'true' } } })
+		}
+		if (action === 'tempo limit') app.mixer.setNumber('maxTempo', 2)
+		if (action === 'restored settings') {
+			app.mixer.setToggle('enabled', false)
+			app.mixer.setToggle('enabled', true)
+		}
+		if (action === 'remote seek') app.at(0, 20000)
+		if (action === 'queue changed') {
+			app.at(0, 88600, { nextItems: [tracks[2]] })
+			app.events.emit('queue_update', {
+				current: tracks[0],
+				nextUp: [tracks[2]],
+			})
+		}
+		await advance(400)
+		expect(app.sendSignal).not.toHaveBeenCalled()
+		if (action === 'new context' || action === 'restored settings') {
+			await advance(500)
+			expect(app.playTransitionPreview).toHaveBeenCalledTimes(2)
+			expect(app.sendSignal).toHaveBeenCalledOnce()
+			return
+		}
+		expect(app.mixer.session).toBeNull()
+		if (action === 'engine changed') expect(app.mixer.fade?.phase).toBe('out')
+		else expect(app.mixer.fade).toBeNull()
+		if (action === 'queue changed') {
+			await advance(250)
+			expect(app.mixer.session?.plan.to).toEqual(tracks[2])
+			expect(app.sendSignal).toHaveBeenCalledOnce()
+		}
+	}
+)
+
+test.each([true, false])(
+	'a detached signal after the preview function returns is still guarded (disabled: %s)',
+	async (disabled) => {
+		const app = setup()
+		app.playTransitionPreview.mockImplementationOnce(() => {
+			setTimeout(
+				() => app.player.sendSignal('automix-preview', previewSignal),
+				450
+			)
+		})
+		await advance()
+		app.at(0, 88500)
+		await advance()
+		if (disabled) app.mixer.setToggle('enabled', false)
+		await advance(600)
+		if (disabled) {
+			expect(app.sendSignal).not.toHaveBeenCalled()
+			expect(app.mixer.session).toBeNull()
+		} else {
+			expect(app.sendSignal).toHaveBeenCalledExactlyOnceWith(
+				'automix-preview',
+				patchStartPosition(previewSignal, 89000)
+			)
+		}
+		expect(app.player.sendSignal).toBe(app.sendSignal)
+		expect(app.mixer.fade).toBeNull()
+		expect(app.mixer.nativeState.failures).toBe(0)
+	}
+)
+
 test.each(['next', 'previous', 'seek'] as const)(
 	'%s before a delayed preview signal cancels the old transition',
 	async (action) => {
 		const app = setup()
-		app.playTransitionPreview.mockImplementationOnce(async () => {
-			await new Promise((resolve) => setTimeout(resolve, 450))
-			await app.player.sendSignal('automix-preview', previewSignal)
-		})
+		delayPreview(app)
 		await advance()
 		app.at(0, 88500)
 		await advance()
@@ -2297,6 +2522,109 @@ test.each(['next', 'previous', 'seek'] as const)(
 		expect(app.mixer.nativeState.broken).toBe(false)
 		expect(app.mixer.session).toBeNull()
 		expect(app.mixer.fade).toBeNull()
+	}
+)
+
+test('a queue update during recipe lookup holds the old row until the player catches up', async () => {
+	const app = setup()
+	app.getAutoTransitionForTrackPair.mockImplementationOnce(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 300))
+		return recipe
+	})
+	app.at(0, 88500)
+	await advance()
+	app.events.emit('queue_update', { current: tracks[0], nextUp: [tracks[2]] })
+	await advance(400)
+	expect(app.playTransitionPreview).not.toHaveBeenCalled()
+	app.at(0, 89000, { nextItems: [tracks[2]] })
+	await advance(250)
+	expect(app.mixer.session?.plan.to).toEqual(tracks[2])
+	expect(app.sendSignal).toHaveBeenCalledOnce()
+})
+
+test('changing only the tail keeps the pending signal and refreshes the session queue', async () => {
+	const app = setup()
+	delayPreview(app)
+	await advance()
+	app.at(0, 88500)
+	await advance()
+	app.events.emit('queue_update', { current: tracks[0], nextUp: [tracks[1]] })
+	await advance(500)
+	expect(app.playTransitionPreview).toHaveBeenCalledOnce()
+	expect(app.sendSignal).toHaveBeenCalledOnce()
+	expect(app.mixer.session?.queue).toEqual(tracks.slice(0, 2))
+})
+
+test('a queue event cancels the unsent pair even before the player state catches up', async () => {
+	const app = setup()
+	delayPreview(app)
+	await advance()
+	app.at(0, 88500)
+	await advance()
+	app.events.emit('queue_update', { current: tracks[0], nextUp: [tracks[2]] })
+	await advance(600)
+	expect(app.sendSignal).not.toHaveBeenCalled()
+	expect(app.playTransitionPreview).toHaveBeenCalledOnce()
+	app.at(0, 89200, { nextItems: [tracks[2]] })
+	await advance(300)
+	expect(app.mixer.session?.plan.to).toEqual(tracks[2])
+	expect(app.sendSignal).toHaveBeenCalledOnce()
+})
+
+test.each(['suspended', 'upcoming'])(
+	'an unsent chained preview follows the revised %s queue without losing the playing row',
+	async (source) => {
+		const app = setup()
+		await advance()
+		app.at(0, 88500)
+		await advance()
+		const item = { ...tracks[1], provider: 'automix/preview', uid: 'preview-b' }
+		app.at(1, 3000, { item })
+		await advance(1600)
+		delayPreview(app)
+		app.at(1, 88500, { item })
+		await advance()
+		expect(app.mixer.session?.pendingIndex).toBe(2)
+		const replacement = { ...tracks[0], uid: 'second-a' }
+		app.events.emit('queue_update', {
+			current: item,
+			nextUp:
+				source === 'suspended'
+					? [tracks[0], tracks[1], replacement]
+					: [replacement],
+		})
+		await advance(400)
+		expect(app.sendSignal).toHaveBeenCalledOnce()
+		expect(app.mixer.session).toMatchObject({
+			index: 1,
+			pendingIndex: null,
+			confirmed: true,
+		})
+		expect(app.mixer.upNext()).toEqual(replacement)
+		await advance(250)
+		expect(app.mixer.session?.plan.to).toEqual(replacement)
+		expect(app.sendSignal).toHaveBeenCalledTimes(2)
+	}
+)
+
+test.each([450, 1900])(
+	'a cancelled startup that rejects after %i ms cannot start a fallback',
+	async (delay) => {
+		const app = setup()
+		app.playTransitionPreview.mockImplementationOnce(async () => {
+			await new Promise((resolve) => setTimeout(resolve, delay))
+			throw new Error('stale preview')
+		})
+		await advance()
+		app.at(0, 88500)
+		await advance()
+		app.mixer.setNumber('maxTempo', 2)
+		await advance(2100)
+		expect(app.mixer.session).toBeNull()
+		expect(app.mixer.fade).toBeNull()
+		expect(app.mixer.usesNativeEngine).toBe(true)
+		expect(app.mixer.nativeState.failures).toBe(0)
+		expect(app.mixer.reason).toContain('exceeds your 2% limit')
 	}
 )
 
@@ -2409,6 +2737,28 @@ test('a timed-out preview releases controls and discards its late signal', async
 	app.player.sendSignal('unrelated', 'payload')
 	await advance(700)
 	expect(app.sendSignal.mock.calls).toEqual([['unrelated', 'payload']])
+	expect(app.player.sendSignal).toBe(app.sendSignal)
+})
+
+test('a pending timeout can only fade an eligible new pair, and its late signal is dropped', async () => {
+	const app = setup()
+	app.playTransitionPreview.mockImplementationOnce(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 3500))
+		await app.player.sendSignal('automix-preview', previewSignal)
+	})
+	await advance()
+	app.at(0, 88500)
+	await advance(1700)
+	expect(app.mixer.nativeState.failures).toBe(1)
+	await app.player.seekTo(1000)
+	app.at(1, 1000)
+	await advance(500)
+	app.at(1, 88500)
+	await advance(200)
+	expect(app.mixer.fade?.plan).toMatchObject({ from: tracks[1], to: tracks[2] })
+	await advance(1400)
+	expect(app.mixer.nativeState.failures).toBe(1)
+	expect(app.sendSignal).not.toHaveBeenCalled()
 	expect(app.player.sendSignal).toBe(app.sendSignal)
 })
 
