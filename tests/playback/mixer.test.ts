@@ -5,6 +5,7 @@ import {
 } from '../../src/spotify/playlist-host.ts'
 import { createMixer } from '../../src/playback/mixer.ts'
 import { patchStartPosition } from '../../src/playback/preview-signal.ts'
+import { sessionRecipes } from '../../src/spotify/transitions.ts'
 import { createStorage } from '../../src/spotify/storage.ts'
 import type {
 	MixingAPI,
@@ -13,6 +14,7 @@ import type {
 	PlayerAPI,
 	ReadySpicetify,
 	Track,
+	TransitionCandidate,
 } from '../../src/spotify/spicetify.ts'
 
 const tracks: Array<Track> = ['a', 'b', 'c'].map((id) => ({
@@ -1595,6 +1597,248 @@ test('replans the current track after changing engine, fade length, and tempo li
 	await advance()
 	expect(app.mixer.livePlan()).toBeNull()
 	expect(app.getAutoTransitionForTrackPair).toHaveBeenCalledOnce()
+})
+
+function ranked(bars: number, computedScore: number, speedB: number) {
+	return {
+		overlap: {
+			...recipe.overlap,
+			startAMs: 101000 - bars * 2000,
+			startBMs: bars * 500,
+			durationMs: bars * 2000,
+			durationBars: bars,
+			speedB,
+		},
+		computedScore,
+		rankedPresets: [{ preset: { id: bars } }],
+	}
+}
+
+function addRankedClient(
+	app: ReturnType<typeof setup>,
+	...rankedTransitions: Array<TransitionCandidate>
+) {
+	const api = app.spicetify.Platform.PlaylistMixingAPI
+	if (!api) throw new Error('Missing test mixing API')
+	const getComputedTransitions = vi.fn<
+		NonNullable<MixingAPI['_automixClient']>['getComputedTransitions']
+	>(() => Promise.resolve({ computedTransitions: [{ rankedTransitions }] }))
+	api._automixClient = { getComputedTransitions }
+	return getComputedTransitions
+}
+
+test('native playback prefers a matching Spotify recipe and reselects from cache when filters change', async () => {
+	const app = setup()
+	const longest = ranked(16, 4, 1.04)
+	const middle = ranked(8, 3.8, 1.01)
+	const short = ranked(4, 3.5, 1.02)
+	const lookup = addRankedClient(app, longest, middle, short)
+	app.mixer.setNumber('mixBars', 16)
+	await advance()
+	expect(app.mixer.livePlan()?.overlap).toMatchObject(longest.overlap)
+	app.mixer.setNumber('maxTempo', 2)
+	await advance()
+	expect(app.mixer.livePlan()?.overlap).toMatchObject(middle.overlap)
+	expect(lookup).toHaveBeenCalledExactlyOnceWith({
+		trackPairs: [
+			{
+				trackAUri: tracks[0].uri,
+				trackBUri: tracks[1].uri,
+				itemSpeedA: 1,
+				itemSpeedB: 1,
+			},
+		],
+	})
+	expect(app.getAutoTransitionForTrackPair).not.toHaveBeenCalled()
+
+	app.at(0, 83500)
+	await advance()
+	expect(app.playTransitionPreview).toHaveBeenCalledExactlyOnceWith(
+		{
+			overlap: {
+				...middle.overlap,
+				trackAUri: tracks[0].uri,
+				trackBUri: tracks[1].uri,
+				trackARowId: 'a',
+				trackBRowId: 'b',
+				itemSpeedA: 1,
+				itemSpeedB: 1,
+			},
+			preset: { id: 8 },
+			isOverlapOverride: true,
+			isPresetIdOverride: true,
+		},
+		context,
+		tracks[0].uri,
+		tracks[1].uri
+	)
+	expect(middle).toEqual(ranked(8, 3.8, 1.01))
+})
+
+test('Auto excludes crossfades and rejects the pair without a fade when all recipes exceed the limit', async () => {
+	const app = setup()
+	const crossfade = ranked(4, 4, 1)
+	crossfade.overlap.isBeatmatched = false
+	addRankedClient(app, crossfade, ranked(8, 3.8, 0.96))
+	app.mixer.setToggle('beatOnly', true)
+	await advance()
+	expect(app.mixer.plan?.overlap?.speedB).toBe(0.96)
+	app.mixer.setNumber('maxTempo', 2)
+	await advance()
+	expect(app.mixer.plan).toBeNull()
+	expect(app.mixer.reason).toContain('exceeds your 2% limit')
+	app.mixer.setToggle('beatOnly', false)
+	await advance()
+	expect(app.mixer.plan?.overlap?.isBeatmatched).toBe(false)
+})
+
+test('uses the automatic recipe unchanged before resizing when no good native length matches', async () => {
+	const overlap = { ...recipe.overlap, durationBars: 4 }
+	const app = setup({ overlap })
+	addRankedClient(app, ranked(2, 4, 1), ranked(8, 2.4, 1.01))
+	app.mixer.setNumber('mixBars', 8)
+	app.at(0, 1000, { nextItems: [{ ...tracks[1], duration: 120000 }] })
+	await advance()
+	expect(app.getAutoTransitionForTrackPair).toHaveBeenCalledOnce()
+	expect(app.mixer.livePlan()?.overlap).toBe(overlap)
+})
+
+test.each(['empty', 'failure', 'timeout'] as const)(
+	'keeps legacy safe resizing when the ranked lookup returns %s',
+	async (outcome) => {
+		const app = setup({ overlap: { ...recipe.overlap, durationBars: 4 } })
+		const lookup = addRankedClient(app)
+		if (outcome === 'failure') {
+			lookup.mockRejectedValueOnce(new Error('unavailable'))
+		}
+		if (outcome === 'timeout') {
+			lookup.mockImplementationOnce(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 900))
+				return {
+					computedTransitions: [{ rankedTransitions: [ranked(2, 4, 1)] }],
+				}
+			})
+		}
+		app.mixer.setNumber('mixBars', 2)
+		await advance(1000)
+		expect(app.mixer.livePlan()?.overlap).toMatchObject({
+			startAMs: recipe.overlap.startAMs,
+			durationBars: 2,
+			durationMs: 4000,
+		})
+		expect(app.getAutoTransitionForTrackPair).toHaveBeenCalledOnce()
+		expect(app.mixer.nativeState.broken).toBe(false)
+	}
+)
+
+test('a stale ranking cannot delay or replace a new queue pair', async () => {
+	const app = setup()
+	const lookup = addRankedClient(app, ranked(4, 4, 1.02))
+	lookup.mockImplementationOnce(
+		() =>
+			new Promise((resolve) => {
+				setTimeout(
+					() =>
+						resolve({
+							computedTransitions: [
+								{ rankedTransitions: [ranked(8, 4, 1.01)] },
+							],
+						}),
+					450
+				)
+			})
+	)
+	await advance()
+	app.at(0, 1000, { nextItems: [tracks[2]] })
+	await advance()
+	expect(app.mixer.plan?.to).toEqual(tracks[2])
+	await advance(500)
+	expect(app.mixer.plan?.overlap).toMatchObject({
+		durationBars: 4,
+		trackBRowId: 'c',
+	})
+	expect(lookup).toHaveBeenCalledTimes(2)
+})
+
+test('Smooth fade only asks for automatic timing and leaves ranking for native playback', async () => {
+	const app = setup()
+	const lookup = addRankedClient(app, ranked(8, 4, 1.01))
+	app.mixer.setEngine('fade')
+	await advance()
+	expect(lookup).not.toHaveBeenCalled()
+	expect(app.mixer.plan?.overlap).toBe(recipe.overlap)
+	app.mixer.setEngine('native')
+	await advance()
+	expect(app.mixer.plan?.overlap?.durationBars).toBe(8)
+})
+
+test('shares a pending lookup across filter changes and skips unusable candidates', async () => {
+	const app = setup()
+	const lookup = addRankedClient(app)
+	lookup.mockImplementationOnce(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 350))
+		const rankedTransitions = [
+			{ overlap: { startAMs: Number.NaN }, computedScore: 6 },
+			ranked(16, 5, 1.04),
+			ranked(8, 4, 0.98),
+		]
+		return { computedTransitions: [{ rankedTransitions }] }
+	})
+	await advance()
+	app.mixer.setNumber('maxTempo', 2)
+	await advance(450)
+	expect(lookup).toHaveBeenCalledOnce()
+	expect(app.mixer.plan?.overlap?.durationBars).toBe(8)
+})
+
+test('passes item speeds to ranking and automatic fallback and invalidates the pair when they change', async () => {
+	const app = setup()
+	const lookup = addRankedClient(app)
+	const from = { ...tracks[0], metadata: { 'item.speed': '1.03' } }
+	const to = { ...tracks[1], formatListAttributes: { 'item.speed': '0.98' } }
+	app.at(0, 1000, { item: from, nextItems: [to] })
+	await advance()
+	const speeds = { itemSpeedA: 1.03, itemSpeedB: 0.98 }
+	expect(lookup).toHaveBeenCalledWith({
+		trackPairs: [{ trackAUri: from.uri, trackBUri: to.uri, ...speeds }],
+	})
+	expect(app.getAutoTransitionForTrackPair).toHaveBeenCalledWith(
+		from.uri,
+		to.uri,
+		speeds
+	)
+	app.at(0, 1000)
+	await advance()
+	expect(lookup).toHaveBeenCalledTimes(2)
+})
+
+test('a local session keeps its bar choice and reselects on a filter change without another lookup', async () => {
+	const app = setup()
+	const lookup = addRankedClient(app)
+	const pairs = [[ranked(8, 3.6, 1.04), ranked(4, 4, 1.01)]]
+	const queue = tracks.slice(0, 2)
+	const options = { bars: 8, pairs }
+	const changed = vi.fn()
+	app.mixer.setNumber('mixBars', 2)
+	await app.mixer.playLocalMix({
+		context,
+		queue,
+		ranked: options,
+		recipes: sessionRecipes(queue, options),
+	})
+	app.mixer.onLocalMixChanged(changed)
+	await advance()
+	expect(app.mixer.plan?.overlap?.durationBars).toBe(8)
+	app.mixer.setNumber('maxTempo', 2)
+	await advance()
+	expect(app.mixer.plan?.overlap?.durationBars).toBe(4)
+	expect(app.mixer.localMix?.recipes[0]?.overlap?.durationBars).toBe(4)
+	expect(changed).toHaveBeenCalledOnce()
+	app.mixer.resetSettings()
+	await advance()
+	expect(app.mixer.plan?.overlap?.durationBars).toBe(8)
+	expect(lookup).not.toHaveBeenCalled()
+	expect(app.getAutoTransitionForTrackPair).not.toHaveBeenCalled()
 })
 
 test('uses the chosen beat-match length in the native preview and restores Auto', async () => {

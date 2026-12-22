@@ -71,15 +71,17 @@ function transitionStatus(mixer: Mixer, plan: Mixer['plan'], progress: number) {
 	if (plan) {
 		const at = mixAt(plan)
 		const remaining = Math.ceil((at - progress) / 1000) * 1000
-		const bars = mixer.settings.mixBars
-		const autoLength =
+		const bars = mixer.localMix
+			? (mixer.localMix.ranked?.bars ?? 0)
+			: mixer.settings.mixBars
+		const lengthNote =
 			plan.mode === 'native' &&
 			plan.overlap.isBeatmatched &&
 			bars !== 0 &&
 			plan.overlap.durationBars !== bars
-				? `Auto length (${bars} bars unavailable)`
+				? `${bars} bars requested`
 				: ''
-		const detail = [describePlan(plan), autoLength].filter(Boolean).join(' · ')
+		const detail = [describePlan(plan), lengthNote].filter(Boolean).join(' · ')
 		return {
 			label: plan.mode === 'fade' ? 'Next fade' : 'Next mix',
 			track: plan.to.name ?? 'Next track',

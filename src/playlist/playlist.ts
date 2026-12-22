@@ -14,9 +14,10 @@ import {
 	loadMixTiming,
 	writeTransition,
 } from './playlist-transitions.ts'
+import { sessionRecipes } from '../spotify/transitions.ts'
+import type { TransitionFilters } from '../spotify/transitions.ts'
 import type {
 	PlaylistMetadata,
-	Transition,
 	PlaylistRow,
 	ReadySpicetify,
 } from '../spotify/spicetify.ts'
@@ -332,7 +333,8 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 	async function planLocalMix(
 		uri: string,
 		preference: BarPreference,
-		status: (message: string) => void
+		status: (message: string) => void,
+		filters?: TransitionFilters
 	) {
 		if (!mixing?._automixClient) {
 			throw new Error('Spotify’s ranked transitions are unavailable')
@@ -348,7 +350,8 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 		const { ordered, transitions } = await orderForAutomix(
 			sortable,
 			preference,
-			(pairs) => loadCandidates(mixing, pairs)
+			(pairs) => loadCandidates(mixing, pairs),
+			filters
 		)
 		const queue = [...ordered, ...missing.filter(canAnalyze)]
 		const pairs = pairsOf(queue)
@@ -357,32 +360,15 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 			pairs.filter((pair) => !transitions.has(pairKey(pair)))
 		)
 		for (const [key, ranked] of extra) transitions.set(key, ranked)
-		const recipes = pairs.map((pair): Transition | null => {
-			const [a, b] = pair
-			const selected = chooseTransition(
-				transitions.get(pairKey(pair)) ?? [],
-				preference
-			)
-			if (!selected) return null
-			return {
-				overlap: {
-					...selected.overlap,
-					trackAUri: a.uri,
-					trackBUri: b.uri,
-					trackARowId: a.uid,
-					trackBRowId: b.uid,
-					itemSpeedA: itemSpeed(a),
-					itemSpeedB: itemSpeed(b),
-				},
-				preset: selected.rankedPresets?.[0]?.preset,
-				isOverlapOverride: true,
-				isPresetIdOverride: !!selected.rankedPresets?.[0]?.preset,
-			}
-		})
+		const ranked = {
+			bars: preference === 'auto' ? 0 : preference,
+			pairs: pairs.map((pair) => transitions.get(pairKey(pair)) ?? []),
+		}
 		return {
 			context: uri,
 			queue,
-			recipes,
+			ranked,
+			recipes: sessionRecipes(queue, ranked, filters),
 			omitted: source.length - queue.length,
 		}
 	}
@@ -390,7 +376,8 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 	async function improve(
 		uri: string,
 		preference: BarPreference,
-		status: (message: string) => void
+		status: (message: string) => void,
+		filters?: TransitionFilters
 	) {
 		if (!canImprove) {
 			throw new Error('Improved automix is unavailable in this Spotify build')
@@ -411,7 +398,8 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 		const { ordered, transitions } = await orderForAutomix(
 			sortable,
 			preference,
-			(pairs) => loadCandidates(mixing, pairs)
+			(pairs) => loadCandidates(mixing, pairs),
+			filters
 		)
 		const target = [...ordered, ...missing]
 		const pairs = pairsOf(target)
@@ -468,7 +456,9 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 		for (const pair of pairsOf(current)) {
 			const ranked = transitions.get(pairKey(pair)) ?? []
 			const selected =
-				preference === 'auto' ? undefined : chooseTransition(ranked, preference)
+				preference === 'auto'
+					? undefined
+					: chooseTransition(ranked, preference, filters)
 			if (preference !== 'auto' && !selected) continue
 			try {
 				if (await writeTransition(mixing, uri, pair, selected)) changed++

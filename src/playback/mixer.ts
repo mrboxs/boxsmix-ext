@@ -6,6 +6,9 @@ import {
 	resumePlaylistRow,
 	snapshotPlaylistView,
 } from '../spotify/playlist-host.ts'
+import { blockedBy, itemSpeed, sessionRecipes } from '../spotify/transitions.ts'
+import type { SessionTransitions } from '../spotify/transitions.ts'
+import { createRecipeLookup } from './recipes.ts'
 import { installPlayHistory } from './play-history.ts'
 import { patchStartPosition } from './preview-signal.ts'
 import type {
@@ -47,6 +50,7 @@ interface LocalMix {
 	context: string
 	queue: Array<Track>
 	recipes: Array<Transition | null>
+	ranked?: SessionTransitions
 	index: number
 }
 
@@ -91,7 +95,6 @@ const PREVIEW_MUTE_CENTER_MS = 150
 const MIN_HANDOFF_GAIN = 0.03
 const HANDOFF_TIMEOUT_MS = 1000
 const HANDOFF_OPERATION_TIMEOUT_MS = 4500
-const RECIPE_TIMEOUT_MS = 2000
 const PREVIEW_START_TIMEOUT_MS = 1500
 const PREVIEW_CONFIRM_TIMEOUT_MS = 2000
 const FREE_TYPES = ['free', 'open', 'shuffle', 'free-tier']
@@ -258,44 +261,6 @@ function nextBarPreview(
 	}
 }
 
-function resizeBeatmatchedOverlap(
-	overlap: Overlap,
-	bars: number,
-	outgoingMs: number,
-	incoming: Track
-): Overlap {
-	const { durationBars, durationMs } = overlap
-	if (
-		!overlap.isBeatmatched ||
-		bars === 0 ||
-		bars === durationBars ||
-		durationBars === undefined ||
-		!Number.isInteger(durationBars) ||
-		durationBars <= 0 ||
-		durationMs === undefined ||
-		!Number.isFinite(durationMs) ||
-		durationMs <= 0
-	) {
-		return overlap
-	}
-	const duration = Math.round((durationMs / durationBars) * bars)
-	if (duration > durationMs) {
-		const incomingMs =
-			typeof incoming.duration === 'number'
-				? incoming.duration
-				: incoming.duration?.milliseconds
-		const endA = overlap.startAMs + duration * (overlap.speedA ?? 1)
-		const endB = (overlap.startBMs ?? 0) + duration * (overlap.speedB ?? 1)
-		if (
-			!(endA <= outgoingMs && incomingMs !== undefined && endB <= incomingMs)
-		) {
-			return overlap
-		}
-	}
-	// Keep Spotify's beat-aligned entry points and scale its overlap in whole bars.
-	return { ...overlap, durationBars: bars, durationMs: duration }
-}
-
 function startClock(tick: () => void) {
 	let url: string | undefined
 	try {
@@ -349,7 +314,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 	const { settings, history, stats, nativeState } = storage
 	const previewPlayer = mixingAPI?._transitionAPI?._previewPlayer
 	const hasNative = !!(
-		mixingAPI?.getAutoTransitionForTrackPair &&
+		(typeof mixingAPI?.getAutoTransitionForTrackPair === 'function' ||
+			typeof mixingAPI?._automixClient?.getComputedTransitions ===
+				'function') &&
 		mixingAPI.playTransitionPreview &&
 		mixingAPI.isTransitionPreviewActive &&
 		previewPlayer &&
@@ -364,12 +331,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 	let planKey = ''
 	let recoveryKey = ''
 	let seekPastCue: NativePlan | undefined
-	let planning = false
+	let planning: symbol | undefined
 	let localMix: LocalMix | undefined
 	const localMixListeners = new Set<() => void>()
-	let cachedRecipe:
-		| { key: string; value: Transition | null | undefined }
-		| undefined
+	const lookupRecipe = createRecipeLookup(mixingAPI)
 	let preparedQueue:
 		| { context?: string; tracks: Array<Track>; visible: Array<Track> }
 		| undefined
@@ -524,8 +489,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 		return JSON.stringify([
 			from?.uri,
 			from?.uid,
+			from && itemSpeed(from),
 			to?.uri,
 			to?.uid,
+			to && itemSpeed(to),
 			to?.provider,
 			toIdx,
 			repeat === 2,
@@ -571,7 +538,8 @@ export function createMixer(spicetify: ReadySpicetify) {
 		inSession: boolean
 	) {
 		const key = pairKey(from, to, toIdx, current.repeat)
-		if (key === planKey || planning) return
+		if (key === planKey) return
+		planning = undefined
 		planKey = key
 		if (key !== recoveryKey) recoveryKey = ''
 		preparedQueue = undefined
@@ -601,58 +569,35 @@ export function createMixer(spicetify: ReadySpicetify) {
 			return
 		}
 
-		planning = true
+		const request = Symbol()
+		planning = request
 		Effect.runFork(
 			Effect.gen(function* () {
-				let recipe = localMix
-					? localMix.recipes[toIdx - 1]
-					: cachedRecipe?.value
-				if (!localMix && cachedRecipe?.key !== key) {
-					recipe = yield* spotifyCall(() =>
-						mixingAPI?.getAutoTransitionForTrackPair?.(from.uri, to.uri)
-					).pipe(
-						Effect.timeout(RECIPE_TIMEOUT_MS),
-						Effect.tap((value) =>
-							Effect.sync(() => {
-								cachedRecipe = { key, value }
-							})
-						),
-						Effect.catch((error) =>
-							Effect.sync(() => {
-								log('transition lookup failed', error)
-								return undefined
-							})
-						)
-					)
-				}
-				if (key !== planKey) return
-				const overlap = recipe?.overlap
 				const base: PlanBase = { key, from, to, toIdx }
-
-				if (native && recipe && overlap && overlap.startAMs > 0) {
-					if (settings.beatOnly && !overlap.isBeatmatched) {
+				const recipe = localMix
+					? localMix.recipes[toIdx - 1]
+					: yield* lookupRecipe(base, native, settings, current.duration)
+				if (key !== planKey || planning !== request) return
+				// Keep a rejected pair distinct from a missing recipe. Only the latter
+				// should trigger a fallback fade when native playback is available.
+				const overlap =
+					recipe?.overlap ?? localMix?.ranked?.pairs[toIdx - 1]?.[0]?.overlap
+				if (native && overlap && overlap.startAMs > 0) {
+					const blocked = blockedBy(overlap, settings)
+					if (blocked === 'beat') {
 						lastReason = 'Spotify could not beat-match this pair'
 						return
 					}
-					const speed =
-						overlap.isBeatmatched && overlap.speedB ? overlap.speedB : 1
-					const limit = settings.maxTempo / 100
-					if (limit > 0 && (speed < 1 - limit || speed > 1 + limit)) {
+					if (blocked === 'tempo') {
 						lastReason = `Tempo change ${signedPercent(tempoChange(overlap))} exceeds your ${settings.maxTempo}% limit`
 						return
 					}
-					const adjusted = resizeBeatmatchedOverlap(
-						overlap,
-						localMix ? 0 : settings.mixBars,
-						current.duration,
-						to
-					)
+					if (!recipe) return
 					plan = {
 						...base,
 						mode: 'native',
-						recipe:
-							adjusted === overlap ? recipe : { ...recipe, overlap: adjusted },
-						overlap: adjusted,
+						recipe,
+						overlap,
 						triggerAt: overlap.startAMs - PREVIEW_LEAD_MS,
 					}
 					if (!inSession) {
@@ -676,7 +621,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			}).pipe(
 				Effect.ensuring(
 					Effect.sync(() => {
-						planning = false
+						if (planning === request) planning = undefined
 					})
 				)
 			)
@@ -959,6 +904,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 								provider: track.provider,
 								album: track.album,
 								metadata: track.metadata,
+								formatListAttributes: track.formatListAttributes,
 							})),
 						index: localMix?.index ?? 0,
 						pendingIndex: null,
@@ -2346,8 +2292,15 @@ export function createMixer(spicetify: ReadySpicetify) {
 		recoveryKey = ''
 	}
 
+	function refreshLocalRecipes() {
+		if (!localMix?.ranked) return
+		localMix.recipes = sessionRecipes(localMix.queue, localMix.ranked, settings)
+		for (const listener of localMixListeners) listener()
+	}
+
 	function resetSettings() {
 		Object.assign(settings, DEFAULT_SETTINGS)
+		refreshLocalRecipes()
 		storage.save('v2', settings)
 		replan()
 	}
@@ -2355,6 +2308,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 	function setToggle(key: ToggleKey, value: boolean) {
 		settings[key] = value
 		storage.save('v2', settings)
+		if (key === 'beatOnly') refreshLocalRecipes()
 		if (key === 'enabled' && !value) {
 			recoveryKey = ''
 			endFade('cancel')
@@ -2390,6 +2344,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		if (key === 'mixBars' && !isMixBarOption(value)) return
 		if (key === 'fadeSec' && !isFadeLengthOption(value)) return
 		settings[key] = value
+		if (key === 'maxTempo') refreshLocalRecipes()
 		storage.save('v2', settings)
 		replan()
 	}

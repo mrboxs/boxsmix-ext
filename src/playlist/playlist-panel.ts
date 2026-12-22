@@ -453,7 +453,12 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 		const controls = lengths.map((length) =>
 			makeButton(length === 'auto' ? 'Auto' : `${length} bars`, () => {
 				void run(playlist, async (onProgress) => {
-					const mix = await tools.planLocalMix(playlist, length, onProgress)
+					const mix = await tools.planLocalMix(
+						playlist,
+						length,
+						onProgress,
+						mixer.settings
+					)
 					if (playlist !== uri) {
 						throw new Error('Reopen the playlist to play this mix')
 					}
@@ -474,7 +479,12 @@ export function mountPlaylistTools(spicetify: ReadySpicetify, mixer: Mixer) {
 		const controls = lengths.map((length) =>
 			makeButton(length === 'auto' ? 'Auto' : `${length} bars`, () => {
 				void run(playlist, async (onProgress) => {
-					const result = await tools.improve(playlist, length, onProgress)
+					const result = await tools.improve(
+						playlist,
+						length,
+						onProgress,
+						length === 'auto' ? undefined : mixer.settings
+					)
 					const changes =
 						length === 'auto'
 							? 'Spotify automatic transitions'
