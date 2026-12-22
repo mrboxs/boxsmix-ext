@@ -83,7 +83,8 @@ interface Fade {
 	reportedVolume: number
 	volumeWrites: Array<{ value: number; at: number }>
 	drift: number
-	started: number
+	elapsedMs: number
+	lastTick: number
 }
 
 const CLOCK_MS = 50
@@ -174,11 +175,17 @@ export const tempoChange = (overlap: Overlap) =>
 export const signedPercent = (percent: number) =>
 	`${percent > 0 ? '+' : ''}${percent.toFixed(1)}%`
 
-export function position(state: PlaybackState | null | undefined): number {
+export function position(
+	state: PlaybackState | null | undefined,
+	resumedAt = 0
+): number {
 	if (!state) return 0
 	return (
 		state.positionAsOfTimestamp +
-		(state.isPaused ? 0 : (Date.now() - state.timestamp) * (state.speed ?? 1))
+		(state.isPaused || state.isBuffering
+			? 0
+			: (Date.now() - Math.max(state.timestamp, resumedAt)) *
+				(state.speed ?? 1))
 	)
 }
 
@@ -359,6 +366,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 	let lastReason = ''
 	let skippedKey = ''
 	let fade: Fade | null = null
+	let resumedAt: number | undefined = 0
 	let restoringVolume = false
 	let volumeRecoveryPending = !!storage.pendingRestore
 	let volumeOverride = 0
@@ -836,11 +844,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 	) {
 		// Require playback in the lead-in. A jump from far away could be a
 		// remote seek, and Spotify can report the old position after a local seek.
-		// While buffering, only trust the position Spotify actually reported.
-		const observed = current.isBuffering
-			? current.positionAsOfTimestamp
-			: progress
-		const remaining = next.overlap.startAMs - observed
+		const remaining = next.overlap.startAMs - progress
 		if (
 			remaining > MIN_PREVIEW_LEAD_MS &&
 			remaining <= MIX_NOW_LEAD_MS &&
@@ -1064,7 +1068,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 			current.duration
 		)
 		if (!fallback) return
-		fallback.fadeStart = Math.max(fallback.fadeStart, position(current))
+		fallback.fadeStart = Math.max(
+			fallback.fadeStart,
+			position(current, resumedAt)
+		)
 		if (fallback.cutAt - fallback.fadeStart < 2500) {
 			fallback.cutAt = Math.min(
 				current.duration - 250,
@@ -1149,7 +1156,8 @@ export function createMixer(spicetify: ReadySpicetify) {
 			reportedVolume: volume,
 			volumeWrites: [],
 			drift: 0,
-			started: 0,
+			elapsedMs: 0,
+			lastTick: Date.now(),
 		}
 		storage.save('restoreVol', { v: volume, at: Date.now() })
 		volumeRecoveryPending = true
@@ -1238,23 +1246,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 		if (result === 'done') recordMix(active.plan)
 	}
 
-	function watchHandoff(active: Fade, phase: 'skip' | 'in', delay: number) {
-		Effect.runFork(
-			Effect.sleep(delay).pipe(
-				Effect.andThen(
-					Effect.sync(() => {
-						if (fade === active && active.phase === phase) {
-							endFade(phase === 'in' ? 'done' : 'cancel')
-						}
-					})
-				)
-			)
-		)
-	}
-
-	function beginFadeIn(active: Fade, now: number, seek: boolean) {
+	function beginFadeIn(active: Fade, seek: boolean) {
 		active.phase = 'in'
-		active.started = now
+		active.elapsedMs = 0
 		const entry = active.plan.entryB
 		if (seek && entry > 0) {
 			Effect.runFork(
@@ -1263,23 +1257,32 @@ export function createMixer(spicetify: ReadySpicetify) {
 				})
 			)
 		}
-		watchHandoff(active, 'in', active.plan.fadeInMs + CLOCK_MS * 2)
 	}
 
 	function stepFade(active: Fade, current: PlaybackState | null | undefined) {
 		const now = Date.now()
 		const next = active.plan
 
+		// Count only unbuffered time for the handoff deadline and fade-in.
+		if (resumedAt !== undefined && active.phase !== 'out') {
+			active.elapsedMs += now - Math.max(active.lastTick, resumedAt)
+		}
+		active.lastTick = now
+
 		if (active.phase === 'skip') {
-			if (!current?.item || current.item.uri === next.from.uri) return
+			if (!current?.item || current.item.uri === next.from.uri) {
+				if (active.elapsedMs >= HANDOFF_TIMEOUT_MS) endFade('cancel')
+				return
+			}
 			if (current.item.uri !== next.to.uri) return endFade('cancel')
-			beginFadeIn(active, now, true)
+			if (current.isBuffering) return
+			beginFadeIn(active, true)
 			return
 		}
 		if (active.phase === 'out') {
 			if (current?.repeat === 2) return endFade('cancel')
 			if (current?.item?.uri === next.to.uri) {
-				beginFadeIn(active, now, false)
+				if (!current.isBuffering) beginFadeIn(active, false)
 				return
 			}
 			// Only infer volume overrides before the handoff, when Spotify reports are more reliable.
@@ -1302,31 +1305,36 @@ export function createMixer(spicetify: ReadySpicetify) {
 			}
 			active.drift = 0
 
-			if (current?.item?.uri !== next.from.uri) return endFade('cancel')
-			const progress = position(current)
+			if (
+				!current ||
+				!sameTrack(current.item, next.from) ||
+				staleQueueKey === next.key
+			) {
+				return endFade('cancel')
+			}
+			// An omitted queue during buffering is not a confirmed queue change.
+			if (current.isBuffering && !current.nextItems) return
+			if (!sameTrack(upNext(current), next.to)) return endFade('cancel')
+			if (current.isPaused || current.isBuffering) return
+			const progress = position(current, resumedAt)
 			if (progress < next.fadeStart - 1500) return endFade('cancel')
-			if (current.isPaused) return
-
+			active.elapsedMs = progress - next.fadeStart
 			const fraction = clamp(
-				(progress - next.fadeStart) / Math.max(1, mixLength(next)),
+				active.elapsedMs / Math.max(1, mixLength(next)),
 				0,
 				1
 			)
 			if (fraction >= 1 || progress >= current.duration - 200) {
-				if (!sameTrack(upNext(current), next.to)) {
-					return endFade('cancel')
-				}
 				const mix = matchingLocalMix(current)
 				if (localMix && !mix) return endFade('cancel')
 				applyGain(active, MIN_HANDOFF_GAIN)
 				active.phase = 'skip'
-				if (!mix) watchHandoff(active, 'skip', HANDOFF_TIMEOUT_MS)
+				active.elapsedMs = 0
 				Effect.runFork(
 					spotifyCall(async () => {
 						if (fade !== active) return
 						if (!mix) return original.next.call(player)
 						await playLocalRow(mix, next.toIdx)
-						if (fade === active) beginFadeIn(active, Date.now(), true)
 					}).pipe(
 						Effect.catch((error) =>
 							Effect.sync(() => {
@@ -1347,12 +1355,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 
 		if (current?.item?.uri !== next.to.uri) return endFade('cancel')
+		if (current.isBuffering) return
 		if (current.isPaused) return endFade('done')
-		const fraction = clamp(
-			(now - active.started) / Math.max(1, next.fadeInMs),
-			0,
-			1
-		)
+		const fraction = clamp(active.elapsedMs / Math.max(1, next.fadeInMs), 0, 1)
 		if (fraction >= 1) return endFade('done')
 		applyGain(
 			active,
@@ -2292,6 +2297,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 		if (busy || handingBack || restoringVolume) return
 		const current = state()
+		// Spotify can clear buffering before updating the position timestamp.
+		// Never include the stall when interpolating from that old timestamp.
+		if (current?.isBuffering) resumedAt = undefined
+		else resumedAt ??= Date.now()
 		recoverLatePreview(current)
 		if (fade) return stepFade(fade, current)
 		if (nativeState.retryAt && !nativeState.broken) {
@@ -2315,7 +2324,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 		const mix = checkLocalMix(current)
 		const toIdx = mix ? mix.index + 1 : 1
 		const next = mix ? mix.queue[toIdx] : current.nextItems?.[0]
-		const progress = position(current)
+		const progress = position(current, resumedAt)
 		if (
 			settings.enabled &&
 			mix &&

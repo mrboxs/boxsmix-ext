@@ -6,6 +6,7 @@ import {
 	orderPlaylist,
 	pairKey,
 } from '../../src/playlist/playlist-mix.ts'
+import type { RankedPair } from '../../src/playlist/playlist-mix.ts'
 import {
 	loadMixTiming,
 	writeTransition,
@@ -14,7 +15,10 @@ import {
 	createPlaylistTools,
 	playlistMoves,
 } from '../../src/playlist/playlist.ts'
-import { registerPhysicalPlaylistMethods } from '../../src/spotify/playlist-host.ts'
+import {
+	registerPhysicalPlaylistMethods,
+	registerPlaylistEnergy,
+} from '../../src/spotify/playlist-host.ts'
 import type {
 	MixingAPI,
 	PlaylistAPI,
@@ -178,6 +182,159 @@ test('harmonic ordering prefers a playable transition when a closer neighbor exc
 		{ beatOnly: true, maxTempo: 2 }
 	)
 	expect(ordered).toEqual([rows[0], rows[2], rows[1]])
+})
+
+function planOrder(
+	rows: Array<PlaylistRow>,
+	rate = (_from: PlaylistRow, _to: PlaylistRow) => candidate(8, 4)
+) {
+	return orderForAutomix(orderPlaylist(rows, 'key').sortable, 'auto', (pairs) =>
+		Promise.resolve(
+			new Map(pairs.map((pair) => [pairKey(pair), [rate(...pair)]]))
+		)
+	).then(({ ordered }) => uids(ordered))
+}
+
+test('a small key change beats a large tempo jump within the same key', async () => {
+	const rows = [
+		makeRow('a', 120, '8A'),
+		makeRow('b', 150, '8A'),
+		makeRow('c', 122, '10A'),
+	]
+	expect(await planOrder(rows)).toEqual(['a', 'c', 'b'])
+})
+
+test('a harmonic neighbor wins at comparable tempos, including across the wheel boundary', async () => {
+	const rows = [
+		makeRow('a', 120, '12A'),
+		makeRow('b', 121, '5B'),
+		makeRow('c', 122, '1A'),
+	]
+	expect(await planOrder(rows)).toEqual(['a', 'c', 'b'])
+})
+
+test('double-time tempo matches reach the rated shortlist even with six closer raw BPMs', async () => {
+	const start = makeRow('a', 80, '8A')
+	const double = makeRow('b', 160, '8A')
+	const rows = [
+		start,
+		...Array.from({ length: 6 }, (_, i) => makeRow(String(i), 92 + i, '8A')),
+		double,
+	]
+	const { ordered } = await orderForAutomix(
+		orderPlaylist(rows, 'key').sortable,
+		'auto',
+		(pairs) => {
+			expect(pairs).toContainEqual([start, double])
+			expect(pairs).toContainEqual([double, start])
+			return Promise.resolve(new Map<string, Array<RankedPair>>())
+		}
+	)
+	expect(ordered.slice(0, 2)).toEqual([start, double])
+})
+
+test.each(['speedA', 'speedB'] as const)(
+	'actual %s stretch can outweigh a small score advantage',
+	async (speed) => {
+		const rows = [120, 121, 122].map((n) => makeRow(String(n), n, '8A'))
+		const order = await planOrder(rows, (from, to) => {
+			if (from !== rows[0]) return candidate(8, 4)
+			const stretched = to === rows[1]
+			const pair = candidate(8, stretched ? 4 : 3.8)
+			return {
+				...pair,
+				overlap: { ...pair.overlap, [speed]: stretched ? 1.08 : 1.01 },
+			}
+		})
+		expect(order).toEqual(['120', '122', '121'])
+	}
+)
+
+test('a better beat-match score can win over a slightly closer tempo', async () => {
+	const rows = [120, 121, 123].map((n) => makeRow(String(n), n, '8A'))
+	const order = await planOrder(rows, (from, to) =>
+		candidate(8, from === rows[0] && to === rows[1] ? 2.5 : 4)
+	)
+	expect(order).toEqual(['120', '123', '121'])
+})
+
+test('lookahead saves the best bridge for a clean third transition', async () => {
+	const rows = ['a', 'b', 'c', 'd'].map((id) => makeRow(id, 120, '8A'))
+	const scores = new Map([
+		['ab', 4],
+		['ac', 3.8],
+		['bc', 4],
+		['cb', 4],
+		['bd', 4],
+	])
+	const order = await planOrder(rows, (from, to) =>
+		candidate(8, scores.get(from.uid + to.uid) ?? 0)
+	)
+	expect(order).toEqual(['a', 'c', 'b', 'd'])
+})
+
+test('energy builds gradually across songs with similar tempo and key', async () => {
+	const rows = [0.25, 0.9, 0.47, 0.67].map((energy, index) => ({
+		...makeRow(String(index), 120, '8A'),
+		energy,
+	}))
+	expect(await planOrder(rows)).toEqual(['0', '2', '3', '1'])
+})
+
+test('spaces out repeated tracks and shared artists without dropping occurrences', async () => {
+	const a = { ...makeRow('a', 120, '8A'), artists: [{ name: 'Artist A' }] }
+	const rows = [
+		a,
+		{ ...a, uid: 'copy' },
+		{
+			...makeRow('b', 120, '8A'),
+			artists: [{ name: 'DJ B' }, { name: ' artist a ' }],
+		},
+		makeRow('c', 120, '8A'),
+		makeRow('d', 120, '8A'),
+	]
+	const order = await planOrder(rows)
+	expect(order.slice(0, 2)).toEqual(['a', 'c'])
+	expect(order.indexOf('copy')).toBeGreaterThan(2)
+	expect(order.toSorted()).toEqual(uids(rows).toSorted())
+})
+
+test('a run of tracks by one artist cannot crowd the next artist out of the rated choices', async () => {
+	const rows = Array.from({ length: 14 }, (_, i) => ({
+		...makeRow(String(i), 120, '8A'),
+		artists: [{ uri: i < 12 ? 'spotify:artist:a' : 'spotify:artist:b' }],
+	}))
+	await orderForAutomix(
+		orderPlaylist(rows, 'key').sortable,
+		'auto',
+		(pairs) => {
+			expect(pairs).toContainEqual([rows[0], rows[12]])
+			return Promise.resolve(new Map<string, Array<RankedPair>>())
+		}
+	)
+})
+
+test('large playlists keep the candidate budget, every row and a deterministic order', async () => {
+	const rows = Array.from({ length: 255 }, (_, i) => ({
+		...makeRow(
+			String(i),
+			65 + ((i * 73) % 119),
+			`${(i % 12) + 1}${i % 3 ? 'A' : 'B'}`
+		),
+		energy: (i % 100) / 100,
+		artists: [{ uri: `spotify:artist:${i % 19}` }],
+	}))
+	const { sortable } = orderPlaylist(rows, 'key')
+	const load = vi.fn<Parameters<typeof orderForAutomix>[2]>(() =>
+		Promise.resolve(new Map<string, Array<RankedPair>>())
+	)
+	const first = await orderForAutomix(sortable, 'auto', load)
+	expect(load).toHaveBeenCalledOnce()
+	expect(load.mock.calls[0][0].length).toBeLessThanOrEqual(1200)
+	expect(uids(first.ordered).toSorted()).toEqual(uids(rows).toSorted())
+	expect((await orderForAutomix(sortable, 'auto', load)).ordered).toEqual(
+		first.ordered
+	)
 })
 
 test('accounts for edited and auto timing, delayed entry, and rows without transitions', () => {
@@ -437,6 +594,47 @@ test('corrects a copy when its displayed BPM order differs from the add order', 
 	expect((await app.getContents(copyUri)).items.map((row) => row?.uri)).toEqual(
 		[rows[1].uri, rows[0].uri]
 	)
+})
+
+test('local and saved Automix share batched energy without changing normal playlist sorting', async () => {
+	const rows = ['a', 'b', 'c', 'd'].map((id) => makeRow(id, 120, '8A'))
+	rows[0].energy = 0.25
+	const app = setup(rows, true)
+	if (!app.api) throw new Error('Missing playlist API')
+	const read = vi.fn(() =>
+		Promise.resolve(
+			new Map([
+				['b', 0.9],
+				['c', 0.47],
+				['d', 0.67],
+			])
+		)
+	)
+	registerPlaylistEnergy(app.api, read)
+	await app.tools.sort(source, 'bpm', 'same')
+	expect(read).not.toHaveBeenCalled()
+	const mix = await app.tools.planLocalMix(source, 'auto', vi.fn())
+	expect(read).toHaveBeenCalledExactlyOnceWith(['b', 'c', 'd'])
+	expect(uids(mix.queue)).toEqual(['a', 'c', 'd', 'b'])
+	expect(app.move).not.toHaveBeenCalled()
+	await app.tools.improve(source, 'auto', vi.fn())
+	expect((await app.getContents(source)).items).toEqual(mix.queue)
+	expect(rows[1].energy).toBeUndefined()
+})
+
+test('an unavailable energy service leaves a complete mix with distinct duplicate rows', async () => {
+	const rows = [
+		makeRow('a', 120, '8A'),
+		makeRow('b', 120, '8A'),
+		makeRow('c', 120, '8A', 1, 'spotify:track:a'),
+	]
+	const app = setup(rows, true)
+	if (!app.api) throw new Error('Missing playlist API')
+	const read = vi.fn(() => Promise.reject(new Error('Unavailable')))
+	registerPlaylistEnergy(app.api, read)
+	const mix = await app.tools.planLocalMix(source, 'auto', vi.fn())
+	expect(read).toHaveBeenCalledExactlyOnceWith(['a', 'b'])
+	expect(uids(mix.queue)).toEqual(['a', 'b', 'c'])
 })
 
 test('local playback and saved fixed-length mixes select the same eligible preset and row speeds', async () => {

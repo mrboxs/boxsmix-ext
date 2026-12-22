@@ -120,6 +120,8 @@ Open a playlist and select **BPM & Key** from the **Boxsmix** menu. **Reorder th
 
 **Play with Boxsmix** in the BPM menu plays a session in an order chosen for harmonic mixing. Select Auto, 16, 8, or 4 bars for the session. Changing the beat-match or tempo filter updates the planned transitions and estimated duration in the playlist header without reordering the session. The playlist order and Spotify's saved transitions stay intact.
 
+Both modes start with the slowest track and compare up to three transitions ahead. Boxsmix balances Camelot key and playback tempo, including half-time and double-time matches such as 80 and 160 BPM. It also weighs Spotify's beat-match scores and the tempo stretch each transition requires. When energy data is available, it favors gradual changes. It tries to space out repeated artists and keeps every occurrence of a song.
+
 Mixed playlists show their mixed playtime beside the full duration. Select **ⓘ** to see the time skipped in intros and outros, overlap, and the number of custom transitions. Boxsmix lets Spotify handle playback when the current playlist has native Mix active.
 
 ## Settings
@@ -168,7 +170,7 @@ If buffering or a delayed timer causes Boxsmix to miss a beat-match cue, it can 
 
 **Queue and handoff.** Just before sending a preview, Boxsmix checks the playing track, next queue entry, playback state and mix settings again. Changing the target, enabling repeat-one or turning off Mix cancels a pending preview. Native previews can chain using a snapshot of Spotify's play order. During a preview, **Next from** advances past tracks already played in the session. When control returns to Spotify after a seek or skip, Boxsmix tries to resume the original playback queue and falls back to reopening the playlist when needed.
 
-**Smooth fade.** Boxsmix lowers the outgoing volume, advances to the next track, optionally seeks to Spotify's entry point, and raises the volume to its original level. A manual volume change cancels the fade and takes precedence. Boxsmix saves the original level locally so it can recover from an interrupted fade when playback restarts.
+**Smooth fade.** Boxsmix lowers the outgoing volume, advances to the next track, optionally seeks to Spotify's entry point, and raises the volume to its original level. While Spotify buffers, Boxsmix holds the volume and waits to skip or seek. The fade resumes from Spotify's reported playback position. Canceling restores the original volume unless you changed it manually. Boxsmix saves the original level locally so it can recover from an interrupted fade when playback restarts.
 
 ## Troubleshooting
 

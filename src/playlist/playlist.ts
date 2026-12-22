@@ -23,10 +23,14 @@ import type {
 } from '../spotify/spicetify.ts'
 import { AUDIO_ATTRIBUTES_V2 } from '../spotify/track-metadata.ts'
 import { readJSON, saveJSON } from '../spotify/storage.ts'
-import { physicalPlaylistMethods } from '../spotify/playlist-host.ts'
+import {
+	physicalPlaylistMethods,
+	playlistEnergyReader,
+} from '../spotify/playlist-host.ts'
 
 const MOVE_BATCH = 50
 const ADD_BATCH = 100
+type SortableTracks = ReturnType<typeof orderPlaylist>['sortable']
 
 export function isMixed(metadata: PlaylistMetadata) {
 	const attributes = metadata.formatListData?.attributes
@@ -330,6 +334,40 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 		return order.missing.length
 	}
 
+	async function fillMissingEnergy(sortable: SortableTracks) {
+		const read = playlistEnergyReader(api)
+		if (!read) return
+		const missing = sortable.filter((track) => track.energy === undefined)
+		if (missing.length === 0) return
+		const ids = missing.map(({ row }) => row.uri.split(':')[2])
+		try {
+			const energy = await read([...new Set(ids)])
+			for (const [index, track] of missing.entries()) {
+				const value = energy.get(ids[index])
+				if (value !== undefined && value >= 0 && value <= 1) {
+					track.energy = value
+				}
+			}
+		} catch (error) {
+			console.debug('[Boxsmix] Energy unavailable for Automix', error)
+		}
+	}
+
+	async function mixOrder(
+		sortable: SortableTracks,
+		preference: BarPreference,
+		filters?: TransitionFilters
+	) {
+		if (!mixing) throw new Error('Spotify’s ranked transitions are unavailable')
+		await fillMissingEnergy(sortable)
+		return orderForAutomix(
+			sortable,
+			preference,
+			(pairs) => loadCandidates(mixing, pairs),
+			filters
+		)
+	}
+
 	async function planLocalMix(
 		uri: string,
 		preference: BarPreference,
@@ -347,10 +385,9 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 			)
 		}
 		status('Rating transitions…')
-		const { ordered, transitions } = await orderForAutomix(
+		const { ordered, transitions } = await mixOrder(
 			sortable,
 			preference,
-			(pairs) => loadCandidates(mixing, pairs),
 			filters
 		)
 		const queue = [...ordered, ...missing.filter(canAnalyze)]
@@ -395,10 +432,9 @@ export function createPlaylistTools(spicetify: ReadySpicetify) {
 			)
 		}
 		status('Rating transitions…')
-		const { ordered, transitions } = await orderForAutomix(
+		const { ordered, transitions } = await mixOrder(
 			sortable,
 			preference,
-			(pairs) => loadCandidates(mixing, pairs),
 			filters
 		)
 		const target = [...ordered, ...missing]

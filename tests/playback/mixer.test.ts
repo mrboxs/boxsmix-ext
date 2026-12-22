@@ -3,7 +3,10 @@ import {
 	recordPlaylistView,
 	registerPlaylistPlayback,
 } from '../../src/spotify/playlist-host.ts'
-import { createMixer } from '../../src/playback/mixer.ts'
+import {
+	createMixer,
+	position as playbackPosition,
+} from '../../src/playback/mixer.ts'
 import { patchStartPosition } from '../../src/playback/preview-signal.ts'
 import { sessionRecipes } from '../../src/spotify/transitions.ts'
 import { createStorage } from '../../src/spotify/storage.ts'
@@ -2086,6 +2089,109 @@ test('releases native preview hooks and falls back if the Spotify call rejects',
 	expect(app.mixer.nativeState).toMatchObject({ broken: false, failures: 1 })
 	expect(app.mixer.session).toBeNull()
 	expect(app.mixer.fade?.phase).toBe('out')
+})
+
+test('a stall before the fade cue cannot start a fade with an old timestamp', async () => {
+	const app = setup()
+	app.mixer.setEngine('fade')
+	await advance()
+	app.at(0, 87000, { isBuffering: true })
+	await advance(3400)
+	app.at(0, 87000, { timestamp: Date.now() - 3400 })
+	await advance(500)
+	expect(app.mixer.fade).toBeNull()
+	expect(app.volume).toBe(0.8)
+	await advance(1200)
+	expect(app.mixer.fade?.phase).toBe('out')
+	expect(app.volume).toBeLessThan(0.8)
+	expect(app.volume).toBeGreaterThan(0.75)
+})
+
+test('Smooth fade holds at 91 seconds through a 3.4 second stall and resumes from Spotify time', async () => {
+	const app = setup()
+	app.mixer.setEngine('fade')
+	await advance()
+	app.at(0, 90900)
+	await advance()
+	const volume = app.volume
+	expect(volume).toBeLessThan(0.8)
+	app.at(0, 91000, { isBuffering: true, nextItems: undefined })
+	await advance(3400)
+	expect(app.skipToNext).not.toHaveBeenCalled()
+	expect(playbackPosition(app.mixer.state())).toBe(91000)
+	expect(app.volume).toBe(volume)
+	expect(app.mixer.fade?.phase).toBe('out')
+	expect(app.storage.has('boxsmix:restoreVol')).toBe(true)
+
+	// Spotify can clear buffering before refreshing the timestamp.
+	app.at(0, 91000, { timestamp: Date.now() - 3400 })
+	await advance(2000)
+	expect(app.volume).toBeLessThan(volume)
+	expect(app.skipToNext).not.toHaveBeenCalled()
+	app.at(0, 94000)
+	await advance(1500)
+	expect(app.skipToNext).toHaveBeenCalledOnce()
+	expect(app.mixer.stats.fades).toBe(1)
+	expect(app.volume).toBe(0.8)
+	expect(app.storage.has('boxsmix:restoreVol')).toBe(false)
+})
+
+test.each(['disable', 'seek', 'queue', 'volume'])(
+	'cancelling a stalled fade respects the latest volume (%s)',
+	async (action) => {
+		const app = setup()
+		app.mixer.setEngine('fade')
+		await advance()
+		app.at(0, 91000)
+		await advance()
+		app.at(0, 91100, { isBuffering: true })
+		await advance(500)
+		if (action === 'disable') app.mixer.setToggle('enabled', false)
+		if (action === 'seek') await app.player.seekTo(5000)
+		if (action === 'volume') app.changeVolume(0.4)
+		if (action === 'queue') {
+			app.at(0, 91100, { isBuffering: true, nextItems: [tracks[2]] })
+		}
+		await advance(1500)
+		expect(app.skipToNext).not.toHaveBeenCalled()
+		expect(app.volume).toBe(action === 'volume' ? 0.4 : 0.8)
+		expect(app.mixer.fade).toBeNull()
+		expect(app.storage.has('boxsmix:restoreVol')).toBe(false)
+		expect(app.mixer.stats.mixes).toBe(0)
+	}
+)
+
+test('Smooth fade waits for the incoming song to buffer before seeking and pauses the fade-in clock on a second stall', async () => {
+	const app = setup()
+	app.mixer.setEngine('fade')
+	app.skipToNext.mockImplementationOnce(() =>
+		app.at(1, 0, { isBuffering: true })
+	)
+	await advance()
+	app.at(0, 91000)
+	await advance()
+	app.at(0, 94000)
+	await advance(2000)
+	expect(app.skipToNext).toHaveBeenCalledOnce()
+	expect(app.seekTo).not.toHaveBeenCalled()
+	expect(app.volume).toBeCloseTo(0.024)
+	app.at(1, 0)
+	await advance(300)
+	expect(app.seekTo).toHaveBeenCalledExactlyOnceWith(3000)
+	const volume = app.volume
+	expect(volume).toBeGreaterThan(0.024)
+	expect(volume).toBeLessThan(0.8)
+	app.at(1, 3250, { isPaused: true, isBuffering: true })
+	await advance(3400)
+	expect(app.volume).toBe(volume)
+	expect(app.mixer.stats.fades).toBe(0)
+	app.at(1, 3250)
+	await advance(250)
+	expect(app.volume).toBeGreaterThan(volume)
+	expect(app.volume).toBeLessThan(0.8)
+	await advance(1000)
+	expect(app.volume).toBe(0.8)
+	expect(app.mixer.stats.fades).toBe(1)
 })
 
 test('Smooth fade starts raising volume promptly after the smart-entry seek', async () => {
