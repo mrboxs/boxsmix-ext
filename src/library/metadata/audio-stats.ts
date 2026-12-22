@@ -171,6 +171,30 @@ export function createAudioStats({
 		}
 	}
 
+	// Automix only needs energy. For cache misses, read the audio attributes
+	// in batches instead of requesting full audio features for every song.
+	async function getMixEnergy(ids: Array<string>) {
+		const cache = await idb.getMany('aiData', ids.map(getAudioStatsCacheKey))
+		const energy = new Map<string, number>()
+		const missing = []
+		for (const id of ids) {
+			const entry = cache.get(getAudioStatsCacheKey(id)) as
+				| CachedAudioStats
+				| undefined
+			const value = (entry?.stats ?? entry)?.energy
+			if (value == null) missing.push(id)
+			else energy.set(id, value / 100)
+		}
+		if (missing.length > 0) {
+			const audio = await fetchInternalAudioFeaturesBatch(missing)
+			for (const id of missing) {
+				const value = audio[id]?.energy
+				if (value != null) energy.set(id, value / 100)
+			}
+		}
+		return energy
+	}
+
 	async function getBatchTrackStats(
 		trackIds: ReadonlyArray<string>,
 		updateProgress: ProgressCallback | null = null,
@@ -357,5 +381,5 @@ export function createAudioStats({
 		return results
 	}
 
-	return { fetchInternalAudioFeaturesBatch, getBatchTrackStats }
+	return { fetchInternalAudioFeaturesBatch, getBatchTrackStats, getMixEnergy }
 }

@@ -17,6 +17,20 @@ export function physicalPlaylistMethods(api: PlaylistMethods | undefined) {
 	return api && physicalMethods.get(api)
 }
 
+type EnergyReader = (ids: Array<string>) => Promise<Map<string, number>>
+const energyReaders = new WeakMap<PlaylistMethods, EnergyReader>()
+
+export function registerPlaylistEnergy(
+	api: PlaylistMethods,
+	read: EnergyReader
+) {
+	energyReaders.set(api, read)
+}
+
+export function playlistEnergyReader(api: PlaylistMethods | undefined) {
+	return api && energyReaders.get(api)
+}
+
 type Row = Pick<Track, 'uri' | 'uid'>
 type PlaylistView = { uri: string; rows: ReadonlyArray<Row> }
 const playback = new WeakMap<
