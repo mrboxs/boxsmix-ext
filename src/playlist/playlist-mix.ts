@@ -1,24 +1,19 @@
-import type {
-	Overlap,
-	PlaylistRow,
-	TransitionCandidate,
-} from '../spotify/spicetify.ts'
+import type { Overlap, PlaylistRow } from '../spotify/spicetify.ts'
+import { chooseTransition, itemSpeed } from '../spotify/transitions.ts'
+import type { RankedPair, TransitionFilters } from '../spotify/transitions.ts'
 import { isTrackUri } from '../spotify/track-metadata.ts'
 
 export type SortMode = 'bpm' | 'key'
 export type BarPreference = 'auto' | 16 | 8 | 4
 export type TrackPair = readonly [PlaylistRow, PlaylistRow]
-export type RankedPair = TransitionCandidate & { overlap: Overlap }
+export { chooseTransition, itemSpeed }
+export type { RankedPair }
 
 const CAMELOT = /^([1-9]|1[0-2])([AB])$/
-const GOOD_SCORE = 3
 const UNRATED_TRANSITION_COST = 12
 
 const positive = (value: number | undefined, fallback: number) =>
 	Number.isFinite(value) && (value ?? 0) > 0 ? (value ?? fallback) : fallback
-
-export const itemSpeed = (row: Pick<PlaylistRow, 'formatListAttributes'>) =>
-	positive(Number.parseFloat(row.formatListAttributes?.['item.speed'] ?? ''), 1)
 
 export const canAnalyze = (row: PlaylistRow) =>
 	isTrackUri(row.uri) && !row.isLocal && row.isPlayable !== false
@@ -141,38 +136,13 @@ function tempoCost(a: Analyzed, b: Analyzed) {
 	return Math.abs(delta) + Math.max(0, -delta) * 0.75
 }
 
-function bestLength(candidates: Array<RankedPair>, bars: number) {
-	let best: RankedPair | undefined
-	for (const candidate of candidates) {
-		if (
-			candidate.overlap.isBeatmatched &&
-			candidate.overlap.durationBars === bars &&
-			(!best || (candidate.computedScore ?? 0) > (best.computedScore ?? 0))
-		) {
-			best = candidate
-		}
-	}
-	return best
-}
-
-export function chooseTransition(
-	candidates: Array<RankedPair>,
-	preference: BarPreference
-): RankedPair | undefined {
-	if (preference === 'auto') return candidates[0]
-	const preferred = bestLength(candidates, preference)
-	if (preferred && (preferred.computedScore ?? 0) >= GOOD_SCORE) {
-		return preferred
-	}
-	return bestLength(candidates, preference / 2) ?? candidates[0]
-}
-
 function transitionCost(
 	candidates: Array<RankedPair> | undefined,
-	preference: BarPreference
+	preference: BarPreference,
+	filters?: TransitionFilters
 ) {
 	if (!candidates) return UNRATED_TRANSITION_COST
-	const selected = chooseTransition(candidates, preference)
+	const selected = chooseTransition(candidates, preference, filters)
 	if (!selected?.overlap.isBeatmatched) return 25
 	const lengthPenalty =
 		preference === 'auto' || selected.overlap.durationBars === preference
@@ -187,7 +157,8 @@ export const pairKey = ([a, b]: TrackPair) =>
 export async function orderForAutomix(
 	tracks: Array<Analyzed>,
 	preference: BarPreference,
-	load: (pairs: Array<TrackPair>) => Promise<Map<string, Array<RankedPair>>>
+	load: (pairs: Array<TrackPair>) => Promise<Map<string, Array<RankedPair>>>,
+	filters?: TransitionFilters
 ) {
 	const sorted = new Set(tracks.toSorted((a, b) => a.bpm - b.bpm))
 	const remaining = new Set(
@@ -268,7 +239,8 @@ export async function orderForAutomix(
 				next,
 				transitionCost(
 					transitions.get(pairKey([from.row, next.row])),
-					preference
+					preference,
+					filters
 				)
 			)
 		}

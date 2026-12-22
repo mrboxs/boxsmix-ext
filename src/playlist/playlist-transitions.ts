@@ -1,3 +1,8 @@
+import {
+	transitionPair,
+	rankedPairs,
+	rankedRecipe,
+} from '../spotify/transitions.ts'
 import { canAnalyze, itemSpeed, pairKey, pairsOf } from './playlist-mix.ts'
 import type { RankedPair, TrackPair } from './playlist-mix.ts'
 import type { MixingAPI, PlaylistRow } from '../spotify/spicetify.ts'
@@ -27,21 +32,12 @@ export async function loadCandidates(api: MixingAPI, pairs: Array<TrackPair>) {
 	for (let offset = 0; offset < unique.length; offset += PAIR_BATCH) {
 		const batch = unique.slice(offset, offset + PAIR_BATCH)
 		const response = await client.getComputedTransitions({
-			trackPairs: batch.map(([a, b]) => ({
-				trackAUri: a.uri,
-				trackBUri: b.uri,
-				itemSpeedA: itemSpeed(a),
-				itemSpeedB: itemSpeed(b),
-			})),
+			trackPairs: batch.map(([a, b]) => transitionPair(a, b)),
 		})
 		for (const [index, pair] of batch.entries()) {
-			const candidates =
-				response.computedTransitions[index]?.rankedTransitions ?? []
 			result.set(
 				pairKey(pair),
-				candidates.filter(
-					(candidate): candidate is RankedPair => !!candidate.overlap
-				)
+				rankedPairs(response.computedTransitions[index]?.rankedTransitions)
 			)
 		}
 	}
@@ -112,33 +108,12 @@ export async function writeTransition(
 		return true
 	}
 	const auto = await api.getAutoTransitionForTrackPair?.(a.uri, b.uri, options)
-	const preset = selected.rankedPresets?.[0]?.preset ?? auto?.preset
-	await set(
-		uri,
-		a.uid,
-		{
-			...auto,
-			overlap: {
-				...auto?.overlap,
-				...selected.overlap,
-				trackAUri: a.uri,
-				trackBUri: b.uri,
-				itemSpeedA: options.itemSpeedA,
-				itemSpeedB: options.itemSpeedB,
-				trackARowId: a.uid,
-				trackBRowId: b.uid,
-			},
-			preset,
-			isOverlapOverride: true,
-			isPresetIdOverride: !!preset,
-		},
-		{
-			previousTransition: previous
-				? { type: 'userDefined', transition: previous }
-				: auto
-					? { type: 'auto', transition: auto }
-					: undefined,
-		}
-	)
+	await set(uri, a.uid, rankedRecipe(a, b, selected, auto), {
+		previousTransition: previous
+			? { type: 'userDefined', transition: previous }
+			: auto
+				? { type: 'auto', transition: auto }
+				: undefined,
+	})
 	return true
 }

@@ -6,7 +6,10 @@ import {
 	orderPlaylist,
 	pairKey,
 } from '../../src/playlist/playlist-mix.ts'
-import { loadMixTiming } from '../../src/playlist/playlist-transitions.ts'
+import {
+	loadMixTiming,
+	writeTransition,
+} from '../../src/playlist/playlist-transitions.ts'
 import {
 	createPlaylistTools,
 	playlistMoves,
@@ -93,13 +96,14 @@ test('batched moves preserve row identities, including duplicate track URIs', ()
 	).toThrow('Playlist rows changed')
 })
 
-const candidate = (bars: number, computedScore: number) => ({
+const candidate = (bars: number, computedScore: number, speedB = 1) => ({
 	overlap: {
 		startAMs: 140000,
 		startBMs: 3000,
 		durationMs: bars * 2000,
 		durationBars: bars,
 		isBeatmatched: true,
+		speedB,
 	},
 	computedScore,
 	rankedPresets: [{ preset: { id: bars } }],
@@ -123,7 +127,7 @@ test('automix considers unrated neighbors and keeps searching after a tempo grou
 	expect(ordered).toEqual([rows[0], rows[7], ...rows.slice(1, 7), fallback])
 })
 
-test('selects Spotify’s top candidate for Auto and falls back to half the requested bars', () => {
+test('prefers high-quality native lengths down to four bars and honors an explicit two bars', () => {
 	const ranked = [candidate(8, 3.7), candidate(16, 2.9), candidate(4, 3.5)]
 	expect(chooseTransition(ranked, 'auto')).toBe(ranked[0])
 	expect(chooseTransition(ranked, 16)).toBe(ranked[0])
@@ -131,6 +135,49 @@ test('selects Spotify’s top candidate for Auto and falls back to half the requ
 		chooseTransition([ranked[0], candidate(16, 3.1)], 16)?.overlap.durationBars
 	).toBe(16)
 	expect(chooseTransition([], 8)).toBeUndefined()
+	const two = candidate(2, 4)
+	const alternatives = [two, candidate(16, 2.9), candidate(8, 2.9), ranked[2]]
+	expect(chooseTransition(alternatives, 16)).toBe(ranked[2])
+	expect(chooseTransition(alternatives, 2)).toBe(two)
+})
+
+test('filters before ranking, breaks score ties by tempo change, and keeps Spotify order on ties', () => {
+	const crossfade = candidate(8, 5)
+	crossfade.overlap.isBeatmatched = false
+	const first = candidate(8, 3.8, 1.01)
+	const ranked = [
+		crossfade,
+		candidate(16, 4, 1.04),
+		candidate(8, 3.8, 0.98),
+		first,
+		candidate(8, 3.8, 1.01),
+		candidate(4, 3.9, 1.02),
+	]
+	const filters = { beatOnly: true, maxTempo: 2 }
+	expect(chooseTransition(ranked, 16, filters)).toBe(first)
+	expect(chooseTransition(ranked, 'auto', filters)).toBe(ranked[5])
+	expect(chooseTransition(ranked.slice(0, 2), 16, filters)).toBeUndefined()
+	expect(chooseTransition([ranked[2]], 8, filters)).toBe(ranked[2])
+})
+
+test('harmonic ordering prefers a playable transition when a closer neighbor exceeds the tempo limit', async () => {
+	const rows = [120, 121, 122].map((bpm) => makeRow(String(bpm), bpm, '8A'))
+	const { sortable } = orderPlaylist(rows, 'key')
+	const { ordered } = await orderForAutomix(
+		sortable,
+		'auto',
+		(pairs) =>
+			Promise.resolve(
+				new Map(
+					pairs.map((pair) => [
+						pairKey(pair),
+						[candidate(8, 4, pair[1] === rows[1] ? 1.04 : 1.01)],
+					])
+				)
+			),
+		{ beatOnly: true, maxTempo: 2 }
+	)
+	expect(ordered).toEqual([rows[0], rows[2], rows[1]])
 })
 
 test('accounts for edited and auto timing, delayed entry, and rows without transitions', () => {
@@ -197,7 +244,8 @@ function setup(
 	rows: Array<PlaylistRow>,
 	owned: boolean,
 	access?: string,
-	mixed = true
+	mixed = true,
+	rankedTransitions = [candidate(8, 3.8), candidate(16, 2)]
 ) {
 	let current = rows
 	const saved = new Map<string, string>()
@@ -264,7 +312,7 @@ function setup(
 					getComputedTransitions: ({ trackPairs }) =>
 						Promise.resolve({
 							computedTransitions: trackPairs.map(() => ({
-								rankedTransitions: [candidate(8, 3.8), candidate(16, 2)],
+								rankedTransitions,
 							})),
 						}),
 				},
@@ -389,6 +437,72 @@ test('corrects a copy when its displayed BPM order differs from the add order', 
 	expect((await app.getContents(copyUri)).items.map((row) => row?.uri)).toEqual(
 		[rows[1].uri, rows[0].uri]
 	)
+})
+
+test('local playback and saved fixed-length mixes select the same eligible preset and row speeds', async () => {
+	const rows = [makeRow('1', 120, '8A'), makeRow('2', 120, '8B', 1.01)]
+	const app = setup(rows, true, undefined, true, [
+		candidate(16, 4, 1.04),
+		candidate(8, 3.8, 1.01),
+		candidate(4, 3.5, 1.02),
+	])
+	const filters = { beatOnly: true, maxTempo: 2 }
+	const mix = await app.tools.planLocalMix(source, 16, vi.fn(), filters)
+	const expected = {
+		overlap: {
+			durationBars: 8,
+			speedB: 1.01,
+			itemSpeedA: 1,
+			itemSpeedB: 1.01,
+			trackARowId: '1',
+			trackBRowId: '2',
+		},
+		preset: { id: 8 },
+		isPresetIdOverride: true,
+	}
+	expect(mix.recipes[0]).toMatchObject(expected)
+	expect(app.setTransitionForTrack).not.toHaveBeenCalled()
+	await app.tools.improve(source, 16, vi.fn(), filters)
+	expect(app.setTransitionForTrack.mock.calls[0][2]).toMatchObject(expected)
+})
+
+test('a fully filtered pair adds no overlap to the estimate and does not overwrite saved edits', async () => {
+	const rows = [makeRow('1', 120, '8A'), makeRow('2', 121, '8B')]
+	const app = setup(rows, true, undefined, true, [candidate(16, 4, 1.04)])
+	const filters = { beatOnly: false, maxTempo: 2 }
+	const mix = await app.tools.planLocalMix(source, 'auto', vi.fn(), filters)
+	expect(mix.recipes).toEqual([null])
+	await app.tools.improve(source, 16, vi.fn(), filters)
+	expect(app.setTransitionForTrack).not.toHaveBeenCalled()
+})
+
+test('saving a ranked transition keeps relinked tracks without borrowing the automatic tempo or cue', async () => {
+	const save = vi.fn<NonNullable<MixingAPI['setTransitionForTrack']>>()
+	const api = {
+		getAutoTransitionForTrackPair: () =>
+			Promise.resolve({
+				overlap: {
+					startAMs: 110000,
+					startBMs: 1000,
+					speedB: 1.08,
+					trackBPlayableUri: 'spotify:track:relinked',
+				},
+			}),
+		setTransitionForTrack: save,
+	}
+	await writeTransition(api, source, [original[0], original[1]], {
+		overlap: {
+			startAMs: 120000,
+			isBeatmatched: true,
+			durationBars: 4,
+			durationMs: 8000,
+		},
+	})
+	const overlap = save.mock.calls[0][2]?.overlap
+	expect(overlap?.trackBPlayableUri).toBe('spotify:track:relinked')
+	expect(overlap?.startAMs).toBe(120000)
+	expect(overlap?.startBMs).toBeUndefined()
+	expect(overlap?.speedB).toBeUndefined()
 })
 
 test('Improved automix saves the original order and clears custom edits in Auto', async () => {

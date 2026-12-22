@@ -9,6 +9,7 @@ export interface Track {
 	album?: { uri?: string; images?: Array<{ url?: string }> }
 	provider?: string
 	metadata?: Record<string, string>
+	formatListAttributes?: Record<string, string>
 }
 
 export interface PlaybackState {
@@ -179,7 +180,6 @@ export interface PlaylistRow extends Track {
 	isPlayable?: boolean
 	bpm?: number
 	key?: { camelotKey?: string }
-	formatListAttributes?: Record<string, string>
 }
 
 export interface PlaylistMetadata {

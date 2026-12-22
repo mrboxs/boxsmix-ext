@@ -11,7 +11,7 @@ Boxsmix is a Spicetify extension that mixes consecutive tracks in Spotify Deskto
 ## Features
 
 - **Native transitions.** Play Spotify's overlap for a specific pair of tracks, including beat alignment and tempo adjustment when Spotify provides them.
-- **Beat-match length.** Keep Spotify's automatic overlap or choose 2, 4, 8, or 16 bars.
+- **Beat-match length.** Use Auto or request 2, 4, 8, or 16 bars. Boxsmix looks for Spotify mixes that match your length and tempo settings.
 - **Smooth fade.** Fade out, advance to the next track, and fade in. Use Spotify's mix and entry points when available.
 - **DJ metadata.** Compare BPM, musical key, Camelot notation, and track genres for the current and next songs.
 - **Live mix controls.** See the next mix point on the seek bar and in the panel, jump to it with **Mix now**, or skip the transition for the current pair.
@@ -116,9 +116,9 @@ Boxsmix fetches metadata when the panel is open. It caches up to 200 track entri
 
 Open a playlist and select **BPM & Key** from the **Boxsmix** menu. **Reorder this playlist** moves existing rows in a playlist you own, preserving their dates added and tempo changes. **Sort into new playlist** creates a separate copy and sorts by the tempos Spotify shows in the new playlist. Sort by BPM or by Camelot key with BPM ascending within each key. Tracks without the required analysis go to the end.
 
-**Improved automix** orders a playlist you own for harmonic mixing. It requires Spotify Mix editing access and turns on Mix before reordering if needed. **Auto** restores Spotify's automatic transitions. The 16-, 8-, and 4-bar options save Spotify-ranked transitions, falling back to a shorter or top-ranked suggestion when needed. Edit them afterward in Spotify's mix editor.
+**Improved automix** orders a playlist you own for harmonic mixing. It requires Spotify Mix editing access and turns on Mix before reordering if needed. **Auto** restores Spotify's automatic transitions. The 16-, 8-, and 4-bar options save Spotify-ranked transitions that pass your beat-match and tempo filters. If none qualify for a pair, Boxsmix leaves its transition settings alone. Edit saved transitions in Spotify's mix editor.
 
-**Play with Boxsmix** in the BPM menu plays a session in an order chosen for harmonic mixing. Select Auto, 16, 8, or 4 bars. Boxsmix picks ranked Spotify recipes and runs them through its playback engine. The playlist header shows the estimated duration of the planned session. This session keeps the playlist order and Spotify's saved transitions intact.
+**Play with Boxsmix** in the BPM menu plays a session in an order chosen for harmonic mixing. Select Auto, 16, 8, or 4 bars for the session. Changing the beat-match or tempo filter updates the planned transitions and estimated duration in the playlist header without reordering the session. The playlist order and Spotify's saved transitions stay intact.
 
 Mixed playlists show their mixed playtime beside the full duration. Select **ⓘ** to see the time skipped in intros and outros, overlap, and the number of custom transitions. Boxsmix lets Spotify handle playback when the current playlist has native Mix active.
 
@@ -150,13 +150,17 @@ Boxsmix saves settings locally. **Reset settings to defaults** restores the opti
 | **Beat-match (Premium)** | Uses native Spotify recipes only. Enable **Require a beat-matched transition** to restrict those recipes to beat-matched overlaps.                                                                                 |
 | **Smooth fade**          | Fades between tracks using Spotify's transition points when available and otherwise fades near the end of the current track.                                                                                       |
 
-Repeat-one, skipped transitions, and non-song pairs play normally. A native recipe blocked by a beat-match or tempo filter plays normally as well.
+Repeat-one, skipped transitions, and non-song pairs play normally. If every available native transition fails your beat-match or tempo filter, the pair plays normally too.
 
 ## How it works
 
 ![Boxsmix requests a recipe for the track pair, plans the mix point, then plays a native overlap or fades the tracks one at a time](assets/how-it-works.svg)
 
-**Native overlap.** Boxsmix asks Spotify for a recipe for the outgoing and incoming tracks. Spotify supplies the mix points, overlap duration, and any tempo adjustment. A fixed bar choice scales the overlap while keeping Spotify's entry points. If the requested length is unavailable, Boxsmix keeps the automatic duration and reports that in the panel.
+**Native overlap.** Boxsmix checks Spotify's suggested transitions against your beat-match and tempo filters. For example, with a ±2% limit, an 8-bar mix at +1% can play even if the top 16-bar suggestion needs +4%. Auto picks the highest-scoring eligible suggestion. Ties favor the smaller tempo change.
+
+**Choosing a length.** For a 16-bar request, Boxsmix tries Spotify's 16-, 8-, then 4-bar beat-matched suggestions with a score of at least 3. A 2-bar mix is a separate choice. Each suggestion keeps its own entry points, timing and preset. If no length qualifies, Boxsmix tries Spotify's automatic recommendation or the best remaining eligible suggestion. The panel shows the planned length and the requested length when they differ.
+
+During regular playback, if Spotify supplies no usable ranked suggestions, Boxsmix can resize an automatic beat-matched overlap while keeping its original entry points. It only extends the overlap if both songs have room.
 
 If buffering or a delayed timer causes Boxsmix to miss a beat-match cue, it can join one bar later. Both tracks advance by one bar, so the overlap ends at the original point. Boxsmix only tries this when it observed the lead-in, has enough time left, and hasn’t sent the preview signal. Seeking past the cue skips that mix.
 
