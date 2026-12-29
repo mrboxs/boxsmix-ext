@@ -84,7 +84,11 @@ function setup({
 	}
 	at(0, 1000)
 
-	const pause = vi.fn()
+	let onPause: (() => void) | undefined
+	const pause = vi.fn(() => onPause?.())
+	const resume = vi.fn(() => {
+		state = { ...state, isPaused: false }
+	})
 	const sendSignal = vi.fn<PlayerAPI['sendSignal']>()
 	const seekTo = vi.fn((ms: number) => at(index, ms))
 	const skipToNext = vi.fn(() => at(index + 1, 0))
@@ -92,7 +96,15 @@ function setup({
 		Promise.resolve({ nextUp: tracks.slice(index + 1) })
 	)
 	const emit = vi.fn<(type: string, event?: unknown) => void>()
-	const events = { emit }
+	const events = {
+		emit,
+		addListener(_, listener) {
+			onPause = () => listener({ data: { action: 'pause' } })
+			return () => {
+				onPause = undefined
+			}
+		},
+	} satisfies ReturnType<NonNullable<PlayerAPI['getEvents']>>
 	const play = vi.fn<PlayerAPI['play']>((_, __, options) => {
 		inPreview = false
 		at(
@@ -107,6 +119,7 @@ function setup({
 		getEvents: () => events,
 		play,
 		pause,
+		resume,
 		sendSignal,
 		seekTo,
 		skipToNext,
@@ -182,6 +195,7 @@ function setup({
 		player,
 		storage,
 		pause,
+		resume,
 		seekTo,
 		skipToNext,
 		getQueue,
@@ -965,6 +979,299 @@ test('Next resumes the original queue without replaying the playlist', async () 
 	expect(app.play).not.toHaveBeenCalled()
 	expect(app.mixer.upNext()).toEqual(tracks[2])
 })
+
+async function autoplayPreview() {
+	const app = setup()
+	const rows = tracks.map((row) => ({ ...row, provider: 'autoplay' }))
+	const source = {
+		context: { uri: 'spotify:track:seed' },
+		sessionId: 'session',
+	}
+	const original = { ...source, item: rows[0], nextItems: rows.slice(1) }
+	app.mixer.setEngine('native')
+	app.mixer.setToggle('beatOnly', true)
+	app.mixer.setToggle('fallbackFade', false)
+	app.getAutoTransitionForTrackPair
+		.mockResolvedValueOnce(recipe)
+		.mockResolvedValue({
+			overlap: { ...recipe.overlap, isBeatmatched: false },
+		})
+	app.getQueue.mockReturnValue({ current: rows[0], nextUp: rows.slice(1) })
+	app.player.canSendSignal = () => true
+	const skipTo = vi.fn((item: Track) => {
+		app.stopPreview()
+		app.at(2, 0, { ...source, item, isPaused: true, isBuffering: true })
+	})
+	app.player.skipTo = skipTo
+	app.at(0, 88000, original)
+	await advance()
+	// Spotify keeps the original seek offset while the elapsed time grows.
+	app.at(0, 187, { ...original, timestamp: Date.now() - (88500 - 187) })
+	await advance()
+	const preview = {
+		...source,
+		item: {
+			...rows[1],
+			uid: 'automix_preview_b_0',
+			provider: 'automix/preview',
+			metadata: { is_transition_preview: 'true' },
+		},
+		nextItems: rows,
+		isPaused: false,
+	}
+	app.at(1, 60000, preview)
+	await advance(1600)
+	expect(app.mixer.upNext()).toEqual(rows[2])
+	return { app, original, rows, skipTo, preview }
+}
+
+test.each([
+	'paused',
+	'buffering',
+	'already playing',
+	'back at the saved offset',
+	'still flagged as a preview',
+])(
+	'media Next selects the next Autoplay row when the suspended song is %s',
+	async (status) => {
+		const { app, original, rows, skipTo } = await autoplayPreview()
+
+		// MPRIS bypasses PlayerAPI.skipToNext. Spotify restores A with B and C
+		// still in the queue, even though the listener has already heard B.
+		if (status !== 'still flagged as a preview') app.stopPreview()
+		app.at(0, 187, {
+			...original,
+			isPaused: status === 'paused',
+			isBuffering: status !== 'back at the saved offset',
+		})
+		if (status === 'still flagged as a preview') {
+			await advance()
+			app.stopPreview()
+		}
+		if (status === 'already playing') {
+			// Buffering can end between two mixer ticks.
+			app.events.emit('update', app.player.getState())
+			app.at(0, 327, { ...original, isPaused: false, isBuffering: false })
+			app.events.emit('update', app.player.getState())
+		}
+		await advance(800)
+
+		expect(skipTo).toHaveBeenCalledExactlyOnceWith(rows[2])
+		expect(app.player.getState()).toMatchObject({
+			item: rows[2],
+			isPaused: false,
+		})
+		expect(app.resume).toHaveBeenCalledOnce()
+		expect(app.skipToNext).not.toHaveBeenCalled()
+		expect(app.play).not.toHaveBeenCalled()
+		expect(app.mixer.session).toBeNull()
+	}
+)
+
+test.each([
+	'paused preview',
+	'pause event between ticks',
+	'new session',
+	'different context',
+	'different row',
+	'missing target',
+	'ordinary playback',
+])('does not infer media Next after %s', async (change) => {
+	const { app, original, rows, skipTo, preview } = await autoplayPreview()
+	if (change === 'paused preview' || change === 'pause event between ticks') {
+		app.at(1, 62000, { ...preview, isPaused: true })
+		if (change === 'paused preview') await advance()
+		else app.events.emit('update', app.player.getState())
+	}
+	app.stopPreview()
+	app.at(0, change === 'ordinary playback' ? 12000 : 187, {
+		...original,
+		isPaused: change !== 'ordinary playback',
+		isBuffering: change !== 'ordinary playback',
+		...(change === 'new session' && { sessionId: 'other' }),
+		...(change === 'different context' && {
+			context: { uri: 'spotify:track:other' },
+		}),
+		...(change === 'different row' && {
+			item: { ...rows[0], uid: 'another-a' },
+		}),
+		...(change === 'missing target' && {
+			nextItems: [rows[1], { ...rows[2], uid: 'another-c' }],
+		}),
+	})
+	await advance(2000)
+	expect(skipTo).not.toHaveBeenCalled()
+	expect(app.resume).not.toHaveBeenCalled()
+	expect(app.play).not.toHaveBeenCalled()
+})
+
+test('Next leaves the suspended Autoplay song even when it stays paused and buffering at the start', async () => {
+	const { app, original, rows, skipTo } = await autoplayPreview()
+	skipTo.mockImplementationOnce(() => {
+		app.stopPreview()
+		app.at(0, 187, { ...original, isPaused: true, isBuffering: true })
+	})
+
+	const next = app.player.skipToNext()
+	await advance(4700)
+	await next
+
+	expect(skipTo.mock.calls).toEqual([[rows[2]], [rows[2]]])
+	expect(app.player.getState()).toMatchObject({
+		item: rows[2],
+		isPaused: false,
+	})
+	expect(app.resume).toHaveBeenCalledOnce()
+	expect(app.skipToNext).not.toHaveBeenCalled()
+	expect(app.play).not.toHaveBeenCalled()
+	expect(app.mixer.session).toBeNull()
+})
+
+async function incomingPreview() {
+	const app = setup()
+	app.player.canSendSignal = () => true
+	await advance()
+	app.at(0, 88500)
+	await advance()
+	app.at(1, 12000, {
+		context: { uri: 'spotify:mixing:preview' },
+		item: {
+			...tracks[1],
+			uid: 'automix_preview_b_0',
+			provider: 'automix/preview',
+			metadata: { is_transition_preview: 'true' },
+		},
+		isPaused: false,
+	})
+	app.events.emit('update', app.player.getState())
+	await advance(1600)
+	expect(app.mixer.session?.index).toBe(1)
+	expect(app.mixer.upNext()).toEqual(tracks[2])
+	return app
+}
+
+test.each(['preview', 'suspended row'])(
+	'Next recovers when Spotify accepts the skip but pauses the %s',
+	async (stalled) => {
+		const app = await incomingPreview()
+		const restore = () => {
+			app.stopPreview()
+			app.at(0, 88500, { isPaused: true })
+		}
+		app.sendSignal.mockImplementationOnce(restore)
+		const skipTo = vi.fn(() => app.at(2, 0, { isPaused: false }))
+		skipTo.mockImplementationOnce(() => {
+			if (stalled === 'suspended row') return restore()
+			app.at(1, 13600, { ...app.mixer.state(), isPaused: true })
+		})
+		app.player.skipTo = skipTo
+
+		const next = app.player.skipToNext()
+		await advance(4600)
+		await next
+
+		expect(app.player.getState()).toMatchObject({
+			item: tracks[2],
+			isPaused: false,
+		})
+		expect(skipTo.mock.calls).toEqual([[tracks[2]], [tracks[2]]])
+		expect(app.skipToNext).not.toHaveBeenCalled()
+		expect(app.resume).not.toHaveBeenCalled()
+		expect(app.play).not.toHaveBeenCalled()
+		expect(app.mixer.session).toBeNull()
+	}
+)
+
+test.each([false, true])(
+	'Next resumes only an unintended pause on the selected song (user paused: %s)',
+	async (userPaused) => {
+		const app = await incomingPreview()
+		const skipTo = vi.fn(() => {
+			app.stopPreview()
+			app.at(2, 0, { isBuffering: true })
+			setTimeout(() => app.at(2, 0, { isPaused: true }), 300)
+		})
+		app.player.skipTo = skipTo
+
+		const next = app.player.skipToNext()
+		await advance(100)
+		if (userPaused) app.player.pause()
+		await advance(300)
+		await next
+
+		expect(app.player.getState()).toMatchObject({
+			item: tracks[2],
+			isPaused: userPaused,
+		})
+		expect(app.resume).toHaveBeenCalledTimes(userPaused ? 0 : 1)
+		expect(skipTo).toHaveBeenCalledExactlyOnceWith(tracks[2])
+		expect(app.skipToNext).not.toHaveBeenCalled()
+		expect(app.play).not.toHaveBeenCalled()
+	}
+)
+
+test.each([false, true])(
+	'Next waits through a transient paused rollback (buffering: %s)',
+	async (isBuffering) => {
+		const app = await incomingPreview()
+		const skipTo = vi.fn(() => {
+			app.stopPreview()
+			app.at(0, 88500, { isPaused: true, isBuffering })
+			setTimeout(() => app.at(2, 200), isBuffering ? 1800 : 500)
+		})
+		app.player.skipTo = skipTo
+
+		const next = app.player.skipToNext()
+		await advance(2000)
+		await next
+
+		expect(app.player.getState()?.item).toEqual(tracks[2])
+		expect(skipTo).toHaveBeenCalledExactlyOnceWith(tracks[2])
+		expect(app.resume).not.toHaveBeenCalled()
+		expect(app.seekTo).not.toHaveBeenCalled()
+		expect(app.play).not.toHaveBeenCalled()
+	}
+)
+
+test.each(['paused preview', 'paused original song', 'different playlist'])(
+	'Next respects a later playback change on timeout (%s)',
+	async (interruption) => {
+		const app = await incomingPreview()
+		const mixingAPI = app.spicetify.Platform.PlaylistMixingAPI
+		if (!mixingAPI) throw new Error('Missing test mixing API')
+		// Spotify's preview cleanup can resume the player after the preview closes.
+		mixingAPI.cleanupTransitionPreview = app.resume
+		const skipTo = vi.fn(() => {
+			if (interruption === 'paused preview') {
+				return app.at(1, 13600, { ...app.mixer.state(), isPaused: true })
+			}
+			app.stopPreview()
+			app.at(0, 88500, {
+				context: {
+					uri:
+						interruption === 'different playlist'
+							? 'spotify:playlist:other'
+							: context,
+				},
+				isPaused: true,
+			})
+		})
+		app.player.skipTo = skipTo
+		const next = app.player.skipToNext()
+		await advance(100)
+		if (interruption !== 'different playlist') app.player.pause()
+		await advance(4600)
+		await next
+
+		expect(app.player.getState()?.isPaused).toBe(true)
+		expect(app.mixer.session?.index).toBe(
+			interruption === 'paused preview' ? 1 : undefined
+		)
+		expect(skipTo).toHaveBeenCalledExactlyOnceWith(tracks[2])
+		expect(app.resume).not.toHaveBeenCalled()
+		expect(app.play).not.toHaveBeenCalled()
+	}
+)
 
 test.each([false, true])(
 	'queue play selects the requested duplicate past the next song (paused: %s)',
