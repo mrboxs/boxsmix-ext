@@ -13,6 +13,7 @@ export interface Track {
 }
 
 export interface PlaybackState {
+	sessionId?: string
 	item?: Track
 	nextItems?: Array<Track>
 	context?: { uri: string; metadata?: Record<string, string> }
@@ -68,6 +69,7 @@ export interface PlayerAPI {
 		...args: Array<unknown>
 	): unknown
 	pause: (this: PlayerAPI) => unknown
+	resume?: (this: PlayerAPI) => unknown
 	seekTo: (this: PlayerAPI, ms: number, ...args: Array<unknown>) => unknown
 	skipToNext: (this: PlayerAPI, ...args: Array<unknown>) => unknown
 	skipToPrevious: (this: PlayerAPI, ...args: Array<unknown>) => unknown
@@ -78,6 +80,10 @@ export interface PlayerAPI {
 		...args: Array<unknown>
 	) => unknown
 	getEvents?(): {
+		addListener?(
+			event: 'action',
+			listener: (event: { data: { action: string } }) => void
+		): () => void
 		emit?: (type: string, event?: unknown, ...args: Array<unknown>) => unknown
 	}
 }

@@ -57,10 +57,12 @@ interface LocalMix {
 interface Session {
 	context?: string
 	suspendedRow: Pick<Track, 'uri' | 'uid'>
+	suspendedPosition: number
 	playlistView?: ReturnType<typeof snapshotPlaylistView>
 	queue: Array<Track>
 	index: number
 	chainFrom?: PlaybackState
+	playingPreview?: { sessionId?: string; bufferedReturn?: boolean }
 	pendingIndex: number | null
 	firedAt: number
 	signalSentAt: number | null
@@ -73,6 +75,7 @@ interface Session {
 interface Handoff {
 	done: Deferred.Deferred<void>
 	selection?: Track
+	pausedByUser?: boolean
 }
 
 interface Fade {
@@ -937,6 +940,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 					session = {
 						context: latest.context?.uri,
 						suspendedRow: { uri: latest.item.uri, uid: latest.item.uid },
+						suspendedPosition: latest.positionAsOfTimestamp,
 						playlistView: localMix
 							? undefined
 							: snapshotPlaylistView(
@@ -971,6 +975,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 				const previewOverlap = { ...next.overlap }
 				latePreview = undefined
 				session.chainFrom = chainFrom ?? undefined
+				session.playingPreview = undefined
 				session.pendingIndex = next.toIdx
 				session.firedAt = Date.now()
 				session.signalSentAt = null
@@ -1542,6 +1547,14 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 	}
 
+	function isSuspendedRow(active: Session, item: Track | undefined) {
+		return (
+			item?.provider !== 'automix/preview' &&
+			item?.metadata?.is_transition_preview !== 'true' &&
+			sameTrack(item, active.suspendedRow)
+		)
+	}
+
 	function isChainRollback(active: Session, item: Track | undefined) {
 		return (
 			!handingBack &&
@@ -1549,9 +1562,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 			active.index > 0 &&
 			active.pendingIndex !== null &&
 			active.signalSentAt !== null &&
-			item?.provider !== 'automix/preview' &&
-			item?.metadata?.is_transition_preview !== 'true' &&
-			sameTrack(item, active.suspendedRow)
+			isSuspendedRow(active, item)
 		)
 	}
 
@@ -1635,12 +1646,25 @@ export function createMixer(spicetify: ReadySpicetify) {
 
 	function waitForPlayback(
 		matches: (current: PlaybackState) => boolean,
-		waitMs = HANDOFF_TIMEOUT_MS
+		waitMs = HANDOFF_TIMEOUT_MS,
+		stalled?: (current: PlaybackState) => boolean
 	) {
 		return Effect.gen(function* () {
+			let stalledSince: number | undefined
 			for (let waited = 0; waited <= waitMs; waited += CLOCK_MS) {
 				const current = state()
-				if (current && !previewActive() && matches(current)) return current
+				if (current && !previewActive(current) && matches(current)) {
+					return current
+				}
+				if (current && stalled?.(current)) {
+					stalledSince ??= waited
+					// A paused row can keep reporting buffering indefinitely. Give a
+					// slow skip more time without spending the entire handoff deadline.
+					const grace = current.isBuffering
+						? 2 * HANDOFF_TIMEOUT_MS
+						: HANDOFF_TIMEOUT_MS
+					if (waited - stalledSince >= grace) return
+				} else stalledSince = undefined
 				// A buffering player is still processing the command. The outer
 				// operation timeout bounds this wait even if playback never resumes.
 				if (waited === waitMs && current?.isBuffering) {
@@ -1763,6 +1787,24 @@ export function createMixer(spicetify: ReadySpicetify) {
 		const seekTo = Math.max(0, Math.round(seekMs))
 		const startNewRow =
 			!requireSeek && seekTo === 0 && !sameTrack(target, suspendedRow)
+		const shouldPlay = () =>
+			startNewRow && !keepPaused && !handoff.pausedByUser && !handoff.selection
+		const onSource = (current: PlaybackState) => {
+			const uri = current.context?.uri
+			if (uri !== context && uri !== beforeHandoff?.context?.uri) return false
+			return (
+				sameTrack(current.item, suspendedRow) ||
+				matchesPreviewTrack(current.item, playing, beforeHandoff?.item?.uri)
+			)
+		}
+		// A skip can just pause the preview or restore the suspended song paused.
+		// Give transient rollbacks time to settle, leaving time to select the real row.
+		const stalledSkip = (current: PlaybackState) =>
+			shouldPlay() && current.isPaused === true && onSource(current)
+		// Spotify can report buffering indefinitely for an initially paused row.
+		const reachedTarget = (current: PlaybackState, allowPaused = startNewRow) =>
+			sameTrack(current.item, target) &&
+			(!current.isBuffering || (allowPaused && current.isPaused === true))
 		// Stopping first resumes the old position before a second command can seek.
 		// A playlist can take the target and position together. Keep dynamic queues intact.
 		const restartPlaylistRow =
@@ -1771,9 +1813,19 @@ export function createMixer(spicetify: ReadySpicetify) {
 			context?.startsWith('spotify:playlist:') &&
 			!session.queue.some(dynamicTrack)
 		const seek = () => original.seek.call(player, seekTo)
-		const cleanup = spotifyCall(() =>
-			mixingAPI?.cleanupTransitionPreview?.()
-		).pipe(
+		let keepPreview = false
+		const cleanup = spotifyCall(() => {
+			// Spotify cleanup can resume playback even after the preview has closed.
+			const current = state()
+			if (current?.isPaused) {
+				if (!onSource(current)) return
+				if (handoff.pausedByUser || keepPaused) {
+					keepPreview = previewActive(current)
+					return
+				}
+			}
+			return mixingAPI?.cleanupTransitionPreview?.()
+		}).pipe(
 			Effect.timeout(HANDOFF_TIMEOUT_MS),
 			Effect.catchCause((error) =>
 				Effect.sync(() => log('could not stop the preview', error))
@@ -1797,9 +1849,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 						// The suspended row can briefly surface while an accepted skip settles.
 						const selected = yield* waitForPlayback(
 							(current) =>
-								(!current.isBuffering && sameTrack(current.item, target)) ||
+								reachedTarget(current) ||
 								(!accepted && sameTrack(current.item, suspendedRow)),
-							accepted ? HANDOFF_OPERATION_TIMEOUT_MS : HANDOFF_TIMEOUT_MS
+							accepted ? HANDOFF_OPERATION_TIMEOUT_MS : HANDOFF_TIMEOUT_MS,
+							stalledSkip
 						)
 						if (sameTrack(selected?.item, target)) return true
 					}
@@ -1840,9 +1893,9 @@ export function createMixer(spicetify: ReadySpicetify) {
 						yield* spotifyCall(() => player.skipTo?.(target))
 					}
 					const arrived = yield* waitForPlayback(
-						(current) =>
-							!current.isBuffering && sameTrack(current.item, target),
-						HANDOFF_OPERATION_TIMEOUT_MS
+						reachedTarget,
+						HANDOFF_OPERATION_TIMEOUT_MS,
+						stalledSkip
 					)
 					if (!arrived) return false
 					if (requireSeek && !handoff.selection) yield* spotifyCall(seek)
@@ -1871,11 +1924,8 @@ export function createMixer(spicetify: ReadySpicetify) {
 					)
 					const arrived = yield* waitForPlayback(
 						(current) =>
-							// Spotify can report buffering indefinitely for an initially paused row.
-							(!current.isBuffering ||
-								(keepPaused && current.isPaused === true)) &&
 							(!context || current.context?.uri === context) &&
-							sameTrack(current.item, target)
+							reachedTarget(current, keepPaused || startNewRow)
 					)
 					if (!arrived) return 'failed' as const
 					// Playback may already have progressed while Spotify was buffering.
@@ -1889,10 +1939,22 @@ export function createMixer(spicetify: ReadySpicetify) {
 						: quietly(seek, 'could not restore playback position')
 				}
 				if (handoff.selection) return 'superseded' as const
-				if (keepPaused && !state()?.isPaused) {
+				const current = state()
+				if (keepPaused && !current?.isPaused) {
 					yield* Effect.forkDetach(
 						quietly(() => player.pause()),
 						{ startImmediately: true }
+					)
+				} else if (
+					shouldPlay() &&
+					current?.isPaused &&
+					(!context || current.context?.uri === context) &&
+					sameTrack(current.item, target) &&
+					!previewActive(current)
+				) {
+					yield* quietly(
+						() => player.resume?.(),
+						'could not resume the selected song'
 					)
 				}
 				if (localMix) {
@@ -1914,7 +1976,7 @@ export function createMixer(spicetify: ReadySpicetify) {
 				Effect.tap((result) => (result === 'failed' ? cleanup : Effect.void)),
 				Effect.ensuring(
 					Effect.sync(() => {
-						session = null
+						if (!keepPreview) session = null
 						plan = null
 						planKey = ''
 						handingBack = undefined
@@ -2100,7 +2162,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 						type === 'update' && event && typeof event === 'object'
 							? (event as PlaybackState)
 							: undefined
-					if (current) recoverLatePreview(current)
+					if (current) {
+						recoverLatePreview(current)
+						if (session && !handingBack) observePreviewUpdate(session, current)
+					}
 					const update = event as PlayerEvent | undefined
 					const restrictions =
 						update?.data?.restrictions ?? update?.restrictions
@@ -2118,6 +2183,11 @@ export function createMixer(spicetify: ReadySpicetify) {
 					return emit.call(this, type, event, ...args)
 				}
 			}
+			events?.addListener?.('action', ({ data }) => {
+				if (handingBack && data.action === 'pause') {
+					handingBack.pausedByUser = true
+				}
+			})
 		} catch (error) {
 			log('could not patch player events', error)
 		}
@@ -2148,8 +2218,64 @@ export function createMixer(spicetify: ReadySpicetify) {
 		}
 	}
 
+	function restoredSource(active: Session, current: PlaybackState) {
+		return (
+			current.sessionId === active.playingPreview?.sessionId &&
+			current.context?.uri === active.context &&
+			isSuspendedRow(active, current.item)
+		)
+	}
+
+	function observePreviewUpdate(active: Session, current: PlaybackState) {
+		const preview = active.playingPreview
+		if (!preview) return
+		// Spotify can report a pause or finish buffering between mixer ticks.
+		// Only note the event here. The clock rechecks the live row and queue.
+		if (
+			current.isPaused &&
+			current.item?.metadata?.is_transition_preview === 'true'
+		) {
+			active.playingPreview = undefined
+		} else if (current.isBuffering && restoredSource(active, current)) {
+			preview.bufferedReturn = true
+		}
+	}
+
+	function mediaSkipTarget(active: Session, current: PlaybackState) {
+		// Linux media keys bypass skipToNext. Exiting the preview of B puts
+		// Spotify back on the suspended A with B still in its queue. A fast
+		// restore can already be playing at the exact pre-preview seek offset.
+		const preview = active.playingPreview
+		if (
+			!preview ||
+			active.pendingIndex !== null ||
+			!restoredSource(active, current)
+		) {
+			return
+		}
+		const atSavedPosition =
+			current.sessionId &&
+			current.positionAsOfTimestamp === active.suspendedPosition
+		if (!current.isBuffering && !preview.bufferedReturn && !atSavedPosition) {
+			return
+		}
+		const next = active.queue.at(active.index + 1)
+		if (
+			mixable(next) &&
+			current.nextItems?.some((row) => sameTrack(row, next))
+		) {
+			return next
+		}
+	}
+
 	function checkSession(active: Session, current: PlaybackState, item: Track) {
 		if (pendingReplay(active)) return
+		// The native row can return before the preview flag clears.
+		const skip = mediaSkipTarget(active, current)
+		if (skip) {
+			void handBack(skip, 0, { queuePlay: true })
+			return
+		}
 		const sinceFire = Date.now() - active.firedAt
 		if (!previewActive(current)) {
 			const confirmationDeadline =
@@ -2218,6 +2344,10 @@ export function createMixer(spicetify: ReadySpicetify) {
 			active.confirmed = true
 			recordMix(active.plan)
 		}
+		active.playingPreview =
+			incoming && !current.isPaused && !current.isBuffering
+				? { sessionId: current.sessionId }
+				: undefined
 		if (active.pendingIndex !== null && incoming) {
 			active.index = active.pendingIndex
 			active.chainFrom = undefined
